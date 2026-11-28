@@ -1120,3 +1120,5 @@ html.lb-open, html.lb-open body { overflow: hidden; }
 .lr-zoom, .fx-zoom { padding: 0; border: 0; background: none; cursor: zoom-in; display: block; }
 .lr-zoom .lr-photo { display: block; }
 .log-view { max-height: 60vh; overflow: auto; font: 12px/1.45 ui-monospace, Consolas, monospace; background: var(--surface-2); padding: 10px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.modal .spin, .dlg .spin, span.spin { display: inline-block; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--ok); animation: sfkspin .8s linear infinite; flex: none; }
+@keyframes sfkspin { to { transform: rotate(360deg); } }

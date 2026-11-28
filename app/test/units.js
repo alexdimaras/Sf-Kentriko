@@ -404,6 +404,9 @@ const section = (t) => console.log('\n' + t);
     ok(!LA.view().newer, 'the same version: nothing to do');
     gh.close(); delete process.env.SFK_LOCAL; delete process.env.SFK_LOCAL_SHA; delete process.env.SFK_ALLOW_PRIVATE;
     ok(!LA.canRestart(), 'not started by the launcher: «Ενημέρωση τώρα» is not offered (the program would only stop)');
+    const SV = fs.readFileSync(path.join(APP, 'server.js'), 'utf8'), VS = fs.readFileSync(path.join(APP, 'public', 'js', 'v-settings.js'), 'utf8');
+    ok(SV.includes("'POST /api/system/check-update'") && SV.includes("label: 'Έλεγχος για ενημέρωση'") && /PIN = \['program', 'phone'\]/.test(VS) && /const waitRestart/.test(VS) && /setTimeout\(tick, 5000\)/.test(fs.readFileSync(path.join(APP, 'lib', 'localapp.js'), 'utf8')),
+      'the version line is always in sight with «Έλεγχος για ενημέρωση» (a plain answer now), the check runs 5″ after the start and every 10′, and after an update / restart the page waits and opens again by itself (28/11 «δεν βγάζει ποτέ το ενημέρωση»)');
   }
 
   section('SearXNG στον υπολογιστή, μόνο του, χωρίς Linux / WSL / Docker (28/11)');

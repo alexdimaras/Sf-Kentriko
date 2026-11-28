@@ -247,22 +247,48 @@
         const repairBtn = (x) => btn('Επισκευή: ' + x.repair.label, { cls: 'sm', icon: 'check' }, (ev) => { const b0 = ev.currentTarget; b0.disabled = true; POST('/api/system/repair', { id: x.repair.id }).then((rr) => { toast(rr.ran ? `${rr.label}: ${rr.fixed ? 'διορθώθηκε ✓' : 'δεν διορθώθηκε — δες τα Συμβάντα'} (${rr.before.toUpperCase()} → ${rr.after.toUpperCase()})` : 'Δεν έτρεξε: ' + rr.why, rr.fixed ? null : { err: !rr.fixed }); return GET('/api/system/status').then(drawSys); }).catch(fail).finally(() => { b0.disabled = false; }); });
         const line = (x) => { const l = LVL[x.level] || LVL.unknown; return h('li', { class: l[2] }, h('span', { class: 'pill ' + l[1] }, x.state === 'stopped' ? 'ΣΤΑΜΑΤΗΜΕΝΟΣ' : x.state === 'disabled' ? 'ΚΛΕΙΣΤΟ' : x.state === 'paused' ? 'ΠΑΥΣΗ' : l[0]), ' ', h('b', null, x.label + ': '), x.text, x.repair ? h('div', { style: { marginTop: '6px' } }, repairBtn(x)) : null,
           // (an action of its own: «Ενημέρωση τώρα» of the program on the PC)
-          x.action ? h('div', { style: { marginTop: '6px' } }, btn(x.action.label, { cls: 'sm primary', icon: 'download' }, (ev) => { ev.currentTarget.disabled = true; POST(x.action.post).then(() => toast(x.action.done || 'Έγινε.')).catch(fail); })) : null,
+          x.action ? h('div', { style: { marginTop: '6px' } }, btn(x.action.label, { cls: 'sm primary', icon: 'download' }, (ev) => { ev.currentTarget.disabled = true; POST(x.action.post).then(() => (x.action.kind === 'restart' ? waitRestart(x.action.label) : toast(x.action.done || 'Έγινε.'))).catch(fail); })) : null,
           // (the program on the PC without a window: restart / stop / its log)
           (x.actions || []).length ? h('div', { class: 'row tight', style: { marginTop: '6px', flexWrap: 'wrap' } }, x.actions.map((a) => btn(a.label, { cls: 'sm ghost' }, async () => {
             if (a.get) { const r = await GET(a.get).catch(fail); if (r) modal.open(h('div', null, dlgHead(a.label, 'Οι τελευταίες γραμμές (στον υπολογιστή)'), h('pre', { class: 'log-view' }, r.text || 'Κενό — ανοίγει όταν το πρόγραμμα ξεκινά από το εικονίδιο.'), h('div', { class: 'dlg-foot' }, btn('Κλείσιμο', { cls: 'primary' }, () => modal.close()))), { wide: true }); return; }
+            // «Έλεγχος για ενημέρωση»: a plain answer now — and the update at once if there is one
+            if (a.kind === 'check') {
+              const r = await POST(a.post).catch(fail);
+              if (!r) return;
+              if (r.error) { toast('Ο έλεγχος δεν έγινε: ' + r.error, { err: true }); return; }
+              if (r.newer) { if (await confirmBox('Υπάρχει νέα έκδοση', `Έχεις την ${r.current}, υπάρχει η ${r.latest}. Ενημέρωση τώρα; Το πρόγραμμα κλείνει, ενημερώνεται και ξανανοίγει μόνο του (1–3 λεπτά). Ό,τι τρέχει συνεχίζει μετά.`, 'Ενημέρωση τώρα')) { await POST('/api/system/update-now').catch(fail); waitRestart('Ενημέρωση'); } }
+              else toast(r.current ? `Έχεις την τελευταία έκδοση (${r.current}).` : 'Η έκδοση που τρέχει δεν είναι γνωστή: πάτα «Επανεκκίνηση» — κατεβαίνει η τελευταία.');
+              GET('/api/system/status').then(drawSys).catch(() => {});
+              return;
+            }
             if (a.confirm && !(await confirmBox(a.label + ';', a.confirm, a.label))) return;
-            POST(a.post).then(() => toast(a.done || 'Έγινε.')).catch(fail);
+            POST(a.post).then(() => (a.kind === 'restart' ? waitRestart(a.label) : toast(a.done || 'Έγινε.'))).catch(fail);
           }))) : null,
           x.id === 'phone' && /^https:/.test(String(x.text)) ? h('div', { style: { marginTop: '6px' } }, h('a', { href: String(x.text).split(' ')[0], target: '_blank', rel: 'noopener' }, 'Άνοιγμα')) : null); };
+        // the program restarts (update / restart): a clear wait, and the page opens again by itself when it is back
+        const waitRestart = (what) => {
+          const msg = h('p', { class: 'muted' }, 'Κλείνει…');
+          modal.open(h('div', null, dlgHead(what + ': το πρόγραμμα ξανανοίγει', 'Μην κλείσεις αυτή τη σελίδα· ανοίγει ξανά μόνη της (συνήθως 1–3 λεπτά).'), h('div', { class: 'row', style: { gap: '10px', alignItems: 'center' } }, h('span', { class: 'spin', 'aria-hidden': 'true' }), msg)));
+          const t0 = Date.now(); let wasDown = false, up0 = null;
+          const poll = async () => {
+            let r = null;
+            try { const x = await fetch('/ping', { cache: 'no-store' }); r = x.ok ? await x.json() : null; } catch (_) { r = null; }
+            if (!r) { wasDown = true; msg.textContent = 'Ενημερώνεται / ξεκινά… ' + Math.round((Date.now() - t0) / 1000) + '″'; }
+            else if (up0 == null) up0 = r.up;
+            if (r && (wasDown || r.up < up0) && r.ready !== false) { msg.textContent = 'Έτοιμο' + (r.local ? ' — έκδοση ' + r.local : '') + '. Ανοίγει…'; setTimeout(() => location.reload(), 800); return; }
+            if (Date.now() - t0 > 6 * 60000) { msg.textContent = 'Δεν ξαναάνοιξε σε 6 λεπτά. Άνοιξε το εικονίδιο «SF Kentro» στην επιφάνεια εργασίας.'; return; }
+            setTimeout(poll, 3000);
+          };
+          setTimeout(poll, 2500);
+        };
         const drawSys = (r) => {
           if (r) lastSys = r;
           if (!lastSys) return;
           clear(sysList);
           // the system's own lines and the outside services it does not already say (each engine, each site)
           const rows = lastSys.items.concat(lastLive ? L.serviceLines(lastLive) : []);
-          const pin = rows.filter((x) => x.id === 'phone'); // (the phone link: always in sight)
-          const look = rows.filter((x) => x.level !== 'ok' && x.state !== 'disabled'), fine = rows.filter((x) => (x.level === 'ok' || x.state === 'disabled') && x.id !== 'phone');
+          const PIN = ['program', 'phone'], pin = rows.filter((x) => PIN.includes(x.id) && x.level === 'ok'); // (the program's version and buttons, the phone link: always in sight — never folded in «εντάξει»)
+          const look = rows.filter((x) => x.level !== 'ok' && x.state !== 'disabled'), fine = rows.filter((x) => (x.level === 'ok' || x.state === 'disabled') && !PIN.includes(x.id));
           const all = LVL[lastSys.level] || LVL.unknown;
           // «not checked yet» (just after a start: the checks run by themselves in a minute) — one line, not four
           const notYet = look.filter((x) => x.level === 'unknown' && /^Δεν έχει ελεγχθεί/.test(x.text || ''));

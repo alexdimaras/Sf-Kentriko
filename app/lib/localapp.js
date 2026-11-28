@@ -98,8 +98,9 @@ function start() {
   try { ensureLauncher(); } catch (_) { /* never stops the program */ }
   if (!canRestart()) return;
   const tick = () => { checkUpdate().catch(() => {}); };
-  setTimeout(tick, 60000).unref();
-  timer = setInterval(tick, 30 * 60000); timer.unref();
+  // (soon after the start and every 10′: «is there a newer one?» is answered, not left for half an hour — 28/11)
+  setTimeout(tick, 5000).unref();
+  timer = setInterval(tick, 10 * 60000); timer.unref();
 }
 
 module.exports = { HOME, phoneLink, logTail, isLocal, canRestart, ensureLauncher, launcherText, checkUpdate, view, start, state, REPO, BRANCH };

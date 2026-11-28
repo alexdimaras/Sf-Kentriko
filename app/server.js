@@ -729,6 +729,8 @@ const routes = {
     setTimeout(() => process.exit(0), 600).unref();
     return { ok: true };
   },
+  // «Έλεγχος για ενημέρωση»: asked now, answered plainly (the newest, or which one is newer)
+  'POST /api/system/check-update': async () => require('./lib/localapp').checkUpdate(),
   'GET /api/system/log': (q) => ({ text: q && q.which === 'searxng' ? require('./lib/searxng').logTail(null, 300) : require('./lib/localapp').logTail(400) }),
   'POST /api/system/repair': (b, _q, ctx) => require('./lib/repair').run(String(b.id || ''), repairDeps(), { force: true, by: ctx.user ? 'διαχειριστή' : '' }),
   // the program's log of what went wrong (lib/events.js) and the «πακέτο διάγνωσης για AI» (lib/diagnostics.js)
@@ -771,7 +773,7 @@ const routes = {
 };
 // server mode: open without a session / only for administrators
 const PUBLIC_ROUTES = new Set(['GET /api/session', 'POST /api/login', 'POST /api/setup', 'POST /api/logout']);
-const ADMIN_ROUTES = new Set(['POST /api/system/stop', 'GET /api/system/log', 'POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
+const ADMIN_ROUTES = new Set(['POST /api/system/check-update', 'POST /api/system/stop', 'GET /api/system/log', 'POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
 
 const OPEN_WHEN_LOCKED = new Set(['GET /api/lock', 'POST /api/unlock', 'POST /api/shutdown', 'GET /api/session']);
 function safeEq(a, b) { a = Buffer.from(String(a || '')); b = Buffer.from(String(b || '')); return a.length === b.length && crypto.timingSafeEqual(a, b); }
@@ -1200,13 +1202,14 @@ async function systemStatus() {
   // the program itself on the shop's PC: the newest version? (asked every 30′; «Ενημέρωση τώρα» starts it again by itself)
   { const la = require('./lib/localapp'); const lv = la.view();
     if (lv.local && !lv.canRestart) add('program', 'Έκδοση προγράμματος', false, 'warn', 'Άνοιγε το πρόγραμμα από το εικονίδιο «SF Kentro» στην επιφάνεια εργασίας: ενημερώνεται μόνο του (το SF-Kentro-Topiko.cmd δεν χρειάζεται πια).');
-    else if (lv.local && lv.newer) items.push({ id: 'program', label: 'Έκδοση προγράμματος', ok: false, state: 'warn', text: `Υπάρχει νέα έκδοση (${lv.current} → ${lv.latest}). «Ενημέρωση τώρα»: κλείνει, ενημερώνεται και ξανανοίγει μόνο του σε 1–2 λεπτά.`, action: { label: 'Ενημέρωση τώρα', post: '/api/system/update-now', done: 'Το πρόγραμμα ενημερώνεται: η σελίδα ξανανοίγει μόνη της σε 1–2 λεπτά.' } });
-    else if (lv.local) add('program', 'Έκδοση προγράμματος', true, 'ok', `Η τελευταία (${lv.current || '—'})${lv.checkedAt ? ' · έλεγχος ' + new Date(lv.checkedAt).toLocaleTimeString('el-GR', { timeZone: 'Europe/Athens', hour: '2-digit', minute: '2-digit' }) : ''}${lv.error ? ' · ο τελευταίος έλεγχος δεν έγινε: ' + lv.error : ''}.`);
+    else if (lv.local && lv.newer) items.push({ id: 'program', label: 'Έκδοση προγράμματος', ok: false, state: 'warn', text: `Υπάρχει νέα έκδοση (${lv.current} → ${lv.latest}). «Ενημέρωση τώρα»: κλείνει, ενημερώνεται και ξανανοίγει μόνο του σε 1–2 λεπτά.`, action: { label: 'Ενημέρωση τώρα', kind: 'restart', post: '/api/system/update-now', done: 'Το πρόγραμμα ενημερώνεται: η σελίδα ξανανοίγει μόνη της σε 1–2 λεπτά.' } });
+    else if (lv.local) add('program', 'Έκδοση προγράμματος', !lv.error, lv.error ? 'warn' : 'ok', `${lv.current ? 'Έκδοση ' + lv.current : 'Έκδοση άγνωστη'}${lv.latest ? (lv.latest === lv.current ? ' — η τελευταία' : ' · στο GitHub: ' + lv.latest) : ''}${lv.checkedAt ? ' · έλεγχος ' + new Date(lv.checkedAt).toLocaleTimeString('el-GR', { timeZone: 'Europe/Athens', hour: '2-digit', minute: '2-digit' }) : ' · δεν έχει ελεγχθεί ακόμα'}${lv.error ? ' · ο τελευταίος έλεγχος δεν έγινε: ' + lv.error : ''}.`);
     // (no window: restart, stop and the log are here — and the phone link of this start)
     const pl = items.find((x) => x.id === 'program');
     if (pl && lv.canRestart) pl.actions = [
-      { label: 'Επανεκκίνηση', post: '/api/system/update-now', confirm: 'Επανεκκίνηση του προγράμματος; Ξανανοίγει μόνο του σε 1–2 λεπτά (ό,τι τρέχει συνεχίζει μετά).', done: 'Επανεκκίνηση: η σελίδα ξανανοίγει μόνη της σε 1–2 λεπτά.' },
-      { label: 'Τερματισμός', post: '/api/system/stop', confirm: 'Τερματισμός του προγράμματος; Για να ξανανοίξει: το εικονίδιο «SF Kentro». Οι έρευνες που τρέχουν συνεχίζουν από εκεί που έμειναν.', done: 'Το πρόγραμμα κλείνει (όλα σωσμένα).' },
+      { label: 'Έλεγχος για ενημέρωση', post: '/api/system/check-update', kind: 'check' },
+      { label: 'Επανεκκίνηση', kind: 'restart', post: '/api/system/update-now', confirm: 'Επανεκκίνηση του προγράμματος; Ξανανοίγει μόνο του σε 1–2 λεπτά (ό,τι τρέχει συνεχίζει μετά).', done: 'Επανεκκίνηση: η σελίδα ξανανοίγει μόνη της σε 1–2 λεπτά.' },
+      { label: 'Τερματισμός', kind: 'stop', post: '/api/system/stop', confirm: 'Τερματισμός του προγράμματος; Για να ξανανοίξει: το εικονίδιο «SF Kentro». Οι έρευνες που τρέχουν συνεχίζουν από εκεί που έμειναν.', done: 'Το πρόγραμμα κλείνει (όλα σωσμένα).' },
       { label: 'Αρχείο καταγραφής', get: '/api/system/log' }];
     if (lv.local && lv.phone) add('phone', 'Από το κινητό', true, 'ok', `${lv.phone} (αλλάζει σε κάθε άνοιγμα του προγράμματος)`); }
   { const pk = updatePackCheck(); add('update', 'Ενημέρωση υπολογιστών', pk.ok, pk.ok ? 'ok' : 'error', pk.ok ? `Έτοιμη η έκδοση ${pk.rev} για κάθε υπολογιστή (${pk.files} αρχεία).` : 'Το cloud ΔΕΝ μπορεί να φτιάξει την ενημέρωση των υπολογιστών: ' + pk.error); }
@@ -1511,7 +1514,7 @@ const server = http.createServer((req, res) => {
     if (origin && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) return send(res, 403, 'Forbidden', 'text/plain');
   }
   const url = new URL(req.url, 'http://127.0.0.1');
-  if (url.pathname === '/ping') { const e = engine.status(); return send(res, 200, { app: 'sf-kentro', version: VERSION, sha: build.sha.slice(0, 12), branch: build.branch, workerRev: WORKER_REV, up: Math.round(process.uptime()), starting, ready: e.ready, busy: e.busy, step: e.step || '', buildMs: e.buildMs || 0, bootMs: e.bootMs, mem: Math.round(process.memoryUsage().rss / 1048576), heap: Math.round(process.memoryUsage().heapUsed / 1048576), ext: Math.round(process.memoryUsage().external / 1048576), lag: lagMax(), store: (() => { const c = cloudsave.status(); return !c.enabled ? 'disk' : c.where === 'βάση δεδομένων' ? (c.error ? 'db-error' : c.loadedAt ? 'db' : 'db-starting') : 'github'; })() }); }
+  if (url.pathname === '/ping') { const e = engine.status(); return send(res, 200, { app: 'sf-kentro', version: VERSION, sha: build.sha.slice(0, 12), local: require('./lib/localapp').view().current, branch: build.branch, workerRev: WORKER_REV, up: Math.round(process.uptime()), starting, ready: e.ready, busy: e.busy, step: e.step || '', buildMs: e.buildMs || 0, bootMs: e.bootMs, mem: Math.round(process.memoryUsage().rss / 1048576), heap: Math.round(process.memoryUsage().heapUsed / 1048576), ext: Math.round(process.memoryUsage().external / 1048576), lag: lagMax(), store: (() => { const c = cloudsave.status(); return !c.enabled ? 'disk' : c.where === 'βάση δεδομένων' ? (c.error ? 'db-error' : c.loadedAt ? 'db' : 'db-starting') : 'github'; })() }); }
   if (url.pathname.startsWith('/r/')) return serveReport(req, res, url);
   if (url.pathname.startsWith('/api/')) { uiSeen = true; return handleApi(req, res, url); }
   if (url.pathname === '/') uiSeen = true;
