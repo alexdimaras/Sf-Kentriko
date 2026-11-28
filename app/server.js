@@ -729,7 +729,7 @@ const routes = {
     setTimeout(() => process.exit(0), 600).unref();
     return { ok: true };
   },
-  'GET /api/system/log': () => ({ text: require('./lib/localapp').logTail(400) }),
+  'GET /api/system/log': (q) => ({ text: q && q.which === 'searxng' ? require('./lib/searxng').logTail(null, 300) : require('./lib/localapp').logTail(400) }),
   'POST /api/system/repair': (b, _q, ctx) => require('./lib/repair').run(String(b.id || ''), repairDeps(), { force: true, by: ctx.user ? 'διαχειριστή' : '' }),
   // the program's log of what went wrong (lib/events.js) and the «πακέτο διάγνωσης για AI» (lib/diagnostics.js)
   'GET /api/diagnostics': (q) => ({ events: events.query({ severity: q.severity, service: q.service, code: q.code, limit: q.limit }), summary: events.summary() }),
@@ -1195,7 +1195,8 @@ async function systemStatus() {
   { const sx = require('./lib/searxng').view();
     if (sx.on && sx.ready) add('searxng', 'SearXNG (μηχανή αναζήτησης στον υπολογιστή)', true, 'ok', `Τρέχει (${sx.url}): DuckDuckGo, Google, Brave, Qwant μαζί — μία ακόμα μηχανή της έρευνας.`);
     else if (sx.on && sx.error) add('searxng', 'SearXNG (μηχανή αναζήτησης στον υπολογιστή)', false, 'warn', `Δεν στήθηκε (${sx.step || '—'}): ${sx.error}. Ξαναδοκιμάζει στην επόμενη εκκίνηση· οι άλλες μηχανές δουλεύουν κανονικά.`);
-    else if (sx.on) add('searxng', 'SearXNG (μηχανή αναζήτησης στον υπολογιστή)', false, 'unknown', `Στήνεται μόνο του (μία φορά, 5–10 λεπτά): ${sx.step || 'ξεκινά σε λίγο'}.`); }
+    else if (sx.on) add('searxng', 'SearXNG (μηχανή αναζήτησης στον υπολογιστή)', false, 'unknown', `Στήνεται μόνο του (μία φορά, 5–10 λεπτά): ${sx.step || 'ξεκινά σε λίγο'}.`);
+    { const sl = items.find((x) => x.id === 'searxng'); if (sl && sx.on) sl.actions = [{ label: 'Αρχείο καταγραφής SearXNG', get: '/api/system/log?which=searxng' }]; } }
   // the program itself on the shop's PC: the newest version? (asked every 30′; «Ενημέρωση τώρα» starts it again by itself)
   { const la = require('./lib/localapp'); const lv = la.view();
     if (lv.local && !lv.canRestart) add('program', 'Έκδοση προγράμματος', false, 'warn', 'Άνοιγε το πρόγραμμα από το εικονίδιο «SF Kentro» στην επιφάνεια εργασίας: ενημερώνεται μόνο του (το SF-Kentro-Topiko.cmd δεν χρειάζεται πια).');

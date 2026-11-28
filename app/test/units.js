@@ -457,6 +457,9 @@ const section = (t) => console.log('\n' + t);
     delete process.env.RENDER;
     ok(!apis.some((e) => e.id === 'searxng') && require(APP + '/lib/supplierfind').apiEngines({ searxng: { url: u } }).some((e) => e.id === 'searxng'), 'the cloud (Render) never asks its own 127.0.0.1 for the PC\'s SearXNG; the PC does');
     ok(!SX.view().on, 'not on Windows / not the program on the PC: never set up');
+    fs.writeFileSync(path.join(H, 'searxng.log'), ['2026-11-28 ERROR:searx.botdetection: X-Forwarded-For nor X-Real-IP header is set!', 'Traceback (most recent call last):', '  File "searx/webapp.py", line 5', 'OSError: [WinError 10048] Only one usage of each socket address is normally permitted'].join('\r\n'));
+    const why = SX.logReason(H);
+    ok(/WinError 10048/.test(why) && !/X-Forwarded-For/.test(why) && SX.logTail(H, 2).split('\n').length === 2, 'it does not answer: the reason is taken from searxng.log (a Python error, a port in use) — not its harmless warnings', why);
     sxs.close(); keys.save({ searxng: { url: '' } });
   }
 

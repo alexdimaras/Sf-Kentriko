@@ -189,11 +189,18 @@ function start(opts) {
       const I = await install(opts);
       step('Ξεκινά');
       startProcess(I);
-      for (let i = 0; i < 40 && !(await probe()); i++) await new Promise((r) => setTimeout(r, 3000));
-      if (!(await probe())) throw new Error('ξεκίνησε, αλλά δεν απαντά σε αναζήτηση (δες το searxng.log)');
-      state.ready = true; step('Τρέχει');
-      useIt(URL_);
-      try { require('./events').record({ severity: 'info', service: 'search', code: 'SEARXNG_READY', message: `Το SearXNG τρέχει στον υπολογιστή (${URL_}): DuckDuckGo, Google, Brave, Qwant ως μία ακόμα μηχανή της έρευνας.` }); } catch (_) { /* log only */ }
+      // (the first start on Windows loads ~250 engine modules, each looked at by the antivirus: minutes, not seconds —
+      //  seen 28/11: «ξεκίνησε, αλλά δεν απαντά» after 2′. Up to 8′, then on in the background while it is alive)
+      const t0 = Date.now(), WAIT = Number(process.env.SFK_SEARXNG_WAIT_MS) || 8 * 60000;
+      while (Date.now() - t0 < WAIT && !(await probe())) {
+        step(`Ξεκινά (η πρώτη φορά στα Windows θέλει μερικά λεπτά) · ${Math.round((Date.now() - t0) / 1000)}″`);
+        await new Promise((r) => setTimeout(r, 5000));
+      }
+      if (!(await probe())) {
+        if (child) watchLate();
+        throw new Error('ξεκίνησε, αλλά δεν απάντησε σε ' + Math.round(WAIT / 60000) + '′' + (child ? ' (συνεχίζει να ελέγχει στο παρασκήνιο)' : ' — σταμάτησε') + logReason(I.home));
+      }
+      ready();
     } catch (e) {
       state.ready = false; state.error = String(e.message || e).slice(0, 300);
       try { require('./events').record({ severity: 'warn', service: 'search', code: 'SEARXNG_FAILED', message: `Το SearXNG δεν στήθηκε (${state.step}): ${state.error}. Ξαναδοκιμάζει στην επόμενη εκκίνηση· οι άλλες μηχανές δουλεύουν.` }); } catch (_) { /* log only */ }
@@ -202,8 +209,39 @@ function start(opts) {
   })();
   return starting;
 }
+function ready() {
+  state.ready = true; state.error = ''; step('Τρέχει');
+  useIt(URL_);
+  try { require('./events').record({ severity: 'info', service: 'search', code: 'SEARXNG_READY', message: `Το SearXNG τρέχει στον υπολογιστή (${URL_}): DuckDuckGo, Google, Brave, Qwant ως μία ακόμα μηχανή της έρευνας.` }); } catch (_) { /* log only */ }
+}
+/** Still starting after the wait: asked again every minute for an hour (it becomes ready by itself — no new start). */
+let lateT = null;
+function watchLate() {
+  clearInterval(lateT);
+  const until = Date.now() + 3600000;
+  lateT = setInterval(async () => {
+    if (state.ready || Date.now() > until) { clearInterval(lateT); return; }
+    if (await probe()) { clearInterval(lateT); ready(); }
+  }, 60000);
+  lateT.unref();
+}
+/** The last lines of searxng.log that say what went wrong (a Python error, a port in use…) — for Σύστημα. */
+function logTail(h, n) {
+  try {
+    const f = path.join(h || home(), 'searxng.log');
+    const st = fs.statSync(f), len = Math.min(st.size, 200000), fd = fs.openSync(f, 'r'), buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, st.size - len); fs.closeSync(fd);
+    return buf.toString('utf8').split(/\r?\n/).filter(Boolean).slice(-(n || 300)).join('\n');
+  } catch (_) { return ''; }
+}
+function logReason(h) {
+  const lines = logTail(h, 400).split('\n');
+  const bad = lines.filter((l) => /Traceback|Error|Exception|error:|Address already in use|WinError|ModuleNotFound/i.test(l) && !/X-Forwarded-For|botdetection|engine init was not successful|can't register engines|ErrorContext|unresponsive|ConnectionError|timeout/i.test(l));
+  const last = bad.slice(-2).join(' · ').slice(0, 300);
+  return last ? '. Το searxng.log λέει: ' + last : '';
+}
 function stop() { stopping = true; if (child) { try { child.kill(); } catch (_) { /* gone */ } } }
 /** → { on, ready, step, error, url } for Σύστημα */
 function view() { return { on: can(), ready: state.ready, step: state.step, error: state.error, url: URL_, startedAt: state.startedAt }; }
 
-module.exports = { PY_VER, SX_REV, URL: URL_, unzip, pthText, pwdStub, settingsText, install, probe, useIt, start, stop, view, state };
+module.exports = { logTail, logReason, PY_VER, SX_REV, URL: URL_, unzip, pthText, pwdStub, settingsText, install, probe, useIt, start, stop, view, state };

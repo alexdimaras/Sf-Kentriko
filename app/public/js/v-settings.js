@@ -250,7 +250,7 @@
           x.action ? h('div', { style: { marginTop: '6px' } }, btn(x.action.label, { cls: 'sm primary', icon: 'download' }, (ev) => { ev.currentTarget.disabled = true; POST(x.action.post).then(() => toast(x.action.done || 'Έγινε.')).catch(fail); })) : null,
           // (the program on the PC without a window: restart / stop / its log)
           (x.actions || []).length ? h('div', { class: 'row tight', style: { marginTop: '6px', flexWrap: 'wrap' } }, x.actions.map((a) => btn(a.label, { cls: 'sm ghost' }, async () => {
-            if (a.get) { const r = await GET(a.get).catch(fail); if (r) modal.open(h('div', null, dlgHead(a.label, 'Οι τελευταίες γραμμές (logs\\server.log στον υπολογιστή)'), h('pre', { class: 'log-view' }, r.text || 'Κενό — ανοίγει όταν το πρόγραμμα ξεκινά από το εικονίδιο.'), h('div', { class: 'dlg-foot' }, btn('Κλείσιμο', { cls: 'primary' }, () => modal.close()))), { wide: true }); return; }
+            if (a.get) { const r = await GET(a.get).catch(fail); if (r) modal.open(h('div', null, dlgHead(a.label, 'Οι τελευταίες γραμμές (στον υπολογιστή)'), h('pre', { class: 'log-view' }, r.text || 'Κενό — ανοίγει όταν το πρόγραμμα ξεκινά από το εικονίδιο.'), h('div', { class: 'dlg-foot' }, btn('Κλείσιμο', { cls: 'primary' }, () => modal.close()))), { wide: true }); return; }
             if (a.confirm && !(await confirmBox(a.label + ';', a.confirm, a.label))) return;
             POST(a.post).then(() => toast(a.done || 'Έγινε.')).catch(fail);
           }))) : null,
