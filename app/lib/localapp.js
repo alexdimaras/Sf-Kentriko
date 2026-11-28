@@ -19,7 +19,7 @@ const state = { checkedAt: null, latest: '', error: '', launcher: '', shortcut: 
 const canRestart = () => process.env.SFK_LOCAL === '1';
 /** The program runs on the shop's PC from the launcher's folder (new launcher or the older SF-Kentro-Topiko.cmd). */
 const isLocal = () => canRestart() || (process.platform === 'win32' && path.basename(HOME) === 'SF-Kentro-Topiko');
-const current = () => String(process.env.SFK_LOCAL_SHA || '').trim();
+const current = () => { const c = String(process.env.SFK_LOCAL_SHA || '').trim(); return /^[0-9a-f]{40}$/.test(c) ? c : ''; }; // (unknown: never «newer» for ever)
 
 /** The launcher text with Windows line ends (a batch file read with bare LF can jump to the wrong label). */
 function launcherText() {
