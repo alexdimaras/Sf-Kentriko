@@ -548,7 +548,7 @@ async function aiTest() {
   console.log('Δοκιμή παραγωγής κειμένου με ' + p.model + ' (την πρώτη φορά το μοντέλο φορτώνει: έως 1–2 λεπτά)…');
   const t0 = Date.now();
   try {
-    const r = await localai.ollamaFetch(base, '/api/generate', { model: p.model, prompt: 'Απάντησε στα ελληνικά με μία πρόταση: τι είναι ένα σακίδιο;', stream: false, options: { num_predict: 60, temperature: 0, num_ctx: 2048 } }, { timeout: 240000 });
+    const r = await localai.ollamaFetch(base, '/api/generate', { model: p.model, prompt: 'Απάντησε στα ελληνικά με μία πρόταση: τι είναι ένα σακίδιο;', stream: false, options: { num_predict: 60, temperature: 0, num_ctx: localai.NUM_CTX } }, { timeout: 240000 });
     const text = localai.cleanAnswer(r.response);
     say(!!text, `Απάντηση σε ${((Date.now() - t0) / 1000).toFixed(1)}″: «${text.slice(0, 200)}»`);
     const ms = (v) => ((Number(v) || 0) / 1e9).toFixed(1) + '″';
@@ -556,7 +556,7 @@ async function aiTest() {
     if (!text) return 1;
     // the structured answer (JSON Schema in «format») the research uses: really kept by this Ollama?
     try {
-      const j = await localai.ollamaFetch(base, '/api/generate', { model: p.model, prompt: 'Είναι ίδιο προϊόν το «ΣΑΚΙΔΙΟ MIL-TEC ASSAULT OLIVE» με το «Mil-Tec Assault Pack Black»;', system: 'Απαντάς μόνο JSON.', format: { type: 'object', properties: { verdict: { type: 'string', enum: ['exact', 'family', 'similar', 'different'] } }, required: ['verdict'] }, stream: false, options: { num_predict: 40, temperature: 0, num_ctx: 2048 } }, { timeout: 120000 });
+      const j = await localai.ollamaFetch(base, '/api/generate', { model: p.model, prompt: 'Είναι ίδιο προϊόν το «ΣΑΚΙΔΙΟ MIL-TEC ASSAULT OLIVE» με το «Mil-Tec Assault Pack Black»;', system: 'Απαντάς μόνο JSON.', format: { type: 'object', properties: { verdict: { type: 'string', enum: ['exact', 'family', 'similar', 'different'] } }, required: ['verdict'] }, stream: false, options: { num_predict: 40, temperature: 0, num_ctx: localai.NUM_CTX } }, { timeout: 120000 });
       let v = null; try { v = JSON.parse(j.response).verdict; } catch (_) { v = null; }
       say(!!v, v ? `Δομημένη απάντηση (JSON Schema): «${v}»` : 'Το Ollama δεν τήρησε το JSON Schema (παλιά έκδοση Ollama; αναβάθμισε από ollama.com)');
     } catch (e) { say(false, 'Δομημένη απάντηση: ' + e.message); }

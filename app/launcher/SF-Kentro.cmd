@@ -5,6 +5,16 @@ rem  - Kathe fora: koitaei an yparxei nea ekdosi (katevazei MONO an yparxei), ks
 rem  - «Enimerosi tora» mesa sto programma (Systima): kleinei, enimeronetai kai ksanaanoigei mono tou.
 rem  - SF-Kentro.cmd epistrofi : o worker gyrizei sto cloud (Render). Den grafei pote sta sites.
 rem  - SF-Kentro.cmd kryfa : xoris parathyro (to kanei to eikonidio, SF-Kentro.vbs) - logs\server.log, logs\launcher.log
+rem (a copy saved with bare LF line ends — e.g. «Download raw» of GitHub — makes Windows jump to wrong labels: it is
+rem  written again with Windows line ends and started again, in one block that is read whole before it runs)
+set "SFK_SELF=%~f0"
+(
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "$f=$env:SFK_SELF; $t=[IO.File]::ReadAllText($f); if ($t -match '(?<!\r)\n') { [IO.File]::WriteAllText($f, ($t -replace '\r?\n', [Environment]::NewLine)); exit 9 }; exit 0"
+  if errorlevel 9 (
+    start "" "%~f0" %*
+    exit /b 0
+  )
+)
 rem (a newer copy of this file, left by the program: it is put in place first and started again — the block is read whole)
 if exist "%~dp0SF-Kentro.new.cmd" (
   copy /y "%~dp0SF-Kentro.new.cmd" "%~f0" >nul
@@ -36,11 +46,16 @@ if /i "%~1"=="kryfa2" set "HIDDEN=1"
 rem ---- the first time: this file goes to its permanent place, with an icon on the desktop ----
 if /i "%~dp0"=="%DEST%\" goto installed
 copy /y "%~f0" "%DEST%\SF-Kentro.cmd" >nul
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'SF Kentro.lnk')); $s.TargetPath=(Join-Path $env:DEST 'SF-Kentro.cmd'); $s.WorkingDirectory=$env:DEST; $s.IconLocation=(Join-Path $env:SystemRoot 'System32\shell32.dll') + ',13'; $s.Description='SF Kentro'; $s.Save()"
+del /q "%CFG%\eikonidio-kryfo.txt" >nul 2>&1
+call :icon
 echo.
-echo  Egine: stin epifaneia ergasias yparxei pleon to eikonidio «SF Kentro».
-echo  Apo edo kai pera anoigeis MONO ayto. Ta alla arxeia SF-Kentro*.cmd pou katevases mporeis na ta sviseis.
+echo  Egine: stin epifaneia ergasias yparxei to eikonidio «SF Kentro».
+echo  Apo edo kai pera anoigeis MONO ayto (xoris mavro parathyro). Ta arxeia SF-Kentro*.cmd pou katevases mporeis na ta sviseis.
 echo.
+if exist "%DEST%\SF-Kentro.vbs" if exist "%CFG%\db.txt" (
+  start "" wscript.exe "%DEST%\SF-Kentro.vbs"
+  exit /b 0
+)
 start "" "%DEST%\SF-Kentro.cmd" %*
 exit /b 0
 :installed
@@ -58,6 +73,9 @@ if errorlevel 3 if not errorlevel 4 (
 )
 if errorlevel 1 if not exist "%DEST%\app\server.js" goto nodl
 for /f "usebackq delims=" %%a in ("%DEST%\ekdosi.txt") do set "SFK_LOCAL_SHA=%%a"
+rem (the icon: the newest window-less start, and the icon pointing at it)
+if exist "%DEST%\app\launcher\SF-Kentro.vbs" copy /y "%DEST%\app\launcher\SF-Kentro.vbs" "%DEST%\SF-Kentro.vbs" >nul
+if not exist "%CFG%\eikonidio-kryfo.txt" call :icon
 
 rem ---- the address of the database: asked ONCE, kept only in this computer ----
 if exist "%CFG%\db.txt" goto haveDb
@@ -75,6 +93,14 @@ echo.
 echo      Proairetiko: to SFK_SECRET_KEY gia tous kodikous B2B ton antiprosopon. An den to exeis, patise apla Enter.
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$u = Read-Host ' SFK_SECRET_KEY (i Enter)'; $u = $u.Trim(); if ($u) { Set-Content -Path (Join-Path $env:CFG 'secret.txt') -Value $u -NoNewline -Encoding ASCII }"
 :haveDb
+rem (what only a window can ask was asked: from here on without a window)
+if not defined HIDDEN if exist "%DEST%\SF-Kentro.vbs" (
+  echo.
+  echo  To programma synexizei XORIS parathyro: anoigei mono tou ston browser. Apo edo kai pera: eikonidio «SF Kentro».
+  timeout /t 4 /nobreak >nul
+  start "" wscript.exe "%DEST%\SF-Kentro.vbs"
+  exit /b 0
+)
 
 rem ---- the worker of this computer: it talks to the program HERE (its old address is kept for «epistrofi») ----
 echo  3/4 O worker aytou tou ypologisti syndeetai edo...
@@ -102,9 +128,6 @@ echo  MIN kleiseis ayto to parathyro (kleinei to programma).
 echo.
 if not defined SFK_OPENED start "" "http://127.0.0.1:%PORT%"
 set "SFK_OPENED=1"
-rem (the icon: the newest launcher files, and the icon itself pointing at the window-less start)
-if exist "%DEST%\app\launcher\SF-Kentro.vbs" copy /y "%DEST%\app\launcher\SF-Kentro.vbs" "%DEST%\SF-Kentro.vbs" >nul
-if exist "%DEST%\SF-Kentro.vbs" if not exist "%CFG%\eikonidio-kryfo.txt" powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'SF Kentro.lnk')); $s.TargetPath=(Join-Path $env:SystemRoot 'System32\wscript.exe'); $s.Arguments=[char]34 + (Join-Path $env:DEST 'SF-Kentro.vbs') + [char]34; $s.WorkingDirectory=$env:DEST; $s.IconLocation=(Join-Path $env:SystemRoot 'System32\shell32.dll') + ',13'; $s.Description='SF Kentro'; $s.Save(); Set-Content -Path (Join-Path $env:CFG 'eikonidio-kryfo.txt') -Value 'ok'"
 set "SFK_MODE=server"
 set "SFK_LOCAL=1"
 set "SFK_DATA=%DEST%\data"
@@ -139,6 +162,11 @@ if defined HIDDEN exit /b 0
 echo.
 echo  To programma stamatise. Patise ena koumpi gia na kleisei.
 pause >nul
+exit /b 0
+
+rem ---- the desktop icon «SF Kentro»: the window-less start when it exists (else this file) ----
+:icon
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'SF Kentro.lnk')); $v=Join-Path $env:DEST 'SF-Kentro.vbs'; if (Test-Path $v) { $s.TargetPath=(Join-Path $env:SystemRoot 'System32\wscript.exe'); $s.Arguments=[char]34 + $v + [char]34 } else { $s.TargetPath=(Join-Path $env:DEST 'SF-Kentro.cmd'); $s.Arguments='' }; $s.WorkingDirectory=$env:DEST; $s.IconLocation=(Join-Path $env:SystemRoot 'System32\shell32.dll') + ',13'; $s.Description='SF Kentro'; $s.Save(); if (Test-Path $v) { Set-Content -Path (Join-Path $env:CFG 'eikonidio-kryfo.txt') -Value 'ok' }"
 exit /b 0
 
 rem ---- is the program already running? (a second click on the icon only opens the browser) ----

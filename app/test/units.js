@@ -1,4 +1,5 @@
 'use strict';
+process.env.SFK_QCACHE = '0'; // (the memory of searches is off in the tests: every scenario asks its own mock engines — it has its own test)
 // SF Κέντρο — the parts that had no test of their own (checked 24/11): the network guard (DNS rebinding), the ads
 // rules (what may be advertised), the PIN lock and the vault of passwords, the suppliers, the audit log.
 const fs = require('fs');
@@ -373,8 +374,10 @@ const section = (t) => console.log('\n' + t);
     const T = fs.readFileSync(path.join(APP, '..', 'SF-Kentro-Topiko.cmd'), 'utf8');
     ok(L.replace(/\r/g, '') === T.replace(/\r/g, ''), 'the older SF-Kentro-Topiko.cmd is the same launcher (whichever file a person has, it becomes the one icon)');
     const first = L.split(/\r?\n/).findIndex((l) => /SF-Kentro\.new\.cmd/.test(l));
-    ok(first > 0 && first < 10 && /exit \/b 0\s*\)/.test(L.slice(L.indexOf('SF-Kentro.new.cmd'), L.indexOf('setlocal'))), 'a newer copy of the launcher takes its place at the very top, in one block (a running batch file is never changed under itself)');
+    ok(first > 0 && first < 25 && /exit \/b 0\s*\)/.test(L.slice(L.indexOf('SF-Kentro.new.cmd'), L.indexOf('setlocal'))), 'a newer copy of the launcher takes its place at the very top, in one block (a running batch file is never changed under itself)');
     ok(/commits\/' \+ \$env:SFK_BRANCH/.test(L) && /\$sha -eq \$have/.test(L) && L.includes('"%CODE%"=="4" goto update'), 'it downloads only when GitHub has a newer version, and «Ενημέρωση τώρα» (code 4) updates and starts again');
+    ok(L.indexOf('(?<!\\r)\\n') > 0 && L.indexOf('(?<!\\r)\\n') < L.indexOf(':installed') && /if errorlevel 9 \(/.test(L), 'a copy saved with bare LF (GitHub «raw») is written again with Windows line ends before any label is used');
+    ok(L.includes('start "" wscript.exe "%DEST%\\SF-Kentro.vbs"') && /:haveDb\r?\nrem \(what only a window can ask/.test(L), 'started from the downloaded file or the first time: after the database it goes on WITHOUT a window');
     ok(/CreateShortcut/.test(L) && /goto installed/.test(L) && !/wp-admin|consumer_secret|password/i.test(L), 'the first time: its permanent place and the desktop icon; never a password of the sites');
     const V = fs.readFileSync(path.join(APP, 'launcher', 'SF-Kentro.vbs'), 'utf8');
     ok(V.includes('sh.Run "cmd /c """"" & cmdFile & """ kryfa""", 0, False') && /db\.txt/.test(V) && !/[^\x00-\x7f]/.test(V), 'the icon opens the program with NO window (only the first time, to ask the database, a window); the .vbs is ASCII (read in the code page of Windows)');

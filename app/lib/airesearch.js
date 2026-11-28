@@ -182,7 +182,7 @@ function forWorker(api, wanted) {
       for (const fmt of [schema, 'json']) {
         const t0 = Date.now();
         let j;
-        try { j = await localai.ollamaFetch(base, '/api/generate', { model, prompt, stream: false, keep_alive: '15m', format: fmt, options: { temperature: 0, num_ctx: 4096, num_predict: maxTokens || 300 } }, { timeout: 90000, signal: api && api.signal }); } catch (e) {
+        try { j = await localai.ollamaFetch(base, '/api/generate', { model, prompt, stream: false, keep_alive: '15m', format: fmt, options: { temperature: 0, num_ctx: localai.NUM_CTX, num_predict: maxTokens || 300 } }, { timeout: 90000, signal: api && api.signal }); } catch (e) {
           stats.failed++;
           if (fmt !== 'json' && /format|schema/i.test(e.message)) continue;
           failsInRow++;

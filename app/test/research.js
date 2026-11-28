@@ -1,4 +1,5 @@
 'use strict';
+process.env.SFK_QCACHE = '0'; // (the memory of searches is off in the tests: every scenario asks its own mock engines — it has its own test)
 process.env.SFK_ALLOW_PRIVATE = '1';
 // SF Κέντρο — the research of the internet, piece by piece and the whole way: the searches built for a product, the
 // pages of the shops (several per shop, never one twice), what a page gives (codes, EAN, prices, stock, variants),
@@ -427,7 +428,7 @@ function page(o) {
       sfw.qreset(); // (as after a restart: read again from the file)
       const c2 = await sfw.searchWide('nitecore mh40 cache', { blocked: new Set(), used: new Set() });
       ok(c1.length && !c1.cached && asked === 1 && c2.cached && hitsDdg - before === 1 && c2.length === c1.length && c2.engines[0].id === 'cache', 'asked once; after a restart the same search comes from this computer\'s memory (no engine asked again)', JSON.stringify([asked, hitsDdg - before, c2.length, c1.length]));
-      delete process.env.SFK_QCACHE; fs.rmSync(process.env.SFK_QCACHE_DIR, { recursive: true, force: true }); delete process.env.SFK_QCACHE_DIR; sfw.qreset();
+      process.env.SFK_QCACHE = '0'; fs.rmSync(process.env.SFK_QCACHE_DIR, { recursive: true, force: true }); delete process.env.SFK_QCACHE_DIR; sfw.qreset();
     }
     ok(sfw.consentPage('https://guce.yahoo.com/consent?x', '', null) && !sfw.consentPage('https://search.yahoo.com/search?p=x', '<div id="web"><a href="/RU=https%3a%2f%2fa.gr/RK=0">a</a></div> consent.yahoo.com', { known: /RU=|id="web"/ }), 'a consent wall by its address; a page of results that only mentions consent is still results');
     {

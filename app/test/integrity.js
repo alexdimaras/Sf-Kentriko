@@ -1,4 +1,5 @@
 'use strict';
+process.env.SFK_QCACHE = '0'; // (the memory of searches is off in the tests: every scenario asks its own mock engines — it has its own test)
 // SF Κέντρο — data that is never lost or mixed up, and addresses that never lead inside.
 //   1. writes of the same file that overlap: the newest value is the one on disk, no temporary files left
 //   2. the results of 8 shops arriving together: every offer of every shop is in the results

@@ -16,7 +16,10 @@ const U = require('./util');
 const DEFAULT_URL = 'http://127.0.0.1:11434';
 const GEN_TIMEOUT = Number(process.env.SFK_AI_TIMEOUT_MS) || 300000; // a 7B model on a processor: up to a few minutes
 // enough room for the facts and the answer (Ollama's default of 2048 tokens cut long Greek texts without a word)
-const NUM_CTX = 8192;
+// ONE context size for every question (28/11, RTX 3050 6 GB): Ollama loads the model again whenever it changes — two
+// sizes (4096 for the research, 8192 for the texts) meant the ~5 GB model loaded again and again on a 6 GB card, the
+// likeliest cause of the CUDA crashes. 4096 is enough: the texts are given in parts (translateFull), the research is short.
+const NUM_CTX = Number(process.env.SFK_AI_CTX) || 4096;
 
 function cfg() { return settings.all().localAI || {}; }
 
@@ -388,4 +391,4 @@ async function translateFull(html) {
 }
 async function translate(html) { return (await translateFull(html)).html; }
 
-module.exports = { cpuOnly, resetCpuOnly: () => { cpuOnlyUntil = 0; }, visionModels, withImages, askJson, logUse, setRemote, status, generate, ask, test, describe, describeFull, translate, translateFull, pickModel, modelsOf, resolveUrl, ollamaFetch, guardFacts, cleanAnswer, toHtml, DEFAULT_URL, where };
+module.exports = { NUM_CTX, cpuOnly, resetCpuOnly: () => { cpuOnlyUntil = 0; }, visionModels, withImages, askJson, logUse, setRemote, status, generate, ask, test, describe, describeFull, translate, translateFull, pickModel, modelsOf, resolveUrl, ollamaFetch, guardFacts, cleanAnswer, toHtml, DEFAULT_URL, where };

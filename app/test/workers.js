@@ -1,4 +1,5 @@
 'use strict';
+process.env.SFK_QCACHE = '0'; // (the memory of searches is off in the tests: every scenario asks its own mock engines — it has its own test)
 // the little shops of the tests run on this machine: the program may open private addresses here (never in use)
 process.env.SFK_ALLOW_PRIVATE = '1';
 // SF Κέντρο — the computers of the shops, for real: a little competitor shop, the cloud program, and real worker

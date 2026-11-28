@@ -1,4 +1,5 @@
 'use strict';
+process.env.SFK_QCACHE = '0'; // (the memory of searches is off in the tests: every scenario asks its own mock engines — it has its own test)
 process.env.SFK_ALLOW_PRIVATE = '1';
 // SF Κέντρο — the free AI (Ollama), the whole way: the address, the models, the chosen model, a REAL generate call
 // (against a little Ollama on this machine that answers exactly like the real one: the same paths, the same fields, the
@@ -111,7 +112,7 @@ function fakeOllama(state) {
   const draft = { displayTitle: 'ΣΑΚΙΔΙΟ HELIKON-TEX RACCOON MK2 20L', fields: { brand: 'HELIKON-TEX', model: 'RACCOON MK2' }, specs: [{ k: 'Χωρητικότητα', v: '20 L' }, { k: 'Υλικό', v: 'Cordura 500D' }], features: ['Θήκη για laptop'], variations: [], descOfficial: '' };
   const d = await localai.describeFull(draft);
   const call = state.calls[0];
-  ok(call.model === 'qwen2.5:7b' && call.options.num_ctx >= 8192 && call.stream === false, 'the model of the settings, with room for the facts (num_ctx 8192, not the default 2048 that cut long texts)', JSON.stringify(call.options));
+  ok(call.model === 'qwen2.5:7b' && call.options.num_ctx === 4096 && call.stream === false, 'the model of the settings, ONE context size for every question (4096: never a reload of the model on a 6 GB card; not the default 2048 that cut long texts)', JSON.stringify(call.options));
   ok(/Cordura 500D/.test(call.prompt) && /RACCOON MK2/.test(call.prompt) && /ΜΟΝΟ τα στοιχεία/.test(call.prompt), 'the prompt carries the real specs and the rule «only these facts»');
   ok(/20 λίτρων/.test(d.html) && /500D/.test(d.html) && !/950/.test(d.html) && !/30 κιλά/.test(d.html) && !/5 ετών/.test(d.html), 'numbers the model invented (950 g, 30 kg, 5 years) are taken out; the real ones (20 L, 500D) stay', d.html);
   ok(d.removed.length === 2 && d.notes.some((n) => /επινόησε/.test(n)), 'what was taken out is said (note for the person)', JSON.stringify(d.removed));

@@ -1,4 +1,5 @@
 'use strict';
+process.env.SFK_QCACHE = '0'; // (the memory of searches is off in the tests: every scenario asks its own mock engines — it has its own test)
 // SF Κέντρο — what a product IS, in the shop's own words (study 24/11 «Μελέτη Γνώσης Προϊόντων»): the real cases of
 // specialforces.gr, as regression tests that must never come back —
 //   «5.11 TACTICAL ΔΙΑΚΡΙΤΙΚΟ ALL HOGS PATCH» → «ΔΙΑΚΡΙΤΙΚΟ 5.11 TACTICAL ALL HOGS PATCH» (never «ΣΗΜΑ …», never two kinds)
