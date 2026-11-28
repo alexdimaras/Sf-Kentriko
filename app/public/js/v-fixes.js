@@ -42,27 +42,13 @@
     return box;
   }
 
-  function changeBody(c) {
+  function changeBody(c, st) {
     const to = c.to, from = c.from;
     switch (c.field) {
       case 'name': { const d = wordDiff(from, to); return beforeAfter(d.before, d.after, { cls: 'wdiff' }); }
       case 'desc': return h('div', { class: 'fx-cmp' }, preview('Πριν', from, 'Χωρίς περιγραφή'), preview('Μετά', to.html), to.meta ? h('div', { class: 'hint fx-meta' }, h('b', null, 'Meta description (Google): '), to.meta) : null);
       case 'short': return h('div', { class: 'fx-cmp' }, preview('Πριν', from, 'Χωρίς σύντομη περιγραφή'), preview('Μετά', to));
-      case 'images': {
-        const old = new Set(from || []);
-        const added = (to || []).filter((u) => !old.has(u)).length;
-        // every new photo with what the check said about it (category, why, source) — and what was left out, and why
-        const ph = new Map((c.photos || []).map((x) => [x.u, x]));
-        const detail = (c.photos || []).length || (c.photosLeft || []).length ? h('details', { class: 'fx-photos' }, h('summary', null, `Έλεγχος φωτογραφιών: ${fmt.num((c.photos || []).length)} προτείνονται${(c.photosLeft || []).length ? ` · ${fmt.num(c.photosLeft.length)} αφέθηκαν έξω` : ''}`),
-          h('ul', { class: 'todo-list' }, (c.photos || []).map((x) => h('li', { class: x.category === 'right' ? '' : 'warn' }, h('b', null, x.label + ': '), x.why, x.src ? h('span', { class: 'faint' }, ' · ' + x.src) : null)),
-            (c.photosLeft || []).map((x) => h('li', { class: 'crit' }, h('b', null, 'Έξω — ' + x.label + ': '), x.why, x.src ? h('span', { class: 'faint' }, ' · ' + x.src) : null)))) : null;
-        if (detail) return h('div', null, beforeAfter(
-          (from || []).length ? h('div', { class: 'fx-imgs' }, (from || []).map((u) => h('div', { class: 'fx-img' }, thumb(u)))) : none('Χωρίς φωτογραφία'),
-          [h('div', { class: 'fx-imgs' }, (to || []).map((u) => h('div', { class: 'fx-img' + (old.has(u) ? '' : ' new') + (ph.get(u) && ph.get(u).category !== 'right' ? ' doubt' : ''), title: ph.get(u) ? ph.get(u).label + ' — ' + ph.get(u).why : '' }, thumb(u), old.has(u) ? null : h('span', null, ph.get(u) && ph.get(u).category !== 'right' ? 'έλεγξε' : 'νέα'))))]), detail);
-        return beforeAfter(
-          (from || []).length ? h('div', { class: 'fx-imgs' }, (from || []).map((u) => h('div', { class: 'fx-img' }, thumb(u)))) : none('Χωρίς φωτογραφία'),
-          [h('div', { class: 'fx-imgs' }, (to || []).map((u) => h('div', { class: 'fx-img' + (old.has(u) ? '' : ' new') }, thumb(u), old.has(u) ? null : h('span', null, 'νέα')))), h('div', { class: 'faint ba-note' }, `${fmt.plural((to || []).length, 'φωτογραφία', 'φωτογραφίες')} (${added} ${added === 1 ? 'νέα' : 'νέες'})`)], { cls: 'ba-imgs' });
-      }
+      case 'images': return photoPicker(c, st);
       case 'price': return beforeAfter(h('del', null, fmt.money(from.price)), [h('ins', null, fmt.money(to.sale > 0 ? to.sale : to.regular)), to.sale > 0 ? h('span', { class: 'faint' }, ` (προσφορά· κανονική ${fmt.money(to.regular)})`) : null]);
       case 'cats': return beforeAfter(from && from !== '—' ? h('del', null, from) : none('Χωρίς κατηγορία'), h('ins', null, to.path));
       case 'published': return beforeAfter(h('del', null, 'Δημοσιευμένο'), h('ins', null, 'Πρόχειρο (δεν φαίνεται στο site)'));
@@ -73,6 +59,86 @@
       case 'varsku': return beforeAfter(Array.isArray(from) && from.length ? [none(`${(to || []).length - from.length ? (to || []).length - from.length + ' χωρίς κωδικό · ' : ''}${from.length} με κωδικό που δεν είναι πραγματικός:`), varList(from)] : none(`${(to || []).length} χωρίς κωδικό`), varList(to || []));
       default: return null;
     }
+  }
+  // ---------- the photos: one by one (asked 28/11: «να μην είναι ίδιες · επιλογή μία-μία · μεγέθυνση») ----------
+  const PCAT = { right: ['Σωστό', 'ok'], maybe: ['Δες τη', 'warn'], uncertain: ['Αβέβαιη', 'warn'], accessory: ['Αξεσουάρ', 'warn'], packaging: ['Συσκευασία', ''], duplicate: ['Ίδια με άλλη', 'crit'], other_colour: ['Άλλο χρώμα', 'crit'], other_version: ['Άλλη έκδοση', 'crit'], generic: ['Γενική εικόνα', 'crit'], poor: ['Μικρή / κακή', 'crit'], wrong_product: ['Λάθος προϊόν', 'crit'], rejected: ['Την απέρριψες', 'crit'] };
+  /**
+   * Every photo as a square of its own: what the site has now, what is proposed (with what the check said), what the
+   * check left out (and why) — each with «μπαίνει / δεν μπαίνει», a tap for the big view, and a photo of your own.
+   * The choice is kept on the change (c.pick()) and sent with «Έγκριση».
+   */
+  function photoPicker(c, st) {
+    const pending = st === 'pending';
+    const from = c.from || [], to = c.to || [];
+    const ph = new Map((c.photos || []).map((x) => [x.u, x]));
+    const dups = c.siteDups || {};
+    const items = [];
+    const push = (u, kind, x) => { if (u && !items.some((it) => it.u === u)) items.push(Object.assign({ u, kind }, x || {})); };
+    for (const u of from) push(u, 'old', { dupOf: dups[u] || '' });
+    for (const u of to) if (!from.includes(u)) push(u, 'new', ph.get(u) || {});
+    for (const x of c.photosLeft || []) push(x.u, 'left', x);
+    const sel = new Map(items.map((it) => [it.u, to.includes(it.u)]));
+    const root = h('div', { class: 'pp' });
+    const order = () => items.filter((it) => sel.get(it.u)).map((it) => it.u);
+    c.pick = () => { const list = order(); return { list, changed: list.join('\n') !== to.join('\n') }; };
+    const label = (it) => {
+      if (it.kind === 'old') return it.dupOf ? ['Ίδια με άλλη του site', 'crit'] : ['Στο site', ''];
+      if (it.kind === 'mine') return ['Δική σου', 'ok'];
+      return PCAT[it.category] || (it.kind === 'new' ? ['Νέα', 'ok'] : ['Έξω', 'crit']);
+    };
+    const why = (it) => it.kind === 'old' ? (it.dupOf ? 'Η ίδια εικόνα υπάρχει ήδη στο site (ίδιο αρχείο ή ίδια φωτογραφία σε άλλο μέγεθος): μπορείς να τη βγάλεις.' : 'Είναι ήδη στο site.') : it.kind === 'mine' ? 'Την πρόσθεσες εσύ.' : [it.why, it.src].filter(Boolean).join(' · ');
+    const big = (list, it) => App.lightbox(list.map((x) => ({ u: x.u, title: label(x)[0], cls: label(x)[1], text: why(x), ref: x })), {
+      index: list.indexOf(it),
+      actions: (x, i, redraw) => (pending ? [h('button', { type: 'button', class: 'btn sm ' + (sel.get(x.u) ? 'primary' : ''), onclick: () => { sel.set(x.u, !sel.get(x.u)); draw(); redraw(); } }, sel.get(x.u) ? '✓ Μπαίνει — πάτα για να βγει' : (x.ref.kind === 'left' ? '+ Βάλ’ τη' : 'Δεν μπαίνει — πάτα για να μπει'))] : []),
+    });
+    const tile = (it, list, n) => {
+      const on = sel.get(it.u), lb = label(it);
+      const im = thumb(it.u, 'pp-img');
+      return h('figure', { class: 'pp-tile ' + it.kind + (on ? ' on' : ' off') + (lb[1] ? ' t-' + lb[1] : ''), title: why(it) },
+        h('button', { type: 'button', class: 'pp-view', 'aria-label': 'Μεγέθυνση', onclick: () => big(list, it) }, im, on && n ? h('span', { class: 'pp-n' }, String(n)) : null, h('span', { class: 'pp-zoom', 'aria-hidden': 'true' }, '⤢')),
+        h('figcaption', null, h('span', { class: 'pp-cat ' + lb[1] }, lb[0]),
+          pending ? h('button', { type: 'button', class: 'pp-tog', 'aria-pressed': String(!!on), onclick: () => { sel.set(it.u, !on); draw(); } }, on ? '✓ Μπαίνει' : it.kind === 'left' ? '+ Βάλ’ τη' : 'Δεν μπαίνει') : null));
+    };
+    const draw = () => {
+      clear(root);
+      const list = order();
+      const num = new Map(list.map((u, k) => [u, k + 1]));
+      const groups = [
+        ['old', `Στο site τώρα (${from.length})`, ''],
+        ['new', `Προτείνονται (${items.filter((it) => it.kind === 'new').length})`, ''],
+        ['mine', 'Δικές σου', ''],
+        ['left', `Αφέθηκαν έξω από τον έλεγχο (${(c.photosLeft || []).length})`, 'fold'],
+      ];
+      for (const [k, title, fold] of groups) {
+        const its = items.filter((it) => it.kind === k);
+        if (!its.length) { if (k === 'old') root.appendChild(h('div', { class: 'pp-h' }, h('b', null, 'Στο site τώρα'), h('span', { class: 'faint' }, ' · καμία φωτογραφία'))); continue; }
+        const grid = h('div', { class: 'pp-grid' + (k === 'old' ? ' small' : '') }, its.map((it) => tile(it, its, num.get(it.u))));
+        if (fold) root.appendChild(h('details', { class: 'pp-left', open: its.some((it) => sel.get(it.u)) }, h('summary', null, title, h('span', { class: 'faint' }, ' · ίδιες, άλλο χρώμα/έκδοση, μικρές… — μπορείς να βάλεις όποια θέλεις')), grid));
+        else root.appendChild(h('div', null, h('div', { class: 'pp-h' }, h('b', null, title)), grid));
+      }
+      const added = list.filter((u) => !from.includes(u)).length, removed = from.filter((u) => !list.includes(u)).length;
+      const changed = c.pick().changed;
+      root.appendChild(h('div', { class: 'pp-sum' + (changed ? ' changed' : '') },
+        h('span', null, h('b', null, `Θα έχει ${fmt.plural(list.length, 'φωτογραφία', 'φωτογραφίες')}`), ` · ${added} ${added === 1 ? 'νέα' : 'νέες'}` + (removed ? ` · ${removed} βγαίνει${removed === 1 ? '' : 'ουν'} από το site` : '') + (changed ? ' · η επιλογή σου' : '')),
+        pending ? h('button', { type: 'button', class: 'linkish', onclick: addMine }, '+ Δική σου φωτογραφία (διεύθυνση)') : null,
+        pending && changed ? h('button', { type: 'button', class: 'linkish', onclick: () => { for (const it of items) sel.set(it.u, to.includes(it.u)); draw(); } }, 'Όπως πρότεινε το πρόγραμμα') : null));
+    };
+    const addMine = () => {
+      const inp = h('input', { type: 'url', placeholder: 'https://… (η διεύθυνση της εικόνας: δεξί κλικ → «Αντιγραφή διεύθυνσης εικόνας»)', style: { width: '100%' } });
+      const prev = h('div', { class: 'pp-prev' });
+      inp.addEventListener('input', debounce(() => { clear(prev); if (/^https?:\/\//.test(inp.value.trim())) prev.appendChild(thumb(inp.value.trim(), 'pp-img')); }, 300));
+      modal.open(h('div', null, dlgHead('Δική σου φωτογραφία', c.name),
+        h('p', { class: 'muted' }, 'Η διεύθυνση μιας φωτογραφίας του ίδιου προϊόντος, στο ίδιο χρώμα (π.χ. από τη σελίδα του κατασκευαστή). Μπαίνει τελευταία· το WooCommerce την κατεβάζει με το αρχείο.'),
+        inp, prev, h('div', { class: 'dlg-foot' }, btn('Άκυρο', () => modal.close()), btn('Προσθήκη', { cls: 'primary', icon: 'check' }, () => {
+          const u = inp.value.trim();
+          if (!/^https?:\/\/[^\s"'<>]+$/i.test(u)) { toast('Δώσε μια διεύθυνση που αρχίζει με https://', { err: true }); return; }
+          if (!items.some((it) => it.u === u)) items.push({ u, kind: 'mine' });
+          sel.set(u, true); modal.close(); draw();
+        }))));
+      setTimeout(() => inp.focus(), 50);
+    };
+    draw();
+    return root;
   }
   // the codes of the sizes / colours: the first few, and how many more
   function varList(vs) {
@@ -150,6 +216,13 @@
         return POST('/api/fixes/decide', { ids, status: st, edited }).then(() => { waiting--; settle(); }).catch((e) => { waiting--; fail(e); load(); });
       };
 
+      // approve: a photo proposal whose photos were chosen one by one goes with that choice (and alone: one choice per call)
+      const approve = (cs) => {
+        const mine = cs.filter((c) => c.field === 'images' && c.pick && c.pick().changed);
+        const rest = cs.filter((c) => !mine.includes(c)).map((c) => c.id);
+        for (const c of mine) { const p = c.pick(); if (!p.list.length) { toast('Διάλεξε τουλάχιστον μία φωτογραφία (ή πάτα «Όχι»).', { err: true }); return Promise.resolve(); } }
+        return Promise.all([decide(rest, 'approved')].concat(mine.map((c) => decide([c.id], 'approved', { images: c.pick().list }))));
+      };
       const edit = (c) => {
         const cur = c.field === 'desc' ? c.to.html : c.to;
         const ta = h(c.field === 'name' ? 'input' : 'textarea', c.field === 'name' ? { type: 'text', value: cur, class: 'fix-edit', style: { width: '100%' } } : { rows: 14, style: { width: '100%', fontFamily: 'Cascadia Mono, Consolas, monospace', fontSize: '12.5px' } });
@@ -237,11 +310,11 @@
       const card = (cd, v) => {
         const ids = cd.changes.map((c) => c.id);
         const el = h('div', { class: 'panel fx-card' });
-        el.appendChild(h('div', { class: 'fx-card-head' }, thumb(cd.img),
+        el.appendChild(h('div', { class: 'fx-card-head' }, cd.img ? h('button', { type: 'button', class: 'fx-zoom', 'aria-label': 'Μεγέθυνση', onclick: () => App.lightbox([{ u: cd.img, title: cd.name }]) }, thumb(cd.img)) : thumb(cd.img),
           h('div', { class: 'grow', style: { minWidth: 0 } }, h('a', { href: '#', class: 'fx-title', onclick: (e) => { e.preventDefault(); App.openProduct(cd.site, cd.pid); } }, cd.name), ' ', App.backendBtn(cd.site, cd.pid),
             h('div', { class: 'faint', style: { fontSize: '12.5px' } }, sitePill(cd.site), cd.sku ? ' · ' + cd.sku : '', ' · ', fmt.plural(cd.changes.length, 'αλλαγή', 'αλλαγές'))),
           h('div', { class: 'row tight' },
-            status === 'pending' ? btn('Έγκριση όλων', { cls: 'sm primary', icon: 'check' }, () => decide(ids.filter((id) => (cd.changes.find((c) => c.id === id) || {}).exportable !== false), 'approved')) : btn('Επαναφορά', { cls: 'sm' }, () => decide(ids, 'pending')),
+            status === 'pending' ? btn('Έγκριση όλων', { cls: 'sm primary', icon: 'check' }, () => approve(cd.changes.filter((c) => c.exportable !== false))) : btn('Επαναφορά', { cls: 'sm' }, () => decide(ids, 'pending')),
             status === 'pending' ? btn('Όχι', { cls: 'sm ghost', icon: 'x' }, () => decide(ids, 'rejected')) : null)));
         for (const c of cd.changes) {
           const lv = LEVEL[c.level] || LEVEL.medium;
@@ -253,13 +326,13 @@
               c.notApplied ? h('span', { class: 'pill warn', title: 'Είχε μπει σε αρχείο ' + fmt.ago(c.notApplied) + ', αλλά το site δεν άλλαξε' }, 'δεν μπήκε στο site') : null,
               c.exportable === false ? h('span', { class: 'pill', title: 'Χρειάζεται δική σου απόφαση στο WooCommerce· δεν μπαίνει σε αρχείο' }, 'μόνο για έλεγχο') : null, c.by ? h('span', { class: 'faint', style: { fontSize: '12px' } }, c.by + ' · ' + fmt.ago(c.at)) : null,
               h('span', { class: 'grow' }),
-              status === 'pending' && c.exportable !== false ? btn('Έγκριση', { cls: 'sm', icon: 'check' }, () => decide([c.id], 'approved')) : null,
+              status === 'pending' && c.exportable !== false ? btn('Έγκριση', { cls: 'sm', icon: 'check' }, () => approve([c])) : null,
               status === 'pending' ? btn('Όχι', { cls: 'sm ghost' }, () => decide([c.id], 'rejected')) : null,
               // (any decision can be taken back: it goes back to «waiting», as if never decided)
               status !== 'pending' ? h('span', { class: 'faint', style: { fontSize: '12px' } }, (status === 'approved' ? 'εγκρίθηκε ' : status === 'exported' ? 'σε αρχείο ' : 'απορρίφθηκε ') + (c.at ? fmt.ago(c.at) : '') + (c.by ? ' · ' + c.by : '')) : null,
               status !== 'pending' ? btn('Αναίρεση', { cls: 'sm ghost', title: 'Πίσω στις «σε αναμονή», σαν να μην αποφασίστηκε ποτέ' }, () => decide([c.id], 'pending')) : null,
               status !== 'exported' && ['name', 'desc', 'short'].includes(c.field) ? btn('Αλλαγή', { cls: 'sm ghost', icon: 'edit' }, () => edit(c)) : null),
-            changeBody(c),
+            changeBody(c, status),
             h('p', { class: 'fx-why' }, h('b', null, 'Γιατί: '), c.why),
             h('div', { class: 'fx-src' }, h('b', null, 'Πηγή: '), c.source && c.source.url ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(c.source.url); } }, c.source.label) : (c.source ? c.source.label : '—'),
               (c.sources || []).map((x) => h('span', { class: 'fx-also' }, '+ ', x.url ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(x.url); } }, x.label) : x.label)),

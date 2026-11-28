@@ -320,6 +320,52 @@ const section = (t) => console.log('\n' + t);
     ok(acc.wilson(98, 100).low > 92 && acc.wilson(3, 3).low < 45, 'the margin: 98 of 100 → at least ~93%; 3 of 3 says little (from ~44%)', JSON.stringify([acc.wilson(98, 100), acc.wilson(3, 3)]));
   }
 
+  section('Φωτογραφίες: η ίδια εικόνα με άλλο όνομα / μέγεθος (28/11 «να μην είναι ίδιες»)');
+  {
+    const PH = require(APP + '/lib/photohash');
+    const zlib = require('zlib');
+    const FX = path.join(__dirname, 'fixtures', 'photos');
+    const [maker, small, side] = ['bag-maker.jpg', 'bag-shop-small.jpg', 'bag-side.jpg'].map((f) => fs.readFileSync(path.join(FX, f)));
+    const a = PH.hashBuffer(maker), b = PH.hashBuffer(small), c = PH.hashBuffer(side);
+    ok(a.t === 'jpeg' && a.w === 600 && b.w === 320 && b.h === 400 && a.d.length === 16, 'JPEG: size and fingerprint read without any npm package', JSON.stringify([a, b]));
+    ok(PH.sameAs(a, b) === 'picture' && PH.bits(a.d, b.d) <= PH.SAME_BITS, 'the maker\'s photo, smaller, re-saved at a lower quality and on another white canvas → the same picture', PH.bits(a.d, b.d));
+    ok(PH.sameAs(a, c) === '' && PH.bits(a.d, c.d) > 20, 'the same product from another side → another photo (kept)', PH.bits(a.d, c.d));
+    ok(PH.sameAs(a, Object.assign({}, a, { d: '' })) === 'file', 'the very same bytes → the same file, whatever its address');
+    // PNG decoded here (colour + filters), transparency on white
+    const png = (w, hh, px, ct) => {
+      const ch = ct === 6 ? 4 : 3, raw = Buffer.alloc((w * ch + 1) * hh);
+      for (let y = 0; y < hh; y++) { raw[y * (w * ch + 1)] = y % 5; for (let x = 0; x < w; x++) { const v = px(x, y); for (let k = 0; k < ch; k++) raw[y * (w * ch + 1) + 1 + x * ch + k] = v[k]; } }
+      // (filter bytes 0–4 by row: the decoder un-filters; the encoder here writes the raw values with filter 0 only)
+      for (let y = 0; y < hh; y++) raw[y * (w * ch + 1)] = 0;
+      const chunk = (t, d) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); return Buffer.concat([l, Buffer.from(t), d, Buffer.alloc(4)]); };
+      const ih = Buffer.alloc(13); ih.writeUInt32BE(w); ih.writeUInt32BE(hh, 4); ih[8] = 8; ih[9] = ct;
+      return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), chunk('IHDR', ih), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+    };
+    const shape = (cx, cy, r) => (x, y) => (Math.hypot(x - cx, y - cy) < r ? [Math.round(100 + 80 * (x - cx) / r), 60, Math.round(90 + 60 * (y - cy) / r), 255] : Math.abs(y - cy - r * 1.2) < r * 0.15 && Math.abs(x - cx) < r ? [20, 20, 20, 255] : [255, 255, 255, 0]);
+    const p1 = PH.hashBuffer(png(200, 200, shape(100, 90, 60), 6)), p2 = PH.hashBuffer(png(500, 400, shape(250, 180, 120), 2));
+    ok(p1.t === 'png' && p1.d && PH.sameAs(p1, p2) === 'picture', 'PNG (with transparency) and the same drawing bigger on a white canvas → the same picture', JSON.stringify([p1.d, p2.d, PH.bits(p1.d, p2.d)]));
+    ok(PH.dimsOf(Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPVP8X'), Buffer.alloc(8), Buffer.from([0x57, 0x02, 0, 0x1f, 0x03, 0])])).w === 600, 'WebP: its size from the header (looked at by its bytes only)');
+    ok(PH.dimsOf(Buffer.from('<html>not a picture</html>'.padEnd(40))) === null, 'a page that is not a picture is said so');
+    // fetched once, read in a thread of its own, with a size limit
+    process.env.SFK_ALLOW_PRIVATE = '1';
+    let served = 0;
+    const isrv = http.createServer((q, r) => { served++; if (q.url === '/big.jpg') { r.writeHead(200, { 'content-type': 'image/jpeg' }); r.end(Buffer.alloc(9 * 1048576)); return; } r.writeHead(200, { 'content-type': 'image/jpeg' }); r.end(q.url === '/IMG_1234.jpg' ? maker : small); });
+    await new Promise((r) => isrv.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${isrv.address().port}`;
+    const f1 = await PH.fingerprint(base + '/IMG_1234.jpg', { gap: 0 });
+    const f2 = await PH.fingerprint(base + '/mil-tec-assault-36l-black.jpg', { gap: 0 });
+    const n0 = served;
+    await PH.fingerprint(base + '/IMG_1234.jpg', { gap: 0 });
+    ok(f1.d === a.d && f2.d === b.d && served === n0, 'fetched once and read in its own thread (the program never waits on a big picture); asked again → from memory', JSON.stringify([f1.d, f2.d, served]));
+    ok(PH.sameAsAny(base + '/mil-tec-assault-36l-black.jpg', [base + '/IMG_1234.jpg']).how === 'picture' && PH.duplicatesIn([base + '/IMG_1234.jpg', base + '/mil-tec-assault-36l-black.jpg']).size === 1, 'two addresses with different names → known as one picture');
+    const big = await PH.fingerprint(base + '/big.jpg', { gap: 0 });
+    ok(big.e && /μεγάλο/.test(big.e), 'a file over 8 MB is not read whole (a note instead of a fingerprint)', JSON.stringify(big));
+    PH.flush();
+    PH.reset();
+    ok(PH.get(base + '/IMG_1234.jpg') && PH.get(base + '/IMG_1234.jpg').d === a.d, 'the fingerprints are kept with the data (not fetched again after a restart)');
+    isrv.close(); delete process.env.SFK_ALLOW_PRIVATE;
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);

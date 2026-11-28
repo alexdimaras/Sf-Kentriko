@@ -276,7 +276,7 @@ function backupOnly() { restored = true; backupMode = true; }
 let backupMode = false;
 // the program's own notes about the copy and the traffic: never data to send (and never a reason for a new copy)
 const META_FILES = /^(backup-blobs|bandwidth)\.json$/;
-const SKIP_IN_BACKUP = /^(comp-|derived-|enrich-cache|sessions|bandwidth)/;
+const SKIP_IN_BACKUP = /^(comp-|derived-|enrich-cache|sessions|bandwidth|photo-hashes)/;
 
 // ---------- dated copies (history that a wrong save cannot overwrite) ----------
 let snapDay = '', restoreDone = false;

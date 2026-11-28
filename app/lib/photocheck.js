@@ -12,6 +12,7 @@
 // The result is a category per photo — never one score that hides the doubts.
 const store = require('./store');
 const U = require('./util');
+const PH = require('./photohash');
 
 const KEY = 'photo-checks'; // { items: { 'site:id|url': { k, url, host, verdict: yes|no|unsure, category, why, by, at, sample, ver, cat, src } } }
 const VER = 1;               // the version of the photo rules (25/11)
@@ -108,6 +109,12 @@ function gallery(p, cands, opts) {
     const k = keyOf(x.u);
     const person = decided[x.u];
     let r = classify(p, x.u, Object.assign({}, x, { seen, ourKeys }));
+    // the same PICTURE under another name / size (lib/photohash.js: its bytes, or what it looks like) as one of ours or
+    // one already taken — whatever the file is called
+    if (r.category !== 'duplicate') {
+      const twin = PH.sameAsAny(x.u, (p.images || []).concat(take.map((t) => t.u)));
+      if (twin) r = { category: 'duplicate', why: `${twin.how === 'file' ? 'Ίδιο αρχείο' : 'Ίδια φωτογραφία (σε άλλο μέγεθος ή αποθήκευση)'} με ${(p.images || []).includes(twin.of) ? 'φωτογραφία που έχει ήδη το site' : 'άλλη προτεινόμενη'}`, level: 'sure', of: twin.of };
+    }
     if (person && person.verdict === 'no') r = { category: person.category || 'wrong_product', why: 'Το είπες εσύ: ' + (CATS[person.category] || 'όχι σωστή'), level: 'sure', person: true };
     else if (person && person.verdict === 'yes') r = { category: 'right', why: 'Το επιβεβαίωσες εσύ', level: 'sure', person: true };
     const row = Object.assign({ u: x.u, src: x.src || '', label: CATS[r.category] }, r);

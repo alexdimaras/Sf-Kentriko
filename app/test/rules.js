@@ -393,6 +393,40 @@ function shop() {
         p15.images = keepI;
         ok(PC.gallery({ name: 'X ΜΑΥΡΟ', images: [] }, [{ u: 'https://a.gr/k-black-1.jpg', exact: true, proof: 'ean', title: 'X Black' }, { u: 'https://a.gr/k-black-2.jpg', exact: true, proof: 'ean', title: 'X Black' }]).take.length === 2, 'two photos of a gallery (…-1, …-2) are two photos, not a duplicate');
         store.write('market', {}); fixes.invalidate();
+        // «να μην είναι ίδιες» (28/11): the same PICTURE under other names is known by what it looks like
+        const PH = require(APP + '/lib/photohash');
+        const FX = require('path').join(__dirname, 'fixtures', 'photos');
+        const hb = (f) => Object.assign(PH.hashBuffer(require('fs').readFileSync(require('path').join(FX, f))), { at: new Date().toISOString() });
+        PH.put('https://h1.example/img/IMG_1234.jpg', hb('bag-maker.jpg'));
+        PH.put('https://h3.example/img/mil-tec-36l-black.jpg', hb('bag-shop-small.jpg'));
+        PH.put('https://h5.example/img/side-black.jpg', hb('bag-side.jpg'));
+        PH.put('https://shop.example/wp-content/uploads/ours-front.jpg', hb('bag-shop-small.jpg'));
+        const exB = { exact: true, proof: 'ean', title: 'Pentagon Rush 8 Black' };
+        const gB = PC.gallery({ name: 'PENTAGON RUSH 8 ΜΑΥΡΟ', images: [] }, [Object.assign({ u: 'https://h1.example/img/IMG_1234.jpg' }, exB), Object.assign({ u: 'https://h3.example/img/mil-tec-36l-black.jpg' }, exB), Object.assign({ u: 'https://h5.example/img/side-black.jpg' }, exB)]);
+        ok(gB.take.map((r) => r.u).join() === 'https://h1.example/img/IMG_1234.jpg,https://h5.example/img/side-black.jpg' && gB.left.length === 1 && gB.left[0].category === 'duplicate' && gB.left[0].of === 'https://h1.example/img/IMG_1234.jpg',
+          'the same photo at two shops with other file names → proposed once; the other side of the product is kept', JSON.stringify([gB.take.map((r) => r.u), gB.left]));
+        const gO = PC.gallery({ name: 'PENTAGON RUSH 8 ΜΑΥΡΟ', images: ['https://shop.example/wp-content/uploads/ours-front.jpg'] }, [Object.assign({ u: 'https://h1.example/img/IMG_1234.jpg' }, exB)]);
+        ok(!gO.take.length && /ήδη το site/.test(gO.left[0].why), 'a photo the site already has (another name, another size) is not proposed', JSON.stringify(gO.left));
+        // one by one: approved with some proposed photos out and one added → the choice goes to the file; what was taken
+        // out does not come back; «Αναίρεση» gives it back
+        setOffers([offer3('h1', 'rush8-black-a.jpg'), offer3('h2', 'rush8-black-a.jpg'), offer3('h3', 'rush8-black-b.jpg'), offer3('h4', 'rush8-black-b.jpg')]);
+        const e1 = pick15();
+        const aU = e1.to.find((u) => /black-a/.test(u)), bU = e1.to.find((u) => /black-b/.test(u));
+        ok(aU && bU, 'two new photos proposed', JSON.stringify(e1.to));
+        let threw = '';
+        try { fixes.decide([e1.id], 'approved', 'alex', { images: [] }); } catch (e) { threw = e.message; }
+        try { fixes.decide([e1.id], 'approved', 'alex', { images: ['javascript:alert(1)'] }); } catch (e) { threw += ' | ' + e.message; }
+        ok(/τουλάχιστον μία/.test(threw) && /Μη έγκυρη/.test(threw), 'no empty choice, no address that is not a picture address', threw);
+        const mine = 'https://maker.example/media/rush8-black-front.jpg';
+        fixes.decide([e1.id], 'approved', 'alex', { images: e1.from.concat([bU, mine]) });
+        const e2 = pick15();
+        ok(e2.status === 'approved' && e2.edited && e2.to.includes(bU) && e2.to.includes(mine) && !e2.to.includes(aU), 'approved with the person\'s choice: what goes into the file', JSON.stringify(e2 && [e2.status, e2.to]));
+        ok((require(APP + '/lib/store').read(PC.KEY, {}).items || {})['sf:15|' + aU], 'the photo taken out is remembered as «no» for this product');
+        fixes.decide([e2.id], 'pending', 'alex');
+        const e3 = pick15();
+        ok(e3.status === 'pending' && e3.to.includes(aU) && !(require(APP + '/lib/store').read(PC.KEY, {}).items || {})['sf:15|' + aU], 'undo: everything as the program proposed it, the «no» forgotten', JSON.stringify(e3 && e3.to));
+        PH.reset(); require(APP + '/lib/store').write(PH.KEY, { items: {} });
+        store.write('market', {}); fixes.invalidate();
       }
       // the supplier's item of ANOTHER colour of the model: its text fits, its photos do not
       store.write('market', {});

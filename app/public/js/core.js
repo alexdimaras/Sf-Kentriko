@@ -610,6 +610,87 @@ function thumb(src, cls) {
   i.onerror = () => i.replaceWith(h('div', { class: 'thumb none ' + (cls || '') }, '—'));
   return i;
 }
+/**
+ * A photo big, to look at well (asked 28/11: «μεγέθυνση να τις βλέπω καλά»): the whole screen; a tap / double-click
+ * zooms ×2,5 where you tap, the wheel or two fingers zoom more, a drag moves it; ← → or a swipe for the next; Esc or
+ * × closes. items: [url | { u, title, text, cls }], o: { index, actions(item, i, redraw) → nodes }
+ */
+function lightbox(items, o) {
+  o = o || {};
+  const list = items.map((x) => (typeof x === 'string' ? { u: x } : x)).filter((x) => x && x.u);
+  if (!list.length) return;
+  let i = Math.max(0, Math.min(list.length - 1, o.index || 0)), sc = 1, tx = 0, ty = 0;
+  const img = h('img', { class: 'lb-img', alt: '', referrerpolicy: 'no-referrer', draggable: 'false' });
+  const stage = h('div', { class: 'lb-stage' }, img);
+  const count = h('span', { class: 'lb-count' });
+  const cap = h('div', { class: 'lb-cap' });
+  const acts = h('div', { class: 'lb-acts' });
+  const close = () => { root.remove(); document.removeEventListener('keydown', onKey, true); document.documentElement.classList.remove('lb-open'); if (o.onClose) o.onClose(); };
+  const apply = () => { img.style.transform = `translate(${tx}px, ${ty}px) scale(${sc})`; root.classList.toggle('zoomed', sc > 1.01); };
+  const zoomAt = (to, cx, cy) => {
+    const r = stage.getBoundingClientRect();
+    const px = cx == null ? 0 : cx - (r.left + r.width / 2), py = cy == null ? 0 : cy - (r.top + r.height / 2);
+    const k = to / sc;
+    tx = px - (px - tx) * k; ty = py - (py - ty) * k; sc = to;
+    if (sc <= 1.01) { sc = 1; tx = 0; ty = 0; }
+    apply();
+  };
+  const show = () => {
+    const it = list[i];
+    sc = 1; tx = 0; ty = 0; apply();
+    root.classList.remove('lb-err');
+    img.src = it.u;
+    count.textContent = list.length > 1 ? `${i + 1} / ${list.length}` : '';
+    clear(cap);
+    if (it.title) cap.appendChild(h('b', { class: it.cls ? 'lb-t ' + it.cls : 'lb-t' }, it.title));
+    if (it.text) cap.appendChild(h('span', null, it.text));
+    clear(acts);
+    if (o.actions) add(acts, o.actions(it, i, show));
+    acts.appendChild(h('button', { type: 'button', class: 'btn sm ghost lb-orig', onclick: () => App.openUrl(it.u) }, 'Πρωτότυπο'));
+    prevB.hidden = nextB.hidden = list.length < 2;
+  };
+  const go = (d) => { if (list.length < 2) return; i = (i + d + list.length) % list.length; show(); };
+  img.onerror = () => root.classList.add('lb-err');
+  const prevB = h('button', { type: 'button', class: 'lb-nav lb-prev', 'aria-label': 'Προηγούμενη', onclick: (e) => { e.stopPropagation(); go(-1); } }, '‹');
+  const nextB = h('button', { type: 'button', class: 'lb-nav lb-next', 'aria-label': 'Επόμενη', onclick: (e) => { e.stopPropagation(); go(1); } }, '›');
+  const root = h('div', { class: 'lb', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Φωτογραφία' },
+    h('div', { class: 'lb-top' }, count, h('span', { class: 'lb-hint' }, 'πάτα για μεγέθυνση · σύρε για την επόμενη'),
+      h('button', { type: 'button', class: 'lb-x', 'aria-label': 'Κλείσιμο', onclick: close }, '×')),
+    stage, prevB, nextB, h('div', { class: 'lb-err-msg' }, 'Η φωτογραφία δεν φορτώνει από το κατάστημα (μπορεί να έχει αφαιρεθεί).'),
+    h('div', { class: 'lb-foot' }, cap, acts));
+  // touch / mouse: a tap zooms, a drag moves (zoomed) or changes photo (not zoomed), two fingers pinch
+  const pts = new Map();
+  let start = null, pinch = null, moved = false;
+  stage.addEventListener('pointerdown', (e) => { stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = false; start = { x: e.clientX, y: e.clientY, tx, ty }; if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), sc, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 }; } });
+  stage.addEventListener('pointermove', (e) => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && pts.size === 2) { const [a, b] = [...pts.values()]; const to = Math.max(1, Math.min(6, pinch.sc * Math.hypot(a.x - b.x, a.y - b.y) / (pinch.d || 1))); zoomAt(to, pinch.cx, pinch.cy); moved = true; return; }
+    const dx = e.clientX - start.x, dy = e.clientY - start.y;
+    if (Math.abs(dx) + Math.abs(dy) > 6) moved = true;
+    if (sc > 1) { tx = start.tx + dx; ty = start.ty + dy; apply(); } else img.style.transform = `translateX(${dx}px)`;
+  });
+  const up = (e) => {
+    if (!pts.has(e.pointerId)) return;
+    pts.delete(e.pointerId);
+    if (pinch) { if (pts.size < 2) pinch = null; return; }
+    const dx = e.clientX - start.x;
+    if (sc <= 1 && moved) { if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1); else apply(); return; }
+    if (!moved) zoomAt(sc > 1 ? 1 : 2.5, e.clientX, e.clientY);
+  };
+  stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+  stage.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(Math.max(1, Math.min(6, sc * (e.deltaY < 0 ? 1.2 : 1 / 1.2))), e.clientX, e.clientY); }, { passive: false });
+  const onKey = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+    else if (e.key === 'ArrowRight') go(1); else if (e.key === 'ArrowLeft') go(-1);
+    else if (e.key === '+' || e.key === '=') zoomAt(Math.min(6, sc * 1.5)); else if (e.key === '-') zoomAt(Math.max(1, sc / 1.5));
+  };
+  document.addEventListener('keydown', onKey, true);
+  document.documentElement.classList.add('lb-open');
+  document.body.appendChild(root);
+  show();
+  return { close, root };
+}
 function sandboxPreview(html) {
   const f = h('iframe', { class: 'preview', sandbox: '', title: 'Προεπισκόπηση' });
   f.srcdoc = '<!doctype html><meta charset="utf-8"><style>body{font:14px/1.6 "Segoe UI",system-ui,sans-serif;color:#222;margin:14px;}h2{font-size:18px}ul{padding-left:20px}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:4px 8px}</style>' + (html || '<p style="color:#999">Χωρίς περιγραφή</p>');
@@ -942,6 +1023,6 @@ function newVersion(v) {
   } else reload();
 }
 
-Object.assign(App, { startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
+Object.assign(App, { startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
 // a tab seen again after it was hidden: what changed meanwhile, once
 document.addEventListener('visibilitychange', () => { if (!document.hidden && App.stale) { App.stale = false; refreshState().catch(() => {}); } });

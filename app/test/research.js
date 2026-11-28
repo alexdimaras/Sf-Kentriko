@@ -370,6 +370,28 @@ function page(o) {
     process.env.SFK_SEARCH_YAHOO = oldY; process.env.SFK_SEARCH_BING = oldB; lim.close();
     const by = Object.fromEntries((r2.engines || []).map((e) => [e.id, e]));
     ok(by.yahoo && by.yahoo.state === 'error' && by.yahoo.kind === 'network' && by.bing && by.bing.state === 'blocked' && by.bing.why === 'ratelimit' && by.ddg.state === 'ok', 'an engine that does not connect → «network» · one that answers 429 → «rate limit» (paused) · one that answers → ok', JSON.stringify(r2.engines));
+    // «λέει σφάλμα Yahoo» (28/11): Yahoo in Europe sends every visitor to its cookie-consent page first, and answers
+    // «999» when it limits a robot — said as such (a pause), with the last error kept to be shown
+    const yc = http.createServer((q, res) => {
+      if (q.url.startsWith('/search')) { res.writeHead(302, { Location: 'http://127.0.0.1:' + yc.address().port + '/consent?sessionId=x' }); return res.end(); }
+      if (q.url.startsWith('/c999')) { res.writeHead(999, { 'Content-Type': 'text/html' }); return res.end('Sorry, Unable to process request at this time -- error 999.'); }
+      res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<html><form method="post" action="/v2/collectConsent?sessionId=x"><input name="consentUUID"></form></html>');
+    });
+    await new Promise((x) => yc.listen(0, '127.0.0.1', x));
+    process.env.SFK_SEARCH_YAHOO = 'http://127.0.0.1:' + yc.address().port + '/search';
+    const r3 = await sfw.searchWide('nitecore mh40 c', { blocked: new Set(), used: new Set() });
+    process.env.SFK_SEARCH_YAHOO = 'http://127.0.0.1:' + yc.address().port + '/c999';
+    const r4 = await sfw.searchWide('nitecore mh40 d', { blocked: new Set(), used: new Set() });
+    process.env.SFK_SEARCH_YAHOO = oldY; yc.close();
+    const y3 = (r3.engines || []).find((e) => e.id === 'yahoo'), y4 = (r4.engines || []).find((e) => e.id === 'yahoo');
+    ok(y3 && y3.state === 'blocked' && y3.why === 'consent' && y4 && y4.state === 'blocked' && y4.why === 'ratelimit' && /999/.test(y4.error), 'Yahoo\'s cookie-consent page → «consent» (a pause, not an error) · its «999» → a limit of the rate', JSON.stringify([y3, y4]));
+    ok(sfw.consentPage('https://guce.yahoo.com/consent?x', '', null) && !sfw.consentPage('https://search.yahoo.com/search?p=x', '<div id="web"><a href="/RU=https%3a%2f%2fa.gr/RK=0">a</a></div> consent.yahoo.com', { known: /RU=|id="web"/ }), 'a consent wall by its address; a page of results that only mentions consent is still results');
+    {
+      const cfy = require(APP + '/lib/codefind');
+      cfy.save({ 'sf:3': { hits: [], read: 0, status: 'coverage_limited', queries: 1, sum: { engines: { yahoo: { ok: 0, results: 0, failed: 0, blocked: 2, consent: 2, last: { state: 'blocked', why: 'consent', error: 'σελίδα συγκατάθεσης cookies' } } } }, trace: { at: new Date().toISOString(), queries: [], pages: [] } } });
+      const evy = cfy.engineView().yahoo;
+      ok(evy && evy.consent >= 2 && evy.last && evy.last.why === 'consent' && evy.last.at, 'the engines of the last 24 hours keep the consent walls and the last thing that went wrong (to be shown as it was)', JSON.stringify(evy));
+    }
   }
   W('web-codes', {}); store.forget('web-codes');
   // the computer was last seen long ago (offline)

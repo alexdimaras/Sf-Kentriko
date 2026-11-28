@@ -223,8 +223,9 @@
         const card = h('div', { class: 'panel lr-card' },
           h('div', { class: 'row', style: { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' } }, h('b', null, x.name), h('span', { class: 'pill ' + (x.category === 'right' ? 'ok' : 'warn') }, 'Το πρόγραμμα: ' + (PCAT.find((y) => y[0] === x.category) || [0, x.category])[1])),
           h('div', { class: 'lr-pair' },
-            h('div', { class: 'lr-side' }, h('div', { class: 'faint' }, 'Δική μας'), x.ours ? h('img', { src: x.ours, alt: '', loading: 'lazy', class: 'lr-photo' }) : h('span', { class: 'faint' }, 'χωρίς φωτογραφία')),
-            h('div', { class: 'lr-side' }, h('div', { class: 'faint' }, 'Υποψήφια'), h('a', { href: x.url, target: '_blank', rel: 'noopener noreferrer' }, h('img', { src: x.url, alt: '', loading: 'lazy', class: 'lr-photo' })))),
+            // (a tap: both big, side by side one after the other — «μεγέθυνση να τις βλέπω καλά»)
+            h('div', { class: 'lr-side' }, h('div', { class: 'faint' }, 'Δική μας'), x.ours ? h('button', { type: 'button', class: 'lr-zoom', 'aria-label': 'Μεγέθυνση', onclick: () => App.lightbox([{ u: x.ours, title: 'Δική μας' }, { u: x.url, title: 'Υποψήφια', text: x.why || '' }], { index: 0 }) }, h('img', { src: x.ours, alt: '', loading: 'lazy', class: 'lr-photo', referrerpolicy: 'no-referrer' })) : h('span', { class: 'faint' }, 'χωρίς φωτογραφία')),
+            h('div', { class: 'lr-side' }, h('div', { class: 'faint' }, 'Υποψήφια'), h('button', { type: 'button', class: 'lr-zoom', 'aria-label': 'Μεγέθυνση', onclick: () => App.lightbox((x.ours ? [{ u: x.ours, title: 'Δική μας' }] : []).concat([{ u: x.url, title: 'Υποψήφια', text: x.why || '' }]), { index: x.ours ? 1 : 0 }) }, h('img', { src: x.url, alt: '', loading: 'lazy', class: 'lr-photo', referrerpolicy: 'no-referrer' })))),
           h('div', { class: 'faint' }, h('b', null, 'Γιατί: '), x.why || '—', x.src ? ' · πηγή: ' + x.src : ''),
           ai,
           h('div', { class: 'row tight', style: { flexWrap: 'wrap', marginTop: '6px' } }, PCAT.map(([id, label, cls]) => btn(label, { cls: 'sm ' + (cls || '') }, () => answer(id))),

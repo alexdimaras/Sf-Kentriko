@@ -163,6 +163,14 @@ async function get(url, opts) {
           try { await r.body?.cancel(); } catch (_) { /* nothing to read */ }
           at = new URL(loc, at).toString();
         }
+        // (o.maxBytes: read no more than that — a picture of 40 MB is not read whole to be looked at)
+        if (o.maxBytes && r.body && r.status < 400) {
+          const len = Number(r.headers.get('content-length') || 0);
+          if (len > o.maxBytes) { try { await r.body.cancel(); } catch (_) { /* nothing to read */ } throw new HttpError(`Πολύ μεγάλο αρχείο (${Math.round(len / 1048576)} MB).`, { fatal: true, tooBig: true }); }
+          const parts = []; let n = 0;
+          for await (const ch of r.body) { n += ch.length; if (n > o.maxBytes) { try { ctl.abort(); } catch (_) { /* ignore */ } throw new HttpError('Πολύ μεγάλο αρχείο.', { fatal: true, tooBig: true }); } parts.push(Buffer.from(ch)); }
+          return { res: r, buf: Buffer.concat(parts), finalUrl: at };
+        }
         const buf = Buffer.from(await r.arrayBuffer());
         return { res: r, buf, finalUrl: at };
       })();

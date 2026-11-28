@@ -92,6 +92,14 @@ function targets() {
 
 // ---------- web search ----------
 class Blocked extends Error {}
+// an engine that turns us away: forbidden, too many, unavailable, «accepted, later», and Yahoo's own «999»
+const REFUSED = [403, 429, 503, 202, 999];
+/** A consent / cookie wall instead of the results (its address, or its page with no results in it). */
+function consentPage(finalUrl, html, eng) {
+  if (/^https?:\/\/(consent|guce)\.(yahoo|google|bing)\.com\//i.test(String(finalUrl || ''))) return true;
+  const t = String(html || '').slice(0, 40000);
+  return /collectConsent|consent\.yahoo\.com|guce\.yahoo\.com|name="consentUUID"|consent-page/i.test(t) && !(eng && eng.known && eng.known.test(t));
+}
 function cleanText(s) { return U.collapse(U.decodeEntities(String(s || '').replace(/<[^>]+>/g, ' '))); }
 function parseDdg(html) {
   const out = [];
@@ -195,7 +203,7 @@ function askPermit(eng) {
   const id = ++permitSeq;
   return new Promise((ok) => { permits.set(id, ok); process.send({ t: 'permit', id, eng }); });
 }
-function tellBlocked(eng) { if (process.env.SFK_RUNNER && process.send) try { process.send({ t: 'blocked', eng }); } catch (_) { /* parent gone */ } }
+function tellBlocked(eng, why) { if (process.env.SFK_RUNNER && process.send) try { process.send({ t: 'blocked', eng, why: why || '' }); } catch (_) { /* parent gone */ } }
 function count(k) { if (process.env.SFK_RUNNER && process.send) try { process.send({ t: 'count', k }); } catch (_) { /* parent gone */ } }
 async function paced(eng, state) {
   if (process.env.SFK_RUNNER && process.send) {
@@ -229,6 +237,9 @@ async function searchWide(q, state) {
         await paced(eng, state);
         const r = await http.get(eng.url(q), { retries: 0, timeout: 20000, signal: state.signal });
         if (r.status === 202) throw new Blocked(eng.name);
+        // a page that asks for consent to cookies (Yahoo in Europe sends every visitor to consent.yahoo.com /
+        // guce.yahoo.com first): not «0 results», not a fault of ours — the engine cannot be used from here (28/11)
+        if (consentPage(r.url, r.text, eng)) throw Object.assign(new Blocked(eng.name), { consent: true });
         // (a page the reader cannot take apart is told apart from a network error: «parser»)
         try { res = eng.parse(r.text); } catch (pe) { if (pe instanceof Blocked) throw pe; throw Object.assign(new Error('η σελίδα αποτελεσμάτων δεν διαβάστηκε: ' + pe.message), { parser: true }); }
         if (!res.length && eng.known && !eng.known.test(String(r.text || ''))) { engines.push({ id: eng.id, state: 'unrecognized', error: `απάντηση ${r.status} χωρίς σελίδα αποτελεσμάτων (${String(r.text || '').length} bytes)` }); return; }
@@ -242,7 +253,7 @@ async function searchWide(q, state) {
       if (e.quota) engines.push({ id: eng.id, state: 'quota', error: e.message });
       // what went wrong, in kinds (spec 2.0 P1): a limit of the rate (429) apart from a refusal, a network that did not
       // connect apart from an answer of the engine, a page that could not be read
-      else if (e instanceof Blocked || (e.status && [403, 429, 503, 202].includes(e.status))) { state.blocked.add(eng.id); if (!e.paused && !eng.api) tellBlocked(eng.id); engines.push({ id: eng.id, state: 'blocked', why: e.status === 429 ? 'ratelimit' : e.paused ? 'paused' : 'refused' }); }
+      else if (e instanceof Blocked || (e.status && REFUSED.includes(e.status))) { state.blocked.add(eng.id); if (!e.paused && !eng.api) tellBlocked(eng.id, e.consent ? 'consent' : ''); engines.push({ id: eng.id, state: 'blocked', why: e.consent ? 'consent' : e.status === 429 || e.status === 999 ? 'ratelimit' : e.paused ? 'paused' : 'refused', error: e.consent ? 'σελίδα συγκατάθεσης cookies' : e.status ? 'HTTP ' + e.status : '' }); }
       else engines.push({ id: eng.id, state: 'error', kind: e.parser ? 'parser' : e.network || /άργησε|σύνδεση|δεν βρέθηκε το/i.test(String(e.message)) ? 'network' : e.status ? 'http' : 'other', error: String(e.message || e).slice(0, 120) });
       if (state.signal && state.signal.aborted) throw Object.assign(new Error('Σταμάτησε.'), { cancelled: true });
     }
@@ -260,12 +271,12 @@ async function search(q, state) {
     await paced(eng, state);
     try {
       const r = await http.get(eng.url(q), { retries: 0, timeout: 20000, signal: state.signal });
-      if (r.status === 202) throw new Blocked(eng.name);
+      if (r.status === 202 || consentPage(r.url, r.text, eng)) throw new Blocked(eng.name);
       const res = eng.parse(r.text);
       state.used.add(eng.name);
       return res;
     } catch (e) {
-      if (e instanceof Blocked || (e.status && [403, 429, 503, 202].includes(e.status))) { state.blocked.add(eng.id); continue; }
+      if (e instanceof Blocked || (e.status && REFUSED.includes(e.status))) { state.blocked.add(eng.id); continue; }
       throw e;
     }
   }
@@ -502,4 +513,4 @@ function dismiss(key, undo) {
   return { ok: true };
 }
 
-module.exports = { askPermit, apiEngines, MARKETPLACE, parseYahoo, count, targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor, search, searchWide, NEVER, Blocked };
+module.exports = { consentPage, REFUSED, askPermit, apiEngines, MARKETPLACE, parseYahoo, count, targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor, search, searchWide, NEVER, Blocked };

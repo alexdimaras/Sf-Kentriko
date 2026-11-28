@@ -986,9 +986,9 @@ async function handleWorker(req, res, url, q, key0) {
       // a computer that stays on an older worker (its update failed by itself): said in the log after 20 minutes
       const rv = String((b.caps && b.caps.rev) || '');
       const sent = updateSent.get(w.id);
-      if (sent && rv && rv <= sent.from && Date.now() - sent.at > 3 * 60000 && !sent.told) { sent.told = true; events.record({ severity: 'warn', service: 'worker', code: 'WORKER_UPDATE_NOT_APPLIED', message: `${w.name}: κατέβασε την ενημέρωση αλλά τρέχει ακόμα την ${rv} — δεν μπόρεσε να γράψει τα αρχεία ή δεν ξεκίνησε ξανά. Λύση: «Αρχείο εγκατάστασης υπολογιστή» (Ρυθμίσεις → Σύστημα) → διπλό κλικ στο PC.` }); }
+      if (sent && rv && rv <= sent.from && Date.now() - sent.at > 3 * 60000 && !sent.told) { sent.told = true; events.record({ severity: 'warn', service: 'worker', code: 'WORKER_UPDATE_NOT_APPLIED', message: `${w.name}: κατέβασε την ενημέρωση αλλά τρέχει ακόμα την ${rv} — δεν μπόρεσε να γράψει τα αρχεία ή δεν ξεκίνησε ξανά. Λύση: «Εγκατάσταση PC» (Ρυθμίσεις → Σύστημα) → διπλό κλικ στο PC.` }); }
       if (sent && rv && rv > sent.from) { events.record({ severity: 'info', service: 'worker', code: 'WORKER_UPDATED', message: `${w.name}: ενημερώθηκε ${sent.from} → ${rv}` }); updateSent.delete(w.id); }
-      if (rv && rv < WORKER_REV) { const t = staleSince.get(w.id) || Date.now(); staleSince.set(w.id, t); if (Date.now() - t > 20 * 60000 && !(staleTold.get(w.id) > Date.now() - 3600e3)) staleTold.set(w.id, Date.now()) && events.record({ severity: 'warn', service: 'worker', code: 'WORKER_NOT_UPDATING', message: `${w.name}: μένει στην έκδοση ${rv} (τρέχουσα ${WORKER_REV}) — ${sent ? 'κατέβασε την ενημέρωση ' + new Date(sent.at).toLocaleTimeString('el-GR', { timeZone: 'Europe/Athens' }) + ' αλλά δεν την εφάρμοσε' : 'δεν ζήτησε καν την ενημέρωση από τότε που ξεκίνησε το cloud (' + new Date(STARTED_AT).toLocaleTimeString('el-GR', { timeZone: 'Europe/Athens' }) + '): ο worker του δοκιμάζει ξανά μόνο κάθε 6 ώρες μετά από αποτυχία'}· λύση: «Αρχείο εγκατάστασης υπολογιστή» (Ρυθμίσεις → Σύστημα) → διπλό κλικ στο PC (κατεβάζει πάντα τη νέα έκδοση)` }); } else staleSince.delete(w.id);
+      if (rv && rv < WORKER_REV) { const t = staleSince.get(w.id) || Date.now(); staleSince.set(w.id, t); if (Date.now() - t > 20 * 60000 && !(staleTold.get(w.id) > Date.now() - 3600e3)) staleTold.set(w.id, Date.now()) && events.record({ severity: 'warn', service: 'worker', code: 'WORKER_NOT_UPDATING', message: `${w.name}: μένει στην έκδοση ${rv} (τρέχουσα ${WORKER_REV}) — ${sent ? 'κατέβασε την ενημέρωση ' + new Date(sent.at).toLocaleTimeString('el-GR', { timeZone: 'Europe/Athens' }) + ' αλλά δεν την εφάρμοσε' : 'δεν ζήτησε καν την ενημέρωση από τότε που ξεκίνησε το cloud (' + new Date(STARTED_AT).toLocaleTimeString('el-GR', { timeZone: 'Europe/Athens' }) + '): ο worker του δοκιμάζει ξανά μόνο κάθε 6 ώρες μετά από αποτυχία'}· λύση: «Εγκατάσταση PC» (Ρυθμίσεις → Σύστημα) → διπλό κλικ στο PC (κατεβάζει πάντα τη νέα έκδοση)` }); } else staleSince.delete(w.id);
       await coord.hello(w.id, b.caps);
       // «active» to the computer: it takes new work only when it should (claim), but a job it already holds is never cut
       // in the middle — its worker (also an older one, which stops all its runners at once when told «not active») goes on
@@ -1081,6 +1081,7 @@ async function aiWhy() {
  * errors / their pages read — an HTTP 200 alone is not «works»), Ollama (per computer, in the cards), the database,
  * the daily copy, the cloud machine itself, our two WooCommerce sites.
  */
+const LASTWHY = { consent: 'σελίδα συγκατάθεσης cookies', ratelimit: 'όριο ρυθμού', refused: 'άρνηση', network: 'δίκτυο', parser: 'η σελίδα δεν διαβάστηκε', http: 'σφάλμα HTTP', other: 'σφάλμα', unrecognized: 'όχι σελίδα αποτελεσμάτων' };
 function servicesView() {
   const out = {};
   const H = require('./lib/health').view();
@@ -1097,14 +1098,17 @@ function servicesView() {
     const x = ev[id] || {};
     const asked = (x.ok || 0) + (x.failed || 0) + (x.blocked || 0) + (x.odd || 0);
     let state, text;
-    if (pausedNow.has(id)) { state = 'paused'; text = 'Σε παύση τώρα (ζήτησε να κάνουμε πιο αργά)'; }
+    if ((x.consent || 0) > 0 && !(x.results > 0)) { state = 'warn'; text = `Ζητά συγκατάθεση για cookies (σελίδα ${id === 'yahoo' ? 'consent.yahoo.com' : 'συγκατάθεσης'} για την Ευρώπη) αντί για αποτελέσματα: από εδώ δεν δίνει τίποτα (${x.consent} φορές). Μπαίνει σε παύση μόνη της· οι άλλες μηχανές συνεχίζουν — δεν χρειάζεται κάτι από σένα.`; }
+    else if (pausedNow.has(id)) { state = 'paused'; text = 'Σε παύση τώρα (ζήτησε να κάνουμε πιο αργά)'; }
     else if (!asked) { state = 'unknown'; text = 'Καμία αναζήτηση σήμερα / χθες'; }
     else if ((x.results || 0) > 0) { state = 'ok'; text = `Δίνει αποτελέσματα: ${x.results} σε ${x.ok} αναζητήσεις`; }
     else if ((x.odd || 0) > 0) { state = 'warn'; text = `Απαντά (HTTP 200) αλλά όχι με σελίδα αποτελεσμάτων (${x.odd} φορές): δεν μετράει ως λειτουργική`; }
     else if ((x.ok || 0) > 0) { state = 'warn'; text = `Απαντά χωρίς κανένα αποτέλεσμα (${x.ok} αναζητήσεις)`; }
     else if ((x.blocked || 0) > 0) { state = 'crit'; text = `Μπλοκάρει (${x.blocked} φορές)`; }
     else { state = 'crit'; text = `Σφάλματα (${x.failed}: δίκτυο ${x.net || 0}, ανάγνωση ${x.parse || 0}, όριο ρυθμού ${x.rate || 0})`; }
-    return { id, name: NAMES[id], state, text, counts: { asked, ok: x.ok || 0, results: x.results || 0, blocked: x.blocked || 0, failed: x.failed || 0, odd: x.odd || 0, net: x.net || 0, parse: x.parse || 0, rate: x.rate || 0 } };
+    // the last thing that went wrong, as it was (which error, when) — not only «error»
+    if (x.last && state !== 'ok') text += ` · τελευταίο: ${LASTWHY[x.last.why] || x.last.why || x.last.state}${x.last.error ? ' — ' + x.last.error : ''} (${new Date(x.last.at).toLocaleString('el-GR', { timeZone: 'Europe/Athens', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })})`;
+    return { id, name: NAMES[id], state, text, last: x.last || null, counts: { asked, ok: x.ok || 0, results: x.results || 0, blocked: x.blocked || 0, failed: x.failed || 0, odd: x.odd || 0, net: x.net || 0, parse: x.parse || 0, rate: x.rate || 0 } };
   });
   // our two sites: the last reading, and a Cloudflare refusal in the last day (said apart: a person's action may be needed)
   const s = settings.all();
@@ -1146,7 +1150,7 @@ async function systemStatus() {
   }
   const ws = coordReady ? await coord.workersView() : [];
   const on = ws.filter((w) => w.online);
-  if (!ws.length) add('computer', 'Υπολογιστής', false, 'none', 'Κανένας υπολογιστής δεν έχει συνδεθεί. Η δουλειά γίνεται αργά στο cloud. «Αρχείο εγκατάστασης» → διπλό κλικ στο PC.');
+  if (!ws.length) add('computer', 'Υπολογιστής', false, 'none', 'Κανένας υπολογιστής δεν έχει συνδεθεί. Η δουλειά γίνεται αργά στο cloud. «Εγκατάσταση PC» (πάνω) → διπλό κλικ στο αρχείο στο PC.');
   else if (!on.length) add('computer', 'Υπολογιστής', false, 'offline', `${ws.map((w) => w.name).join(', ')}: κλειστός τώρα (ανοίγει μόνος του με τα Windows).`);
   else {
     const old = on.filter((w) => (w.caps.rev || '') < WORKER_REV);
@@ -1210,7 +1214,7 @@ async function systemStatus() {
 function updateWord(w, u) {
   const since = staleSince.get(w.id);
   const t = (ms) => new Date(ms).toLocaleTimeString('el-GR', { timeZone: 'Europe/Athens', hour: '2-digit', minute: '2-digit' });
-  const fix = '«Αρχείο εγκατάστασης υπολογιστή» (Ρυθμίσεις → Σύστημα) → διπλό κλικ στο PC: κατεβάζει τη νέα έκδοση και την ξεκινά';
+  const fix = '«Εγκατάσταση PC» (Ρυθμίσεις → Σύστημα) → διπλό κλικ στο PC: κατεβάζει τη νέα έκδοση και την ξεκινά';
   if (u && u.told) return ` — κατέβασε την ${WORKER_REV} (${t(u.at)}) αλλά ΔΕΝ την εφάρμοσε: ${fix}`;
   if (u) return ` · κατεβάζει την ${WORKER_REV} τώρα (${t(u.at)})`;
   if (!since || Date.now() - since < 5 * 60000) return ` · θα ενημερωθεί μόνος του σε ${WORKER_REV} (σε λίγα λεπτά)`;
@@ -1564,6 +1568,7 @@ function afterStart() {
   if (SERVER) for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => {
     console.log('stopping: writing the data first…');
     try { require('./lib/bandwidth').flush(); } catch (_) { /* a counter only */ }
+    try { require('./lib/photohash').flush(); } catch (_) { /* a cache only */ }
     Promise.race([cloudsave.save('τέλος', { force: true }), new Promise((r) => setTimeout(r, 20000))]).catch(() => {}).finally(() => process.exit(0));
   });
   // the shared queue: in the database when there is one, else in the data folder
@@ -1592,6 +1597,8 @@ function afterStart() {
   // everything the screens need is loaded (or calculated) now, in the background, in slices
   const t0 = Date.now();
   engine.start().then(() => console.log(`Ready: the screens' data prepared in ${Math.round((Date.now() - t0) / 1000)} s.`));
+  // the photos of the photo proposals, fingerprinted in the background (the same picture under another name: lib/photohash.js)
+  if (process.env.SFK_PHOTO_HASH !== '0') engine.ready().then(() => require('./lib/photohash').start()).catch(() => {});
   engine.onChange(() => { for (const st of [...streams]) if (alive(st)) sse(st.res, { keys: ['derived-meta'] }); });
   if (SERVER) {
     // free cloud plan (Render): it sleeps after 15 minutes without visits and then needs a minute or more to wake

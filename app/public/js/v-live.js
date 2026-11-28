@@ -1,95 +1,124 @@
-/* «Τι κάνει τώρα»: every computer, every job, the queue and the services — live, every 4 seconds, from real signs. */
+/* Σύστημα → «Υπολογιστές και εργασίες»: ONE card per computer (what it is, how it is set, what it runs now, why),
+   the queue, and the outside services — from real signs. Asked 28/11: «όχι δύο φορές το τι κάνει ο υπολογιστής». */
 'use strict';
 (function () {
-  const { h, clear, fmt, GET } = App;
+  const { h, fmt, GET, POST, toast, fail } = App;
   const STATE = {
     moving: ['Εκτελείται · προχωρά', 'ok'], running: ['Εκτελείται', 'ok'], waiting: ['Περιμένει', 'warn'], starting: ['Ξεκινά', ''],
     stalled: ['Χωρίς «ζω»', 'warn'], orphan: ['Χωρίς ενεργό εργάτη', 'crit'], unknown: ['Άγνωστο', ''], queued: ['Στη σειρά', ''],
   };
   const VERDICT = { working: 'ok', idle: '', stopped: 'warn', off: '', unknown: 'warn', crit: 'crit' };
-  const SVC = { ok: ['ΟΚ', 'ok'], warn: ['ΠΡΟΣΟΧΗ', 'warn'], crit: ['ΠΡΟΒΛΗΜΑ', 'crit'], paused: ['ΠΑΥΣΗ', 'warn'], unknown: ['ΑΓΝΩΣΤΟ', ''], error: ['ΠΡΟΒΛΗΜΑ', 'crit'] };
+  // the outside services in the four levels of «Κατάσταση συστήματος»
+  const SVC_LEVEL = { ok: 'ok', warn: 'warn', paused: 'warn', crit: 'crit', error: 'crit', unknown: 'unknown' };
   const dur = (ms) => (ms == null ? '—' : ms < 60000 ? Math.max(1, Math.round(ms / 1000)) + '″' : ms < 3600000 ? Math.round(ms / 60000) + '′' : (ms / 3600000).toFixed(1).replace('.', ',') + ' ώρες');
   const time = (t) => new Date(t).toLocaleTimeString('el-GR', { timeZone: 'Europe/Athens', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const nz = (v) => fmt.num(Number(v) || 0);
+  const ENGINE = { ddg: 'DuckDuckGo', bing: 'Bing', yahoo: 'Yahoo', searxng: 'SearXNG', brave: 'Brave', google: 'Google' };
 
   function jobRow(j) {
     const st = STATE[j.state] || STATE.unknown;
     const pct = j.total ? Math.min(100, Math.round((j.done / j.total) * 100)) : null;
-    return h('details', { class: 'lv-job ' + st[1] },
+    return h('details', { class: 'lv-job ' + st[1], 'data-k': 'job-' + j.id },
       h('summary', null,
         h('span', { class: 'pill ' + st[1] }, st[0]),
         h('span', { class: 'lv-job-what' }, h('b', null, j.kindLabel.split(' (')[0]), j.what ? ' · ' + j.what : ''),
-        h('span', { class: 'lv-job-prog' }, j.total ? `${fmt.num(j.done)}/${fmt.num(j.total)}` : '—', j.via ? ' · ' + j.via : '')),
+        h('span', { class: 'lv-job-prog' }, j.total ? `${fmt.num(j.done)}/${fmt.num(j.total)}` : '', j.via ? ' · ' + j.via : '')),
       pct != null ? h('div', { class: 'lv-bar' }, h('i', { style: { width: pct + '%' } })) : null,
       h('ul', { class: 'lv-facts' },
         h('li', null, h('b', null, 'Τι κάνει: '), j.msg || j.label),
         h('li', null, h('b', null, 'Κατάσταση: '), j.text),
         h('li', null, h('b', null, 'Εργάτης: '), j.runner != null ? `#${j.runner}${j.lane ? ' (γρήγορη λωρίδα ' + (j.lane === 'ai.call' ? 'AI' : 'ενός προϊόντος') + ')' : ''}` : 'κανένας'),
         h('li', null, h('b', null, 'Ξεκίνησε: '), j.startedAt ? `${time(j.startedAt)} · διαρκεί ${dur(j.ms)}` : '—'),
-        h('li', null, h('b', null, 'Τελευταίο «ζω»: '), j.beatAgoMs != null ? `πριν από ${dur(j.beatAgoMs)}` : '—', ' · ', h('b', null, 'τελευταία πρόοδος: '), j.progressAgoMs != null ? `πριν από ${dur(j.progressAgoMs)}` : '—'),
+        h('li', null, h('b', null, 'Τελευταίο «ζω»: '), j.beatAgoMs != null ? `πριν από ${dur(j.beatAgoMs)}` : '—', ' · ', h('b', null, 'πρόοδος: '), j.progressAgoMs != null ? `πριν από ${dur(j.progressAgoMs)}` : '—'),
         h('li', null, h('b', null, 'Προσπάθεια: '), `${j.attempts || 1} από ${j.maxAttempts || '?'}`),
         j.error ? h('li', { class: 'crit' }, h('b', null, 'Σφάλμα: '), j.error) : null));
   }
 
-  function card(c) {
+  const spark = (vals) => {
+    const W = 160, H = 26, n = vals.length;
+    if (n < 2) return null;
+    const pts = vals.map((v, k) => `${Math.round((k / (n - 1)) * W)},${Math.round(H - (Math.max(0, Math.min(100, v)) / 100) * (H - 2) - 1)}`).join(' ');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('class', 'spark'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('preserveAspectRatio', 'none');
+    svg.innerHTML = `<polyline points="0,${H} ${pts} ${W},${H}" class="fill"/><polyline points="${pts}" class="line"/>`;
+    return svg;
+  };
+
+  /**
+   * One computer, everything in one card. c: the live view of it (/api/workers/live), w: its record and settings
+   * (/api/workers), o: { hist, confirmBox }
+   */
+  function computerCard(c, w, o) {
+    w = w || {};
+    const caps = w.caps || {};
+    const L = w.load || null;
     const vcls = VERDICT[c.verdict.state] || '';
-    const gauge = (label, v) => (v == null ? null : h('div', { class: 'lv-gauge ' + (v >= 90 ? 'hot' : v >= 65 ? 'warm' : '') }, h('span', null, label), h('b', null, v + '%'), h('div', { class: 'lv-bar' }, h('i', { style: { width: v + '%' } }))));
+    const slots = L ? L.slots || caps.slots || 1 : caps.slots || 1;
+    const busy = L ? L.busy || 0 : c.jobs.length;
+    const tile = (label, v, text, extra) => h('div', { class: 'lv-gauge ' + (v == null ? '' : v >= 90 ? 'hot' : v >= 65 ? 'warm' : '') }, h('span', null, label), h('b', null, text != null ? text : v == null ? '—' : v + '%'), v == null ? null : h('div', { class: 'lv-bar' }, h('i', { style: { width: Math.max(0, Math.min(100, v)) + '%' } })), extra || null);
+    const aiCls = c.ai.state === 'busy' ? 'ok' : c.ai.state === 'idle' ? '' : 'warn';
+    const bad = c.layers.filter((x) => !x.ok);
+    const sp = spark((o.hist && o.hist.get(c.id)) || []);
+    const facts = [c.online ? 'online' : 'offline' + (c.lastSeen ? ' · ' + fmt.ago(c.lastSeen) : ''), caps.cpus ? `${nz(caps.cpus)} πυρήνες · ${nz(Math.round((caps.ramMB || 0) / 1024))} GB` : '', c.rev ? 'έκδοση ' + c.rev + (c.revOk ? '' : ' (παλιά)') : '', L && L.battery ? 'σε μπαταρία' : ''].filter(Boolean).join(' · ');
     return h('div', { class: 'panel lv-card ' + vcls },
       h('div', { class: 'lv-head' },
-        h('div', null, h('h3', null, c.name), h('div', { class: 'faint' }, [c.online ? 'online' : 'offline', c.rev ? 'έκδοση ' + c.rev + (c.revOk ? '' : ' (παλιά)') : '', c.perf ? 'προφίλ ' + c.perf : '', c.lastSeen ? 'επικοινωνία ' + time(c.lastSeen) : ''].filter(Boolean).join(' · '))),
+        h('div', { style: { minWidth: 0 } }, h('h3', null, h('span', { class: 'dot ' + (c.online ? '' : 'off'), 'aria-hidden': 'true' }), ' ', c.name || 'Υπολογιστής'), h('div', { class: 'faint' }, facts)),
         h('span', { class: 'pill ' + vcls }, c.verdict.text)),
-      h('div', { class: 'lv-gauges' }, gauge('CPU', c.cpu), gauge('RAM', c.ram),
-        h('div', { class: 'lv-ai ' + (c.ai.state === 'busy' ? 'ok' : c.ai.state === 'idle' ? '' : 'warn') }, h('span', null, 'AI'), h('b', null, c.ai.state === 'busy' ? 'δουλεύει' : c.ai.state === 'idle' ? 'συνδεδεμένο' : c.ai.state === 'nomodel' ? 'χωρίς μοντέλο' : 'κλειστό'), h('small', null, c.ai.models.slice(0, 2).join(', ') || c.ai.text))),
-      // the seven layers: talks · worker · runners · places · handed · really running · results
-      h('ol', { class: 'lv-layers' }, c.layers.map((x) => h('li', { class: x.ok ? 'ok' : 'bad' }, h('span', { class: 'lv-dot' }), h('span', null, x.label), h('b', null, x.text)))),
-      h('h4', { class: 'needs-h' }, `Τι εκτελεί τώρα (${c.jobs.length})`),
-      c.jobs.length ? h('div', { class: 'stack s' }, c.jobs.map(jobRow)) : h('p', { class: 'faint' }, 'Καμία εργασία αυτή τη στιγμή.'),
-      c.recent.length ? h('details', { class: 'lv-recent' }, h('summary', null, `Πρόσφατες εργασίες (${c.recent.length})`),
+      !c.revOk ? h('div', { class: 'note', style: { fontSize: '13px' } }, 'Παλιά έκδοση σε αυτόν τον υπολογιστή: ενημερώνεται μόνος του σε λίγο. Αν μείνει έτσι, «Εγκατάσταση PC» (πάνω) και διπλό κλικ στο αρχείο στο PC.') : null,
+      // how it works: mode and profile (said once, here — not in a second card further down)
+      h('div', { class: 'lv-ctl' },
+        App.seg([['always', 'Πάντα'], ['app', 'Με ανοιχτό πρόγραμμα'], ['off', 'Σταματημένο']], w.mode || c.mode || 'always', (v) => POST('/api/workers/mode', { id: c.id, mode: v }).then(() => toast(v === 'off' ? 'Ο υπολογιστής σταματά: κανένας πόρος (σε 15″).' : v === 'app' ? 'Θα δουλεύει μόνο όσο είναι ανοιχτό το πρόγραμμα σε κάποια οθόνη.' : 'Θα δουλεύει συνέχεια, στο παρασκήνιο.')).catch(fail)),
+        App.seg([['gentle', 'Ήπια'], ['normal', 'Κανονική'], ['boost', 'Ενίσχυση']], w.perf || 'normal', (v) => POST('/api/workers/perf', { id: c.id, profile: v }).then(() => toast(v === 'gentle' ? 'Ήπια: έως 2 εργασίες — ο υπολογιστής μένει ελεύθερος για σένα (σε 15″).' : v === 'boost' ? 'Ενίσχυση: όλοι οι πυρήνες· αν γεμίσει η μνήμη κατεβαίνει μόνο του (σε 15″).' : 'Κανονική: οι μισοί πυρήνες (σε 15″).')).catch(fail))),
+      h('div', { class: 'lv-gauges four' },
+        tile('Επεξεργαστής', c.cpu, null, sp),
+        tile('Μνήμη', c.ram, null, L && L.procMB ? h('small', null, `πρόγραμμα ${nz(L.procMB)} MB`) : null),
+        h('div', { class: 'lv-gauge' }, h('span', null, 'Εργάτες'), h('b', null, `${nz(busy)} / ${nz(slots)}`), h('div', { class: 'slots' }, Array.from({ length: Math.min(slots, 16) }, (_, k) => h('i', { class: k < busy ? 'on' : '' })))),
+        h('div', { class: 'lv-ai ' + aiCls }, h('span', null, 'AI'), h('b', null, c.ai.state === 'busy' ? 'δουλεύει' : c.ai.state === 'idle' ? 'συνδεδεμένο' : c.ai.state === 'nomodel' ? 'χωρίς μοντέλο' : 'κλειστό'), h('small', { title: c.ai.text }, c.ai.models.slice(0, 2).join(', ') || c.ai.text))),
+      L ? h('div', { class: 'wk-rates' },
+        L.perf ? h('span', { class: 'pill ' + (L.perf.down ? 'warn' : ''), title: 'Οι μηχανές αναζήτησης ρωτιούνται πάντα με τον ίδιο ασφαλή ρυθμό· το προφίλ αλλάζει μόνο πόσα προϊόντα δουλεύονται μαζί.' }, `${L.perf.label}: ${nz(L.perf.slots)}/${nz(L.perf.max)} εργασίες` + (L.perf.down ? ' · κατέβηκε μόνο του (' + L.perf.reason + ')' : '')) : null,
+        L.perHour ? h('span', null, h('b', null, nz(L.perHour.products)), ' προϊόντα/ώρα') : null, L.perHour ? h('span', null, h('b', null, nz(L.perHour.searches)), ' αναζητήσεις/ώρα') : null,
+        ...Object.entries(L.engines || {}).map(([k, v]) => h('span', { class: 'pill ' + (v === 'ok' ? 'ok' : 'warn'), title: v === 'ok' ? '' : 'Η μηχανή είναι σε παύση: ξαναδοκιμάζει μόνη της αργότερα. Οι άλλες συνεχίζουν.' }, (ENGINE[k] || k) + (v === 'ok' ? ' ✓' : ' σε παύση')))) : null,
+      h('h4', { class: 'needs-h' }, c.jobs.length ? `Τι εκτελεί τώρα (${c.jobs.length})` : 'Τι εκτελεί τώρα'),
+      c.jobs.length ? h('div', { class: 'stack s' }, c.jobs.map(jobRow)) : h('p', { class: 'faint', style: { margin: '2px 0' } }, c.online ? 'Καμία εργασία αυτή τη στιγμή.' : '—'),
+      // why the verdict: the seven checks — open only when one of them fails
+      h('details', { class: 'lv-more', 'data-k': 'layers-' + c.id, open: bad.length > 0 && c.online }, h('summary', null, bad.length ? `Έλεγχος σε ${c.layers.length} σημεία · ${bad.length} θέλουν προσοχή` : `Έλεγχος σε ${c.layers.length} σημεία · όλα εντάξει`),
+        h('ol', { class: 'lv-layers' }, c.layers.map((x) => h('li', { class: x.ok ? 'ok' : 'bad' }, h('span', { class: 'lv-dot' }), h('span', null, x.label), h('b', null, x.text))))),
+      c.recent.length ? h('details', { class: 'lv-more', 'data-k': 'recent-' + c.id }, h('summary', null, `Πρόσφατες εργασίες (${c.recent.length})`),
         h('ul', { class: 'todo-list' }, c.recent.map((r) => h('li', { class: r.status === 'failed' ? 'crit' : '' }, h('b', null, (r.status === 'completed' ? '✓ ' : r.status === 'failed' ? '✗ ' : '· ') + r.kindLabel.split(' (')[0]), r.what ? ' · ' + r.what : '', h('div', { class: 'faint' }, [r.endedAt ? time(r.endedAt) : '', r.ms ? 'σε ' + dur(r.ms) : '', r.error ? r.error.slice(0, 140) : ''].filter(Boolean).join(' · ')))))) : null,
-      c.runners.length ? h('details', null, h('summary', null, `Εργάτες (${c.runners.length})`),
-        h('ul', { class: 'todo-list' }, c.runners.map((r) => h('li', null, h('b', null, `#${r.i}${r.lane ? (r.lane === 'ai.call' ? ' · λωρίδα AI' : ' · λωρίδα ενός προϊόντος') : ''}: `), r.busy ? r.job : r.paused ? 'σε αναμονή (προφίλ / μπαταρία)' : 'ελεύθερος', r.rssMB ? h('span', { class: 'faint' }, ` · ${r.rssMB} MB`) : null)))) : null);
+      h('details', { class: 'lv-more', 'data-k': 'runners-' + c.id }, h('summary', null, c.runners.length ? `Εργάτες (${c.runners.length}) · αφαίρεση` : 'Αφαίρεση υπολογιστή'),
+        c.runners.length ? h('ul', { class: 'todo-list' }, c.runners.map((r) => h('li', null, h('b', null, `#${r.i}${r.lane ? (r.lane === 'ai.call' ? ' · λωρίδα AI' : ' · λωρίδα ενός προϊόντος') : ''}: `), r.busy ? r.job : r.paused ? 'σε αναμονή (προφίλ / μπαταρία)' : 'ελεύθερος', r.rssMB ? h('span', { class: 'faint' }, ` · ${r.rssMB} MB`) : null))) : null,
+        h('div', { style: { marginTop: '6px' } }, App.btn('Αφαίρεση του υπολογιστή', { cls: 'sm ghost' }, async () => { if (await o.confirmBox(`Αφαίρεση του «${c.name}»;`, 'Ο υπολογιστής δεν θα μπορεί πια να συνδεθεί. Οι εργασίες του γυρίζουν στη σειρά. Για να ξαναμπεί θέλει νέο αρχείο εγκατάστασης.', 'Αφαίρεση', true)) POST('/api/workers/revoke', { id: c.id }).then(() => App.route()).catch(fail); }))));
   }
 
-  /** The panel: put it on a page; it refreshes itself while it is on the screen. */
-  App.livePanel = function livePanel() {
-    const box = h('div', { class: 'stack lv' });
-    const head = h('div', { class: 'row', style: { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' } }, h('h2', { style: { margin: 0 } }, 'Τι κάνει τώρα'), h('span', { class: 'faint lv-at' }, 'φόρτωση…'));
-    const body = h('div', { class: 'stack' });
-    box.appendChild(h('div', { class: 'panel' }, head, body));
-    let failed = 0;
-    const draw = (d) => {
-      clear(body);
-      head.lastChild.textContent = `ενημέρωση ${time(d.at)} · κάθε ${d.economy ? '30' : '8'}″ · όλοι οι αριθμοί από την ίδια στιγμή`;
-      if (d.starting) { body.appendChild(h('div', { class: 'note' }, 'Το πρόγραμμα στο cloud ξεκινάει: σε λίγο.')); return; }
-      const q = d.queue;
-      // the queue in one line: what waits, what is handed out, what really runs, what moves, what has no runner
-      body.appendChild(h('div', { class: 'lv-q' },
-        [['Στη σειρά', q.queued, ''], ['Δόθηκαν', q.assigned, ''], ['Με ενεργό εργάτη', q.withRunner, 'ok'], ['Προχωρούν', q.moving, 'ok'], ['Χωρίς εργάτη', q.orphan, q.orphan ? 'crit' : ''], ['Έληξε ο χρόνος', q.expired, q.expired ? 'warn' : ''], ['Απέτυχαν (24ω)', q.failed24, q.failed24 ? 'warn' : ''], ['Ολοκληρώθηκαν (24ω)', q.done24, '']]
-          .map(([l, v, c]) => h('div', { class: 'lv-q-i ' + c }, h('b', null, fmt.num(v || 0)), h('span', null, l)))));
-      if (q.orphan) body.appendChild(h('div', { class: 'note crit' }, `${q.orphan === 1 ? 'Μία εργασία φαίνεται' : q.orphan + ' εργασίες φαίνονται'} σε εκτέλεση, αλλά κανένας εργάτης δεν την έχει: ο υπολογιστής επικοινωνεί, η εργασία όμως δεν εκτελείται. Επιστρέφει μόνη της στη σειρά.`));
-      // by kind of work
-      if (d.byKind.length) body.appendChild(h('details', { class: 'lv-kinds', open: true }, h('summary', null, 'Ανά είδος εργασίας'),
-        h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl lv-tbl' }, h('thead', null, h('tr', null, ['Εργασία', 'Τώρα', 'Σειρά', 'Ξανά', 'Απέτυχαν', 'Έγιναν'].map((x, i) => h('th', i ? { class: 'num' } : null, x)))),
-          h('tbody', null, d.byKind.map((k) => h('tr', null, h('td', { title: k.label }, k.label.split(' (')[0].replace(' / συλλογή τιμών', '')), h('td', { class: 'num' }, fmt.num(k.running)), h('td', { class: 'num' }, fmt.num(k.queued)), h('td', { class: 'num' }, fmt.num(k.retry)), h('td', { class: 'num' + (k.failed ? ' crit' : '') }, fmt.num(k.failed)), h('td', { class: 'num' }, fmt.num(k.done)))))))));
-      if (!d.computers.length) body.appendChild(h('p', { class: 'faint' }, 'Κανένας υπολογιστής δεν έχει συνδεθεί: η δουλειά γίνεται (αργά) στο cloud.'));
-      for (const c of d.computers) body.appendChild(card(c));
-      if (d.cloud && d.cloud.length) body.appendChild(h('div', { class: 'panel' }, h('h4', { class: 'needs-h' }, `Στο cloud (${d.cloud.length})`), h('div', { class: 'stack s' }, d.cloud.map(jobRow))));
-      // the outside services, each apart
-      const S = d.services || {};
-      const svc = (name, x) => { const l = SVC[x.state] || SVC.unknown; return h('li', null, h('span', { class: 'pill ' + l[1] }, l[0]), ' ', h('b', null, name + ': '), x.text); };
-      body.appendChild(h('details', { class: 'lv-svc', open: true }, h('summary', null, 'Εξωτερικές υπηρεσίες'),
-        h('ul', { class: 'todo-list' },
-          (S.engines || []).map((e) => svc(e.name, e)),
-          d.computers.map((c) => svc('Ollama · ' + c.name, { state: c.ai.state === 'down' || c.ai.state === 'nomodel' ? 'crit' : 'ok', text: c.ai.text + (c.ai.models.length ? ' (' + c.ai.models.slice(0, 3).join(', ') + ')' : '') })),
-          S.db ? svc('Βάση δεδομένων', S.db) : null, S.backup ? svc('Αντίγραφο GitHub', S.backup) : null, S.cloud ? svc('Render (cloud)', S.cloud) : null,
-          (S.sites || []).map((x) => svc(x.name, x)))));
-    };
-    let n = 0;
-    const tick = async () => {
-      if (n++ > 1 && !document.body.contains(box)) return; // left the screen: no more updates
-      if (!document.hidden) { try { const d = await GET('/api/workers/live'); draw(d); failed = 0; App.economy = !!d.economy; } catch (e) { failed++; head.lastChild.textContent = 'δεν απαντά τώρα · ξανά σε λίγο'; } }
-      setTimeout(tick, App.economy ? 30000 : 8000);
-    };
-    setTimeout(tick, 0);
+  /** The queue: one line of numbers, what has no runner, by kind (closed), what the cloud runs. */
+  function queueBlock(d) {
+    const q = d.queue;
+    const box = h('div', { class: 'panel' }, h('h2', null, 'Ουρά εργασιών'));
+    box.appendChild(h('div', { class: 'lv-q' },
+      [['Στη σειρά', q.queued, ''], ['Εκτελούνται', q.withRunner, 'ok'], ['Προχωρούν', q.moving, 'ok'], ['Χωρίς εργάτη', q.orphan, q.orphan ? 'crit' : ''], ['Έληξε ο χρόνος', q.expired, q.expired ? 'warn' : ''], ['Απέτυχαν (24ω)', q.failed24, q.failed24 ? 'warn' : ''], ['Έγιναν (24ω)', q.done24, ''], ['Δόθηκαν', q.assigned, '']]
+        .map(([l, v, c]) => h('div', { class: 'lv-q-i ' + c }, h('b', null, fmt.num(v || 0)), h('span', null, l)))));
+    if (q.orphan) box.appendChild(h('div', { class: 'note crit' }, `${q.orphan === 1 ? 'Μία εργασία φαίνεται' : q.orphan + ' εργασίες φαίνονται'} σε εκτέλεση, αλλά κανένας εργάτης δεν την έχει: επιστρέφει μόνη της στη σειρά.`));
+    if (d.byKind.length) box.appendChild(h('details', { class: 'lv-more', 'data-k': 'kinds' }, h('summary', null, 'Ανά είδος εργασίας'),
+      h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl lv-tbl' }, h('thead', null, h('tr', null, ['Εργασία', 'Τώρα', 'Σειρά', 'Ξανά', 'Απέτυχαν', 'Έγιναν'].map((x, i) => h('th', i ? { class: 'num' } : null, x)))),
+        h('tbody', null, d.byKind.map((k) => h('tr', null, h('td', { title: k.label }, k.label.split(' (')[0].replace(' / συλλογή τιμών', '')), h('td', { class: 'num' }, fmt.num(k.running)), h('td', { class: 'num' }, fmt.num(k.queued)), h('td', { class: 'num' }, fmt.num(k.retry)), h('td', { class: 'num' + (k.failed ? ' crit' : '') }, fmt.num(k.failed)), h('td', { class: 'num' }, fmt.num(k.done)))))))));
+    if (d.cloud && d.cloud.length) box.appendChild(h('div', null, h('h4', { class: 'needs-h' }, `Στο cloud (${d.cloud.length})`), h('div', { class: 'stack s' }, d.cloud.map(jobRow))));
     return box;
-  };
+  }
+
+  /** The services that «Κατάσταση συστήματος» does not already say: each search engine, each of our sites. */
+  function serviceLines(d) {
+    const S = (d && d.services) || {};
+    return [].concat(
+      (S.engines || []).map((e) => ({ id: 'engine-' + e.id, label: 'Μηχανή ' + e.name, level: SVC_LEVEL[e.state] || 'unknown', state: e.state, text: e.text })),
+      (S.sites || []).map((x) => ({ id: 'site-' + x.name, label: x.name, level: SVC_LEVEL[x.state] || 'unknown', state: x.state, text: x.text })));
+  }
+
+  /** Redraw a box without closing what the person opened (and without opening what they closed). */
+  function keepOpen(box, draw) {
+    const was = new Map([...box.querySelectorAll('details[data-k]')].map((d) => [d.getAttribute('data-k'), d.open]));
+    draw();
+    for (const d of box.querySelectorAll('details[data-k]')) { const k = d.getAttribute('data-k'); if (was.has(k)) d.open = was.get(k); }
+  }
+
+  App.sysLive = { keepOpen, jobRow, computerCard, queueBlock, serviceLines, time, load: () => GET('/api/workers/live') };
 })();
