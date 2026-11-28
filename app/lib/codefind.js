@@ -118,6 +118,14 @@ function itemOf(site, p, prev, needs) {
 }
 
 /** The products to look up, those with the most important gaps first (code, price, EAN, photos, brand; in stock; dearer). */
+// The version of the research's rules (28/11 §26 «προϊόντα που ερευνήθηκαν με παλιά κριτήρια»): kept with every result.
+//   1 (no «rv») — before 28/11: photos without «which variant they show» on older results, engines without the states
+//                 consent / server error / memory of searches
+//   2 — 28/11: photos tied to OUR variant on every hit, the engines' real states, the memory of searches
+// A result of older rules is researched again ONLY when the product still lacks something (never the whole catalog),
+// after the products never researched, and its old result is kept until the new one comes.
+const RESEARCH_VERSION = 2;
+const oldRules = (prev) => !!(prev && prev.status && (Number(prev.rv) || 1) < RESEARCH_VERSION);
 function candidates(limit) {
   const catalog = require('./catalog');
   const L = catalog.links();
@@ -136,8 +144,9 @@ function candidates(limit) {
       const prev = d.products[k];
       const left = prev && prev.status ? openNeeds(needs, prev.hits) : needs;
       if (!left.length) continue;
-      if (dueAt(prev) > now) continue;
-      const score = left.reduce((a, n) => a + WEIGHT[n], 0) + (prev ? 0 : 3) + (p.inStock !== false ? 1 : 0);
+      const old = oldRules(prev) && now - new Date(prev.at || 0).getTime() > 864e5;
+      if (dueAt(prev) > now && !old) continue;
+      const score = left.reduce((a, n) => a + WEIGHT[n], 0) + (prev ? 0 : 3) + (p.inStock !== false ? 1 : 0) - (old && dueAt(prev) > now ? 1 : 0);
       out.push(Object.assign(itemOf(site, p, prev, left), { rank: Math.min(...left.map((x) => ORDER[x])), score }));
       if (limit && out.length > limit * 4) break; // enough to choose from (never the whole catalog in memory twice)
     }
@@ -146,6 +155,44 @@ function candidates(limit) {
   return out.slice(0, limit || out.length);
 }
 
+/**
+ * Which products need research again, and why (28/11 §26) — counted, never run all at once:
+ * never (never researched, something missing) · oldRules (older rules, something still missing) · failed (the last
+ * research failed: engines, pages) · stale (over 60 days, something missing) · open (researched by today's rules, due
+ * later by its schedule) · notNeeded (nothing missing). → { counts, at }
+ */
+let restudyMemo = null;
+function restudy(fresh) {
+  if (!fresh && restudyMemo && Date.now() - restudyMemo.t < 10 * 60000) return restudyMemo.v; // (asked by Σύστημα every 20″)
+  const v = restudy0();
+  restudyMemo = { t: Date.now(), v };
+  return v;
+}
+function restudy0() {
+  const catalog = require('./catalog');
+  const L = catalog.links();
+  const d = data();
+  const mk = require('./market').results();
+  const lim = limits();
+  const now = Date.now();
+  const counts = { never: 0, oldRules: 0, failed: 0, stale: 0, open: 0, notNeeded: 0 };
+  for (const site of catalog.SITES) {
+    for (const p of catalog.load(site).products) {
+      if (p.type === 'variation' || p.status === 'draft' || p.status === 'private') continue;
+      if (site === 'st' && L.stToSf.has(p.id)) continue;
+      const needs = needsOf(p, mk[site + ':' + p.id] || { stats: null }, lim);
+      const prev = d.products[site + ':' + p.id];
+      const left = prev && prev.status ? openNeeds(needs, prev.hits) : needs;
+      if (!left.length) { counts.notNeeded++; continue; }
+      if (!prev) counts.never++;
+      else if (oldRules(prev)) counts.oldRules++;
+      else if (FAILED.has(prev.status)) counts.failed++;
+      else if (now - new Date(prev.at || 0).getTime() > 60 * 864e5) counts.stale++;
+      else counts.open++;
+    }
+  }
+  return { counts, at: new Date(now).toISOString(), version: RESEARCH_VERSION };
+}
 /** The products a person chose (or one product) — searched now, whatever the schedule. mode 'full': the whole plan. */
 function itemsFor(keys, mode) {
   const catalog = require('./catalog');
@@ -646,6 +693,7 @@ function save(results) {
         const gotNew = (r.hits || []).length > 0;
         Object.assign(e, {
           status: r.status, okAt: ok ? now : (prev && prev.okAt) || null, queries: r.queries || 0, needsLeft: r.needsLeft || [], sum: r.sum || null,
+          rv: Number(r.rv) || 1, // (by which rules: older ones are researched again where something is still missing)
           rounds: ((prev && prev.rounds) || 0) + 1,
           fails: FAILED.has(r.status) ? ((prev && prev.fails) || 0) + 1 : 0,
           empties: ok && !gotNew ? ((prev && prev.empties) || 0) + 1 : 0,
@@ -925,4 +973,4 @@ function status() {
   return { looked: all.filter((e) => !FAILED.has(e.status)).length, withCode: all.filter((e) => (e.hits || []).length).length, waiting: candidates(2000).length, byStatus: by, failed: all.filter((e) => FAILED.has(e.status)).length, sites: Object.keys(d.shops).length };
 }
 
-module.exports = { lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };
+module.exports = { RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };

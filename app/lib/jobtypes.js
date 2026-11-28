@@ -165,7 +165,7 @@ function cleanResearch(r) {
   const CLS = ['competitor', 'supplier', 'maker', 'marketplace', 'irrelevant', 'shop', 'own'];
   const cls = (v) => (CLS.includes(v) ? v : '');
   const at = (v) => (/^\d{4}-\d\d-\d\dT/.test(String(v || '')) ? str(v, 30) : U.nowIso());
-  const out = { read: Number(r.read) || 0, hits: r.hits.slice(0, 20).filter((h) => h && typeof h === 'object').map((h) => ({
+  const out = { rv: require('./codefind').RESEARCH_VERSION, read: Number(r.read) || 0, hits: r.hits.slice(0, 20).filter((h) => h && typeof h === 'object').map((h) => ({
     host: str(h.host, 100), url: url(h.url), name: str(h.name, 200), brand: str(h.brand, 60), code: str(h.code, 60), sku: str(h.sku, 60), mpn: str(h.mpn, 60),
     ean: String(h.ean || '').replace(/\D/g, '').slice(0, 14), price: num(h.price), regular: num(h.regular),
     currency: str(h.currency, 5).toUpperCase(), avail: avail(h.avail), priceKind: ['single', 'from', 'other-colour'].includes(h.priceKind) ? h.priceKind : 'single',
@@ -267,14 +267,15 @@ function registerCodes() {
         if (!r) break; // blocked: what is left stays for later (never written as «nothing found»)
         results[it.k] = r; sent[it.k] = r;
         // handed in as it goes: a computer switched off in the middle loses nothing that was found
-        if (api.partial && Object.keys(sent).length >= 3) { await api.partial({ results: sent }); sent = {}; }
+        // (every product, as soon as it is done: a computer switched off loses at most the product it was on — 28/11 §21)
+        if (api.partial && Object.keys(sent).length >= 1) { await api.partial({ results: sent }); sent = {}; }
         if (r.status === 'blocked' && api.cloud) break;
         if (r.status === 'cancelled') break;
         sfind.count('product');
         i++;
       }
       if (api.partial && Object.keys(sent).length) await api.partial({ results: sent });
-      if (aiTools && aiTools.stats.calls) api.log(`AI του υπολογιστή: ${aiTools.stats.calls} ερωτήσεις, ${Math.round(aiTools.stats.ms / 1000)}″, ${aiTools.stats.tokens} tokens`);
+      if (aiTools && (aiTools.stats.calls || aiTools.stats.skipped || aiTools.stats.failed)) api.log(`AI του υπολογιστή: ${aiTools.stats.calls} ερωτήσεις, ${Math.round(aiTools.stats.ms / 1000)}″, ${aiTools.stats.tokens} tokens` + (aiTools.stats.skipped ? ` · ${aiTools.stats.skipped} χωρίς AI (περίμεναν πολύ τη σειρά τους· η σελίδα μένει «αμφίβολη»)` : '') + (aiTools.stats.failed ? ` · ${aiTools.stats.failed} απέτυχαν` : ''));
       return { results };
     },
     async applyPartial(job, result) {

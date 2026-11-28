@@ -125,16 +125,31 @@ function remember(task, text, v) {
 let lockSeq = 0;
 const waiting = new Map();
 let localBusy = Promise.resolve();
-function withLock(fn) {
+// A runner waits for the computer's AI at most this long (28/11: 12 runners in a row behind ONE Ollama were all waiting
+// — the AI «always busy», the research slow). Not waited for = not asked: the page stays «doubtful» (never accepted).
+const AI_WAIT_MS = Math.max(5000, Number(process.env.SFK_AI_WAIT_MS) || 45000);
+function withLock(fn, maxWait) {
   if (process.env.SFK_RUNNER && process.send) {
     const id = ++lockSeq;
-    if (!withLock.on) { withLock.on = true; process.on('message', (m) => { if (m && m.t === 'ailock' && waiting.has(m.id)) { const f = waiting.get(m.id); waiting.delete(m.id); f(); } }); }
-    return new Promise((ok) => { waiting.set(id, ok); process.send({ t: 'ailock', id }); }).then(async () => { try { return await fn(); } finally { try { process.send({ t: 'aiunlock' }); } catch (_) { /* gone */ } } });
+    if (!withLock.on) {
+      withLock.on = true;
+      process.on('message', (m) => {
+        if (!m || m.t !== 'ailock') return;
+        const f = waiting.get(m.id);
+        if (f) { waiting.delete(m.id); f(); } else { try { process.send({ t: 'aiunlock' }); } catch (_) { /* parent gone */ } } // (given after we stopped waiting: given back at once)
+      });
+    }
+    return new Promise((ok) => {
+      const t = setTimeout(() => { if (waiting.delete(id)) { try { process.send({ t: 'aicancel', id }); } catch (_) { /* parent gone */ } ok(SKIP); } }, maxWait || AI_WAIT_MS);
+      waiting.set(id, () => { clearTimeout(t); ok(null); });
+      process.send({ t: 'ailock', id });
+    }).then(async (skip) => { if (skip === SKIP) return SKIP; try { return await fn(); } finally { try { process.send({ t: 'aiunlock' }); } catch (_) { /* parent gone */ } } });
   }
   const run = localBusy.then(fn, fn);
   localBusy = run.catch(() => {});
   return run;
 }
+const SKIP = Symbol('ai-skipped');
 
 /**
  * The AI of a shop's computer for its research jobs: that computer's Ollama, asked directly (no trip to the cloud).
@@ -143,7 +158,8 @@ function withLock(fn) {
 function forWorker(api, wanted) {
   const localai = require('./localai');
   let model = null, base = null, off = false;
-  const stats = { calls: 0, ms: 0, tokens: 0, failed: 0 };
+  const stats = { calls: 0, ms: 0, tokens: 0, failed: 0, skipped: 0 };
+  let failsInRow = 0;
   const ready = async () => {
     if (off) return false;
     if (model) return true;
@@ -161,15 +177,18 @@ function forWorker(api, wanted) {
     if (!(await ready())) return null;
     const hit = cached(task, model + '|' + prompt);
     if (hit !== undefined) return hit;
-    return withLock(async () => {
+    if (failsInRow >= 3) return null; // (the AI failed 3 times in a row in this job: not asked again here)
+    const out = await withLock(async () => {
       for (const fmt of [schema, 'json']) {
         const t0 = Date.now();
         let j;
         try { j = await localai.ollamaFetch(base, '/api/generate', { model, prompt, stream: false, keep_alive: '15m', format: fmt, options: { temperature: 0, num_ctx: 4096, num_predict: maxTokens || 300 } }, { timeout: 90000, signal: api && api.signal }); } catch (e) {
           stats.failed++;
           if (fmt !== 'json' && /format|schema/i.test(e.message)) continue;
+          failsInRow++;
           return null;
         }
+        failsInRow = 0;
         stats.calls++; stats.ms += Date.now() - t0; stats.tokens += (Number(j.eval_count) || 0) + (Number(j.prompt_eval_count) || 0);
         let obj = null;
         try { obj = JSON.parse(localai.cleanAnswer(j.response)); } catch (_) { obj = null; }
@@ -178,6 +197,8 @@ function forWorker(api, wanted) {
       }
       return null;
     });
+    if (out === SKIP) { stats.skipped = (stats.skipped || 0) + 1; return null; }
+    return out;
   };
   return {
     stats,
@@ -203,4 +224,4 @@ async function judgeFor(our, page, det) {
   return Object.assign({ model: a.model, ms: a.ms }, a.data);
 }
 
-module.exports = { suggestPrompt, forWorker, suggestFor, judgeFor, cleanQueries, cleanJudge, cleanSuggest, queryPrompt, judgePrompt, QUERY_SCHEMA, JUDGE_SCHEMA, SUGGEST_SCHEMA, withLock };
+module.exports = { withLock, SKIP, AI_WAIT_MS, suggestPrompt, forWorker, suggestFor, judgeFor, cleanQueries, cleanJudge, cleanSuggest, queryPrompt, judgePrompt, QUERY_SCHEMA, JUDGE_SCHEMA, SUGGEST_SCHEMA, withLock };

@@ -41,6 +41,8 @@ function ensureLauncher(opts) {
     if (have === null) { fs.writeFileSync(target, text); launcher = 'placed'; }
     else if (have !== text) { fs.writeFileSync(path.join(home, 'SF-Kentro.new.cmd'), text); launcher = 'newer'; }
   } catch (e) { launcher = ''; state.error = 'εκκινητής: ' + e.message; }
+  // the window-less start of the icon (SF-Kentro.vbs): not running while we write it, written whenever it changed
+  try { const v = fs.readFileSync(path.join(ROOT, 'launcher', 'SF-Kentro.vbs'), 'utf8').replace(/\r?\n/g, '\r\n'); const vt = path.join(home, 'SF-Kentro.vbs'); if (!fs.existsSync(vt) || fs.readFileSync(vt, 'utf8') !== v) fs.writeFileSync(vt, v); } catch (_) { /* the icon keeps the window */ }
   let shortcut = '';
   const mk = o.shortcut || makeShortcut;
   try { shortcut = mk(target, home); } catch (_) { shortcut = ''; }
@@ -49,13 +51,26 @@ function ensureLauncher(opts) {
 }
 function makeShortcut(target, home) {
   if (process.platform !== 'win32') return '';
-  const flag = path.join(home, 'config', 'eikonidio.txt');
+  // (the same flag as the launcher's: the icon points at the window-less start once, never made again over the person's)
+  const flag = path.join(home, 'config', 'eikonidio-kryfo.txt');
   if (fs.existsSync(flag)) return 'there';
-  const ps = "$d=[Environment]::GetFolderPath('Desktop'); $l=Join-Path $d 'SF Kentro.lnk'; if (-not (Test-Path $l)) { $s=(New-Object -ComObject WScript.Shell).CreateShortcut($l); $s.TargetPath=$env:SFK_LNK_TARGET; $s.WorkingDirectory=$env:SFK_LNK_HOME; $s.IconLocation=(Join-Path $env:SystemRoot 'System32\\shell32.dll') + ',13'; $s.Description='SF Kentro'; $s.Save() }";
-  require('child_process').execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ps], { env: Object.assign({}, process.env, { SFK_LNK_TARGET: target, SFK_LNK_HOME: home }), windowsHide: true, timeout: 30000 }, (err) => {
-    if (!err) { try { fs.mkdirSync(path.dirname(flag), { recursive: true }); fs.writeFileSync(flag, new Date().toISOString()); } catch (_) { /* next start */ } }
+  const vbs = path.join(home, 'SF-Kentro.vbs');
+  const ps = "$d=[Environment]::GetFolderPath('Desktop'); $l=Join-Path $d 'SF Kentro.lnk'; $s=(New-Object -ComObject WScript.Shell).CreateShortcut($l); if (Test-Path $env:SFK_LNK_VBS) { $s.TargetPath=(Join-Path $env:SystemRoot 'System32\\wscript.exe'); $s.Arguments=[char]34 + $env:SFK_LNK_VBS + [char]34 } else { $s.TargetPath=$env:SFK_LNK_TARGET }; $s.WorkingDirectory=$env:SFK_LNK_HOME; $s.IconLocation=(Join-Path $env:SystemRoot 'System32\\shell32.dll') + ',13'; $s.Description='SF Kentro'; $s.Save()";
+  require('child_process').execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ps], { env: Object.assign({}, process.env, { SFK_LNK_TARGET: target, SFK_LNK_HOME: home, SFK_LNK_VBS: vbs }), windowsHide: true, timeout: 30000 }, (err) => {
+    if (!err && fs.existsSync(vbs)) { try { fs.mkdirSync(path.dirname(flag), { recursive: true }); fs.writeFileSync(flag, new Date().toISOString()); } catch (_) { /* next start */ } }
   });
   return 'made';
+}
+/** The phone link of this start (Cloudflare, written by the launcher) — shown in Σύστημα, no window needed. */
+function phoneLink() { try { const u = fs.readFileSync(path.join(HOME, 'kinito.txt'), 'utf8').trim(); return /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(u) ? u : ''; } catch (_) { return ''; } }
+/** The last lines of the program's log (logs\server.log of the window-less start). */
+function logTail(n) {
+  try {
+    const f = path.join(HOME, 'logs', 'server.log');
+    const st = fs.statSync(f), len = Math.min(st.size, 200000), fd = fs.openSync(f, 'r'), buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, st.size - len); fs.closeSync(fd);
+    return buf.toString('utf8').split(/\r?\n/).slice(-(n || 300)).join('\n');
+  } catch (_) { return ''; }
 }
 
 /** Is there a newer version on GitHub? (one small question: the newest commit's id, nothing downloaded) */
@@ -75,7 +90,7 @@ async function checkUpdate(opts) {
 /** → { local, canRestart, current, latest, newer, checkedAt, error, launcher, shortcut } */
 function view() {
   const cur = current();
-  return { local: isLocal(), canRestart: canRestart(), current: cur ? cur.slice(0, 7) : '', latest: state.latest ? state.latest.slice(0, 7) : '', newer: !!(state.latest && cur && state.latest !== cur), checkedAt: state.checkedAt, error: state.error, launcher: state.launcher, shortcut: state.shortcut };
+  return { phone: isLocal() ? phoneLink() : '', local: isLocal(), canRestart: canRestart(), current: cur ? cur.slice(0, 7) : '', latest: state.latest ? state.latest.slice(0, 7) : '', newer: !!(state.latest && cur && state.latest !== cur), checkedAt: state.checkedAt, error: state.error, launcher: state.launcher, shortcut: state.shortcut };
 }
 let timer = null;
 function start() {
@@ -87,4 +102,4 @@ function start() {
   timer = setInterval(tick, 30 * 60000); timer.unref();
 }
 
-module.exports = { isLocal, canRestart, ensureLauncher, launcherText, checkUpdate, view, start, state, REPO, BRANCH };
+module.exports = { HOME, phoneLink, logTail, isLocal, canRestart, ensureLauncher, launcherText, checkUpdate, view, start, state, REPO, BRANCH };

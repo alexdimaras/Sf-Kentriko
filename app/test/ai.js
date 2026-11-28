@@ -253,6 +253,39 @@ function fakeOllama(state) {
   const gen = await localai.ask('x');
   ok(gen.model === 'qwen2.5:7b', 'the model is chosen from the computers\' own lists (no extra round trip)');
 
+  section('Η κάρτα γραφικών του Ollama σταματά (CUDA 0xc0000409): στον επεξεργαστή, όχι ξανά και ξανά σφάλμα (28/11)');
+  {
+    const localai = require(APP + '/lib/localai');
+    const seen = [];
+    const g = http.createServer((q, r) => { let b = ''; q.on('data', (c) => { b += c; }); q.on('end', () => { const j = JSON.parse(b || '{}'); seen.push((j.options || {}).num_gpu); if ((j.options || {}).num_gpu === 0) { r.end(JSON.stringify({ response: 'ok', model: j.model })); return; } r.writeHead(500, { 'content-type': 'application/json' }); r.end(JSON.stringify({ error: 'llama runner process has terminated: exit status 0xc0000409 CUDA error: shared object initialization failed' })); }); });
+    await new Promise((x) => g.listen(0, '127.0.0.1', x));
+    const base = 'http://127.0.0.1:' + g.address().port;
+    localai.resetCpuOnly();
+    const a1 = await localai.ollamaFetch(base, '/api/generate', { model: 'qwen2.5:7b', prompt: 'x', options: { temperature: 0 } });
+    const a2 = await localai.ollamaFetch(base, '/api/generate', { model: 'qwen2.5:7b', prompt: 'y', options: {} });
+    ok(a1.response === 'ok' && a2.response === 'ok' && seen.join() === ',0,0' && localai.cpuOnly(), 'a GPU crash → the same question again on the processor (num_gpu 0), and the next ones go there directly for 6 hours', JSON.stringify(seen));
+    let msg = '';
+    try { localai.resetCpuOnly(); await localai.ollamaFetch(base, '/api/tags', null); } catch (e) { msg = e.code + ' ' + e.message; }
+    ok(/gpu_crash/.test(msg) && /CUDA/.test(msg), 'the reason is said plainly (not «error 500»)', msg);
+    localai.resetCpuOnly(); g.close();
+  }
+  section('Οι εργάτες δεν περιμένουν χωρίς τέλος το AI (12 εργάτες, ένα Ollama)');
+  {
+    const ar = require(APP + '/lib/airesearch');
+    // a runner of a computer: the supervisor never gives the AI (it is busy) → after the wait the page is left «doubtful»
+    const sent = [];
+    const saveSend = process.send, saveRunner = process.env.SFK_RUNNER;
+    process.env.SFK_RUNNER = '1'; process.send = (m) => { sent.push(m.t); return true; };
+    let ran = false;
+    const t0 = Date.now();
+    const out = await ar.withLock(async () => { ran = true; return 1; }, 300);
+    process.env.SFK_RUNNER = saveRunner || ''; if (!saveRunner) delete process.env.SFK_RUNNER; process.send = saveSend;
+    ok(out === ar.SKIP && !ran && sent.join() === 'ailock,aicancel' && Date.now() - t0 < 2000, 'not given in time → not asked (no endless wait), the place in the line is given back', JSON.stringify(sent));
+    ok(ar.AI_WAIT_MS >= 5000, 'the wait has a limit (45″ by default)');
+    const w = fs.readFileSync(path.join(APP, 'worker.js'), 'utf8');
+    ok(/m\.t === 'aicancel'/.test(w), 'the supervisor takes a cancelled wait out of the AI line');
+  }
+
   ol.srv.close();
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }

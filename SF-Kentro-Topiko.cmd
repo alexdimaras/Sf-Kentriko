@@ -4,11 +4,12 @@ rem  - Ti proti fora: bainei sto %LOCALAPPDATA%\SF-Kentro-Topiko kai vazei eikon
 rem  - Kathe fora: koitaei an yparxei nea ekdosi (katevazei MONO an yparxei), ksekinaei to programma, to kinito, ton worker.
 rem  - «Enimerosi tora» mesa sto programma (Systima): kleinei, enimeronetai kai ksanaanoigei mono tou.
 rem  - SF-Kentro.cmd epistrofi : o worker gyrizei sto cloud (Render). Den grafei pote sta sites.
+rem  - SF-Kentro.cmd kryfa : xoris parathyro (to kanei to eikonidio, SF-Kentro.vbs) - logs\server.log, logs\launcher.log
 rem (a newer copy of this file, left by the program: it is put in place first and started again — the block is read whole)
 if exist "%~dp0SF-Kentro.new.cmd" (
   copy /y "%~dp0SF-Kentro.new.cmd" "%~f0" >nul
   del /q "%~dp0SF-Kentro.new.cmd"
-  start "" "%~f0" %*
+  if exist "%~dp0SF-Kentro.vbs" (start "" wscript.exe "%~dp0SF-Kentro.vbs") else (start "" "%~f0" %*)
   exit /b 0
 )
 setlocal
@@ -19,8 +20,18 @@ set "SFK_REPO=alexdimaras/Sf-Kentriko"
 set "SFK_BRANCH=claude/friendly-sagan-bfjrkj"
 set "WCONF=%APPDATA%\SF-Kentro-Worker\worker.json"
 set "PORT=17321"
+set "LOGS=%DEST%\logs"
 if not exist "%CFG%" mkdir "%CFG%"
+if not exist "%LOGS%" mkdir "%LOGS%"
 if /i "%~1"=="epistrofi" goto back
+rem ---- «kryfa»: started by the icon (SF-Kentro.vbs) with no window: everything goes to logs\launcher.log ----
+if /i "%~1"=="kryfa" (
+  set "HIDDEN=1"
+  call :alreadyOn && exit /b 0
+  call "%~f0" kryfa2 >> "%LOGS%\launcher.log" 2>&1
+  exit /b
+)
+if /i "%~1"=="kryfa2" set "HIDDEN=1"
 
 rem ---- the first time: this file goes to its permanent place, with an icon on the desktop ----
 if /i "%~dp0"=="%DEST%\" goto installed
@@ -41,8 +52,8 @@ echo  =========
 echo  1/4 Elegxos gia nea ekdosi...
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol='Tls12'; $v=Join-Path $env:DEST 'ekdosi.txt'; $have=''; if (Test-Path $v) { $have=(Get-Content $v -Raw).Trim() }; $ok=Test-Path (Join-Path $env:DEST 'app\server.js'); $sha=''; try { $sha=(Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Uri ('https://api.github.com/repos/' + $env:SFK_REPO + '/commits/' + $env:SFK_BRANCH) -Headers @{ Accept='application/vnd.github.sha'; 'User-Agent'='sf-kentro' }).Content.Trim() } catch { }; if ($ok -and $sha -and $sha -eq $have) { Write-Host ('     idia ekdosi (' + $sha.Substring(0,7) + '): tipota na katevei'); exit 0 }; if ($ok -and -not $sha) { Write-Host '     to GitHub den apantise: ksekinaei i ekdosi pou yparxei'; exit 0 }; Write-Host '     katevasma tis neas ekdosis...'; $z=Join-Path $env:TEMP 'sf-kentro.zip'; $t=Join-Path $env:TEMP 'sf-kentro-nea'; Invoke-WebRequest -UseBasicParsing -Uri ('https://github.com/' + $env:SFK_REPO + '/archive/refs/heads/' + $env:SFK_BRANCH + '.zip') -OutFile $z; if (Test-Path $t) { Remove-Item -Recurse -Force $t }; Expand-Archive -Path $z -DestinationPath $t -Force; $src=(Get-ChildItem $t | Select-Object -First 1).FullName; foreach ($d in 'app','runtime') { $p=Join-Path $env:DEST $d; if (Test-Path $p) { Remove-Item -Recurse -Force $p }; Copy-Item -Recurse (Join-Path $src $d) $p }; Remove-Item -Force $z; Remove-Item -Recurse -Force $t; Set-Content -Path $v -Value $sha -NoNewline; $n=Join-Path $env:DEST 'app\launcher\SF-Kentro.cmd'; $me=Join-Path $env:DEST 'SF-Kentro.cmd'; if ((Test-Path $n) -and ((Get-FileHash $n).Hash -ne (Get-FileHash $me).Hash)) { Copy-Item $n (Join-Path $env:DEST 'SF-Kentro.new.cmd') -Force; exit 3 }; Write-Host ('     nea ekdosi ' + $(if ($sha) { $sha.Substring(0,7) } else { '' }) + ' egkatastathike'); exit 0"
 if errorlevel 3 if not errorlevel 4 (
-  rem (the new version brings a new copy of this file too: started again with it)
-  start "" "%DEST%\SF-Kentro.cmd"
+  rem (the new version brings a new copy of this file too: started again with it — hidden if it was hidden)
+  if defined HIDDEN (start "" wscript.exe "%DEST%\SF-Kentro.vbs") else (start "" "%DEST%\SF-Kentro.cmd")
   exit /b 0
 )
 if errorlevel 1 if not exist "%DEST%\app\server.js" goto nodl
@@ -50,6 +61,10 @@ for /f "usebackq delims=" %%a in ("%DEST%\ekdosi.txt") do set "SFK_LOCAL_SHA=%%a
 
 rem ---- the address of the database: asked ONCE, kept only in this computer ----
 if exist "%CFG%\db.txt" goto haveDb
+if defined HIDDEN (
+  start "" "%DEST%\SF-Kentro.cmd"
+  exit /b 0
+)
 echo.
 echo  2/4 Xreiazetai MIA fora i dieuthynsi tis vasis (SFK_DATABASE_URL).
 echo      Pou ti vriskeis: supabase.com - to project sou - Connect - Session pooler (i Render - Environment).
@@ -73,7 +88,8 @@ if not exist "%DEST%\cloudflared.exe" goto run
 del /q "%DEST%\tunnel.log" >nul 2>&1
 del /q "%DEST%\kinito.txt" >nul 2>&1
 > "%DEST%\tunnel.cmd" echo @"%%~dp0cloudflared.exe" tunnel --no-autoupdate --url http://127.0.0.1:%PORT% 2^> "%%~dp0tunnel.log"
-start "SF Kentro - syndesi kinitou (min to kleiseis)" /min "%DEST%\tunnel.cmd"
+rem (in the background of this same window: no second window; the link is also shown inside the program, Systima)
+start "" /b cmd /c "%DEST%\tunnel.cmd"
 start "" /b powershell -NoProfile -ExecutionPolicy Bypass -Command "for ($i=0; $i -lt 60; $i++) { Start-Sleep 2; $m = Select-String -Path (Join-Path $env:DEST 'tunnel.log') -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($m) { $u = $m.Matches[0].Value; Set-Content -Path (Join-Path $env:DEST 'kinito.txt') -Value $u; Write-Host ''; Write-Host ' ===> Apo to kinito anoikse:' $u; Write-Host '      (allazei otan kleiseis kai ksanaanoikseis to SF Kentro)'; Write-Host ''; break } }"
 goto run
 :tunnelOn
@@ -86,6 +102,9 @@ echo  MIN kleiseis ayto to parathyro (kleinei to programma).
 echo.
 if not defined SFK_OPENED start "" "http://127.0.0.1:%PORT%"
 set "SFK_OPENED=1"
+rem (the icon: the newest launcher files, and the icon itself pointing at the window-less start)
+if exist "%DEST%\app\launcher\SF-Kentro.vbs" copy /y "%DEST%\app\launcher\SF-Kentro.vbs" "%DEST%\SF-Kentro.vbs" >nul
+if exist "%DEST%\SF-Kentro.vbs" if not exist "%CFG%\eikonidio-kryfo.txt" powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'SF Kentro.lnk')); $s.TargetPath=(Join-Path $env:SystemRoot 'System32\wscript.exe'); $s.Arguments=[char]34 + (Join-Path $env:DEST 'SF-Kentro.vbs') + [char]34; $s.WorkingDirectory=$env:DEST; $s.IconLocation=(Join-Path $env:SystemRoot 'System32\shell32.dll') + ',13'; $s.Description='SF Kentro'; $s.Save(); Set-Content -Path (Join-Path $env:CFG 'eikonidio-kryfo.txt') -Value 'ok'"
 set "SFK_MODE=server"
 set "SFK_LOCAL=1"
 set "SFK_DATA=%DEST%\data"
@@ -94,13 +113,39 @@ set "SFK_DATABASE_URL_FILE=%CFG%\db.txt"
 set "SFK_SECRET_KEY_FILE=%CFG%\secret.txt"
 set "SFK_BANDWIDTH_GB=100000"
 set "SFK_KEEP_AWAKE=0"
-"%DEST%\runtime\node.exe" "%DEST%\app\server.js"
-rem (4 = «Ενημέρωση τώρα» from the program: update and start again, the phone link stays the same)
-if "%errorlevel%"=="4" goto update
+:runNode
+if defined HIDDEN (
+  rem (the log of the program: kept at ~5 MB, the previous one beside it)
+  for %%f in ("%LOGS%\server.log") do if %%~zf GTR 5000000 move /y "%LOGS%\server.log" "%LOGS%\server.old.log" >nul
+  "%DEST%\runtime\node.exe" "%DEST%\app\server.js" >> "%LOGS%\server.log" 2>&1
+) else (
+  "%DEST%\runtime\node.exe" "%DEST%\app\server.js"
+)
+set "CODE=%errorlevel%"
+rem (4 = «Ενημέρωση τώρα» / «Επανεκκίνηση» from the program: update and start again, the phone link stays the same)
+if "%CODE%"=="4" goto update
+if "%CODE%"=="0" goto stopped
+rem (it stopped by itself: started again, up to 3 times; then said in a message — never silently)
+set /a CRASHES+=1
+echo  [%date% %time%] to programma stamatise me kodiko %CODE% (fora %CRASHES%)
+if %CRASHES% LEQ 3 (
+  timeout /t 10 /nobreak >nul
+  goto runNode
+)
+if defined HIDDEN powershell -NoProfile -Command "Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show('SF Kentro: to programma stamatise 4 fores. Des to arxeio ' + $env:LOGS + '\server.log kai ksanaanoixe to apo to eikonidio.', 'SF Kentro') | Out-Null"
+:stopped
+taskkill /im cloudflared.exe /f >nul 2>&1
+if defined HIDDEN exit /b 0
 echo.
 echo  To programma stamatise. Patise ena koumpi gia na kleisei.
-taskkill /im cloudflared.exe /f >nul 2>&1
 pause >nul
+exit /b 0
+
+rem ---- is the program already running? (a second click on the icon only opens the browser) ----
+:alreadyOn
+powershell -NoProfile -ExecutionPolicy Bypass -Command "try { $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 -Uri ('http://127.0.0.1:' + $env:PORT + '/ping'); if ($r.StatusCode -eq 200) { exit 0 } } catch { }; exit 1"
+if errorlevel 1 exit /b 1
+start "" "http://127.0.0.1:%PORT%"
 exit /b 0
 
 :back

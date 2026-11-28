@@ -170,7 +170,9 @@ function underQuota(id, perDay) {
 function apiEngines(cfg) {
   const c = cfg || {};
   const out = [];
-  if (c.searxng && /^https?:\/\//.test(String(c.searxng.url || ''))) {
+  // (the SearXNG of the shop's PC — 127.0.0.1 — is that computer's: the cloud never asks its own loopback for it)
+  const loop = (u) => /^https?:\/\/(127\.|localhost|\[::1\])/i.test(String(u || ''));
+  if (c.searxng && /^https?:\/\//.test(String(c.searxng.url || '')) && !(loop(c.searxng.url) && process.env.RENDER)) {
     const base = String(c.searxng.url).replace(/\/+$/, '');
     out.push({ id: 'searxng', name: 'SearXNG', api: true, own: true, perDay: Number(c.searxng.perDay) || 0, url: (q) => `${base}/search?format=json&language=el&q=${encodeURIComponent(q)}`, parse: (j) => (j.results || []).map((r) => ({ url: r.url, title: r.title || '', snippet: r.content || '' })) });
   }
@@ -224,7 +226,56 @@ async function paced(eng, state) {
  * Every search engine that answers, together (more shops than one engine shows): the results merged by address,
  * in the order they came. An engine that turns us away is left for this round; all of them → Blocked.
  */
+// ---------- the memory of searches (28/11 §21: «να μην ξανακάνει όλες τις αναζητήσεις που έχουν ήδη γίνει») ----------
+// A search that answered is kept for 3 days on this computer: a product whose research was cut (the computer switched
+// off, the program restarted) is taken up again without asking the engines the same questions. A file per process
+// (no two runners write the same file), read by all; only answers with results; never a secret in it.
+const QCACHE_MS = 3 * 864e5;
+let qmem = null, qfile = '';
+function qdir() {
+  if (process.env.SFK_QCACHE === '0') return '';
+  const base = process.env.SFK_QCACHE_DIR || (process.env.LOCALAPPDATA ? require('path').join(process.env.LOCALAPPDATA, 'SF-Kentro-Worker', 'search-cache') : require('path').join(require('os').homedir(), '.sf-kentro', 'search-cache'));
+  return base;
+}
+function qload() {
+  if (qmem) return qmem;
+  qmem = new Map();
+  const fs = require('fs'), path = require('path'), dir = qdir();
+  if (!dir) return qmem;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')).map((f) => ({ f, t: fs.statSync(path.join(dir, f)).mtimeMs })).sort((a, b) => a.t - b.t);
+    let size = 0;
+    for (const x of files) {
+      if (Date.now() - x.t > QCACHE_MS) { try { fs.unlinkSync(path.join(dir, x.f)); } catch (_) { /* another runner */ } continue; }
+      const text = fs.readFileSync(path.join(dir, x.f), 'utf8'); size += text.length;
+      for (const line of text.split('\n')) { if (!line) continue; try { const e = JSON.parse(line); if (e && e.q && Date.now() - e.at < QCACHE_MS) qmem.set(e.q, e); } catch (_) { /* a cut line */ } }
+    }
+    if (size > 20 * 1048576 && files.length > 1) try { fs.unlinkSync(path.join(dir, files[0].f)); } catch (_) { /* next time */ }
+    qfile = path.join(dir, `q-${process.pid}-${Date.now().toString(36)}.jsonl`);
+  } catch (_) { qfile = ''; }
+  return qmem;
+}
+// (on a computer's runners — or when asked: SFK_QCACHE=1; never in the cloud, whose disk is wiped at every restart)
+const qon = () => process.env.SFK_QCACHE === '1' || (!!process.env.SFK_RUNNER && process.env.SFK_QCACHE !== '0');
+function qget(q) { if (!qon()) return null; const e = qload().get(q); return e && Date.now() - e.at < QCACHE_MS ? e : null; }
+function qput(q, list) {
+  if (!qon()) return;
+  const e = { q, at: Date.now(), list: list.slice(0, 40).map((x) => ({ url: x.url, title: String(x.title || '').slice(0, 200), snippet: String(x.snippet || '').slice(0, 300), rank: x.rank, engine: x.engine })) };
+  qload().set(q, e);
+  if (qfile) try { require('fs').appendFileSync(qfile, JSON.stringify(e) + '\n'); } catch (_) { /* a memory only */ }
+}
+function qreset() { qmem = null; qfile = ''; }
+
 async function searchWide(q, state) {
+  // asked already (this computer, the last 3 days) with results: the same answer, no engine asked again
+  const hit = state.noCache ? null : qget(q);
+  if (hit && hit.list.length) { const l = hit.list.map((x) => Object.assign({}, x)); l.engines = [{ id: 'cache', state: 'ok', n: l.length }]; l.cached = true; return l; }
+  const list = await searchWide0(q, state);
+  if (list.length && (list.engines || []).some((e) => e.state === 'ok' && e.n > 0)) qput(q, list);
+  return list;
+}
+async function searchWide0(q, state) {
   const out = [], seen = new Set();
   // what each engine did with this search (kept with the research of the product: «which engines, how many results»)
   const engines = [];
@@ -521,4 +572,4 @@ function dismiss(key, undo) {
   return { ok: true };
 }
 
-module.exports = { downUntil, consentPage, REFUSED, askPermit, apiEngines, MARKETPLACE, parseYahoo, count, targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor, search, searchWide, NEVER, Blocked };
+module.exports = { qget, qreset, QCACHE_MS, downUntil, consentPage, REFUSED, askPermit, apiEngines, MARKETPLACE, parseYahoo, count, targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor, search, searchWide, NEVER, Blocked };

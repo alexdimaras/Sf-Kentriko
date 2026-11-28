@@ -718,6 +718,18 @@ const routes = {
     setTimeout(() => process.exit(4), 600).unref();
     return { ok: true };
   },
+  // the program on the PC, started without a window: stopped / its log read from inside the program
+  'POST /api/system/stop': async () => {
+    const la = require('./lib/localapp');
+    if (!la.canRestart()) throw new Error('Τερματισμός από εδώ γίνεται μόνο όταν το πρόγραμμα ανοίγει από το εικονίδιο «SF Kentro».');
+    try { require('./lib/bandwidth').flush(); } catch (_) { /* a counter only */ }
+    try { require('./lib/photohash').flush(); } catch (_) { /* a cache only */ }
+    await Promise.race([cloudsave.save('τέλος', { force: true }), new Promise((r) => setTimeout(r, 20000))]).catch(() => {});
+    events.record({ severity: 'info', service: 'server', code: 'LOCAL_STOP', message: 'Τερματισμός του προγράμματος στον υπολογιστή (από την οθόνη).' });
+    setTimeout(() => process.exit(0), 600).unref();
+    return { ok: true };
+  },
+  'GET /api/system/log': () => ({ text: require('./lib/localapp').logTail(400) }),
   'POST /api/system/repair': (b, _q, ctx) => require('./lib/repair').run(String(b.id || ''), repairDeps(), { force: true, by: ctx.user ? 'διαχειριστή' : '' }),
   // the program's log of what went wrong (lib/events.js) and the «πακέτο διάγνωσης για AI» (lib/diagnostics.js)
   'GET /api/diagnostics': (q) => ({ events: events.query({ severity: q.severity, service: q.service, code: q.code, limit: q.limit }), summary: events.summary() }),
@@ -759,7 +771,7 @@ const routes = {
 };
 // server mode: open without a session / only for administrators
 const PUBLIC_ROUTES = new Set(['GET /api/session', 'POST /api/login', 'POST /api/setup', 'POST /api/logout']);
-const ADMIN_ROUTES = new Set(['POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
+const ADMIN_ROUTES = new Set(['POST /api/system/stop', 'GET /api/system/log', 'POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
 
 const OPEN_WHEN_LOCKED = new Set(['GET /api/lock', 'POST /api/unlock', 'POST /api/shutdown', 'GET /api/session']);
 function safeEq(a, b) { a = Buffer.from(String(a || '')); b = Buffer.from(String(b || '')); return a.length === b.length && crypto.timingSafeEqual(a, b); }
@@ -1179,11 +1191,23 @@ async function systemStatus() {
       `${mb(bw.used)} από ${mb(bw.limit)} αυτόν τον μήνα (εκτίμηση) · ~${mb(bw.perDay)}/μέρα → ~${mb(bw.projected)} ως το τέλος του μήνα${top ? ' · ' + top : ''}${bw.level === 'economy' ? ' · ΟΙΚΟΝΟΜΙΑ: τα μεγάλα αρχεία γράφονται σπανιότερα, οι οθόνες ανανεώνονται πιο αργά' : bw.level === 'strict' ? ' · ΚΟΝΤΑ ΣΤΟ ΟΡΙΟ: μόνο τα απαραίτητα, το αντίγραφο GitHub περιμένει τον επόμενο μήνα' : ''}`); }
   // the update of the computers: can the cloud build it? (24/11: it never could on Render — worker.js was not in the
   // image — and every computer got «HTTP 400»)
+  // SearXNG on the PC: running, being set up (and which step), or why not
+  { const sx = require('./lib/searxng').view();
+    if (sx.on && sx.ready) add('searxng', 'SearXNG (μηχανή αναζήτησης στον υπολογιστή)', true, 'ok', `Τρέχει (${sx.url}): DuckDuckGo, Google, Brave, Qwant μαζί — μία ακόμα μηχανή της έρευνας.`);
+    else if (sx.on && sx.error) add('searxng', 'SearXNG (μηχανή αναζήτησης στον υπολογιστή)', false, 'warn', `Δεν στήθηκε (${sx.step || '—'}): ${sx.error}. Ξαναδοκιμάζει στην επόμενη εκκίνηση· οι άλλες μηχανές δουλεύουν κανονικά.`);
+    else if (sx.on) add('searxng', 'SearXNG (μηχανή αναζήτησης στον υπολογιστή)', false, 'unknown', `Στήνεται μόνο του (μία φορά, 5–10 λεπτά): ${sx.step || 'ξεκινά σε λίγο'}.`); }
   // the program itself on the shop's PC: the newest version? (asked every 30′; «Ενημέρωση τώρα» starts it again by itself)
   { const la = require('./lib/localapp'); const lv = la.view();
     if (lv.local && !lv.canRestart) add('program', 'Έκδοση προγράμματος', false, 'warn', 'Άνοιγε το πρόγραμμα από το εικονίδιο «SF Kentro» στην επιφάνεια εργασίας: ενημερώνεται μόνο του (το SF-Kentro-Topiko.cmd δεν χρειάζεται πια).');
     else if (lv.local && lv.newer) items.push({ id: 'program', label: 'Έκδοση προγράμματος', ok: false, state: 'warn', text: `Υπάρχει νέα έκδοση (${lv.current} → ${lv.latest}). «Ενημέρωση τώρα»: κλείνει, ενημερώνεται και ξανανοίγει μόνο του σε 1–2 λεπτά.`, action: { label: 'Ενημέρωση τώρα', post: '/api/system/update-now', done: 'Το πρόγραμμα ενημερώνεται: η σελίδα ξανανοίγει μόνη της σε 1–2 λεπτά.' } });
-    else if (lv.local) add('program', 'Έκδοση προγράμματος', true, 'ok', `Η τελευταία (${lv.current || '—'})${lv.checkedAt ? ' · έλεγχος ' + new Date(lv.checkedAt).toLocaleTimeString('el-GR', { timeZone: 'Europe/Athens', hour: '2-digit', minute: '2-digit' }) : ''}${lv.error ? ' · ο τελευταίος έλεγχος δεν έγινε: ' + lv.error : ''}.`); }
+    else if (lv.local) add('program', 'Έκδοση προγράμματος', true, 'ok', `Η τελευταία (${lv.current || '—'})${lv.checkedAt ? ' · έλεγχος ' + new Date(lv.checkedAt).toLocaleTimeString('el-GR', { timeZone: 'Europe/Athens', hour: '2-digit', minute: '2-digit' }) : ''}${lv.error ? ' · ο τελευταίος έλεγχος δεν έγινε: ' + lv.error : ''}.`);
+    // (no window: restart, stop and the log are here — and the phone link of this start)
+    const pl = items.find((x) => x.id === 'program');
+    if (pl && lv.canRestart) pl.actions = [
+      { label: 'Επανεκκίνηση', post: '/api/system/update-now', confirm: 'Επανεκκίνηση του προγράμματος; Ξανανοίγει μόνο του σε 1–2 λεπτά (ό,τι τρέχει συνεχίζει μετά).', done: 'Επανεκκίνηση: η σελίδα ξανανοίγει μόνη της σε 1–2 λεπτά.' },
+      { label: 'Τερματισμός', post: '/api/system/stop', confirm: 'Τερματισμός του προγράμματος; Για να ξανανοίξει: το εικονίδιο «SF Kentro». Οι έρευνες που τρέχουν συνεχίζουν από εκεί που έμειναν.', done: 'Το πρόγραμμα κλείνει (όλα σωσμένα).' },
+      { label: 'Αρχείο καταγραφής', get: '/api/system/log' }];
+    if (lv.local && lv.phone) add('phone', 'Από το κινητό', true, 'ok', `${lv.phone} (αλλάζει σε κάθε άνοιγμα του προγράμματος)`); }
   { const pk = updatePackCheck(); add('update', 'Ενημέρωση υπολογιστών', pk.ok, pk.ok ? 'ok' : 'error', pk.ok ? `Έτοιμη η έκδοση ${pk.rev} για κάθε υπολογιστή (${pk.files} αρχεία).` : 'Το cloud ΔΕΝ μπορεί να φτιάξει την ενημέρωση των υπολογιστών: ' + pk.error); }
   const s = settings.all();
   if (!(s.localAI && s.localAI.enabled)) add('ai', 'AI (Ollama)', false, 'disabled', 'Κλειστό (Ρυθμίσεις → AI → «Ενεργό»).');
@@ -1205,6 +1229,8 @@ async function systemStatus() {
   // one engine resting is the normal pace (it comes back by itself); only all of them resting is a problem
   const allPaused = loads.length && ['ddg', 'bing', 'yahoo'].every((e) => paused.includes(e));
   add('research', 'Έρευνα internet', !allPaused, allPaused ? 'paused' : 'ok', `${rv.waiting} προϊόντα μένουν · ${rv.perHour} / ώρα${paused.length ? ' · σε παύση: ' + [...new Set(paused)].join(', ') + ' (ξαναδοκιμάζει μόνη της)' : ''}${act0(ws) ? '' : ' · τη δουλειά την κάνει το cloud (αργά)'}`);
+  // which products need research again, and why (counted — the queue takes them a few at a time)
+  try { const rs = require('./lib/codefind').restudy().counts; add('restudy', 'Προς έρευνα (με λόγο)', true, 'ok', `${rs.never} δεν ερευνήθηκαν ποτέ · ${rs.oldRules} με παλιά κριτήρια και κάτι λείπει · ${rs.failed} απέτυχε η τελευταία · ${rs.stale} πάνω από 60 μέρες · ${rs.open} με τα σημερινά κριτήρια, στη σειρά τους · ${rs.notNeeded} δεν χρειάζονται. Τα παλιά αποτελέσματα κρατιούνται ώσπου να έρθουν τα νέα.`); } catch (_) { /* not ready */ }
   // the search engines, the last 24 hours: an answer with results apart from an error, a pause, a page that was not results
   try {
     const ev = require('./lib/codefind').engineView();
@@ -1213,7 +1239,7 @@ async function systemStatus() {
       const tot = ids.reduce((a, k) => a + ev[k].ok + ev[k].failed + ev[k].blocked, 0);
       const useful = ids.reduce((a, k) => a + (ev[k].results > 0 ? ev[k].ok : 0), 0);
       const poor = tot >= 30 && ids.every((k) => ev[k].results < Math.max(1, ev[k].ok) * 0.5);
-      const NAME = { ddg: 'DuckDuckGo', bing: 'Bing', yahoo: 'Yahoo', searxng: 'SearXNG', brave: 'Brave', google: 'Google' };
+      const NAME = { ddg: 'DuckDuckGo', bing: 'Bing', yahoo: 'Yahoo', searxng: 'SearXNG', brave: 'Brave', google: 'Google', cache: 'Μνήμη αναζητήσεων (χωρίς νέα ερώτηση)' };
       add('engines', 'Μηχανές αναζήτησης (24 ώρες)', !poor, poor ? 'warn' : 'ok', ids.map((k) => { const e = ev[k]; return `${NAME[k] || k}: ${e.ok} απάντησαν (${e.results} αποτελέσματα)` + (e.failed ? ` · ${e.failed} σφάλμα (` + [e.net ? e.net + ' δίκτυο' : '', e.odd ? e.odd + ' χωρίς σελίδα αποτελεσμάτων' : '', e.parse ? e.parse + ' ανάγνωση' : ''].filter(Boolean).join(', ') + ')' : '').replace(' ()', '') + (e.blocked ? ` · ${e.blocked} σε παύση` + (e.rate ? ` (${e.rate} όριο ρυθμού)` : '') : ''); }).join(' · ') + (poor ? ' — οι μηχανές δίνουν λίγα αποτελέσματα. Δωρεάν λύση: δικός σας SearXNG (Ρυθμίσεις → Τιμές → Προαιρετικοί πάροχοι αναζήτησης· docs/RUNBOOKS.md).' : '') + ` (${useful} από ${tot} με αποτελέσματα)`);
     }
   } catch (_) { /* not counted yet */ }
@@ -1618,6 +1644,9 @@ function afterStart() {
   // the photos of the photo proposals, fingerprinted in the background (the same picture under another name: lib/photohash.js)
   if (process.env.SFK_PHOTO_HASH !== '0') engine.ready().then(() => require('./lib/photohash').start()).catch(() => {});
   try { require('./lib/localapp').start(); } catch (_) { /* never stops the program */ }
+  // SearXNG on the shop's PC (Windows, the program on the PC only): set up by itself once, started with the program
+  engine.ready().then(() => { try { require('./lib/searxng').start(); } catch (_) { /* said in Σύστημα */ } }).catch(() => {});
+  process.on('exit', () => { try { require('./lib/searxng').stop(); } catch (_) { /* nothing running */ } });
   engine.onChange(() => { for (const st of [...streams]) if (alive(st)) sse(st.res, { keys: ['derived-meta'] }); });
   if (SERVER) {
     // free cloud plan (Render): it sleeps after 15 minutes without visits and then needs a minute or more to wake

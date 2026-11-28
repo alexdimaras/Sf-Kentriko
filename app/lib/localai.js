@@ -35,12 +35,28 @@ function aiError(code, msg, extra) { return Object.assign(new Error(msg), { code
 function explain(status, body) {
   const m = String((body && body.error) || '').slice(0, 300);
   if (status === 404 && /model/i.test(m)) return aiError('model_missing', `Το μοντέλο δεν είναι εγκατεστημένο στο Ollama (${m}). Στο PC γράψε: ollama pull <μοντέλο>.`);
+  // the graphics card's part of Ollama crashed (seen 24–28/11 on STUDIODESKTOP: «CUDA error: shared object initialization
+  // failed», «llama runner process has terminated: exit status 0xc0000409»): the same question on the processor works
+  if (/CUDA|cudaMalloc|0xc0000409|runner process (has )?terminated|llama-server|GGML_ASSERT|ggml_cuda/i.test(m)) return aiError('gpu_crash', `Η κάρτα γραφικών (CUDA) του Ollama σταμάτησε (${m.slice(0, 160)}). Οι ερωτήσεις γίνονται στον επεξεργαστή για 6 ώρες (πιο αργά, αλλά δουλεύει).`);
   if (/memory|out of memory|insufficient/i.test(m)) return aiError('memory', `Δεν φτάνει η μνήμη του υπολογιστή για αυτό το μοντέλο (${m}). Κλείσε προγράμματα ή διάλεξε μικρότερο μοντέλο (π.χ. qwen2.5:3b).`);
   return aiError('http', `Το Ollama απάντησε με σφάλμα ${status}${m ? ': ' + m : ''}.`);
 }
 
-/** One request to an Ollama (this computer's or the one at `base`). */
+// after a crash of the graphics card's part: every question on the processor for a while (num_gpu 0), asked again once
+const CPU_HOURS = 6;
+let cpuOnlyUntil = 0;
+const cpuOnly = () => Date.now() < cpuOnlyUntil;
+/** One request to an Ollama (this computer's or the one at `base`) — with one retry on the processor after a GPU crash. */
 async function ollamaFetch(base, path, body, opts) {
+  const gen = body && (path === '/api/generate' || path === '/api/chat');
+  const send = gen && cpuOnly() ? Object.assign({}, body, { options: Object.assign({}, body.options || {}, { num_gpu: 0 }) }) : body;
+  try { return await ollamaFetch1(base, path, send, opts); } catch (e) {
+    if (!(e && e.code === 'gpu_crash') || !gen || (send.options && send.options.num_gpu === 0)) throw e;
+    cpuOnlyUntil = Date.now() + CPU_HOURS * 3600000;
+    return ollamaFetch1(base, path, Object.assign({}, body, { options: Object.assign({}, body.options || {}, { num_gpu: 0 }) }), opts);
+  }
+}
+async function ollamaFetch1(base, path, body, opts) {
   const o = opts || {};
   const sigs = [AbortSignal.timeout(o.timeout || GEN_TIMEOUT)];
   if (o.signal) sigs.push(o.signal);
@@ -372,4 +388,4 @@ async function translateFull(html) {
 }
 async function translate(html) { return (await translateFull(html)).html; }
 
-module.exports = { visionModels, withImages, askJson, logUse, setRemote, status, generate, ask, test, describe, describeFull, translate, translateFull, pickModel, modelsOf, resolveUrl, ollamaFetch, guardFacts, cleanAnswer, toHtml, DEFAULT_URL, where };
+module.exports = { cpuOnly, resetCpuOnly: () => { cpuOnlyUntil = 0; }, visionModels, withImages, askJson, logUse, setRemote, status, generate, ask, test, describe, describeFull, translate, translateFull, pickModel, modelsOf, resolveUrl, ollamaFetch, guardFacts, cleanAnswer, toHtml, DEFAULT_URL, where };

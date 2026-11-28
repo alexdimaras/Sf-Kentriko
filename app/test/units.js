@@ -374,10 +374,15 @@ const section = (t) => console.log('\n' + t);
     ok(L.replace(/\r/g, '') === T.replace(/\r/g, ''), 'the older SF-Kentro-Topiko.cmd is the same launcher (whichever file a person has, it becomes the one icon)');
     const first = L.split(/\r?\n/).findIndex((l) => /SF-Kentro\.new\.cmd/.test(l));
     ok(first > 0 && first < 10 && /exit \/b 0\s*\)/.test(L.slice(L.indexOf('SF-Kentro.new.cmd'), L.indexOf('setlocal'))), 'a newer copy of the launcher takes its place at the very top, in one block (a running batch file is never changed under itself)');
-    ok(/commits\/' \+ \$env:SFK_BRANCH/.test(L) && /\$sha -eq \$have/.test(L) && /errorlevel%"=="4" goto update/.test(L), 'it downloads only when GitHub has a newer version, and «Ενημέρωση τώρα» (code 4) updates and starts again');
+    ok(/commits\/' \+ \$env:SFK_BRANCH/.test(L) && /\$sha -eq \$have/.test(L) && L.includes('"%CODE%"=="4" goto update'), 'it downloads only when GitHub has a newer version, and «Ενημέρωση τώρα» (code 4) updates and starts again');
     ok(/CreateShortcut/.test(L) && /goto installed/.test(L) && !/wp-admin|consumer_secret|password/i.test(L), 'the first time: its permanent place and the desktop icon; never a password of the sites');
+    const V = fs.readFileSync(path.join(APP, 'launcher', 'SF-Kentro.vbs'), 'utf8');
+    ok(V.includes('sh.Run "cmd /c """"" & cmdFile & """ kryfa""", 0, False') && /db\.txt/.test(V) && !/[^\x00-\x7f]/.test(V), 'the icon opens the program with NO window (only the first time, to ask the database, a window); the .vbs is ASCII (read in the code page of Windows)');
+    ok(L.includes('call :alreadyOn && exit /b 0') && L.includes('server.log" 2>&1') && L.includes('start "" /b cmd /c "%DEST%\\tunnel.cmd"'), 'a second click only opens the browser · the program\'s log in logs\\server.log · the phone link with no second window');
+    ok(L.includes('CRASHES% LEQ 3') && /MessageBox/.test(L) && L.includes('"%CODE%"=="0" goto stopped'), 'it stopped by itself → started again up to 3 times, then a message (never silently); «Τερματισμός» (0) ends it');
     const home = path.join(tmp, 'topiko'); fs.mkdirSync(path.join(home, 'config'), { recursive: true });
     const r1 = LA.ensureLauncher({ home, shortcut: () => 'made' });
+    ok(fs.readFileSync(path.join(home, 'SF-Kentro.vbs'), 'utf8').includes('kryfa') && /\r\n/.test(fs.readFileSync(path.join(home, 'SF-Kentro.vbs'), 'utf8')), 'the window-less start is put beside it (also by the older file)');
     const placed = fs.readFileSync(path.join(home, 'SF-Kentro.cmd'), 'utf8');
     ok(r1.launcher === 'placed' && r1.shortcut === 'made' && /\r\n/.test(placed) && !/[^\r]\n/.test(placed), 'started by the older file: the launcher is put in place (Windows line ends) and the icon made', JSON.stringify(r1));
     ok(LA.ensureLauncher({ home, shortcut: () => 'there' }).launcher === 'same' && !fs.existsSync(path.join(home, 'SF-Kentro.new.cmd')), 'the same launcher: nothing written');
@@ -394,6 +399,61 @@ const section = (t) => console.log('\n' + t);
     ok(!LA.view().newer, 'the same version: nothing to do');
     gh.close(); delete process.env.SFK_LOCAL; delete process.env.SFK_LOCAL_SHA; delete process.env.SFK_ALLOW_PRIVATE;
     ok(!LA.canRestart(), 'not started by the launcher: «Ενημέρωση τώρα» is not offered (the program would only stop)');
+  }
+
+  section('SearXNG στον υπολογιστή, μόνο του, χωρίς Linux / WSL / Docker (28/11)');
+  {
+    const SX = require(APP + '/lib/searxng');
+    const zlib = require('zlib');
+    // a small zip, made here (stored + deflate), with a top folder like GitHub's
+    const mkzip = (entries) => {
+      const locals = [], centrals = []; let off = 0;
+      for (const [name, text, deflate] of entries) {
+        const raw = Buffer.from(text || ''), data = deflate ? zlib.deflateRawSync(raw) : raw, nb = Buffer.from(name);
+        const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(deflate ? 8 : 0, 8); lh.writeUInt32LE(data.length, 18); lh.writeUInt32LE(raw.length, 22); lh.writeUInt16LE(nb.length, 26);
+        const ch = Buffer.alloc(46); ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(deflate ? 8 : 0, 10); ch.writeUInt32LE(data.length, 20); ch.writeUInt32LE(raw.length, 24); ch.writeUInt16LE(nb.length, 28); ch.writeUInt32LE(off, 42);
+        locals.push(lh, nb, data); centrals.push(ch, nb); off += 30 + nb.length + data.length;
+      }
+      const cd = Buffer.concat(centrals), end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
+      return Buffer.concat([...locals, cd, end]);
+    };
+    const zdir = path.join(tmp, 'sxzip');
+    const n = SX.unzip(mkzip([['searxng-abc/', ''], ['searxng-abc/searx/webapp.py', 'print(1)\n'.repeat(50), true], ['searxng-abc/requirements.txt', 'flask==3.1.3\n']]), zdir, { strip: 1 });
+    ok(n === 2 && fs.readFileSync(path.join(zdir, 'searx', 'webapp.py'), 'utf8') === 'print(1)\n'.repeat(50) && fs.existsSync(path.join(zdir, 'requirements.txt')), 'its own unzip (no PowerShell, no npm): GitHub\'s top folder taken off');
+    let slip = '';
+    try { SX.unzip(mkzip([['../../evil.cmd', 'x']]), zdir); } catch (e) { slip = e.message; }
+    ok(/Ύποπτη/.test(slip) && !fs.existsSync(path.join(tmp, '..', 'evil.cmd')), 'a zip that tries to write outside its folder is refused');
+    const st = SX.settingsText('ab'.repeat(16));
+    ok(/bind_address: "127\.0\.0\.1"/.test(st) && /formats: \[html, json\]/.test(st) && /limiter: false/.test(st) && /- name: brave\n    disabled: false/.test(st) && /- name: wikipedia\n    disabled: true/.test(st) && !/startpage|mojeek/.test(st), 'only on this computer (127.0.0.1), JSON for the program, the engines of shops (no engines that need a CAPTCHA solved)');
+    ok(/import site/.test(SX.pthText()) && /\.\.\\src/.test(SX.pthText()) && /def getpwuid/.test(SX.pwdStub()), 'the embeddable Python with its packages and SearXNG\'s source; the one stand-in Windows needs (pwd)');
+    // the whole setup with the downloads and the commands only recorded (the real ones run on the shop's Windows PC)
+    const H = path.join(tmp, 'sxhome'); const calls = [];
+    const pyExe = path.join(H, 'python', 'python.exe');
+    const fake = { download: async (url, dest) => { calls.push('dl ' + url.replace(/^https:\/\/([^/]+).*$/, '$1')); const b = /searxng\/archive/.test(url) ? mkzip([['searxng-x/searx/webapp.py', 'x'], ['searxng-x/requirements.txt', 'flask\n']]) : /python-.*embed/.test(url) ? mkzip([['python.exe', 'MZ']]) : Buffer.from('# get-pip'); if (dest) fs.writeFileSync(dest, b); return b; },
+      run: async (file, args) => { calls.push('run ' + args.slice(0, 3).join(' ').replace(/.*get-pip\.py/, 'get-pip.py')); if (/get-pip/.test(args[0])) fs.mkdirSync(path.join(H, 'python', 'Lib', 'site-packages', 'pip'), { recursive: true }); return ''; } };
+    await SX.install(Object.assign({ home: H }, fake));
+    ok(calls.join(' | ') === 'dl www.python.org | dl bootstrap.pypa.io | run get-pip.py --no-warn-script-location --disable-pip-version-check | dl github.com | run -m pip install' && fs.existsSync(pyExe) && /secret_key: "[0-9a-f]{48}"/.test(fs.readFileSync(path.join(H, 'settings.yml'), 'utf8')), 'the first time: Python, pip, SearXNG at its tested version, its packages (Windows wheels only), the settings with a secret of this computer', calls.join(' | '));
+    const secret = fs.readFileSync(path.join(H, 'settings.yml'), 'utf8').match(/secret_key: "(\w+)"/)[1];
+    calls.length = 0;
+    await SX.install(Object.assign({ home: H }, fake));
+    ok(calls.length === 0 && fs.readFileSync(path.join(H, 'settings.yml'), 'utf8').includes(secret), 'the next starts: nothing downloaded again, the same secret');
+    // it answers → the research uses it (the address and the switch), never over a person's own instance
+    const sxs = http.createServer((q, r) => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify({ results: [{ url: 'https://shop.gr/p', title: 'x' }] })); });
+    await new Promise((x) => sxs.listen(0, '127.0.0.1', x));
+    const u = 'http://127.0.0.1:' + sxs.address().port;
+    ok(await SX.probe(u) && !(await SX.probe('http://127.0.0.1:9')), 'it is «running» only when it answers a search with JSON');
+    const keys = require(APP + '/lib/searchkeys');
+    keys.save({ searxng: { url: '' } });
+    ok(SX.useIt(u) && keys.view().searxng.url === u && keys.config().searxng && keys.config().searxng.url === u, 'the research uses it at once (Ρυθμίσεις → Τιμές → SearXNG filled in and on)');
+    keys.save({ searxng: { url: 'https://my.searx.example' } });
+    ok(SX.useIt(u) === false && keys.view().searxng.url === 'https://my.searx.example', 'a SearXNG the person set up themselves stays theirs');
+    keys.save({ searxng: { url: u } });
+    process.env.RENDER = 'true';
+    const apis = require(APP + '/lib/supplierfind').apiEngines({ searxng: { url: u } });
+    delete process.env.RENDER;
+    ok(!apis.some((e) => e.id === 'searxng') && require(APP + '/lib/supplierfind').apiEngines({ searxng: { url: u } }).some((e) => e.id === 'searxng'), 'the cloud (Render) never asks its own 127.0.0.1 for the PC\'s SearXNG; the PC does');
+    ok(!SX.view().on, 'not on Windows / not the program on the PC: never set up');
+    sxs.close(); keys.save({ searxng: { url: '' } });
   }
 
   console.log(`\n${passes} ok, ${fails} failed`);

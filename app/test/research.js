@@ -288,6 +288,24 @@ function page(o) {
   const oldWeb = market.stats([{ shop: 'x', price: 50, match: 'exact', inStock: true, web: true, seenAt: now, country: 'GR' }], {});
   ok(oldWeb.count === 0 && oldWeb.unknownStock === 1, 'an internet price kept from before (no stock word) does not count either');
 
+  section('Παλιά κριτήρια έρευνας: ξανά, αλλά μόνο όπου λείπει κάτι (28/11 §26)');
+  {
+    W('web-codes', {}); store.forget('web-codes');
+    // sf:2 lacks a code; a research of before 28/11 (no «rv») from 5 days ago, «something found, something missing»
+    const at5 = new Date(Date.now() - 5 * 864e5).toISOString();
+    W('web-codes', { products: { 'sf:2': { status: 'partial', at: at5, runAt: at5, hits: [], needsLeft: ['sku'], rounds: 1 } } }); store.forget('web-codes');
+    const c1 = cf.candidates().find((x) => x.k === 'sf:2');
+    ok(c1 && cf.oldRules(store.read('web-codes').products['sf:2']), 'a research of older rules with something still missing → due again now (not in 10 days)', JSON.stringify(c1 && c1.needs));
+    const rs = cf.restudy(true).counts;
+    ok(rs.oldRules >= 1 && typeof rs.never === 'number' && typeof rs.notNeeded === 'number', 'counted with its reason (never / older rules / failed / over 60 days / in turn / not needed)', JSON.stringify(rs));
+    // the same by today's rules → its normal turn (10 days)
+    W('web-codes', { products: { 'sf:2': { status: 'partial', at: at5, runAt: at5, hits: [], needsLeft: ['sku'], rounds: 1, rv: cf.RESEARCH_VERSION } } }); store.forget('web-codes');
+    ok(!cf.candidates().some((x) => x.k === 'sf:2') && cf.restudy(true).counts.open >= 1, 'researched by today\'s rules → waits for its turn (nothing run twice)');
+    cf.save({ 'sf:2': { status: 'partial', hits: [], needsLeft: ['sku'], rv: cf.RESEARCH_VERSION, trace: { at: new Date().toISOString(), queries: [], pages: [] } } });
+    ok(store.read('web-codes').products['sf:2'].rv === cf.RESEARCH_VERSION, 'the rules\' version is kept with the result');
+    W('web-codes', {}); store.forget('web-codes');
+  }
+
   section('Υπολογιστής που σβήνει στη μέση: τίποτα δεν χάνεται');
   const coord = require(APP + '/lib/coord');
   // the same with the database (as with Supabase) when COORD_PG=postgres://… is given
@@ -339,10 +357,12 @@ function page(o) {
 
   section('Όλοι οι υπολογιστές κλειστοί: το cloud συνεχίζει');
   // a little internet: a search engine and two shops on 127.0.0.x
+  let hitsDdg = 0;
   const shop = http.createServer((req, res) => {
     const host = req.headers.host.split(':')[0];
     const u = new URL(req.url, 'http://' + req.headers.host);
     if (u.pathname === '/ddg') {
+      hitsDdg++;
       const port = srv.address().port;
       const links = ['127.0.0.2', '127.0.0.3'].map((h) => `<div class="result results_links"><a class="result__a" href="http://${h}:${port}/p/mh40">Nitecore MH40</a><a class="result__snippet">x</a></div>`).join('');
       res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(`<html><body>${links}</body></html>`);
@@ -396,6 +416,18 @@ function page(o) {
       ok(seen5[0].state === 'error' && seen5[1].state === 'error' && seen5[2].state === 'blocked' && seen5[2].why === 'down' && seen5[3].state === 'paused' && sfw.downUntil.yahoo > Date.now() + 50 * 60000,
         'Yahoo answering «server error» 3 times in a row → a pause of an hour (not 2.895 errors a day); the other engines go on', JSON.stringify(seen5));
       delete sfw.downUntil.yahoo;
+    }
+    {
+      // the memory of searches (28/11 §21): a product cut in the middle is taken up again without the same questions
+      process.env.SFK_QCACHE = '1'; process.env.SFK_QCACHE_DIR = path.join(require('os').tmpdir(), 'sfk-qcache-' + process.pid);
+      sfw.qreset();
+      const before = hitsDdg;
+      const c1 = await sfw.searchWide('nitecore mh40 cache', { blocked: new Set(), used: new Set() });
+      const asked = hitsDdg - before;
+      sfw.qreset(); // (as after a restart: read again from the file)
+      const c2 = await sfw.searchWide('nitecore mh40 cache', { blocked: new Set(), used: new Set() });
+      ok(c1.length && !c1.cached && asked === 1 && c2.cached && hitsDdg - before === 1 && c2.length === c1.length && c2.engines[0].id === 'cache', 'asked once; after a restart the same search comes from this computer\'s memory (no engine asked again)', JSON.stringify([asked, hitsDdg - before, c2.length, c1.length]));
+      delete process.env.SFK_QCACHE; fs.rmSync(process.env.SFK_QCACHE_DIR, { recursive: true, force: true }); delete process.env.SFK_QCACHE_DIR; sfw.qreset();
     }
     ok(sfw.consentPage('https://guce.yahoo.com/consent?x', '', null) && !sfw.consentPage('https://search.yahoo.com/search?p=x', '<div id="web"><a href="/RU=https%3a%2f%2fa.gr/RK=0">a</a></div> consent.yahoo.com', { known: /RU=|id="web"/ }), 'a consent wall by its address; a page of results that only mentions consent is still results');
     {

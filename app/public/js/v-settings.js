@@ -247,19 +247,28 @@
         const repairBtn = (x) => btn('Επισκευή: ' + x.repair.label, { cls: 'sm', icon: 'check' }, (ev) => { const b0 = ev.currentTarget; b0.disabled = true; POST('/api/system/repair', { id: x.repair.id }).then((rr) => { toast(rr.ran ? `${rr.label}: ${rr.fixed ? 'διορθώθηκε ✓' : 'δεν διορθώθηκε — δες τα Συμβάντα'} (${rr.before.toUpperCase()} → ${rr.after.toUpperCase()})` : 'Δεν έτρεξε: ' + rr.why, rr.fixed ? null : { err: !rr.fixed }); return GET('/api/system/status').then(drawSys); }).catch(fail).finally(() => { b0.disabled = false; }); });
         const line = (x) => { const l = LVL[x.level] || LVL.unknown; return h('li', { class: l[2] }, h('span', { class: 'pill ' + l[1] }, x.state === 'stopped' ? 'ΣΤΑΜΑΤΗΜΕΝΟΣ' : x.state === 'disabled' ? 'ΚΛΕΙΣΤΟ' : x.state === 'paused' ? 'ΠΑΥΣΗ' : l[0]), ' ', h('b', null, x.label + ': '), x.text, x.repair ? h('div', { style: { marginTop: '6px' } }, repairBtn(x)) : null,
           // (an action of its own: «Ενημέρωση τώρα» of the program on the PC)
-          x.action ? h('div', { style: { marginTop: '6px' } }, btn(x.action.label, { cls: 'sm primary', icon: 'download' }, (ev) => { ev.currentTarget.disabled = true; POST(x.action.post).then(() => toast(x.action.done || 'Έγινε.')).catch(fail); })) : null); };
+          x.action ? h('div', { style: { marginTop: '6px' } }, btn(x.action.label, { cls: 'sm primary', icon: 'download' }, (ev) => { ev.currentTarget.disabled = true; POST(x.action.post).then(() => toast(x.action.done || 'Έγινε.')).catch(fail); })) : null,
+          // (the program on the PC without a window: restart / stop / its log)
+          (x.actions || []).length ? h('div', { class: 'row tight', style: { marginTop: '6px', flexWrap: 'wrap' } }, x.actions.map((a) => btn(a.label, { cls: 'sm ghost' }, async () => {
+            if (a.get) { const r = await GET(a.get).catch(fail); if (r) modal.open(h('div', null, dlgHead(a.label, 'Οι τελευταίες γραμμές (logs\\server.log στον υπολογιστή)'), h('pre', { class: 'log-view' }, r.text || 'Κενό — ανοίγει όταν το πρόγραμμα ξεκινά από το εικονίδιο.'), h('div', { class: 'dlg-foot' }, btn('Κλείσιμο', { cls: 'primary' }, () => modal.close()))), { wide: true }); return; }
+            if (a.confirm && !(await confirmBox(a.label + ';', a.confirm, a.label))) return;
+            POST(a.post).then(() => toast(a.done || 'Έγινε.')).catch(fail);
+          }))) : null,
+          x.id === 'phone' && /^https:/.test(String(x.text)) ? h('div', { style: { marginTop: '6px' } }, h('a', { href: String(x.text).split(' ')[0], target: '_blank', rel: 'noopener' }, 'Άνοιγμα')) : null); };
         const drawSys = (r) => {
           if (r) lastSys = r;
           if (!lastSys) return;
           clear(sysList);
           // the system's own lines and the outside services it does not already say (each engine, each site)
           const rows = lastSys.items.concat(lastLive ? L.serviceLines(lastLive) : []);
-          const look = rows.filter((x) => x.level !== 'ok' && x.state !== 'disabled'), fine = rows.filter((x) => x.level === 'ok' || x.state === 'disabled');
+          const pin = rows.filter((x) => x.id === 'phone'); // (the phone link: always in sight)
+          const look = rows.filter((x) => x.level !== 'ok' && x.state !== 'disabled'), fine = rows.filter((x) => (x.level === 'ok' || x.state === 'disabled') && x.id !== 'phone');
           const all = LVL[lastSys.level] || LVL.unknown;
           // «not checked yet» (just after a start: the checks run by themselves in a minute) — one line, not four
           const notYet = look.filter((x) => x.level === 'unknown' && /^Δεν έχει ελεγχθεί/.test(x.text || ''));
           const shown = look.length - notYet.length + (notYet.length ? 1 : 0);
           sysList.appendChild(h('li', { class: 'sys-all ' + all[2] }, h('span', { class: 'pill ' + all[1] }, all[0]), ' ', h('b', null, 'Συνολικά: '), lastSys.level === 'ok' && !shown ? 'όλα ελεγμένα και εντάξει.' : lastSys.level === 'unknown' && shown <= 1 ? 'κάποια δεν έχουν ελεγχθεί πρόσφατα — πάτα «Έλεγχος όλων».' : `${shown === 1 ? '1 γραμμή θέλει' : shown + ' γραμμές θέλουν'} προσοχή (εδώ από κάτω).`));
+          for (const x of pin) sysList.appendChild(line(x));
           for (const x of look) if (!notYet.includes(x)) sysList.appendChild(line(x));
           if (notYet.length) sysList.appendChild(h('li', null, h('span', { class: 'pill' }, 'ΑΓΝΩΣΤΟ'), ' ', h('b', null, 'Δεν έχουν ελεγχθεί ακόμα: '), notYet.map((x) => x.label).join(' · '), h('span', { class: 'faint' }, ' — γίνεται μόνο του σε λίγο, ή «Έλεγχος όλων».')));
           if (fine.length) {
