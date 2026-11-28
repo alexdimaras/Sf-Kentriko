@@ -16,7 +16,8 @@ const zlib = require('zlib');
 
 const SCHEMA = 2;
 let pg = null;
-function lib() { if (!pg) pg = require('pg'); return pg; }
+// (a computer without npm — the program run on the shop's PC from the GitHub zip: the same library, packed in one file)
+function lib() { if (!pg) { try { pg = require('pg'); } catch (e) { pg = require('../vendor/pg.js'); } } return pg; }
 
 /** A small pool (free plans allow few connections). */
 let tls = '';

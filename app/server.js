@@ -1,4 +1,9 @@
 'use strict';
+// The program on a shop's PC (SF-Kentro-Topiko.cmd): the address of the shared database and the secret key are read
+// from files on that PC (never typed on a command line, never in the repository or a chat)
+for (const [env, file] of [['SFK_DATABASE_URL', 'SFK_DATABASE_URL_FILE'], ['SFK_SECRET_KEY', 'SFK_SECRET_KEY_FILE']]) {
+  if (!process.env[env] && process.env[file]) { try { const v = require('fs').readFileSync(process.env[file], 'utf8').replace(/^\uFEFF/, '').trim(); if (v) process.env[env] = v; } catch (_) { /* not there: without it */ } }
+}
 // SF Κέντρο — back-office app.
 //  • Local mode (default): a small web server on this PC only (127.0.0.1); the screen opens in Edge app mode.
 //    Close the black window to exit.
