@@ -8,7 +8,7 @@ const HEAD_WORDS = /κωδ|code|sku|ref|περιγραφ|ονομα|προιον
 const PRICE = /^[-+]?\d{1,3}([.\s]\d{3})*([.,]\d{1,2})?\s*€?$|^€?\s*\d+([.,]\d{1,2})?$/;
 
 async function pages(buf) {
-  const pdfParse = require('pdf-parse/lib/pdf-parse.js');
+  const pdfParse = require('./need')('pdf-parse/lib/pdf-parse.js');
   const out = [];
   await pdfParse(buf, {
     max: 400,

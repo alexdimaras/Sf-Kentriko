@@ -3,7 +3,8 @@
 // the company name, phones, email, address, ΑΦΜ, which brands they bring (and which of them we sell),
 // product feeds (XML/CSV), B2B / login pages, and whether their catalog can be read automatically.
 // Everything is a suggestion with its source; the user keeps or corrects it.
-const { parse } = require('node-html-parser');
+// (the program on a PC from the GitHub zip has no node_modules: the same reader, packed — as in lib/extract.js)
+const { parse } = (() => { try { return require('node-html-parser'); } catch (_) { return require('../vendor/node-html-parser'); } })();
 const http = require('./http');
 const U = require('./util');
 

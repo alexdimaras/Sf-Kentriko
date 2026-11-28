@@ -830,7 +830,7 @@ function connectUrls() {
 function qrMatrix(text) {
   const t = String(text || '');
   if (!/^https?:\/\/[^\s]{3,200}$/.test(t)) throw new Error('Λάθος διεύθυνση.');
-  const qrcode = require('qrcode-generator');
+  const qrcode = require('./lib/need')('qrcode-generator');
   const qr = (qrcode.default || qrcode)(0, 'M');
   qr.addData(t); qr.make();
   const n = qr.getModuleCount();

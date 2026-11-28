@@ -244,7 +244,7 @@ function html(rep) { return require('./reportpage').page(rep, PILLS); }
 // ---------- Formatted Excel ----------
 const TONE_FILL = { ok: 'FFE3F1E5', warn: 'FFFBEFD9', crit: 'FFF9E1DF', mid: 'FFEFE8F6', info: 'FFE2EDF7', low: 'FFECEDEA' };
 async function xlsx(rep) {
-  const ExcelJS = require('exceljs');
+  const ExcelJS = require('./need')('exceljs');
   const wb = new ExcelJS.Workbook();
   wb.creator = 'SF Κέντρο';
   wb.created = new Date();

@@ -50,7 +50,7 @@ function rowsFromCsv(text) {
   return { headers, rows: out };
 }
 function rowsFromExcel(buf) {
-  const XLSX = require('@e965/xlsx');
+  const XLSX = require('./need')('@e965/xlsx');
   const wb = XLSX.read(buf, { type: 'buffer', cellDates: false, dense: true });
   // Largest sheet wins
   let best = null;
@@ -73,7 +73,7 @@ function rowsFromJson(text) {
   return { headers: headersOf(rows), rows };
 }
 function rowsFromXml(text) {
-  const { XMLParser } = require('fast-xml-parser');
+  const { XMLParser } = require('./need')('fast-xml-parser');
   const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false, trimValues: true, cdataPropName: false });
   const doc = parser.parse(text);
   let arr = findLargestArray(doc);
