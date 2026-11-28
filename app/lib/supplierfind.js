@@ -92,6 +92,8 @@ function targets() {
 
 // ---------- web search ----------
 class Blocked extends Error {}
+const serverErrs = {}, downUntil = {};
+const DOWN_AFTER = 3, DOWN_MS = 60 * 60000;
 // an engine that turns us away: forbidden, too many, unavailable, «accepted, later», and Yahoo's own «999»
 const REFUSED = [403, 429, 503, 202, 999];
 /** A consent / cookie wall instead of the results (its address, or its page with no results in it). */
@@ -229,7 +231,7 @@ async function searchWide(q, state) {
   let any = false;
   const all = ENGINES.concat(state.apiEngines || (state.apis ? (state.apiEngines = apiEngines(state.apis)) : []));
   await Promise.all(all.map(async (eng) => {
-    if (state.blocked.has(eng.id)) { engines.push({ id: eng.id, state: 'paused' }); return; }
+    if (state.blocked.has(eng.id) || (downUntil[eng.id] || 0) > Date.now()) { engines.push({ id: eng.id, state: 'paused' }); return; }
     try {
       let res;
       if (eng.api) res = await apiSearch(eng, q, state);
@@ -249,8 +251,14 @@ async function searchWide(q, state) {
       res.forEach((x, i) => { x.rank = i; x.engine = eng.id; });
       out.push(...res);
       engines.push({ id: eng.id, state: 'ok', n: res.length });
+      serverErrs[eng.id] = 0;
     } catch (e) {
-      if (e.quota) engines.push({ id: eng.id, state: 'quota', error: e.message });
+      // an engine that answers «server error» (5xx) again and again does not work for us (seen 28/11: Yahoo, 2.895
+      // times in a day): after 3 in a row it rests an hour — on this machine and, through the supervisor, on all its runners
+      if (e.status >= 500 && e.status < 600 && !eng.api && (serverErrs[eng.id] = (serverErrs[eng.id] || 0) + 1) >= DOWN_AFTER) {
+        serverErrs[eng.id] = 0; downUntil[eng.id] = Date.now() + DOWN_MS; state.blocked.add(eng.id); tellBlocked(eng.id, 'down');
+        engines.push({ id: eng.id, state: 'blocked', why: 'down', error: 'HTTP ' + e.status + ` ${DOWN_AFTER} φορές στη σειρά: παύση 1 ώρας` });
+      } else if (e.quota) engines.push({ id: eng.id, state: 'quota', error: e.message });
       // what went wrong, in kinds (spec 2.0 P1): a limit of the rate (429) apart from a refusal, a network that did not
       // connect apart from an answer of the engine, a page that could not be read
       else if (e instanceof Blocked || (e.status && REFUSED.includes(e.status))) { state.blocked.add(eng.id); if (!e.paused && !eng.api) tellBlocked(eng.id, e.consent ? 'consent' : ''); engines.push({ id: eng.id, state: 'blocked', why: e.consent ? 'consent' : e.status === 429 || e.status === 999 ? 'ratelimit' : e.paused ? 'paused' : 'refused', error: e.consent ? 'σελίδα συγκατάθεσης cookies' : e.status ? 'HTTP ' + e.status : '' }); }
@@ -513,4 +521,4 @@ function dismiss(key, undo) {
   return { ok: true };
 }
 
-module.exports = { consentPage, REFUSED, askPermit, apiEngines, MARKETPLACE, parseYahoo, count, targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor, search, searchWide, NEVER, Blocked };
+module.exports = { downUntil, consentPage, REFUSED, askPermit, apiEngines, MARKETPLACE, parseYahoo, count, targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor, search, searchWide, NEVER, Blocked };

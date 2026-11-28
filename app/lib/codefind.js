@@ -464,7 +464,7 @@ async function lookUp(it, io) {
       queries++;
     }
     const eng = (results && results.engines) || null;
-    if (eng) for (const x of eng) { if (x.id === 'catalog') continue; const E = sum.engines[x.id] = sum.engines[x.id] || { ok: 0, failed: 0, blocked: 0, results: 0, odd: 0, net: 0, parse: 0, rate: 0 }; if (x.state === 'ok') { E.ok++; E.results += x.n || 0; engineOk++; } else if (x.state === 'blocked' || x.state === 'paused' || x.state === 'quota') { E.blocked++; if (x.why === 'ratelimit') E.rate = (E.rate || 0) + 1; if (x.why === 'consent') E.consent = (E.consent || 0) + 1; } else { E.failed++; if (x.state === 'unrecognized') E.odd = (E.odd || 0) + 1; if (x.kind === 'network') E.net = (E.net || 0) + 1; if (x.kind === 'parser') E.parse = (E.parse || 0) + 1; engineErr++; }
+    if (eng) for (const x of eng) { if (x.id === 'catalog') continue; const E = sum.engines[x.id] = sum.engines[x.id] || { ok: 0, failed: 0, blocked: 0, results: 0, odd: 0, net: 0, parse: 0, rate: 0 }; if (x.state === 'ok') { E.ok++; E.results += x.n || 0; engineOk++; } else if (x.state === 'blocked' || x.state === 'paused' || x.state === 'quota') { E.blocked++; if (x.why === 'ratelimit') E.rate = (E.rate || 0) + 1; if (x.why === 'consent') E.consent = (E.consent || 0) + 1; if (x.why === 'down') E.down = (E.down || 0) + 1; } else { E.failed++; if (x.state === 'unrecognized') E.odd = (E.odd || 0) + 1; if (x.kind === 'network') E.net = (E.net || 0) + 1; if (x.kind === 'parser') E.parse = (E.parse || 0) + 1; engineErr++; }
       // (the last thing that went wrong, said as it was: «which error» — 28/11 «λέει σφάλμα Yahoo»)
       if (x.state !== 'ok' && x.state !== 'paused') E.last = { state: x.state, why: x.why || x.kind || '', error: String(x.error || '').slice(0, 140) }; }
     else if (!step.known) engineOk++;
@@ -720,7 +720,7 @@ function engineStats(results) {
     if (!en || (r.run && r.run.measured)) continue;
     for (const [id, e] of Object.entries(en)) {
       const a = add[id] || (add[id] = { ok: 0, results: 0, failed: 0, blocked: 0, odd: 0, net: 0, parse: 0, rate: 0, products: 0 });
-      a.ok += e.ok || 0; a.results += e.results || 0; a.failed += e.failed || 0; a.blocked += e.blocked || 0; a.odd += e.odd || 0; a.net += e.net || 0; a.parse += e.parse || 0; a.rate += e.rate || 0; a.consent = (a.consent || 0) + (e.consent || 0); a.products++;
+      a.ok += e.ok || 0; a.results += e.results || 0; a.failed += e.failed || 0; a.blocked += e.blocked || 0; a.odd += e.odd || 0; a.net += e.net || 0; a.parse += e.parse || 0; a.rate += e.rate || 0; a.consent = (a.consent || 0) + (e.consent || 0); a.down = (a.down || 0) + (e.down || 0); a.products++;
       if (e.last) a.last = Object.assign({ at: new Date().toISOString() }, e.last);
     }
   }
@@ -738,7 +738,7 @@ function engineView() {
   const s = store.read(ENGINE_KEY, { days: {} });
   const days = Object.keys(s.days || {}).sort().slice(-2);
   const out = {};
-  for (const k of days) for (const [id, x] of Object.entries(s.days[k])) { const o = out[id] || (out[id] = { ok: 0, results: 0, failed: 0, blocked: 0, odd: 0, net: 0, parse: 0, rate: 0, consent: 0, products: 0 }); for (const f of Object.keys(o)) o[f] += x[f] || 0; if (x.last && (!o.last || x.last.at > o.last.at)) o.last = x.last; }
+  for (const k of days) for (const [id, x] of Object.entries(s.days[k])) { const o = out[id] || (out[id] = { ok: 0, results: 0, failed: 0, blocked: 0, odd: 0, net: 0, parse: 0, rate: 0, consent: 0, down: 0, products: 0 }); for (const f of Object.keys(o)) o[f] += x[f] || 0; if (x.last && (!o.last || x.last.at > o.last.at)) o.last = x.last; }
   return out;
 }
 function ownHosts() { const s = require('./settings').all(); return new Set(['sf', 'st'].map((x) => hostOf(s.sites[x] && s.sites[x].url)).filter(Boolean)); }

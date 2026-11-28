@@ -366,6 +366,36 @@ const section = (t) => console.log('\n' + t);
     isrv.close(); delete process.env.SFK_ALLOW_PRIVATE;
   }
 
+  section('Ένα αρχείο για να μπαίνεις, που ενημερώνεται μόνο του (28/11)');
+  {
+    const LA = require(APP + '/lib/localapp');
+    const L = fs.readFileSync(path.join(APP, 'launcher', 'SF-Kentro.cmd'), 'utf8');
+    const T = fs.readFileSync(path.join(APP, '..', 'SF-Kentro-Topiko.cmd'), 'utf8');
+    ok(L.replace(/\r/g, '') === T.replace(/\r/g, ''), 'the older SF-Kentro-Topiko.cmd is the same launcher (whichever file a person has, it becomes the one icon)');
+    const first = L.split(/\r?\n/).findIndex((l) => /SF-Kentro\.new\.cmd/.test(l));
+    ok(first > 0 && first < 10 && /exit \/b 0\s*\)/.test(L.slice(L.indexOf('SF-Kentro.new.cmd'), L.indexOf('setlocal'))), 'a newer copy of the launcher takes its place at the very top, in one block (a running batch file is never changed under itself)');
+    ok(/commits\/' \+ \$env:SFK_BRANCH/.test(L) && /\$sha -eq \$have/.test(L) && /errorlevel%"=="4" goto update/.test(L), 'it downloads only when GitHub has a newer version, and «Ενημέρωση τώρα» (code 4) updates and starts again');
+    ok(/CreateShortcut/.test(L) && /goto installed/.test(L) && !/wp-admin|consumer_secret|password/i.test(L), 'the first time: its permanent place and the desktop icon; never a password of the sites');
+    const home = path.join(tmp, 'topiko'); fs.mkdirSync(path.join(home, 'config'), { recursive: true });
+    const r1 = LA.ensureLauncher({ home, shortcut: () => 'made' });
+    const placed = fs.readFileSync(path.join(home, 'SF-Kentro.cmd'), 'utf8');
+    ok(r1.launcher === 'placed' && r1.shortcut === 'made' && /\r\n/.test(placed) && !/[^\r]\n/.test(placed), 'started by the older file: the launcher is put in place (Windows line ends) and the icon made', JSON.stringify(r1));
+    ok(LA.ensureLauncher({ home, shortcut: () => 'there' }).launcher === 'same' && !fs.existsSync(path.join(home, 'SF-Kentro.new.cmd')), 'the same launcher: nothing written');
+    fs.writeFileSync(path.join(home, 'SF-Kentro.cmd'), '@echo old\r\n');
+    ok(LA.ensureLauncher({ home, shortcut: () => 'there' }).launcher === 'newer' && fs.readFileSync(path.join(home, 'SF-Kentro.new.cmd'), 'utf8') === placed && fs.readFileSync(path.join(home, 'SF-Kentro.cmd'), 'utf8') === '@echo old\r\n', 'an older launcher is not touched while it runs: the newer one waits beside it');
+    process.env.SFK_ALLOW_PRIVATE = '1';
+    let asked = '';
+    const gh = http.createServer((q, r) => { asked = q.url + ' ' + q.headers.accept; r.end('b'.repeat(40)); });
+    await new Promise((x) => gh.listen(0, '127.0.0.1', x));
+    process.env.SFK_LOCAL = '1'; process.env.SFK_LOCAL_SHA = 'a'.repeat(40);
+    const v1 = await LA.checkUpdate({ api: 'http://127.0.0.1:' + gh.address().port });
+    ok(v1.newer && v1.current === 'aaaaaaa' && v1.latest === 'bbbbbbb' && v1.canRestart && /\/repos\/alexdimaras\/Sf-Kentriko\/commits\/claude\/friendly-sagan-bfjrkj application\/vnd\.github\.sha/.test(asked), 'one small question to GitHub (the newest commit id): a newer version is said', JSON.stringify([v1, asked]));
+    process.env.SFK_LOCAL_SHA = 'b'.repeat(40);
+    ok(!LA.view().newer, 'the same version: nothing to do');
+    gh.close(); delete process.env.SFK_LOCAL; delete process.env.SFK_LOCAL_SHA; delete process.env.SFK_ALLOW_PRIVATE;
+    ok(!LA.canRestart(), 'not started by the launcher: «Ενημέρωση τώρα» is not offered (the program would only stop)');
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);

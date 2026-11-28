@@ -342,6 +342,10 @@ async function supervise() {
         // a cookie-consent wall (Yahoo in Europe): asking again in 10 minutes gives the same wall — 6 hours, no slower pace
         tell('SEARCH_CONSENT_' + String(m.eng).toUpperCase().replace(/[^A-Z0-9]/g, ''), 'info', `η μηχανή αναζήτησης ${m.eng} δείχνει σελίδα συγκατάθεσης cookies αντί για αποτελέσματα: παύση 6 ωρών (οι άλλες συνεχίζουν)`, 'search');
         pausedUntil[m.eng] = Date.now() + 6 * 3600000; log(`η μηχανή αναζήτησης ${m.eng} ζητά συγκατάθεση cookies: παύση 6 ωρών`);
+      } else if (m.t === 'blocked' && m.why === 'down') {
+        // «server error» again and again (Yahoo 28/11): an hour for all the runners, then tried again
+        tell('SEARCH_DOWN_' + String(m.eng).toUpperCase().replace(/[^A-Z0-9]/g, ''), 'warn', `η μηχανή αναζήτησης ${m.eng} απαντά συνέχεια «σφάλμα διακομιστή»: παύση 1 ώρας (οι άλλες συνεχίζουν)`, 'search');
+        pausedUntil[m.eng] = Date.now() + 60 * 60000; log(`η μηχανή αναζήτησης ${m.eng} απαντά συνέχεια σφάλμα διακομιστή: παύση 1 ώρας`);
       } else if (m.t === 'blocked') { tell('SEARCH_BLOCKED_' + String(m.eng).toUpperCase().replace(/[^A-Z0-9]/g, ''), 'warn', `η μηχανή αναζήτησης ${m.eng} ζήτησε παύση (10 λεπτά, μετά πιο αργά)`, 'search'); pausedUntil[m.eng] = Date.now() + 10 * 60000; gapBy[m.eng] = Math.min(MAX_GAP, (gapBy[m.eng] || START_GAP) * 2); okSince = Date.now(); log(`η μηχανή αναζήτησης ${m.eng} ζήτησε παύση: 10 λεπτά, μετά πιο αργά (${gapBy[m.eng]} ms)`); }
       else if (m.t === 'ailock') { aiQueue.push([p, m.id]); nextAi(); }
       else if (m.t === 'aiunlock') { if (aiOwner === p) { aiBusy = false; aiOwner = null; } nextAi(); }

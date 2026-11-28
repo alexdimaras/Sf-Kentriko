@@ -706,6 +706,18 @@ const routes = {
     const j = await coord.enqueue('research.measure', { n: Math.max(5, Math.min(100, Number(b.n) || 30)) }, { dedupKey: 'research.measure', priority: 25, by: 'person', label: 'Μέτρηση της έρευνας internet (' + (Number(b.n) || 30) + ' προϊόντα)' });
     return Object.assign(await coord.job(j.id), { who: why });
   },
+  // the program on the shop's PC (SF-Kentro.cmd): end with code 4 → the launcher downloads the new version and starts
+  // again by itself (everything written first; the phone link stays the same)
+  'POST /api/system/update-now': async () => {
+    const la = require('./lib/localapp');
+    if (!la.canRestart()) throw new Error('Η ενημέρωση από εδώ γίνεται μόνο όταν το πρόγραμμα ανοίγει από το εικονίδιο «SF Kentro» της επιφάνειας εργασίας.');
+    try { require('./lib/bandwidth').flush(); } catch (_) { /* a counter only */ }
+    try { require('./lib/photohash').flush(); } catch (_) { /* a cache only */ }
+    await Promise.race([cloudsave.save('ενημέρωση', { force: true }), new Promise((r) => setTimeout(r, 20000))]).catch(() => {});
+    events.record({ severity: 'info', service: 'server', code: 'LOCAL_UPDATE', message: `Ενημέρωση του προγράμματος στον υπολογιστή (${la.view().current || '—'} → ${la.view().latest || 'νεότερη'})` });
+    setTimeout(() => process.exit(4), 600).unref();
+    return { ok: true };
+  },
   'POST /api/system/repair': (b, _q, ctx) => require('./lib/repair').run(String(b.id || ''), repairDeps(), { force: true, by: ctx.user ? 'διαχειριστή' : '' }),
   // the program's log of what went wrong (lib/events.js) and the «πακέτο διάγνωσης για AI» (lib/diagnostics.js)
   'GET /api/diagnostics': (q) => ({ events: events.query({ severity: q.severity, service: q.service, code: q.code, limit: q.limit }), summary: events.summary() }),
@@ -747,7 +759,7 @@ const routes = {
 };
 // server mode: open without a session / only for administrators
 const PUBLIC_ROUTES = new Set(['GET /api/session', 'POST /api/login', 'POST /api/setup', 'POST /api/logout']);
-const ADMIN_ROUTES = new Set(['GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
+const ADMIN_ROUTES = new Set(['POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
 
 const OPEN_WHEN_LOCKED = new Set(['GET /api/lock', 'POST /api/unlock', 'POST /api/shutdown', 'GET /api/session']);
 function safeEq(a, b) { a = Buffer.from(String(a || '')); b = Buffer.from(String(b || '')); return a.length === b.length && crypto.timingSafeEqual(a, b); }
@@ -1081,7 +1093,7 @@ async function aiWhy() {
  * errors / their pages read — an HTTP 200 alone is not «works»), Ollama (per computer, in the cards), the database,
  * the daily copy, the cloud machine itself, our two WooCommerce sites.
  */
-const LASTWHY = { consent: 'σελίδα συγκατάθεσης cookies', ratelimit: 'όριο ρυθμού', refused: 'άρνηση', network: 'δίκτυο', parser: 'η σελίδα δεν διαβάστηκε', http: 'σφάλμα HTTP', other: 'σφάλμα', unrecognized: 'όχι σελίδα αποτελεσμάτων' };
+const LASTWHY = { down: 'σφάλματα διακομιστή στη σειρά (παύση 1 ώρας)', consent: 'σελίδα συγκατάθεσης cookies', ratelimit: 'όριο ρυθμού', refused: 'άρνηση', network: 'δίκτυο', parser: 'η σελίδα δεν διαβάστηκε', http: 'σφάλμα HTTP', other: 'σφάλμα', unrecognized: 'όχι σελίδα αποτελεσμάτων' };
 function servicesView() {
   const out = {};
   const H = require('./lib/health').view();
@@ -1105,6 +1117,7 @@ function servicesView() {
     else if ((x.odd || 0) > 0) { state = 'warn'; text = `Απαντά (HTTP 200) αλλά όχι με σελίδα αποτελεσμάτων (${x.odd} φορές): δεν μετράει ως λειτουργική`; }
     else if ((x.ok || 0) > 0) { state = 'warn'; text = `Απαντά χωρίς κανένα αποτέλεσμα (${x.ok} αναζητήσεις)`; }
     else if ((x.blocked || 0) > 0) { state = 'crit'; text = `Μπλοκάρει (${x.blocked} φορές)`; }
+    else if (x.last && /διακομιστή \(5\d\d\)|HTTP 5\d\d|^down$/.test(x.last.error + ' ' + x.last.why) || (x.down || 0) > 0) { state = 'warn'; text = `Απαντά «σφάλμα διακομιστή» (${x.failed + (x.down || 0)} φορές): δεν δουλεύει για εμάς τώρα — μπαίνει μόνη της σε παύση 1 ώρας και ξαναδοκιμάζει. Οι άλλες μηχανές συνεχίζουν· δεν χρειάζεται κάτι από σένα.`; }
     else { state = 'crit'; text = `Σφάλματα (${x.failed}: δίκτυο ${x.net || 0}, ανάγνωση ${x.parse || 0}, όριο ρυθμού ${x.rate || 0})`; }
     // the last thing that went wrong, as it was (which error, when) — not only «error»
     if (x.last && state !== 'ok') text += ` · τελευταίο: ${LASTWHY[x.last.why] || x.last.why || x.last.state}${x.last.error ? ' — ' + x.last.error : ''} (${new Date(x.last.at).toLocaleString('el-GR', { timeZone: 'Europe/Athens', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })})`;
@@ -1166,6 +1179,11 @@ async function systemStatus() {
       `${mb(bw.used)} από ${mb(bw.limit)} αυτόν τον μήνα (εκτίμηση) · ~${mb(bw.perDay)}/μέρα → ~${mb(bw.projected)} ως το τέλος του μήνα${top ? ' · ' + top : ''}${bw.level === 'economy' ? ' · ΟΙΚΟΝΟΜΙΑ: τα μεγάλα αρχεία γράφονται σπανιότερα, οι οθόνες ανανεώνονται πιο αργά' : bw.level === 'strict' ? ' · ΚΟΝΤΑ ΣΤΟ ΟΡΙΟ: μόνο τα απαραίτητα, το αντίγραφο GitHub περιμένει τον επόμενο μήνα' : ''}`); }
   // the update of the computers: can the cloud build it? (24/11: it never could on Render — worker.js was not in the
   // image — and every computer got «HTTP 400»)
+  // the program itself on the shop's PC: the newest version? (asked every 30′; «Ενημέρωση τώρα» starts it again by itself)
+  { const la = require('./lib/localapp'); const lv = la.view();
+    if (lv.local && !lv.canRestart) add('program', 'Έκδοση προγράμματος', false, 'warn', 'Άνοιγε το πρόγραμμα από το εικονίδιο «SF Kentro» στην επιφάνεια εργασίας: ενημερώνεται μόνο του (το SF-Kentro-Topiko.cmd δεν χρειάζεται πια).');
+    else if (lv.local && lv.newer) items.push({ id: 'program', label: 'Έκδοση προγράμματος', ok: false, state: 'warn', text: `Υπάρχει νέα έκδοση (${lv.current} → ${lv.latest}). «Ενημέρωση τώρα»: κλείνει, ενημερώνεται και ξανανοίγει μόνο του σε 1–2 λεπτά.`, action: { label: 'Ενημέρωση τώρα', post: '/api/system/update-now', done: 'Το πρόγραμμα ενημερώνεται: η σελίδα ξανανοίγει μόνη της σε 1–2 λεπτά.' } });
+    else if (lv.local) add('program', 'Έκδοση προγράμματος', true, 'ok', `Η τελευταία (${lv.current || '—'})${lv.checkedAt ? ' · έλεγχος ' + new Date(lv.checkedAt).toLocaleTimeString('el-GR', { timeZone: 'Europe/Athens', hour: '2-digit', minute: '2-digit' }) : ''}${lv.error ? ' · ο τελευταίος έλεγχος δεν έγινε: ' + lv.error : ''}.`); }
   { const pk = updatePackCheck(); add('update', 'Ενημέρωση υπολογιστών', pk.ok, pk.ok ? 'ok' : 'error', pk.ok ? `Έτοιμη η έκδοση ${pk.rev} για κάθε υπολογιστή (${pk.files} αρχεία).` : 'Το cloud ΔΕΝ μπορεί να φτιάξει την ενημέρωση των υπολογιστών: ' + pk.error); }
   const s = settings.all();
   if (!(s.localAI && s.localAI.enabled)) add('ai', 'AI (Ollama)', false, 'disabled', 'Κλειστό (Ρυθμίσεις → AI → «Ενεργό»).');
@@ -1599,6 +1617,7 @@ function afterStart() {
   engine.start().then(() => console.log(`Ready: the screens' data prepared in ${Math.round((Date.now() - t0) / 1000)} s.`));
   // the photos of the photo proposals, fingerprinted in the background (the same picture under another name: lib/photohash.js)
   if (process.env.SFK_PHOTO_HASH !== '0') engine.ready().then(() => require('./lib/photohash').start()).catch(() => {});
+  try { require('./lib/localapp').start(); } catch (_) { /* never stops the program */ }
   engine.onChange(() => { for (const st of [...streams]) if (alive(st)) sse(st.res, { keys: ['derived-meta'] }); });
   if (SERVER) {
     // free cloud plan (Render): it sleeps after 15 minutes without visits and then needs a minute or more to wake

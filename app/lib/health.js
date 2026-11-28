@@ -64,6 +64,8 @@ function probeSave(saveStatus) {
 
 /** The daily copy on GitHub: how old the last good one is (kept in the data, so it survives a restart). */
 function probeBackup(ghEnabled) {
+  // (the program on the shop's PC — SF-Kentro.cmd — keeps everything in the database; the daily GitHub copy is the cloud's job)
+  if (!ghEnabled && process.env.SFK_LOCAL === '1') return set('backup', 'ok', 'Στον υπολογιστή δεν χρειάζεται: όλα τα δεδομένα είναι στη βάση (Supabase). Το ημερήσιο αντίγραφο στο GitHub το κάνει το cloud (Render) όταν λειτουργεί.');
   if (!ghEnabled) return set('backup', 'warn', 'Δεν υπάρχει ημερήσιο αντίγραφο στο GitHub (δεν έχει ρυθμιστεί).');
   const m = store.read('backup-meta', null);
   if (!m || !m.at) return set('backup', 'unknown', 'Δεν έχει καταγραφεί ακόμα επιτυχημένο ημερήσιο αντίγραφο (γίνεται 10′ μετά την εκκίνηση και μετά μία φορά τη μέρα).');

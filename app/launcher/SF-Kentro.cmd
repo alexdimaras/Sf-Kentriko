@@ -1,0 +1,127 @@
+@echo off
+rem SF Kentro - TO ENA arxeio gia na mpaineis (28/11). Enimeronetai mono tou: den xanakatevazeis tipota.
+rem  - Ti proti fora: bainei sto %LOCALAPPDATA%\SF-Kentro-Topiko kai vazei eikonidio «SF Kentro» stin epifaneia ergasias.
+rem  - Kathe fora: koitaei an yparxei nea ekdosi (katevazei MONO an yparxei), ksekinaei to programma, to kinito, ton worker.
+rem  - «Enimerosi tora» mesa sto programma (Systima): kleinei, enimeronetai kai ksanaanoigei mono tou.
+rem  - SF-Kentro.cmd epistrofi : o worker gyrizei sto cloud (Render). Den grafei pote sta sites.
+rem (a newer copy of this file, left by the program: it is put in place first and started again — the block is read whole)
+if exist "%~dp0SF-Kentro.new.cmd" (
+  copy /y "%~dp0SF-Kentro.new.cmd" "%~f0" >nul
+  del /q "%~dp0SF-Kentro.new.cmd"
+  start "" "%~f0" %*
+  exit /b 0
+)
+setlocal
+title SF Kentro
+set "DEST=%LOCALAPPDATA%\SF-Kentro-Topiko"
+set "CFG=%DEST%\config"
+set "SFK_REPO=alexdimaras/Sf-Kentriko"
+set "SFK_BRANCH=claude/friendly-sagan-bfjrkj"
+set "WCONF=%APPDATA%\SF-Kentro-Worker\worker.json"
+set "PORT=17321"
+if not exist "%CFG%" mkdir "%CFG%"
+if /i "%~1"=="epistrofi" goto back
+
+rem ---- the first time: this file goes to its permanent place, with an icon on the desktop ----
+if /i "%~dp0"=="%DEST%\" goto installed
+copy /y "%~f0" "%DEST%\SF-Kentro.cmd" >nul
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'SF Kentro.lnk')); $s.TargetPath=(Join-Path $env:DEST 'SF-Kentro.cmd'); $s.WorkingDirectory=$env:DEST; $s.IconLocation=(Join-Path $env:SystemRoot 'System32\shell32.dll') + ',13'; $s.Description='SF Kentro'; $s.Save()"
+echo.
+echo  Egine: stin epifaneia ergasias yparxei pleon to eikonidio «SF Kentro».
+echo  Apo edo kai pera anoigeis MONO ayto. Ta alla arxeia SF-Kentro*.cmd pou katevases mporeis na ta sviseis.
+echo.
+start "" "%DEST%\SF-Kentro.cmd" %*
+exit /b 0
+:installed
+
+:update
+echo.
+echo  SF Kentro
+echo  =========
+echo  1/4 Elegxos gia nea ekdosi...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol='Tls12'; $v=Join-Path $env:DEST 'ekdosi.txt'; $have=''; if (Test-Path $v) { $have=(Get-Content $v -Raw).Trim() }; $ok=Test-Path (Join-Path $env:DEST 'app\server.js'); $sha=''; try { $sha=(Invoke-WebRequest -UseBasicParsing -TimeoutSec 20 -Uri ('https://api.github.com/repos/' + $env:SFK_REPO + '/commits/' + $env:SFK_BRANCH) -Headers @{ Accept='application/vnd.github.sha'; 'User-Agent'='sf-kentro' }).Content.Trim() } catch { }; if ($ok -and $sha -and $sha -eq $have) { Write-Host ('     idia ekdosi (' + $sha.Substring(0,7) + '): tipota na katevei'); exit 0 }; if ($ok -and -not $sha) { Write-Host '     to GitHub den apantise: ksekinaei i ekdosi pou yparxei'; exit 0 }; Write-Host '     katevasma tis neas ekdosis...'; $z=Join-Path $env:TEMP 'sf-kentro.zip'; $t=Join-Path $env:TEMP 'sf-kentro-nea'; Invoke-WebRequest -UseBasicParsing -Uri ('https://github.com/' + $env:SFK_REPO + '/archive/refs/heads/' + $env:SFK_BRANCH + '.zip') -OutFile $z; if (Test-Path $t) { Remove-Item -Recurse -Force $t }; Expand-Archive -Path $z -DestinationPath $t -Force; $src=(Get-ChildItem $t | Select-Object -First 1).FullName; foreach ($d in 'app','runtime') { $p=Join-Path $env:DEST $d; if (Test-Path $p) { Remove-Item -Recurse -Force $p }; Copy-Item -Recurse (Join-Path $src $d) $p }; Remove-Item -Force $z; Remove-Item -Recurse -Force $t; Set-Content -Path $v -Value $sha -NoNewline; $n=Join-Path $env:DEST 'app\launcher\SF-Kentro.cmd'; $me=Join-Path $env:DEST 'SF-Kentro.cmd'; if ((Test-Path $n) -and ((Get-FileHash $n).Hash -ne (Get-FileHash $me).Hash)) { Copy-Item $n (Join-Path $env:DEST 'SF-Kentro.new.cmd') -Force; exit 3 }; Write-Host ('     nea ekdosi ' + $(if ($sha) { $sha.Substring(0,7) } else { '' }) + ' egkatastathike'); exit 0"
+if errorlevel 3 if not errorlevel 4 (
+  rem (the new version brings a new copy of this file too: started again with it)
+  start "" "%DEST%\SF-Kentro.cmd"
+  exit /b 0
+)
+if errorlevel 1 if not exist "%DEST%\app\server.js" goto nodl
+for /f "usebackq delims=" %%a in ("%DEST%\ekdosi.txt") do set "SFK_LOCAL_SHA=%%a"
+
+rem ---- the address of the database: asked ONCE, kept only in this computer ----
+if exist "%CFG%\db.txt" goto haveDb
+echo.
+echo  2/4 Xreiazetai MIA fora i dieuthynsi tis vasis (SFK_DATABASE_URL).
+echo      Pou ti vriskeis: supabase.com - to project sou - Connect - Session pooler (i Render - Environment).
+echo      Kanti epikollisi EDO (deksi klik) kai Enter. Menei MONO se ayton ton ypologisti. POTE se chat.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$u = Read-Host ' SFK_DATABASE_URL'; $u = $u.Trim(); if ($u -notmatch '^postgres(ql)?://') { Write-Host ' Den moiazei me dieuthynsi vasis (prepei na ksekinaei me postgres://).'; exit 1 }; Set-Content -Path (Join-Path $env:CFG 'db.txt') -Value $u -NoNewline -Encoding ASCII"
+if errorlevel 1 goto nodb
+echo.
+echo      Proairetiko: to SFK_SECRET_KEY gia tous kodikous B2B ton antiprosopon. An den to exeis, patise apla Enter.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$u = Read-Host ' SFK_SECRET_KEY (i Enter)'; $u = $u.Trim(); if ($u) { Set-Content -Path (Join-Path $env:CFG 'secret.txt') -Value $u -NoNewline -Encoding ASCII }"
+:haveDb
+
+rem ---- the worker of this computer: it talks to the program HERE (its old address is kept for «epistrofi») ----
+echo  3/4 O worker aytou tou ypologisti syndeetai edo...
+if exist "%WCONF%" powershell -NoProfile -ExecutionPolicy Bypass -Command "$f=$env:WCONF; $c=Get-Content $f -Raw | ConvertFrom-Json; if ($c.server -like 'http://127.0.0.1*') { exit 0 }; Set-Content -Path ($f + '.cloud') -Value $c.server -NoNewline; $c.server='http://127.0.0.1:' + $env:PORT; [IO.File]::WriteAllText($f, ($c | ConvertTo-Json -Depth 10)); Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*worker.js*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+
+rem ---- the phone: a free Cloudflare link (no account) — started once, kept while the program restarts ----
+echo  4/4 Syndesi gia to kinito (Cloudflare, dorean)...
+tasklist /fi "imagename eq cloudflared.exe" 2>nul | find /i "cloudflared.exe" >nul && goto tunnelOn
+if not exist "%DEST%\cloudflared.exe" powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile (Join-Path $env:DEST 'cloudflared.exe')"
+if not exist "%DEST%\cloudflared.exe" goto run
+del /q "%DEST%\tunnel.log" >nul 2>&1
+del /q "%DEST%\kinito.txt" >nul 2>&1
+> "%DEST%\tunnel.cmd" echo @"%%~dp0cloudflared.exe" tunnel --no-autoupdate --url http://127.0.0.1:%PORT% 2^> "%%~dp0tunnel.log"
+start "SF Kentro - syndesi kinitou (min to kleiseis)" /min "%DEST%\tunnel.cmd"
+start "" /b powershell -NoProfile -ExecutionPolicy Bypass -Command "for ($i=0; $i -lt 60; $i++) { Start-Sleep 2; $m = Select-String -Path (Join-Path $env:DEST 'tunnel.log') -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($m) { $u = $m.Matches[0].Value; Set-Content -Path (Join-Path $env:DEST 'kinito.txt') -Value $u; Write-Host ''; Write-Host ' ===> Apo to kinito anoikse:' $u; Write-Host '      (allazei otan kleiseis kai ksanaanoikseis to SF Kentro)'; Write-Host ''; break } }"
+goto run
+:tunnelOn
+if exist "%DEST%\kinito.txt" for /f "usebackq delims=" %%a in ("%DEST%\kinito.txt") do echo  ===^> Apo to kinito: %%a
+
+:run
+echo.
+echo  To programma ksekinaei. Ston ypologisti: http://127.0.0.1:%PORT%  (anoigei mono tou)
+echo  MIN kleiseis ayto to parathyro (kleinei to programma).
+echo.
+if not defined SFK_OPENED start "" "http://127.0.0.1:%PORT%"
+set "SFK_OPENED=1"
+set "SFK_MODE=server"
+set "SFK_LOCAL=1"
+set "SFK_DATA=%DEST%\data"
+set "APPDATA=%CFG%"
+set "SFK_DATABASE_URL_FILE=%CFG%\db.txt"
+set "SFK_SECRET_KEY_FILE=%CFG%\secret.txt"
+set "SFK_BANDWIDTH_GB=100000"
+set "SFK_KEEP_AWAKE=0"
+"%DEST%\runtime\node.exe" "%DEST%\app\server.js"
+rem (4 = «Ενημέρωση τώρα» from the program: update and start again, the phone link stays the same)
+if "%errorlevel%"=="4" goto update
+echo.
+echo  To programma stamatise. Patise ena koumpi gia na kleisei.
+taskkill /im cloudflared.exe /f >nul 2>&1
+pause >nul
+exit /b 0
+
+:back
+if not exist "%WCONF%.cloud" (
+  echo  Den vrethike i palia dieuthynsi tou worker: tipota na gyrisei.
+  pause
+  exit /b 1
+)
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$f=$env:WCONF; $c=Get-Content $f -Raw | ConvertFrom-Json; $c.server=(Get-Content ($f + '.cloud') -Raw).Trim(); [IO.File]::WriteAllText($f, ($c | ConvertTo-Json -Depth 10)); Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*worker.js*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+taskkill /im cloudflared.exe /f >nul 2>&1
+echo  O worker gyrise sto cloud (ksekinaei mono tou se ena lepto).
+pause
+exit /b 0
+
+:nodl
+echo.
+echo  Den katevike to programma (internet?). Dokimase ksana.
+pause
+exit /b 1
+:nodb
+echo.
+echo  Den apothikeytike i dieuthynsi tis vasis. Trekse ksana to SF Kentro.
+pause
+exit /b 1

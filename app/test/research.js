@@ -385,6 +385,18 @@ function page(o) {
     process.env.SFK_SEARCH_YAHOO = oldY; yc.close();
     const y3 = (r3.engines || []).find((e) => e.id === 'yahoo'), y4 = (r4.engines || []).find((e) => e.id === 'yahoo');
     ok(y3 && y3.state === 'blocked' && y3.why === 'consent' && y4 && y4.state === 'blocked' && y4.why === 'ratelimit' && /999/.test(y4.error), 'Yahoo\'s cookie-consent page → «consent» (a pause, not an error) · its «999» → a limit of the rate', JSON.stringify([y3, y4]));
+    {
+      // «Yahoo: Σφάλματα 2.895 · σφάλμα διακομιστή» (28/11): an engine that answers 5xx again and again rests an hour
+      const y5 = http.createServer((q, res) => { res.writeHead(500, { 'Content-Type': 'text/html' }); res.end('oops'); });
+      await new Promise((x) => y5.listen(0, '127.0.0.1', x));
+      process.env.SFK_SEARCH_YAHOO = 'http://127.0.0.1:' + y5.address().port + '/search';
+      const seen5 = [];
+      for (let i = 0; i < 4; i++) { const rr = await sfw.searchWide('nitecore mh40 e' + i, { blocked: new Set(), used: new Set() }); seen5.push((rr.engines || []).find((e) => e.id === 'yahoo')); }
+      process.env.SFK_SEARCH_YAHOO = oldY; y5.close();
+      ok(seen5[0].state === 'error' && seen5[1].state === 'error' && seen5[2].state === 'blocked' && seen5[2].why === 'down' && seen5[3].state === 'paused' && sfw.downUntil.yahoo > Date.now() + 50 * 60000,
+        'Yahoo answering «server error» 3 times in a row → a pause of an hour (not 2.895 errors a day); the other engines go on', JSON.stringify(seen5));
+      delete sfw.downUntil.yahoo;
+    }
     ok(sfw.consentPage('https://guce.yahoo.com/consent?x', '', null) && !sfw.consentPage('https://search.yahoo.com/search?p=x', '<div id="web"><a href="/RU=https%3a%2f%2fa.gr/RK=0">a</a></div> consent.yahoo.com', { known: /RU=|id="web"/ }), 'a consent wall by its address; a page of results that only mentions consent is still results');
     {
       const cfy = require(APP + '/lib/codefind');

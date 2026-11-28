@@ -245,7 +245,9 @@
         const sysOut = h('div');
         let lastSys = null, lastLive = null, lastW = null, okOpen = false;
         const repairBtn = (x) => btn('Επισκευή: ' + x.repair.label, { cls: 'sm', icon: 'check' }, (ev) => { const b0 = ev.currentTarget; b0.disabled = true; POST('/api/system/repair', { id: x.repair.id }).then((rr) => { toast(rr.ran ? `${rr.label}: ${rr.fixed ? 'διορθώθηκε ✓' : 'δεν διορθώθηκε — δες τα Συμβάντα'} (${rr.before.toUpperCase()} → ${rr.after.toUpperCase()})` : 'Δεν έτρεξε: ' + rr.why, rr.fixed ? null : { err: !rr.fixed }); return GET('/api/system/status').then(drawSys); }).catch(fail).finally(() => { b0.disabled = false; }); });
-        const line = (x) => { const l = LVL[x.level] || LVL.unknown; return h('li', { class: l[2] }, h('span', { class: 'pill ' + l[1] }, x.state === 'stopped' ? 'ΣΤΑΜΑΤΗΜΕΝΟΣ' : x.state === 'disabled' ? 'ΚΛΕΙΣΤΟ' : x.state === 'paused' ? 'ΠΑΥΣΗ' : l[0]), ' ', h('b', null, x.label + ': '), x.text, x.repair ? h('div', { style: { marginTop: '6px' } }, repairBtn(x)) : null); };
+        const line = (x) => { const l = LVL[x.level] || LVL.unknown; return h('li', { class: l[2] }, h('span', { class: 'pill ' + l[1] }, x.state === 'stopped' ? 'ΣΤΑΜΑΤΗΜΕΝΟΣ' : x.state === 'disabled' ? 'ΚΛΕΙΣΤΟ' : x.state === 'paused' ? 'ΠΑΥΣΗ' : l[0]), ' ', h('b', null, x.label + ': '), x.text, x.repair ? h('div', { style: { marginTop: '6px' } }, repairBtn(x)) : null,
+          // (an action of its own: «Ενημέρωση τώρα» of the program on the PC)
+          x.action ? h('div', { style: { marginTop: '6px' } }, btn(x.action.label, { cls: 'sm primary', icon: 'download' }, (ev) => { ev.currentTarget.disabled = true; POST(x.action.post).then(() => toast(x.action.done || 'Έγινε.')).catch(fail); })) : null); };
         const drawSys = (r) => {
           if (r) lastSys = r;
           if (!lastSys) return;
