@@ -224,6 +224,18 @@
         return Promise.all([decide(rest, 'approved')].concat(mine.map((c) => decide([c.id], 'approved', { images: c.pick().list }))));
       };
       const edit = (c) => {
+        // brand / code / EAN / category / price: the person's own value (it counts as the approval)
+        if (App.EDIT_FIELDS[c.field]) {
+          const cur = c.field === 'cats' ? { id: c.to && c.to.id } : c.field === 'price' ? c.to || {} : { value: typeof c.to === 'string' ? c.to : '' };
+          const ed = App.fieldEditor(c.field, c.site, cur);
+          modal.open(h('div', null, dlgHead('Αλλαγή · ' + App.EDIT_FIELDS[c.field], c.name), ed.node,
+            h('div', { class: 'dlg-foot' }, btn('Άκυρο', () => modal.close()), btn('Αποθήκευση και έγκριση', { cls: 'primary', icon: 'check' }, () => {
+              const v = ed.value();
+              if (v == null || v === '') { toast('Συμπλήρωσε την τιμή.', { err: true }); return; }
+              POST('/api/fixes/decide', { ids: [c.id], status: 'approved', edited: v }).then(() => { modal.close(); toast('Αποθηκεύτηκε και εγκρίθηκε με τη δική σου τιμή.'); load(); }).catch(fail);
+            }))), { wide: c.field === 'cats' });
+          return;
+        }
         const cur = c.field === 'desc' ? c.to.html : c.to;
         const ta = h(c.field === 'name' ? 'input' : 'textarea', c.field === 'name' ? { type: 'text', value: cur, class: 'fix-edit', style: { width: '100%' } } : { rows: 14, style: { width: '100%', fontFamily: 'Cascadia Mono, Consolas, monospace', fontSize: '12.5px' } });
         if (c.field !== 'name') ta.value = cur;
@@ -331,7 +343,7 @@
               // (any decision can be taken back: it goes back to «waiting», as if never decided)
               status !== 'pending' ? h('span', { class: 'faint', style: { fontSize: '12px' } }, (status === 'approved' ? 'εγκρίθηκε ' : status === 'exported' ? 'σε αρχείο ' : 'απορρίφθηκε ') + (c.at ? fmt.ago(c.at) : '') + (c.by ? ' · ' + c.by : '')) : null,
               status !== 'pending' ? btn('Αναίρεση', { cls: 'sm ghost', title: 'Πίσω στις «σε αναμονή», σαν να μην αποφασίστηκε ποτέ' }, () => decide([c.id], 'pending')) : null,
-              status !== 'exported' && ['name', 'desc', 'short'].includes(c.field) ? btn('Αλλαγή', { cls: 'sm ghost', icon: 'edit' }, () => edit(c)) : null),
+              status !== 'exported' && (['name', 'desc', 'short'].includes(c.field) || (App.EDIT_FIELDS[c.field] && !(c.field === 'price' && c.type === 'variable'))) ? btn('Αλλαγή', { cls: 'sm ghost', icon: 'edit' }, () => edit(c)) : null),
             changeBody(c, status),
             h('p', { class: 'fx-why' }, h('b', null, 'Γιατί: '), c.why),
             h('div', { class: 'fx-src' }, h('b', null, 'Πηγή: '), c.source && c.source.url ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(c.source.url); } }, c.source.label) : (c.source ? c.source.label : '—'),

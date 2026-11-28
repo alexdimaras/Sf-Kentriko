@@ -223,7 +223,7 @@ function report(site, id) {
   for (const a of areas) counts[a.level]++;
   return {
     at: U.nowIso(), site, id: p.id, name: p.name, sku: p.sku || '',
-    current: { name: p.name, type: p.type, short: String(p.short || '').slice(0, 4000) },
+    current: { name: p.name, type: p.type, short: String(p.short || '').slice(0, 4000), brand: p.brand || '', sku: p.sku || '', ean: p.ean || '', cats: p.cats || [], catNames: p.catNames || [], regular: p.regular || 0, sale: p.sale || 0 },
     // approved changes waiting for the file of the site (Διορθώσεις → «Αρχείο»)
     approved: approved.map((c) => ({ id: c.id, label: c.label, to: show(c, c.edited !== undefined ? c.edited : c.to), manual: !!c.manual })),
     statuses: { flow, research, seo: { state: seoState, at: seo ? seo.at : null, counts: seo ? seo.counts : null } },
@@ -234,7 +234,7 @@ function report(site, id) {
     // again: it is queued by itself on opening, on the quick lane (asked 24/11: «automatic, with priority, fast»)
     autoResearch: ['never', 'due', 'stale'].includes(rs) && (!sku || !!U.junkSku(sku) || areas.some((a) => a.level !== 'ok' && ['sku', 'ean', 'images', 'desc', 'short', 'brand'].includes(a.field))),
     missing: areas.filter((a) => a.level !== 'ok' && a.level !== 'info' && ['sku', 'ean', 'images', 'desc', 'short', 'brand'].includes(a.field)).map((a) => a.area).slice(0, 6),
-    proposals: pending.map((c) => ({ id: c.id, field: c.field, label: c.label, level: c.level, confidence: c.confidence || 0, from: show(c, c.from), to: show(c, c.to), manual: !!c.manual, editable: ['name', 'short', 'desc'].includes(c.field), html: c.field === 'desc' && c.to && c.to.html ? String(c.to.html).slice(0, 20000) : c.field === 'short' && typeof c.to === 'string' ? c.to.slice(0, 4000) : '', why: String(c.why || '').slice(0, 300), source: c.source ? { kind: c.source.kind || '', label: String(c.source.label || '').slice(0, 120), url: c.source.url || '' } : null })),
+    proposals: pending.map((c) => ({ id: c.id, field: c.field, label: c.label, level: c.level, confidence: c.confidence || 0, from: show(c, c.from), to: show(c, c.to), manual: !!c.manual, editable: ['name', 'short', 'desc', 'brand', 'sku', 'gtin', 'cats'].includes(c.field) || (c.field === 'price' && c.type !== 'variable'), raw: ['brand', 'sku', 'gtin', 'cats', 'price'].includes(c.field) ? c.to : undefined, html: c.field === 'desc' && c.to && c.to.html ? String(c.to.html).slice(0, 20000) : c.field === 'short' && typeof c.to === 'string' ? c.to.slice(0, 4000) : '', why: String(c.why || '').slice(0, 300), source: c.source ? { kind: c.source.kind || '', label: String(c.source.label || '').slice(0, 120), url: c.source.url || '' } : null })),
   };
 }
 

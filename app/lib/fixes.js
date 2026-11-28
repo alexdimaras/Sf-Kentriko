@@ -525,7 +525,7 @@ function buildCtx() {
 // a person's own change written on the product's page (title, short text, description): it IS the approval;
 // it waits in Διορθώσεις with the rest until the file for the site is made. { 'site:id': { name|short|desc: { to, at, by } } }
 const MANUAL = 'fixes-manual';
-const MANUAL_FIELDS = ['name', 'short', 'desc'];
+const MANUAL_FIELDS = ['name', 'short', 'desc', 'brand', 'sku', 'gtin', 'cats', 'price'];
 // descriptions written by the local AI when a person asked for one («Γράψε περιγραφή με AI», for a product already on
 // the site): only from the product's real facts, numbers the AI added taken out — and a proposal like any other.
 const AIDESC = 'fixes-ai-desc'; // { 'site:id': { html, at, by, model, notes: [..], removed } }
@@ -537,18 +537,31 @@ function proposalsFor(site, p, C) {
   for (const f of MANUAL_FIELDS) {
     const m = man[f];
     if (!m) continue;
-    const cur = f === 'name' ? p.name : f === 'short' ? p.short : p.desc;
-    const val = f === 'desc' ? (m.to && m.to.html) || '' : m.to;
-    if (U.collapse(stripText(String(cur || ''))) === U.collapse(stripText(String(val || '')))) continue; // the site has it already
-    out.push(finish({ site, pid: p.id, name: p.name, img: p.thumb || (p.images || [])[0] || '', url: p.url, sku: p.sku, type: p.type, field: f, from: f === 'desc' ? '' : String(cur || ''), to: m.to, manual: true,
+    // (the site has it already: nothing to send)
+    if (manualOnSite(f, p, m.to)) continue;
+    const from = f === 'desc' ? '' : f === 'cats' ? (p.catNames || []).join(', ') || '—' : f === 'price' ? { price: p.price } : f === 'gtin' ? String(p.ean || '') : String((f === 'name' ? p.name : f === 'short' ? p.short : p[f]) || '');
+    out.push(finish({ site, pid: p.id, name: p.name, img: p.thumb || (p.images || [])[0] || '', url: p.url, sku: p.sku, type: p.type, field: f, from, to: m.to, manual: true,
       why: 'Η αλλαγή γράφτηκε από ' + (m.by || 'εσένα') + ' στη σελίδα του προϊόντος.', source: { kind: 'manual', label: 'Από ' + (m.by || 'εσένα') }, level: 'high' }));
   }
   return out;
 }
+/** Has the site already got the value a person wrote? */
+function manualOnSite(f, p, to) {
+  if (f === 'brand') return U.foldKey(p.brand || '') === U.foldKey(to || '');
+  if (f === 'sku') return U.normSku(p.sku || '') === U.normSku(to || '');
+  if (f === 'gtin') return String(p.ean || '') === String(to || '');
+  if (f === 'cats') return (p.cats || []).length === 1 && p.cats[0] === (to && to.id);
+  if (f === 'price') return Number(p.regular || 0) === Number(to.regular) && Number(p.sale || 0) === Number(to.sale || 0);
+  const cur = f === 'name' ? p.name : f === 'short' ? p.short : p.desc;
+  const val = f === 'desc' ? (to && to.html) || '' : to;
+  return U.collapse(stripText(String(cur || ''))) === U.collapse(stripText(String(val || '')));
+}
 /** Write a person's own change (it counts as approved) → the proposal as the screens show it. */
 function setManual(site, pid, field, value, by) {
   if (!MANUAL_FIELDS.includes(field)) throw new Error('Αυτό το πεδίο δεν αλλάζει από εδώ.');
-  const c0 = { field, to: field === 'desc' ? { html: '', meta: '' } : '' };
+  const p0 = require('./catalog').byId(site).get(Number(pid));
+  if (!p0) throw new Error('Δεν βρέθηκε το προϊόν.');
+  const c0 = { field, site, type: p0.type, to: field === 'desc' ? { html: '', meta: '' } : '' };
   const to = editedValue(c0, value);
   const key = site + ':' + Number(pid);
   store.update(MANUAL, {}, (d) => { d[key] = Object.assign({}, d[key], { [field]: { to, at: U.nowIso(), by: by || '' } }); return d; });
@@ -1113,6 +1126,24 @@ function editedValue(c, v) {
   if (c.field === 'name') { const t = U.capsTitle(String(v || '')); if (!t) throw new Error('Ο τίτλος δεν μπορεί να είναι κενός.'); return t; }
   if (c.field === 'desc') { const html = require('./extract').cleanHtml(String(v && v.html != null ? v.html : v || '')); if (stripText(html).length < 20) throw new Error('Πολύ μικρή περιγραφή.'); return { html, meta: c.to && c.to.meta ? metaOf(html) : '' }; }
   if (c.field === 'short') return require('./extract').cleanHtml(String(v || ''));
+  // (asked 28/11: «θέλω πλήρως τροποποιήσεις παντού» — the program is not always right: the person writes the value)
+  if (c.field === 'brand') { const b = U.collapse(String(v || '')).slice(0, 60); if (!b) throw new Error('Γράψε τη μάρκα.'); return b; }
+  if (c.field === 'sku') { const k = String(v || '').trim(); if (!k) throw new Error('Γράψε τον κωδικό.'); if (/\s/.test(k) || k.length > 60) throw new Error('Ο κωδικός δεν έχει κενά (έως 60 χαρακτήρες).'); return k; }
+  if (c.field === 'gtin') { const g = String(v || '').replace(/\D/g, ''); if (!validGtin(g)) throw new Error('Το EAN δεν είναι σωστό (8, 12, 13 ή 14 ψηφία με σωστό ψηφίο ελέγχου).'); return g; }
+  if (c.field === 'cats') {
+    const id = Number(v && typeof v === 'object' ? v.id : v);
+    const idx = require('./catalog').categoryIndex(c.site);
+    if (!idx.cats.some((x) => x.id === id)) throw new Error('Διάλεξε μια κατηγορία του site.');
+    return { id, path: idx.pathOf(id).join(' › ') };
+  }
+  if (c.field === 'price') {
+    if (c.type === 'variable') throw new Error('Προϊόν με μεγέθη/χρώματα: η τιμή αλλάζει ανά παραλλαγή, όχι από εδώ.');
+    const regular = Number(String(v && v.regular != null ? v.regular : v).replace(',', '.')), sale = Number(String((v && v.sale) || 0).replace(',', '.')) || 0;
+    if (!(regular > 0) || regular > 100000) throw new Error('Γράψε την κανονική τιμή (π.χ. 49,90).');
+    if (sale < 0 || (sale && sale >= regular)) throw new Error('Η τιμή προσφοράς πρέπει να είναι μικρότερη από την κανονική (ή κενή).');
+    const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+    return { regular: r2(regular), sale: sale ? r2(sale) : 0 };
+  }
   if (c.field === 'images') {
     // the photos the person chose, one by one, in their order (asked 28/11: «επιλογή μία-μία»): what the site has, what
     // was proposed, what the check left out, or a photo they added themselves — never an address that is not a picture

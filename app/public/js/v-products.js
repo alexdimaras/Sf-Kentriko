@@ -305,6 +305,17 @@
     const decide = (ids, status) => POST('/api/fixes/decide', { ids, status }).then(() => { toast(status === 'approved' ? 'Εγκρίθηκε — μπαίνει στο αρχείο των Διορθώσεων.' : 'Απορρίφθηκε.'); refresh(); }).catch(fail);
     // write it by hand: the person's text counts as the approval
     const editor = (field, value, html) => {
+      // brand / code / EAN / category / price (also without a proposal): the person's value, approved as written
+      if (App.EDIT_FIELDS[field]) {
+        const ed = App.fieldEditor(field, site, value || {});
+        const wrap = h('div', { class: 'stack s', style: { marginTop: '6px' } }, h('b', null, App.EDIT_FIELDS[field]), ed.node,
+          h('div', { class: 'row tight' }, btn('Αποθήκευση (εγκρίνεται)', { cls: 'sm primary', icon: 'check' }, () => {
+            const v = ed.value();
+            if (v == null || v === '') { toast('Συμπλήρωσε την τιμή.', { err: true }); return; }
+            POST('/api/fixes/manual', { site, id, field, value: v }).then(() => { toast('Αποθηκεύτηκε και εγκρίθηκε: μπαίνει στο αρχείο των Διορθώσεων.'); refresh(); }).catch(fail);
+          }), btn('Άκυρο', { cls: 'sm ghost' }, () => wrap.remove())));
+        return wrap;
+      }
       const inp = field === 'name' ? h('input', { type: 'text', value: value || '', style: { width: '100%' } }) : h('textarea', { rows: field === 'desc' ? 8 : 3, style: { width: '100%' } }, html || value || '');
       const wrap = h('div', { class: 'stack s', style: { marginTop: '6px' } }, inp,
         h('div', { class: 'row tight' }, btn('Αποθήκευση (εγκρίνεται)', { cls: 'sm primary', icon: 'check' }, () => POST('/api/fixes/manual', { site, id, field, value: inp.value }).then((r) => { toast('Αποθηκεύτηκε και εγκρίθηκε: ' + (typeof r.to === 'string' ? r.to.slice(0, 80) : 'νέο κείμενο') + '. Πάει στο αρχείο των Διορθώσεων.'); refresh(); }).catch(fail)),
@@ -340,7 +351,7 @@
           const row = h('div', { class: 'row tight', style: { marginTop: '6px', flexWrap: 'wrap' } },
             btn('Έγκριση', { cls: 'sm primary', icon: 'check' }, () => decide([c.id], 'approved')),
             btn('Όχι', { cls: 'sm ghost' }, () => decide([c.id], 'rejected')),
-            c.editable ? btn('Αλλαγή', { cls: 'sm', icon: 'edit' }, () => { if (!card.querySelector('.stack')) card.appendChild(editor(c.field, c.field === 'name' ? (c.to || r.current.name) : '', c.html || (c.field === 'short' ? r.current.short : ''))); }) : null);
+            c.editable ? btn('Αλλαγή', { cls: 'sm', icon: 'edit' }, () => { if (!card.querySelector('.stack')) card.appendChild(App.EDIT_FIELDS[c.field] ? editor(c.field, c.field === 'cats' ? { id: c.raw && c.raw.id } : c.field === 'price' ? c.raw || {} : { value: typeof c.raw === 'string' ? c.raw : '' }) : editor(c.field, c.field === 'name' ? (c.to || r.current.name) : '', c.html || (c.field === 'short' ? r.current.short : ''))); }) : null);
           card.appendChild(row);
           box.appendChild(card);
         }
@@ -351,6 +362,12 @@
       const slot = h('div');
       if (!r.proposals.some((c) => c.field === 'name')) manual.appendChild(btn('Αλλαγή τίτλου', { cls: 'sm ghost', icon: 'edit' }, () => { clear(slot).appendChild(editor('name', r.current.name)); }));
       if (!r.proposals.some((c) => c.field === 'short')) manual.appendChild(btn('Αλλαγή σύντομης περιγραφής', { cls: 'sm ghost', icon: 'edit' }, () => { clear(slot).appendChild(editor('short', '', r.current.short)); }));
+      // …and everything else the program may have wrong: brand, code, EAN, category, price (28/11)
+      const cu = r.current;
+      for (const [f, l, v] of [['brand', 'Αλλαγή μάρκας', { value: cu.brand }], ['sku', 'Αλλαγή κωδικού', { value: cu.sku }], ['gtin', 'Αλλαγή EAN', { value: cu.ean }], ['cats', 'Αλλαγή κατηγορίας', { id: (cu.cats || [])[0] }], ['price', 'Αλλαγή τιμής', { regular: cu.regular, sale: cu.sale }]]) {
+        if (r.proposals.some((c) => c.field === f) || (f === 'price' && (cu.type === 'variable' || cu.type === 'variation'))) continue;
+        manual.appendChild(btn(l, { cls: 'sm ghost', icon: 'edit' }, () => { clear(slot).appendChild(editor(f, v)); }));
+      }
       // a description by the local AI, from the product's own facts (it waits here as a ready change: approval as always)
       if (r.ai && r.current.type !== 'variation') manual.appendChild(btn('Περιγραφή με AI', { cls: 'sm ghost', icon: 'bolt', title: 'Το AI του υπολογιστή γράφει περιγραφή μόνο από τα στοιχεία του προϊόντος (χαρακτηριστικά, κείμενο αντιπροσώπου): αριθμοί που δεν υπάρχουν στα στοιχεία αφαιρούνται. Έρχεται για έγκριση.' }, (e) => {
         const b = e.currentTarget; b.disabled = true; toast('Το AI γράφει… (μπορεί να πάρει 1–2 λεπτά)');

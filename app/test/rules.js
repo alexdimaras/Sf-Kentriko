@@ -427,6 +427,27 @@ function shop() {
         fixes.decide([e2.id], 'pending', 'alex');
         const e3 = pick15();
         ok(e3.status === 'pending' && e3.to.includes(aU) && !(require(APP + '/lib/store').read(PC.KEY, {}).items || {})['sf:15|' + aU], 'undo: everything as the program proposed it, the «no» forgotten', JSON.stringify(e3 && e3.to));
+        // «θέλω πλήρως τροποποιήσεις παντού» (28/11): the person writes brand / code / EAN / category / price
+        {
+          const err = (f, v) => { try { fixes.setManual('sf', 15, f, v, 'alex'); return ''; } catch (e) { return e.message; } };
+          ok(/EAN δεν είναι σωστό/.test(err('gtin', '5205550001118')) && /κενά/.test(err('sku', 'K 16099')) && /κατηγορία του site/.test(err('cats', 999999)) && /μικρότερη/.test(err('price', { regular: 10, sale: 12 })) && /μάρκα/.test(err('brand', '  ')),
+            'what a person writes is checked: the EAN check digit, a code without spaces, a category that exists, sale below the regular price');
+          const catId = require(APP + '/lib/catalog').categoryIndex('sf').cats[0].id;
+          fixes.setManual('sf', 15, 'brand', 'Pentagon Tactical', 'alex');
+          fixes.setManual('sf', 15, 'gtin', '5205550001117', 'alex');
+          fixes.setManual('sf', 15, 'cats', { id: catId }, 'alex');
+          fixes.setManual('sf', 15, 'price', { regular: '59,90', sale: '' }, 'alex');
+          fixes.invalidate();
+          const mine = fixes.compute().items.filter((c) => c.pid === 15 && c.manual);
+          const by = Object.fromEntries(mine.map((c) => [c.field, c]));
+          ok(by.brand && by.brand.to === 'Pentagon Tactical' && by.gtin.to === '5205550001117' && by.cats.to.id === catId && by.cats.to.path && by.price.to.regular === 59.9 && by.price.to.sale === 0 && mine.every((c) => c.status === 'approved' && /εσένα|alex/.test(c.source.label)),
+            'brand, EAN, category (from the site\'s list), price written by the person: approved, with «από εσένα» as the source', JSON.stringify(mine.map((c) => [c.field, c.to, c.status])));
+          const csv = fixes.exportFile('sf', 'alex');
+          ok(csv && csv.count >= 1, 'and they go into the WooCommerce file like any approved change');
+          // an edit of a proposal of the program: the person's value wins
+          store.update('fixes-manual', {}, (d) => { delete d['sf:15']; return d; });
+          fixes.invalidate();
+        }
         PH.reset(); require(APP + '/lib/store').write(PH.KEY, { items: {} });
         store.write('market', {}); fixes.invalidate();
       }

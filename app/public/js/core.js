@@ -691,6 +691,44 @@ function lightbox(items, o) {
   show();
   return { close, root };
 }
+/**
+ * A person's own value for a field the program proposes (28/11: «θέλω πλήρως τροποποιήσεις παντού»): brand, code,
+ * EAN, category (from the site's own list), price. → { node, value() } — value() is what POST …/decide «edited» or
+ * …/fixes/manual «value» takes; the server checks it again (EAN check digit, the category exists, sale < regular).
+ */
+const EDIT_FIELDS = { brand: 'Μάρκα', sku: 'Κωδικός (SKU)', gtin: 'EAN / GTIN', cats: 'Κατηγορία', price: 'Τιμή' };
+function fieldEditor(field, site, cur) {
+  const c = cur || {};
+  if (field === 'brand' || field === 'sku' || field === 'gtin') {
+    const inp = h('input', { type: 'text', value: c.value || '', inputmode: field === 'gtin' ? 'numeric' : null, autocomplete: 'off', style: { width: '100%' } });
+    const hint = field === 'gtin' ? '8, 12, 13 ή 14 ψηφία — ελέγχεται το ψηφίο ελέγχου.' : field === 'sku' ? 'Ο πραγματικός κωδικός (του κατασκευαστή ή του αντιπροσώπου), χωρίς κενά.' : 'Όπως τη γράφει ο κατασκευαστής.';
+    setTimeout(() => inp.focus(), 50);
+    return { node: h('div', { class: 'stack s' }, inp, h('div', { class: 'faint' }, hint)), value: () => inp.value };
+  }
+  if (field === 'price') {
+    const reg = h('input', { type: 'text', inputmode: 'decimal', value: c.regular ? String(c.regular).replace('.', ',') : '', placeholder: 'π.χ. 49,90' });
+    const sale = h('input', { type: 'text', inputmode: 'decimal', value: c.sale ? String(c.sale).replace('.', ',') : '', placeholder: 'κενό = χωρίς προσφορά' });
+    return { node: h('div', { class: 'row', style: { gap: '10px', flexWrap: 'wrap' } }, h('label', { class: 'field' }, 'Κανονική τιμή (€)', reg), h('label', { class: 'field' }, 'Τιμή προσφοράς (€)', sale)), value: () => ({ regular: reg.value, sale: sale.value }) };
+  }
+  if (field === 'cats') {
+    // the site's own categories, with a search (a category that does not exist is never written)
+    const q = h('input', { type: 'search', placeholder: 'Αναζήτηση κατηγορίας…', style: { width: '100%' } });
+    const list = h('div', { class: 'cat-pick' }, h('div', { class: 'faint' }, 'Φόρτωση…'));
+    let chosen = c.id || null, all = [];
+    const draw = () => {
+      clear(list);
+      const f = q.value.trim().toLowerCase();
+      const rows = all.filter((x) => !f || x.path.toLowerCase().includes(f)).slice(0, 80);
+      if (!rows.length) list.appendChild(h('div', { class: 'faint' }, 'Καμία κατηγορία με αυτό.'));
+      for (const x of rows) list.appendChild(h('button', { type: 'button', class: 'cat-opt' + (x.id === chosen ? ' on' : ''), onclick: () => { chosen = x.id; draw(); } }, x.path, h('span', { class: 'faint' }, ` · ${x.count || 0}`)));
+    };
+    q.addEventListener('input', draw);
+    GET('/api/categories', { site }).then((r) => { all = r || []; draw(); }).catch((e) => { clear(list).appendChild(h('div', { class: 'note crit' }, e.message)); });
+    setTimeout(() => q.focus(), 50);
+    return { node: h('div', { class: 'stack s' }, q, list), value: () => (chosen ? { id: chosen } : null) };
+  }
+  return null;
+}
 function sandboxPreview(html) {
   const f = h('iframe', { class: 'preview', sandbox: '', title: 'Προεπισκόπηση' });
   f.srcdoc = '<!doctype html><meta charset="utf-8"><style>body{font:14px/1.6 "Segoe UI",system-ui,sans-serif;color:#222;margin:14px;}h2{font-size:18px}ul{padding-left:20px}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:4px 8px}</style>' + (html || '<p style="color:#999">Χωρίς περιγραφή</p>');
@@ -1023,6 +1061,6 @@ function newVersion(v) {
   } else reload();
 }
 
-Object.assign(App, { startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
+Object.assign(App, { startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
 // a tab seen again after it was hidden: what changed meanwhile, once
 document.addEventListener('visibilitychange', () => { if (!document.hidden && App.stale) { App.stale = false; refreshState().catch(() => {}); } });
