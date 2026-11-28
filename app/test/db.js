@@ -42,6 +42,22 @@ const ok = (c, n, d) => { if (c) passes++; else fails++; console.log((c ? '  ok 
     ok(b.level === 'crit' && /ECONNREFUSED/.test(b.text), 'health: a database that does not answer → ΚΡΙΣΙΜΟ, with the reason', b.text);
     await db.docDelete(pool, health.PROBE_DOC);
   }
+  {
+    // a «still working» sends only the few fields that change, merged into the row: the job's list of products is not
+    // sent again (28/11: whole jobs every 15″ used up Render's free outbound traffic) — and nothing of it is lost
+    const be = db.coordBackend(pool);
+    const j = { id: 'bw-test-1', type: 'codes.web', status: 'assigned', priority: 0, auto: true, dedupKey: '', workerId: 'w1', workerName: 'PC', leaseUntil: Date.now() + 90000, attempts: 1, createdAt: new Date().toISOString(), payload: { items: Array.from({ length: 40 }, (_, i) => ({ k: 'sf:' + i, name: 'ΣΑΚΙΔΙΟ ' + 'X'.repeat(200) })) }, progress: { done: 0, total: 40, msg: 'x' }, log: [] };
+    await be.save(j);
+    const bw = require(APP + '/lib/bandwidth');
+    const before = (bw.view().by['db.jobs'] || 0);
+    Object.assign(j, { status: 'running', leaseUntil: Date.now() + 90000, beatAt: Date.now(), progress: { done: 7, total: 40, msg: 'σελίδα 7' }, progressAt: Date.now() });
+    await be.save(j, { light: true });
+    const sentLight = (bw.view().by['db.jobs'] || 0) - before;
+    const back = await be.job('bw-test-1');
+    ok(back.status === 'running' && back.progress.done === 7 && back.payload.items.length === 40 && back.payload.items[39].name.length > 200, 'a light save: status / lease / progress written, the job\'s products kept as they were', JSON.stringify([back.status, back.progress, back.payload.items.length]));
+    ok(sentLight > 0 && sentLight < 1000 && JSON.stringify(j).length > 8000, `only the small part is sent (${sentLight} bytes, not ${JSON.stringify(j).length})`);
+    await pool.query("DELETE FROM jobs WHERE id = 'bw-test-1'");
+  }
   await pool.end();
   console.log(`\n${passes} ok, ${fails} failed`);
   process.exit(fails ? 1 : 0);

@@ -194,7 +194,10 @@ function save(reason) {
   const at = changes;
   saving = (async () => {
     check();
-    const names = store.dataFiles(keepNames()).filter((f) => NAME_OK.test(f));
+    const names = store.dataFiles(backupMode ? [] : keepNames()).filter((f) => NAME_OK.test(f) && !META_FILES.test(f) && !(backupMode && SKIP_IN_BACKUP.test(f)));
+    // the files sent before (the hash of their content → the id of their blob in the repository): after a restart only
+    // what really changed is sent again (it used to be everything, at every restart — 28/11: GBs of outbound traffic)
+    const memo = store.read('backup-blobs', null) || {};
     const now = new Map(); // what the repository will hold after this save
     const send = [];
     for (const f of names) {
@@ -206,7 +209,11 @@ function save(reason) {
     const gone = [...known.keys()].filter((f) => !now.has(f) && !send.some((x) => x[0] === f));
     if (!send.length && !gone.length) { state.pending = changes !== at; return { same: true }; }
     let sentSize = 0;
+    const memoNew = {};
+    let uploaded = 0; // (only what was really sent: a file whose content did not change is not)
     for (const [f, st] of send) {
+      const h = require('crypto').createHash('sha256').update(fs.readFileSync(path.join(store.dir(), f))).digest('hex');
+      if (memo[f] && memo[f].h === h && memo[f].sha) { now.set(f, { sha: memo[f].sha, gz: memo[f].gz || 0, size: st.size, mtimeMs: st.mtimeMs }); memoNew[f] = memo[f]; continue; }
       let r = await sendPart(f);
       if (r.empty) {
         // a repository without any commit takes no blobs: a first small file starts it (it is gone at this save's commit)
@@ -216,14 +223,16 @@ function save(reason) {
         if (r.empty) throw new Error('GitHub: το αποθετήριο δεν δέχεται αρχεία (409).');
       }
       now.set(f, { sha: r.sha, gz: r.gz, size: st.size, mtimeMs: st.mtimeMs });
-      sentSize += r.gz;
+      memoNew[f] = { h, sha: r.sha, gz: r.gz };
+      sentSize += r.gz; uploaded++;
+      try { require('./bandwidth').add('github', Math.round(r.gz * 1.34) + 500); } catch (_) { /* a counter only */ }
     }
     const message = `SF Κέντρο: δεδομένα (${reason || 'αλλαγές'}) ${new Date().toISOString()}`;
     // one commit without history: the old copies are not kept in the repository
     const entries = [...now].map(([f, k]) => ({ path: `${DIR}/${f}.gz`, mode: '100644', type: 'blob', sha: k.sha }));
     if (oldKeep) entries.push({ path: FILE, mode: '100644', type: 'blob', sha: oldKeep });
     const tree = await gh('POST', `/repos/${REPO}/git/trees`, { tree: entries });
-    if (!tree.ok) throw new Error(`GitHub: δεν αποθηκεύτηκαν τα δεδομένα (${tree.status}).`);
+    if (!tree.ok) { try { store.write('backup-blobs', {}); } catch (_) { /* fine */ } throw new Error(`GitHub: δεν αποθηκεύτηκαν τα δεδομένα (${tree.status}).`); } // (a blob gone: the next copy sends everything)
     const commit = await gh('POST', `/repos/${REPO}/git/commits`, { message, tree: (await tree.json()).sha, parents: [] });
     if (!commit.ok) throw new Error(`GitHub: δεν αποθηκεύτηκαν τα δεδομένα (${commit.status}).`);
     const sha = (await commit.json()).sha;
@@ -232,14 +241,16 @@ function save(reason) {
     if (!ref.ok) throw new Error(`GitHub: δεν αποθηκεύτηκαν τα δεδομένα (${ref.status}).`);
     // a dated copy too, once a day, that the next saves never touch (backup-YYYY-MM-DD): 14 daily + 8 weekly kept
     try { await snapshot(sha); } catch (e) { console.error('cloud copy of the day:', e.message); }
+    // (the blobs of this copy, for the next one — written only when something changed)
+    if (Object.keys(memoNew).length) { try { store.update('backup-blobs', {}, (m) => Object.assign(m, memoNew)); } catch (_) { /* next time everything again */ } }
     known.clear();
     let size = 0;
     for (const [f, k] of now) { known.set(f, k); size += k.gz || 0; }
     state.savedAt = new Date().toISOString();
     state.error = '';
-    state.files = now.size; state.size = size; state.sent = send.length; state.sentSize = sentSize;
+    state.files = now.size; state.size = size; state.sent = uploaded; state.sentSize = sentSize;
     state.pending = changes !== at;
-    return { saved: true, files: now.size, sent: send.length, size: sentSize };
+    return { saved: true, files: now.size, sent: uploaded, size: sentSize };
   })().catch((e) => { state.error = e.message; state.pending = true; console.error('cloud save:', e.message); return { error: e.message }; })
     .finally(() => { saving = null; });
   return saving;
@@ -248,7 +259,7 @@ function save(reason) {
 /** After the start: save after changes (every few minutes at most) and when the host stops the program. */
 function start() {
   if (!state.enabled) return;
-  store.onWrite((name) => { if (name !== 'sessions') { changes++; state.pending = true; } });
+  store.onWrite((name) => { if (name !== 'sessions' && name !== 'backup-blobs' && name !== 'bandwidth') { changes++; state.pending = true; } });
   setInterval(() => { if (state.pending) save('αλλαγές'); }, EVERY).unref();
   // the sessions alone are saved once an hour (a restart then keeps the people signed in)
   setInterval(() => save('συνδέσεις'), 60 * 60000).unref();
@@ -259,7 +270,13 @@ function status() { return Object.assign({}, state); }
  * With the shared database as the live copy, GitHub is only the daily backup: its saves are allowed without reading
  * it first (the database was read instead) — the first backup sends every file.
  */
-function backupOnly() { restored = true; }
+function backupOnly() { restored = true; backupMode = true; }
+// as the daily backup (the database is the live copy): what is read again by itself is not sent — the shops' catalogs
+// (comp-*), what is worked out again (derived-*), the pages of the suppliers read (enrich-cache), the sessions
+let backupMode = false;
+// the program's own notes about the copy and the traffic: never data to send (and never a reason for a new copy)
+const META_FILES = /^(backup-blobs|bandwidth)\.json$/;
+const SKIP_IN_BACKUP = /^(comp-|derived-|enrich-cache|sessions|bandwidth)/;
 
 // ---------- dated copies (history that a wrong save cannot overwrite) ----------
 let snapDay = '', restoreDone = false;

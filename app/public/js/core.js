@@ -364,7 +364,8 @@ const live = {
     this.es.onopen = () => { if (opened) this.catchUp(); opened = true; };
     this.es.onmessage = (ev) => {
       let d; try { d = JSON.parse(ev.data); } catch (_) { return; }
-      if (d.jobs) { clearTimeout(this.jt); this.jt = setTimeout(() => refreshState().catch(() => {}), 300); }
+      // (a hidden tab does not fetch: it fetches once when it is seen again — every byte the cloud sends counts)
+      if (d.jobs) { if (document.hidden) { App.stale = true; return; } clearTimeout(this.jt); this.jt = setTimeout(() => refreshState().catch(() => {}), 300); }
       if (d.keys && d.keys.length) { d.keys.forEach((k) => this.pendingKeys.add(k)); clearTimeout(this.timer); this.timer = setTimeout(() => this.apply(), 600); }
     };
   },
@@ -942,3 +943,5 @@ function newVersion(v) {
 }
 
 Object.assign(App, { startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
+// a tab seen again after it was hidden: what changed meanwhile, once
+document.addEventListener('visibilitychange', () => { if (!document.hidden && App.stale) { App.stale = false; refreshState().catch(() => {}); } });

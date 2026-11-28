@@ -314,10 +314,18 @@ const QUICK_REV = '2026-11-24d';
 
 /** The data a computer may fetch for a job it holds: the pack, and the catalog of that job's competitor. */
 async function packFor() { return require('./research').matchPack(); }
-function compFor(job, compId) {
+/**
+ * The catalog of a competitor as the cloud keeps it, for the computer that researches that shop. have: the version the
+ * computer already keeps (its «at») → an empty answer when it is the same (a few MB per shop saved every day).
+ * → { gz, v } or { same: true, v } or null
+ */
+function compFor(job, compId, have) {
   if (!job || job.type !== 'market.shop' || job.payload.comp.id !== compId) return null;
   const c = store.read('comp-' + compId, null);
-  return c ? zlib.gzipSync(Buffer.from(JSON.stringify(c))) : null;
+  if (!c) return null;
+  const v = String(c.at || c.syncStartedAt || '');
+  if (have && v && have === v) return { same: true, v };
+  return { gz: zlib.gzipSync(Buffer.from(JSON.stringify(c))), v };
 }
 
 module.exports = { register, localIO, packFor, compFor, cleanResearch };

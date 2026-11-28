@@ -308,7 +308,7 @@
         drawEv();
         const evTick = () => { if (!document.body.contains(evList)) return; drawEv(); setTimeout(evTick, 30000); };
         setTimeout(evTick, 30000);
-        const sysTick = async () => { if (!document.body.contains(sys)) return; try { drawSys(await GET('/api/system/status')); } catch (_) { /* next time */ } setTimeout(sysTick, 10000); };
+        const sysTick = async () => { if (!document.body.contains(sys)) return; if (!document.hidden) { try { drawSys(await GET('/api/system/status')); } catch (_) { /* next time */ } } setTimeout(sysTick, App.economy ? 60000 : 20000); };
         sysTick();
         box.appendChild(root);
         const hist = App.workerHist || (App.workerHist = new Map()); // id → last CPU readings (for the line)
@@ -384,13 +384,13 @@
               clear(pairBox);
               pairBox.appendChild(h('div', { class: 'pair-code' }, h('div', { class: 'faint' }, 'Διεύθυνση'), h('b', { class: 'mono' }, location.origin), h('div', { class: 'faint' }, `Κωδικός (ισχύει ${nz(r && r.minutes)} λεπτά)`), h('b', { class: 'mono big' }, (r && r.code) || '—')));
             }).catch(fail))), pairBox)));
-          root.appendChild(h('p', { class: 'faint', style: { margin: 0 } }, 'Τα δεδομένα φυλάγονται ' + (d.store || '—') + '. Ενημέρωση κάθε 3 δευτερόλεπτα.'));
+          root.appendChild(h('p', { class: 'faint', style: { margin: 0 } }, 'Τα δεδομένα φυλάγονται ' + (d.store || '—') + '. Ενημέρωση κάθε 10 δευτερόλεπτα.'));
         };
         let failed = 0;
         const tick = async () => {
           if (!document.body.contains(root)) return; // left the screen: no more updates
-          try { draw(await GET('/api/workers')); failed = 0; } catch (e) { if (++failed === 3) toast('Οι υπολογιστές δεν απαντούν προς το παρόν· δοκιμάζει ξανά.', { err: true }); }
-          setTimeout(tick, 3000);
+          if (!document.hidden) { try { draw(await GET('/api/workers')); failed = 0; } catch (e) { if (++failed === 3) toast('Οι υπολογιστές δεν απαντούν προς το παρόν· δοκιμάζει ξανά.', { err: true }); } }
+          setTimeout(tick, App.economy ? 30000 : 10000);
         };
         await tick();
         return;

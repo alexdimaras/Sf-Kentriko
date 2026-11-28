@@ -64,6 +64,8 @@ async function migrate(pool) {
 async function reset(pool) { await pool.query('TRUNCATE jobs, workers, pairings, audit_log'); }
 
 // ---------- the queue (same calls as lib/coord-store.js) ----------
+const LIGHT_KEYS = ['status', 'workerId', 'workerName', 'leaseUntil', 'beatAt', 'progress', 'progressAt', 'restartGrace', 'notBefore', 'error', 'attempts', 'cancel'];
+function meter(k, n) { try { require('./bandwidth').add(k, n); } catch (_) { /* a counter only */ } }
 function coordBackend(pool) {
   const row = (r) => (r ? r.data : null);
   const put = (j) => pool.query(
@@ -73,7 +75,20 @@ function coordBackend(pool) {
     [j.id, j.type, j.status, j.priority | 0, !!j.auto, j.dedupKey || '', j.workerId || '', Math.round(j.leaseUntil || 0), j.attempts | 0, j.createdAt, j.completedAt || null, j.idem || '', j]);
   return {
     kind: 'postgres',
-    async save(j) { await put(j); },
+    // a «still working» / a lease extended: only the few fields that change are sent (a patch merged into the row), not
+    // the whole job with its list of products — 25/11: whole jobs every 15″ × 12 jobs used up the free bandwidth
+    async save(j, o) {
+      if (o && o.light) {
+        const patch = {};
+        for (const k of LIGHT_KEYS) if (j[k] !== undefined) patch[k] = j[k];
+        if (o.log) patch.log = j.log;
+        const r = await pool.query('UPDATE jobs SET status=$2, worker_id=$3, lease_until=$4, attempts=$5, data = data || $6::jsonb WHERE id=$1', [j.id, j.status, j.workerId || '', Math.round(j.leaseUntil || 0), j.attempts | 0, JSON.stringify(patch)]);
+        meter('db.jobs', 200 + JSON.stringify(patch).length);
+        if (r.rowCount === 1) return;
+      }
+      await put(j);
+      meter('db.jobs', 300 + JSON.stringify(j).length);
+    },
     async job(id) { return row((await pool.query('SELECT data FROM jobs WHERE id = $1', [id])).rows[0]); },
     async findByKey(key) { return (await pool.query('SELECT data FROM jobs WHERE dedup_key = $1 ORDER BY created_at DESC LIMIT 20', [key])).rows.map(row); },
     async live() { return (await pool.query(`SELECT data FROM jobs WHERE status IN ('queued','assigned','running')`)).rows.map(row); },
@@ -132,6 +147,7 @@ async function docPut(pool, name, text, base, by) {
 /** The same with the file's bytes as they are on disk (no text conversion: big files stay light). */
 async function docPutRaw(pool, name, buf, base, by) {
   const gz = await new Promise((ok, no) => zlib.gzip(buf, { level: buf.length > 4e6 ? 4 : 6 }, (e, r) => (e ? no(e) : ok(r))));
+  try { require('./bandwidth').add('db.docs', gz.length + 300); } catch (_) { /* a counter only */ }
   if (!base) {
     const r = await pool.query(`INSERT INTO documents (name, version, size, gz, updated_by) VALUES ($1, 1, $2, $3, $4) ON CONFLICT (name) DO NOTHING RETURNING version`, [name, buf.length, gz, by || '']);
     if (r.rows[0]) return { version: 1, gz: gz.length };

@@ -148,10 +148,17 @@ function remoteIO(api, jobId) {
       remoteIO.keys = { at: Date.now(), v: (r && r.apis) || null };
       return remoteIO.keys.v;
     },
+    // the competitor's catalog as the cloud keeps it: kept here by version, fetched again only when it changed
     async prev(compId) {
-      const r = await api.call('GET', `/api/worker/comp?job=${encodeURIComponent(jobId)}&id=${encodeURIComponent(compId)}`, null, true).catch(() => null);
-      if (!r || !r.buf.length) return null;
-      return JSON.parse(require('zlib').gunzipSync(r.buf).toString('utf8'));
+      const safe = String(compId).replace(/[^a-z0-9-]/gi, '');
+      const f = path.join(HOME, 'comp-' + safe + '.json.gz');
+      let have = '';
+      try { have = fs.readFileSync(f + '.v', 'utf8'); } catch (_) { /* none */ }
+      const r = await api.call('GET', `/api/worker/comp?job=${encodeURIComponent(jobId)}&id=${encodeURIComponent(compId)}&have=${encodeURIComponent(have)}`, null, true).catch(() => null);
+      if (!r) return null;
+      if (r.buf.length) { try { fs.writeFileSync(f, r.buf); fs.writeFileSync(f + '.v', r.etag || ''); } catch (_) { /* kept in memory only */ } return JSON.parse(require('zlib').gunzipSync(r.buf).toString('utf8')); }
+      if (have && r.etag === have) { try { return JSON.parse(require('zlib').gunzipSync(fs.readFileSync(f)).toString('utf8')); } catch (_) { return null; } }
+      return null;
     },
   };
 }

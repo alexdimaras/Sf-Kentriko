@@ -132,6 +132,26 @@ const section = (t) => console.log('\n' + t);
     ok(c.ai.state === 'idle' && LV.aiOf(workers[0], { ai: { busy: true, waiting: 2 } }, []).state === 'busy' && LV.aiOf({ caps: { ollamaInfo: { ok: false, error: 'ECONNREFUSED' } } }, null, []).state === 'down', 'the AI: connected and idle · answering now · not answering');
   }
 
+  section('Κίνηση προς τα έξω (Render: 5 GB τον μήνα): μετριέται, και κοντά στο όριο το πρόγραμμα κάνει οικονομία');
+  {
+    process.env.SFK_BANDWIDTH_GB = String(1 / 1024); // (1 MB for the test)
+    delete require.cache[require.resolve(APP + '/lib/bandwidth')];
+    const bw = require(APP + '/lib/bandwidth');
+    store.write(bw.KEY, { months: {} });
+    bw.add('http.screens', 200 * 1024);
+    let v = bw.view();
+    ok(v.level === 'ok' && v.used >= 200 * 1024 && v.by['http.screens'] === 200 * 1024, 'every byte sent is counted, by kind (with a margin for what Render counts besides)', JSON.stringify([v.level, v.used]));
+    bw.add('db.docs', 500 * 1024); bw.flush();
+    v = bw.view();
+    ok(v.level === 'economy' && bw.economy() && !bw.strict(), 'from 60% of the month\'s allowance: economy (more slowly, the same work)');
+    bw.add('github', 300 * 1024); bw.flush();
+    ok(bw.strict(), 'from 85%: only what must be sent (the GitHub copy waits)');
+    ok(store.read(bw.KEY).months[new Date().toISOString().slice(0, 7)].by.github === 300 * 1024, 'kept by month, so that a restart does not forget it');
+    store.write(bw.KEY, { months: {} });
+    delete process.env.SFK_BANDWIDTH_GB;
+    delete require.cache[require.resolve(APP + '/lib/bandwidth')];
+  }
+
   section('Διαφημίσεις: τι επιτρέπεται σε Google / Meta');
   const ad = require(APP + '/lib/adrules');
   const ev = (name, cats, brand) => ad.evaluate({ name, brand: brand || '' }, cats ? [cats.map((c) => ({ name: c, slug: c.toLowerCase() }))] : []);

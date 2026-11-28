@@ -65,9 +65,18 @@ const MIME = { '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadshe
 let port = PORT0;
 
 // ---------- helpers ----------
+// what is sent out is compressed when the other side takes it (texts: about 5–10 times smaller) and counted: Render's
+// free plan has 5 GB of outbound traffic a month (28/11: the workspace was suspended when it ran out)
+const zlibS = require('zlib');
+const COMPRESSIBLE = /json|javascript|css|html|text|svg|xml|csv|markdown/i;
 function send(res, code, body, type, extra) {
-  const buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
-  res.writeHead(code, Object.assign({ 'Content-Type': type || 'application/json; charset=utf-8', 'Content-Length': buf.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' }, extra || {}));
+  let buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
+  const ct = type || 'application/json; charset=utf-8';
+  const req = res.req;
+  const gz = buf.length > 1024 && COMPRESSIBLE.test(ct) && !/gzip/i.test(ct) && !(extra && extra['Content-Encoding']) && req && /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+  if (gz) { buf = zlibS.gzipSync(buf, { level: 6 }); extra = Object.assign({}, extra || {}, { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' }); }
+  try { const u = String((req && req.url) || ''); require('./lib/bandwidth').add(u.startsWith('/api/worker/') ? 'http.workers' : u.startsWith('/api/') ? 'http.screens' : 'http.files', buf.length + 250); } catch (_) { /* a counter only */ }
+  res.writeHead(code, Object.assign({ 'Content-Type': ct, 'Content-Length': buf.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' }, extra || {}));
   res.end(buf);
 }
 const BIG_BODY = new Set(['POST /api/backup/upload', 'POST /api/csv/detect', 'POST /api/csv/import', 'POST /api/pricelist/preview', 'POST /api/pricelist/import']);
@@ -168,7 +177,7 @@ function supplierCounts() {
   supCounts = { key, counts };
   return counts;
 }
-async function stateView(ctx) { return { version: VERSION, mode: MODE, user: ctx.user || null, dataDir: SERVER ? '' : store.dir(), summary: catalog.summary(), settings: settings.all(), jobs: jobs.running().concat(coordReady ? (await coord.live()).filter((j) => j.type !== 'codes.web' && j.type !== 'market.shop') : []), workers: coordReady && SERVER ? await coord.stats() : null, strategies: settings.STRATEGIES, platform: process.platform, instances: SERVER ? [] : otherInstances(), cloud: cloudsave.status(), engine: engine.status() }; }
+async function stateView(ctx) { return { version: VERSION, mode: MODE, user: ctx.user || null, dataDir: SERVER ? '' : store.dir(), summary: catalog.summary(), settings: settings.all(), jobs: jobs.running().concat(coordReady ? (await coord.live()).filter((j) => j.type !== 'codes.web' && j.type !== 'market.shop').map((j) => Object.assign({}, j, { log: (j.log || []).slice(-3), result: undefined })) : []), workers: coordReady && SERVER ? await coord.stats() : null, strategies: settings.STRATEGIES, platform: process.platform, instances: SERVER ? [] : otherInstances(), cloud: cloudsave.status(), engine: engine.status() }; }
 
 // ---------- API ----------
 const routes = {
@@ -663,7 +672,7 @@ const routes = {
   'GET /api/workers/live': async () => {
     if (!coordReady) return { at: Date.now(), starting: true, computers: [], byKind: [], queue: {}, services: {} };
     const snap = await coord.snapshot(80);
-    return require('./lib/liveview').build({ now: snap.at, snap, workers: await coord.workersView(), loads: workerLoad, active: workerActive, workerRev: WORKER_REV, services: servicesView() });
+    return Object.assign(require('./lib/liveview').build({ now: snap.at, snap, workers: await coord.workersView(), loads: workerLoad, active: workerActive, workerRev: WORKER_REV, services: servicesView() }), { economy: require('./lib/bandwidth').economy() });
   },
   'GET /api/workers': async () => {
     const ws = (await coord.workersView()).map((w) => { const l = workerLoad.get(w.id); return Object.assign({}, w, { active: workerActive(w), load: l && Date.now() - l.at < 20000 ? l : null }); });
@@ -768,7 +777,8 @@ store.onWrite((name) => {
 });
 jobs.onChange(() => { for (const st of [...streams]) if (alive(st)) sse(st.res, { jobs: true }); });
 let coordTell = null;
-coord.onChange(() => { if (coordTell) return; coordTell = setTimeout(() => { coordTell = null; for (const st of [...streams]) if (alive(st)) sse(st.res, { jobs: true }); }, 1000); });
+// (at most every 10″: each «still working» of a computer used to make every open screen fetch the whole state again)
+coord.onChange(() => { if (coordTell) return; coordTell = setTimeout(() => { coordTell = null; for (const st of [...streams]) if (alive(st)) sse(st.res, { jobs: true }); }, require('./lib/bandwidth').economy() ? 30000 : 10000); });
 jobs.setRunner((fn) => reqCtx.exit(fn));
 function flushEvents() {
   flushTimer = null;
@@ -780,7 +790,7 @@ function flushEvents() {
     if (keys.length) sse(st.res, { keys });
   }
 }
-function sse(res, data) { try { res.write(`data: ${JSON.stringify(data)}\n\n`); } catch (_) { /* closed */ } }
+function sse(res, data) { try { const t = `data: ${JSON.stringify(data)}\n\n`; res.write(t); require('./lib/bandwidth').add('http.live', Buffer.byteLength(t)); } catch (_) { /* closed */ } }
 // a stream whose session ended (logout, idle) is closed: nothing more is told to it
 function alive(st) { if (!SERVER || users.session(st.sid, false)) return true; streams.delete(st); try { st.res.end(); } catch (_) { /* closed */ } return false; }
 function serveEvents(req, res, url) {
@@ -961,8 +971,9 @@ async function handleWorker(req, res, url, q, key0) {
     if (key0 === 'GET /api/worker/comp') {
       const j = await coord.rawJob(String(q.job || ''));
       if (!j || j.workerId !== w.id) return send(res, 403, { error: 'Δεν είναι δική σου εργασία.' });
-      const gz = jobtypes.compFor(j, String(q.id || ''));
-      return gz ? send(res, 200, gz, 'application/gzip') : send(res, 200, Buffer.alloc(0), 'application/gzip');
+      const c = jobtypes.compFor(j, String(q.id || ''), String(q.have || ''));
+      if (!c) return send(res, 200, Buffer.alloc(0), 'application/gzip');
+      return send(res, 200, c.same ? Buffer.alloc(0) : c.gz, 'application/gzip', { ETag: c.v, 'X-Same': c.same ? '1' : '0' });
     }
     const b = req.method === 'POST' ? await readBody(req, key0 === 'POST /api/worker/complete' ? 30 * 1024 * 1024 : key0 === 'POST /api/worker/heartbeat' ? 2 * 1024 * 1024 : 256 * 1024) : {};
     // (rev: the worker's revision here — an older worker fetches /api/worker/update and starts again by itself)
@@ -1138,6 +1149,12 @@ async function systemStatus() {
     add('computer', 'Υπολογιστής', !old.length, old.length ? 'updating' : act.length ? 'working' : 'stopped',
       on.map((w) => { const u = updateSent.get(w.id); return `${w.name}: ${workerActive(w) ? 'δουλεύει' : w.mode === 'app' ? 'περιμένει (δουλεύει μόνο με ανοιχτό πρόγραμμα)' : 'σταματημένος — δεν χρησιμοποιεί πόρους'} · έκδοση ${w.caps.rev || '—'}${(w.caps.rev || '') < WORKER_REV ? updateWord(w, u) : ''}`; }).join(' · '));
   }
+  // the outbound traffic of the month (Render free: 5 GB, then the whole workspace is suspended — 28/11)
+  { const bw = require('./lib/bandwidth').view(); const mb = (x) => (x >= 1073741824 ? (x / 1073741824).toFixed(2).replace('.', ',') + ' GB' : Math.round(x / 1048576) + ' MB');
+    const CAT = { 'http.screens': 'οθόνες', 'http.workers': 'υπολογιστές', 'http.files': 'αρχεία εφαρμογής', 'http.live': 'ζωντανές ειδοποιήσεις', 'db.jobs': 'βάση: ουρά', 'db.docs': 'βάση: δεδομένα', github: 'αντίγραφο GitHub' };
+    const top = Object.entries(bw.by).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${CAT[k] || k} ${mb(v)}`).join(' · ');
+    add('bandwidth', 'Κίνηση προς τα έξω (Render)', bw.level === 'ok', bw.level === 'ok' ? 'ok' : bw.level === 'economy' ? 'warn' : 'error',
+      `${mb(bw.used)} από ${mb(bw.limit)} αυτόν τον μήνα (εκτίμηση) · ~${mb(bw.perDay)}/μέρα → ~${mb(bw.projected)} ως το τέλος του μήνα${top ? ' · ' + top : ''}${bw.level === 'economy' ? ' · ΟΙΚΟΝΟΜΙΑ: τα μεγάλα αρχεία γράφονται σπανιότερα, οι οθόνες ανανεώνονται πιο αργά' : bw.level === 'strict' ? ' · ΚΟΝΤΑ ΣΤΟ ΟΡΙΟ: μόνο τα απαραίτητα, το αντίγραφο GitHub περιμένει τον επόμενο μήνα' : ''}`); }
   // the update of the computers: can the cloud build it? (24/11: it never could on Render — worker.js was not in the
   // image — and every computer got «HTTP 400»)
   { const pk = updatePackCheck(); add('update', 'Ενημέρωση υπολογιστών', pk.ok, pk.ok ? 'ok' : 'error', pk.ok ? `Έτοιμη η έκδοση ${pk.rev} για κάθε υπολογιστή (${pk.files} αρχεία).` : 'Το cloud ΔΕΝ μπορεί να φτιάξει την ενημέρωση των υπολογιστών: ' + pk.error); }
@@ -1537,6 +1554,13 @@ async function heldWhile(fn) {
 
 function afterStart() {
   cloudsave.start();
+  // stopped by the host (a deploy, a restart): everything not yet written goes to the database first (big files are
+  // written less often while running), within the host's grace time
+  if (SERVER) for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => {
+    console.log('stopping: writing the data first…');
+    try { require('./lib/bandwidth').flush(); } catch (_) { /* a counter only */ }
+    Promise.race([cloudsave.save('τέλος', { force: true }), new Promise((r) => setTimeout(r, 20000))]).catch(() => {}).finally(() => process.exit(0));
+  });
   // the shared queue: in the database when there is one, else in the data folder
   (async () => {
     const pool = cloudsave.poolNow ? await cloudsave.poolNow().catch((e) => { console.error('database:', e.message); return null; }) : null;

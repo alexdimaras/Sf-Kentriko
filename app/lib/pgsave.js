@@ -84,14 +84,26 @@ async function restoreOnce() {
 }
 
 /** Write back what changed since the last time (nothing is sent when nothing changed). */
-function save(reason) {
+// Big files are written less often (28/11: a few MB of «market» every 30″ during the research used up the free outbound
+// traffic of Render): ≥2 MB every 15′ (in economy 60′), ≥300 KB every 5′ (15′); the small ones as before. Everything
+// is written at once when the program stops (SIGTERM: a deploy, a restart) and on «save now».
+const lastSent = new Map();
+function due(f, size, force) {
+  if (force) return true;
+  const bw = require('./bandwidth');
+  const eco = bw.economy(), strict = bw.strict();
+  const gap = size >= 2e6 ? (strict ? 180 : eco ? 60 : 15) * 60000 : size >= 3e5 ? (strict ? 60 : eco ? 15 : 5) * 60000 : 0;
+  return !gap || Date.now() - (lastSent.get(f) || 0) >= gap;
+}
+function save(reason, opts) {
   if (!state.enabled || state.blocked || !restored) return Promise.resolve(null);
+  const force = !!(opts && opts.force) || /χειροκίνητα|τέλος|αυτοεπισκευή|ανάκληση/.test(String(reason || ''));
   if (saving) return saving;
   const at = changes;
   saving = (async () => {
     const p = await getPool();
     const names = store.dataFiles(keepNames()).filter((f) => NAME_OK.test(f));
-    let sent = 0, sentSize = 0;
+    let sent = 0, sentSize = 0, later = false;
     const conflicts = [];
     for (const f of names) {
       const st = statOf(f);
@@ -99,10 +111,12 @@ function save(reason) {
       const k = known.get(f);
       if (k && k.size === st.size && k.mtimeMs === st.mtimeMs) continue;
       if (state.conflicts.includes(f)) continue; // somebody else changed it: not overwritten (see below)
+      if (!due(f, st.size, force)) { later = true; continue; }
       try {
         const buf = fs.readFileSync(path.join(store.dir(), f));
         const r = await db.docPutRaw(p, f, buf, k ? k.version : 0, reason || '');
         known.set(f, { version: r.version, size: st.size, mtimeMs: st.mtimeMs });
+        lastSent.set(f, Date.now());
         sent++; sentSize += r.gz;
       } catch (e) {
         if (!e.conflict) throw e;
@@ -118,8 +132,8 @@ function save(reason) {
     else state.error = '';
     state.savedAt = new Date().toISOString();
     state.files = known.size; state.sent = sent; state.sentSize = sentSize;
-    state.pending = changes !== at;
-    return { saved: true, files: known.size, sent, size: sentSize };
+    state.pending = changes !== at || later;
+    return { saved: true, files: known.size, sent, size: sentSize, later };
   })().catch((e) => { state.error = 'Βάση: ' + e.message; state.pending = true; console.error('database save:', e.message); try { require('./events').record({ severity: 'error', service: 'db', code: 'DB_SAVE_FAILED', message: e.message }); } catch (_) { /* fine */ } return { error: e.message }; })
     .finally(() => { saving = null; });
   return saving;
@@ -149,6 +163,8 @@ function start() {
       if (!state.backupAt) { const m = store.read('backup-meta', null); if (m && m.at) state.backupAt = m.at; }
       const last = state.backupAt ? new Date(state.backupAt).getTime() : 0;
       if (Date.now() - last < 23 * 36e5 || !restored) return;
+      // near the month's allowance of outbound traffic: the GitHub copy waits (the database keeps everything meanwhile)
+      if (require('./bandwidth').strict()) { try { require('./events').record({ severity: 'warn', service: 'backup', code: 'BACKUP_SKIPPED_BANDWIDTH', message: 'Το αντίγραφο στο GitHub περιμένει: η κίνηση του μήνα είναι κοντά στο όριο του Render (η βάση έχει όλα τα δεδομένα).' }); } catch (_) { /* log only */ } return; }
       gh.backupOnly();
       const r = await gh.save('ημερήσιο αντίγραφο');
       if (r && !r.error) { state.backupAt = new Date().toISOString(); require('./health').backupDone(state.backupAt); }

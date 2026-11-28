@@ -58,7 +58,7 @@
     let failed = 0;
     const draw = (d) => {
       clear(body);
-      head.lastChild.textContent = `ενημέρωση ${time(d.at)} · κάθε 4″ · όλοι οι αριθμοί από την ίδια στιγμή`;
+      head.lastChild.textContent = `ενημέρωση ${time(d.at)} · κάθε ${d.economy ? '30' : '8'}″ · όλοι οι αριθμοί από την ίδια στιγμή`;
       if (d.starting) { body.appendChild(h('div', { class: 'note' }, 'Το πρόγραμμα στο cloud ξεκινάει: σε λίγο.')); return; }
       const q = d.queue;
       // the queue in one line: what waits, what is handed out, what really runs, what moves, what has no runner
@@ -86,8 +86,8 @@
     let n = 0;
     const tick = async () => {
       if (n++ > 1 && !document.body.contains(box)) return; // left the screen: no more updates
-      try { draw(await GET('/api/workers/live')); failed = 0; } catch (e) { failed++; head.lastChild.textContent = 'δεν απαντά τώρα · ξανά σε λίγο'; }
-      setTimeout(tick, 4000);
+      if (!document.hidden) { try { const d = await GET('/api/workers/live'); draw(d); failed = 0; App.economy = !!d.economy; } catch (e) { failed++; head.lastChild.textContent = 'δεν απαντά τώρα · ξανά σε λίγο'; } }
+      setTimeout(tick, App.economy ? 30000 : 8000);
     };
     setTimeout(tick, 0);
     return box;

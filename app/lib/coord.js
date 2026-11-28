@@ -136,11 +136,12 @@ async function heartbeat(workerId, jobId, progress, logLines, partial, attempt) 
     if (!j.progress || np.done !== j.progress.done || np.msg !== j.progress.msg || np.total !== j.progress.total) j.progressAt = now();
     j.progress = np;
   }
-  if (Array.isArray(logLines) && logLines.length) { j.log = (j.log || []).concat(logLines.map((l) => String(l).slice(0, 300))).slice(-100); }
+  const newLog = Array.isArray(logLines) && logLines.length > 0;
+  if (newLog) { j.log = (j.log || []).concat(logLines.map((l) => String(l).slice(0, 200))).slice(-40); }
   // a part of the result, handed in while the work goes on: taken in now (a computer that goes off loses nothing)
   let took = 0;
   if (partial && typeof partial === 'object') took = await takePartial(j, partial);
-  await backend.save(j, { light: !took });
+  await backend.save(j, { light: !took, log: newLog });
   const w = await backend.worker(workerId);
   if (w) await touchWorker(w, {});
   changed();
@@ -475,7 +476,7 @@ async function recent(n) { return (await backend.recent(n || 20)).map(view); }
 async function workersView() {
   const t = now();
   const jobsBy = new Map();
-  for (const j of await backend.live()) if (j.workerId) { const a = jobsBy.get(j.workerId) || []; a.push(view(j)); jobsBy.set(j.workerId, a); }
+  for (const j of await backend.live()) if (j.workerId) { const a = jobsBy.get(j.workerId) || []; a.push(Object.assign(view(j), { log: undefined, result: undefined })); jobsBy.set(j.workerId, a); }
   return (await backend.workers()).filter((w) => !w.revoked).map((w) => ({ id: w.id, name: w.name, caps: w.caps, mode: w.mode || 'off', perf: w.perf || 'normal', createdAt: w.createdAt, lastSeen: w.lastSeen, online: t - new Date(w.lastSeen || 0).getTime() < OFFLINE_MS, jobs: jobsBy.get(w.id) || [], done: w.done || 0, failed: w.failed || 0 }));
 }
 /**
