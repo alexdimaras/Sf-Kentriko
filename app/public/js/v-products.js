@@ -119,6 +119,7 @@
     // ONE box: what this product needs — the flow, the internet research, the SEO; every ready change with before /
     // after, approvable or written by hand right here (nothing goes to the site by itself: Διορθώσεις → file)
     body.appendChild(needsPanel(site, p.id, () => openProduct(site, id)));
+    body.appendChild(historyPanel(site, p.id, () => openProduct(site, id)));
     body.appendChild(h('div', { class: 'p-hero' },
       imgs[0] ? h('img', { class: 'img', src: imgs[0], alt: '', referrerpolicy: 'no-referrer' }) : h('div', { class: 'img thumb none', style: { width: '200px', height: '200px' } }, 'Χωρίς φωτογραφία'),
       h('div', { class: 'stack s' },
@@ -297,6 +298,36 @@
   /** «Τι θέλει αυτό το προϊόν»: the three states side by side (never mixed), the ready changes (before / after, why,
    *  source, how sure) with «Έγκριση» / «Όχι» / «Αλλαγή» right here, then what still needs a look. Nothing is searched
    *  on opening, except the normal research of a product without a real code (once, in the queue). */
+  /**
+   * «Ιστορικό»: every decision on this product, newest first, never written over (lib/decisionlog.js) — what changed,
+   * before → after, from where, how sure, who, by hand or not — and «Επαναφορά» of an earlier value (a change of its own,
+   * approved, into the CSV like every change).
+   */
+  function historyPanel(site, id, refresh) {
+    const box = h('details', { class: 'panel hist' }, h('summary', null, h('b', null, 'Ιστορικό αλλαγών'), h('span', { class: 'faint' }, ' · φόρτωση…')));
+    const ST = { approved: ['Εγκρίθηκε', 'ok'], rejected: ['Απορρίφθηκε', 'warn'], exported: ['Στο αρχείο', 'ok'], undo: ['Αναίρεση', ''] };
+    GET('/api/product/history', { site, id }).then((r) => {
+      const rows = r.rows || [];
+      box.firstChild.lastChild.textContent = rows.length ? ` · ${rows.length} ${rows.length === 1 ? 'απόφαση' : 'αποφάσεις'}` : ' · καμία απόφαση ακόμα';
+      if (!rows.length) { box.appendChild(h('p', { class: 'faint' }, 'Όταν εγκρίνεις, απορρίψεις ή αλλάξεις κάτι σε αυτό το προϊόν, γράφεται εδώ — και δεν αλλάζει ποτέ μετά.')); return; }
+      const ul = h('ul', { class: 'hist-list' });
+      for (const x of rows) {
+        const st = ST[x.status] || [x.status, ''];
+        ul.appendChild(h('li', null,
+          h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } },
+            h('span', null, h('span', { class: 'pill ' + st[1] }, st[0]), ' ', h('b', null, x.label || x.field), x.hand ? h('span', { class: 'pill' }, 'με το χέρι') : h('span', { class: 'faint' }, ' · αυτόματη πρόταση')),
+            h('span', { class: 'faint num' }, new Date(x.at).toLocaleString('el-GR', { timeZone: 'Europe/Athens', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }))),
+          x.from || x.to ? h('div', { class: 'hist-ba' }, x.from ? h('span', { class: 'strike' }, x.from) : h('span', { class: 'faint' }, '—'), ' → ', h('b', null, x.to || '—')) : null,
+          h('div', { class: 'faint' }, [x.src ? 'Πηγή: ' + x.src : '', x.mech ? 'μηχανισμός: ' + x.mech : '', x.cf ? 'σιγουριά ' + x.cf + '%' : '', x.by ? 'από ' + x.by : ''].filter(Boolean).join(' · ')),
+          x.status === 'approved' && x.fromRaw != null && x.fromRaw !== '' ? h('div', { style: { marginTop: '4px' } }, btn('Επαναφορά στο «' + String(x.from).slice(0, 40) + '»', { cls: 'sm ghost', icon: 'sync' }, async () => {
+            if (!(await App.confirmBox('Επαναφορά;', `Το «${x.label}» γίνεται ξανά «${x.from}». Είναι μια νέα αλλαγή: εγκρίνεται τώρα και μπαίνει στο αρχείο για το site, όπως κάθε αλλαγή.`, 'Επαναφορά'))) return;
+            POST('/api/product/restore', { site, id, hash: x.hash, which: 'from' }).then(() => { toast('Έγινε: η παλιά τιμή περιμένει στο αρχείο των Διορθώσεων.'); refresh(); }).catch(fail);
+          })) : null));
+      }
+      box.appendChild(ul);
+    }).catch((e) => { box.firstChild.lastChild.textContent = ' · ' + e.message; });
+    return box;
+  }
   function needsPanel(site, id, refresh) {
     const box = h('div', { class: 'panel needs' }, h('h2', null, 'Τι θέλει αυτό το προϊόν'), h('span', { class: 'muted' }, 'Έλεγχος…'));
     const LV = { crit: 'Πρέπει', warn: 'Καλό να γίνει', info: 'Για ενημέρωση', ok: 'Εντάξει' };

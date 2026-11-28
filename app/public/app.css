@@ -1126,3 +1126,10 @@ html.lb-open, html.lb-open body { overflow: hidden; }
 .cat-opt { text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 8px; cursor: pointer; font-size: 13.5px; color: var(--ink); }
 .cat-opt:hover { background: var(--surface-2); }
 .cat-opt.on { background: var(--ok); color: #fff; } .cat-opt.on .faint { color: rgba(255,255,255,.8); }
+.hist > summary { cursor: pointer; }
+.hist-list { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 8px; }
+.hist-list > li { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; gap: 3px; font-size: 13.5px; min-width: 0; overflow-wrap: anywhere; }
+.hist-ba .strike { text-decoration: line-through; color: var(--ink-3); }
+.src-fields { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.src-f { border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; font-size: 12.5px; }
+.src-f.ok { border-color: var(--ok); } .src-f.warn { border-color: var(--amber); } .src-f.crit { border-color: var(--signal); color: var(--signal); }

@@ -20,10 +20,10 @@
       let tab = p.tab || 'score';
       const body = h('div', { class: 'stack' });
       const tabs = h('div', { class: 'tabs' });
-      const TABS = [['score', 'Μέτρηση'], ['sample', 'Έλεγχος δείγματος'], ['photos', 'Φωτογραφίες'], ['history', 'Ιστορικό'], ['product', 'Ένα προϊόν'], ['how', 'Πώς δουλεύει']];
+      const TABS = [['score', 'Μέτρηση'], ['sample', 'Έλεγχος δείγματος'], ['photos', 'Φωτογραφίες'], ['history', 'Ιστορικό'], ['sources', 'Πηγές'], ['product', 'Ένα προϊόν'], ['how', 'Πώς δουλεύει']];
       const drawTabs = () => { clear(tabs); for (const [id, label] of TABS) tabs.appendChild(h('button', { 'aria-selected': String(tab === id), onclick: () => { tab = id; App.keep({ tab }); drawTabs(); show(); } }, label)); };
       main.appendChild(tabs); main.appendChild(body);
-      const show = () => { clear(body); (tab === 'sample' ? sample : tab === 'photos' ? photos : tab === 'history' ? history : tab === 'product' ? product : tab === 'how' ? how : score)(body, p); };
+      const show = () => { clear(body); (tab === 'sample' ? sample : tab === 'photos' ? photos : tab === 'history' ? history : tab === 'sources' ? sources : tab === 'product' ? product : tab === 'how' ? how : score)(body, p); };
       drawTabs(); show();
     },
   };
@@ -238,6 +238,24 @@
   }
 
   // ---------- everything you answered, newest first: each one can be taken back ----------
+  // ---------- how reliable each source is, per field (lib/sources.js) ----------
+  async function sources(box) {
+    let r;
+    try { r = await GET('/api/sources/reliability'); } catch (e) { box.appendChild(h('div', { class: 'note crit' }, e.message)); return; }
+    const LV = { reliable: 'ok', partial: 'ok', limited: 'warn', unreliable: 'crit', unconfirmed: '', blocked: 'crit' };
+    box.appendChild(h('div', { class: 'panel' }, h('h2', null, 'Αξιοπιστία πηγών ανά πεδίο'),
+      h('p', { class: 'muted' }, `Από τις αποφάσεις σου στις Διορθώσεις και τους ελέγχους δείγματος. Ένα κατάστημα μπορεί να είναι καλό στις φωτογραφίες και κακό στους κωδικούς: φαίνεται χωριστά. Κάτω από ${r.min} ελεγμένα σε ένα πεδίο = «Ανεπιβεβαίωτη» (κανένα ψεύτικο 100%). Ο αριθμός είναι το κάτω όριο (Wilson) — το πιο προσεκτικό.`)));
+    if (!r.sources.length) { box.appendChild(h('div', { class: 'panel empty' }, h('p', null, 'Δεν υπάρχουν ακόμα αποφάσεις με πηγή. Γεμίζει μόνο του όσο εγκρίνεις / απορρίπτεις και ελέγχεις το δείγμα.'))); return; }
+    const list = h('div', { class: 'stack s' });
+    for (const s of r.sources.slice(0, 200)) {
+      list.appendChild(h('div', { class: 'panel src-card' },
+        h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } }, h('b', null, s.host), h('span', { class: 'pill ' + (LV[s.level] || '') }, s.label)),
+        s.good.length || s.bad.length ? h('div', { class: 'faint' }, [s.good.length ? 'καλή σε: ' + s.good.join(', ') : '', s.bad.length ? 'κακή σε: ' + s.bad.join(', ') : ''].filter(Boolean).join(' · ')) : null,
+        h('div', { class: 'src-fields' }, Object.values(s.fields).sort((a, b) => b.n - a.n).map((c) => h('span', { class: 'src-f ' + (LV[c.level] || ''), title: c.level === 'unconfirmed' ? `Μόνο ${c.n} ελεγμένα (χρειάζονται ${r.min})` : `Σωστά ${c.yes} από ${c.n} · ${c.p}% (κάτω όριο ${c.low}%)` },
+          h('b', null, c.label), ' ', c.level === 'unconfirmed' ? `${c.yes}/${c.n}` : `${c.low}% (${c.n})`)))));
+    }
+    box.appendChild(list);
+  }
   async function history(box) {
     box.appendChild(h('p', { class: 'faint' }, 'Ό,τι πάτησες, με τη σειρά (το πιο πρόσφατο πρώτο). «Αναίρεση» = σαν να μην το πάτησες ποτέ: δεν μετράει στη μέτρηση ούτε στην εκμάθηση, και η αντιστοιχία γυρίζει όπως την είχε το πρόγραμμα.'));
     const list = h('div', { class: 'stack s' });

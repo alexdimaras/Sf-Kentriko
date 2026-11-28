@@ -567,6 +567,10 @@ function setManual(site, pid, field, value, by) {
   store.update(MANUAL, {}, (d) => { d[key] = Object.assign({}, d[key], { [field]: { to, at: U.nowIso(), by: by || '' } }); return d; });
   const id = `${key}:${field}`;
   store.update(KEY, {}, (d) => { d[id] = { status: 'approved', hash: hashOf(to), at: U.nowIso(), by: by || '' }; return d; });
+  try {
+    const from = field === 'cats' ? { id: (p0.cats || [])[0], path: (p0.catNames || []).join(', ') } : field === 'price' ? { regular: p0.regular, sale: p0.sale || 0 } : field === 'gtin' ? p0.ean || '' : field === 'desc' ? '' : field === 'name' ? p0.name : field === 'short' ? p0.short : p0[field];
+    require('./decisionlog').append([{ id, site, pid, field, label: FIELD[field] || field, name: p0.name, status: 'approved', from, to, source: { kind: 'manual', label: 'Από ' + (by || 'εσένα') }, origin: 'manual', confidence: 100, by, manual: true }]);
+  } catch (e) { console.error('decision log:', e.message); }
   refreshProduct(site, Number(pid));
   return { id, to };
 }
@@ -1085,13 +1089,16 @@ const photoQueue = [];
 // the day the rules of codes changed (the owner's plan of 19/11/2026): code approvals before it are looked at again
 const CODE_RULES_FROM = '2026-11-19';
 function decide0(ids, status, by, edited) {
+  const logged = [];
   if (!['approved', 'rejected', 'pending'].includes(status)) throw new Error('Λάθος κατάσταση.');
   const items = new Map(compute().items.map((c) => [c.id, c]));
   let n = 0;
   store.update(KEY, {}, (d) => {
     for (const id of [].concat(ids || [])) {
       const c = items.get(id);
+      if (!c && status === 'pending' && d[id]) { const [st0, pid0, f0] = String(id).split(':'); logged.push({ id, site: st0, pid: pid0, field: f0, status: 'undo', from: d[id].status, to: 'σε αναμονή', by }); }
       if (!c) { if (status === 'pending' && d[id]) { if (String(id).endsWith(':images') && (d[id].status === 'rejected' || d[id].dropped)) { const k = String(id).split(':').slice(0, 2).join(':'); photoQueue.push(() => require('./photocheck').forgetFromFixes(k)); } delete d[id]; n++; } continue; }
+      if (status === 'pending' && d[id]) logged.push(Object.assign({}, c, { status: 'undo', from: d[id].status, to: 'σε αναμονή', by }));
       if (status === 'pending') { if (c.field === 'images' && d[id] && (d[id].status === 'rejected' || d[id].dropped)) photoQueue.push(() => require('./photocheck').forgetFromFixes(c.site + ':' + c.pid)); delete d[id]; n++; continue; }
       const prev = d[id] || {};
       // (with the certainty it was given and where it came from: «we said 98% — how often was it approved?»)
@@ -1116,10 +1123,13 @@ function decide0(ids, status, by, edited) {
         }
       }
       if (c.field === 'name') learnQueue.push({ site: c.site, pid: c.pid, from: c.from, to: c.to, status, edited: d[id].edited, by });
+      // (the history that cannot be changed silently: lib/decisionlog.js — written after this write of the decisions)
+      logged.push(Object.assign({}, c, { status, to: d[id].edited !== undefined ? d[id].edited : c.to, edited: d[id].edited !== undefined, by }));
       n++;
     }
     return d;
   });
+  if (logged.length) { try { require('./decisionlog').append(logged); } catch (e) { console.error('decision log:', e.message); } }
   return { count: n };
 }
 function editedValue(c, v) {
@@ -1162,8 +1172,11 @@ function editedValue(c, v) {
   throw new Error('Αυτή η αλλαγή δεν διορθώνεται με το χέρι εδώ.');
 }
 /** Approve every sure (high) change that waits, of a site / group. */
+// the policy of each kind of change (APPROVAL_WORKFLOW.md ΣΤ4): codes, EAN and prices — what Google Shopping, the stock
+// and the customer depend on — are never approved in bulk, always one by one (also when «sure»)
+const ONE_BY_ONE = new Set(['sku', 'varsku', 'gtin', 'price']);
 function approveSure(site, group, by) {
-  const ids = compute().items.filter((c) => c.status === 'pending' && c.level === 'high' && (!site || c.site === site) && (!group || c.group === group) && c.exportable !== false).map((c) => c.id);
+  const ids = compute().items.filter((c) => c.status === 'pending' && c.level === 'high' && !ONE_BY_ONE.has(c.field) && (!site || c.site === site) && (!group || c.group === group) && c.exportable !== false).map((c) => c.id);
   return decide(ids, 'approved', by);
 }
 
@@ -1443,4 +1456,4 @@ function summary() {
   } catch (e) { return { pending: 0, sure: 0, approved: 0, exported: 0, products: 0, error: e.message }; }
 }
 
-module.exports = { CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };
+module.exports = { ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };

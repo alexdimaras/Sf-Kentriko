@@ -484,6 +484,26 @@ const section = (t) => console.log('\n' + t);
     const W = fs.readFileSync(path.join(APP, 'worker.js'), 'utf8');
     ok(/FLOOR = \{ ddg: Math\.max\(MIN_GAP, Number\(process\.env\.SFK_DDG_GAP_MS\) \|\| \(process\.env\.SFK_SEARCH_GAP_MS \? 0 : 8000\)\) \}, CEIL = \{ ddg: 30000 \}/.test(W) && /Math\.max\(floorOf\(e\)/.test(W), 'DuckDuckGo is asked at most every 8″ (30″ after a refusal), never sped up below that (28/11: 47 answers and 5.618 pauses a day at the common pace)');
   }
+  section('Αξιοπιστία πηγών ανά πεδίο (Ε1, 28/11)');
+  {
+    const SRC = require(APP + '/lib/sources');
+    const keepF = store.read('fixes', null), keepP = store.read('photo-checks', null);
+    const dec = {};
+    for (let i = 0; i < 40; i++) dec['sf:' + i + ':gtin'] = { status: 'approved', src: 'good-ean.gr', fd: 'gtin' };
+    for (let i = 0; i < 20; i++) dec['sf:' + i + ':sku'] = { status: i < 8 ? 'approved' : 'rejected', src: 'good-ean.gr', fd: 'sku' };
+    for (let i = 0; i < 4; i++) dec['st:' + i + ':brand'] = { status: 'approved', src: 'new.gr', fd: 'brand' };
+    store.write('fixes', dec);
+    const ph = { items: {} };
+    for (let i = 0; i < 12; i++) ph.items['sf:' + i + '|u' + i] = { host: 'www.good-ean.gr', verdict: 'yes' };
+    store.write('photo-checks', ph);
+    const v = SRC.view();
+    const g = v.sources.find((x) => x.host === 'good-ean.gr'), n = v.sources.find((x) => x.host === 'new.gr');
+    ok(g && g.fields.gtin.level === 'reliable' && g.fields.sku.level === 'unreliable' && g.fields.photo.level === 'limited' && g.level === 'partial' && g.good.includes('EAN') && g.bad.includes('Κωδικός'),
+      'one shop: reliable for EAN, unreliable for codes, photos apart (12/12 = 76% lower bound: «limited», never «100%»)', JSON.stringify(g && [g.level, g.fields.gtin.low, g.fields.sku.low, g.fields.photo.low]));
+    ok(n && n.level === 'unconfirmed', 'fewer than 10 checked → «Ανεπιβεβαίωτη» (never a 100% from 4)');
+    store.write('fixes', keepF || {}); store.write('photo-checks', keepP || { items: {} });
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);

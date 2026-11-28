@@ -444,6 +444,24 @@ function shop() {
             'brand, EAN, category (from the site\'s list), price written by the person: approved, with «από εσένα» as the source', JSON.stringify(mine.map((c) => [c.field, c.to, c.status])));
           const csv = fixes.exportFile('sf', 'alex');
           ok(csv && csv.count >= 1, 'and they go into the WooCommerce file like any approved change');
+          // the history that cannot be changed silently (APPROVAL_WORKFLOW ΣΤ1–ΣΤ3)
+          const DL = require(APP + '/lib/decisionlog');
+          const hist = DL.forProduct('sf', 15);
+          const hb = hist.find((x) => x.field === 'brand');
+          ok(hb && hb.to === 'Pentagon Tactical' && hb.from === 'PENTAGON' && hb.hand && hb.by === 'alex' && hb.mech === 'άνθρωπος' && hb.hash && hist.some((x) => x.field === 'cats' && x.fromRaw && x.toRaw && x.toRaw.id === catId),
+            'every change is a line of the product\'s history: field, before → after, by hand, who, the mechanism, chained', JSON.stringify(hb));
+          ok(DL.verify().ok, 'the chain is whole');
+          const restored = fixes.setManual('sf', 15, hb.field, hb.fromRaw, 'alex');
+          ok(restored.to === 'PENTAGON' && DL.forProduct('sf', 15)[0].to === 'PENTAGON', '«Επαναφορά»: the earlier value comes back as a change of its own (approved, written in the history as a new line)');
+          // someone changes a line afterwards (straight in the data): the system says so
+          const mk = DL.monthKey(new Date());
+          const keep = JSON.parse(JSON.stringify(store.read(mk)));
+          store.update(mk, { rows: [] }, (d) => { d.rows[0].to = 'ΑΛΛΟ'; return d; });
+          const bad = DL.verify();
+          ok(!bad.ok && /άλλαξε/.test(bad.broken.why), 'a line changed afterwards breaks the chain (shown in Σύστημα as ΚΡΙΣΙΜΟ)', JSON.stringify(bad));
+          store.write(mk, keep);
+          ok(DL.verify().ok, 'restored → whole again');
+          ok(fixes.ONE_BY_ONE.has('gtin') && fixes.ONE_BY_ONE.has('sku') && fixes.ONE_BY_ONE.has('price') && !fixes.ONE_BY_ONE.has('name'), 'codes, EAN and prices are never approved in bulk («Έγκριση όλων των σίγουρων» leaves them one by one)');
           // an edit of a proposal of the program: the person's value wins
           store.update('fixes-manual', {}, (d) => { delete d['sf:15']; return d; });
           fixes.invalidate();

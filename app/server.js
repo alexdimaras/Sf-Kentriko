@@ -241,6 +241,18 @@ const routes = {
 
   // Products
   'GET /api/products': (q) => catalog.productsView(q),
+  // a product's history (every decision, never written over) and «Επαναφορά» of an earlier value (a change of its own)
+  'GET /api/sources/reliability': () => require('./lib/sources').view(),
+  'GET /api/product/history': (q) => ({ rows: require('./lib/decisionlog').forProduct(q.site === 'st' ? 'st' : 'sf', Number(q.id)).slice(0, 200) }),
+  'GET /api/decisions/recent': (q) => ({ rows: require('./lib/decisionlog').recent({ field: q.field ? String(q.field) : '', n: Number(q.n) || 100 }) }),
+  'POST /api/product/restore': (b, _, ctx) => {
+    const site = b.site === 'st' ? 'st' : 'sf';
+    const row = require('./lib/decisionlog').forProduct(site, Number(b.id)).find((r) => r.hash === String(b.hash || ''));
+    if (!row) throw new Error('Δεν βρέθηκε αυτή η γραμμή του ιστορικού.');
+    const v = b.which === 'to' ? row.toRaw : row.fromRaw;
+    if (v == null || v === '') throw new Error('Αυτή η τιμή δεν επαναφέρεται από εδώ (κράτα την ως πληροφορία).');
+    return fixes.setManual(site, Number(b.id), row.field, row.field === 'cats' ? { id: v.id } : v, ctx.user ? ctx.user.name : '');
+  },
   'GET /api/product': (q) => {
     const site = q.site === 'st' ? 'st' : 'sf';
     const d = catalog.productDetail(site, q.id);
@@ -902,7 +914,7 @@ function serveReport(req, res, url) {
 let coordReady = false;
 const pairTries = new Map(); // ip -> { n, at }
 const AUDITED = {
-  'POST /api/fixes/decide': 'απόφαση για διορθώσεις', 'POST /api/fixes/manual': 'αλλαγή με το χέρι στο προϊόν', 'POST /api/fixes/ai-desc': 'περιγραφή με AI για προϊόν', 'POST /api/learn/check': 'έλεγχος αντιστοιχίας (ίδιο / όχι)', 'POST /api/learn/ai': 'έλεγχος αντιστοιχιών από το AI', 'POST /api/learn/undo': 'αναίρεση ελέγχου αντιστοιχίας', 'POST /api/learn/photo': 'έλεγχος φωτογραφίας', 'POST /api/learn/photo-undo': 'αναίρεση ελέγχου φωτογραφίας', 'POST /api/fixes/approve-sure': 'έγκριση όλων των σίγουρων', 'POST /api/fixes/export': 'αρχείο διορθώσεων',
+  'POST /api/fixes/decide': 'απόφαση για διορθώσεις', 'POST /api/product/restore': 'επαναφορά τιμής από το ιστορικό', 'POST /api/fixes/manual': 'αλλαγή με το χέρι στο προϊόν', 'POST /api/fixes/ai-desc': 'περιγραφή με AI για προϊόν', 'POST /api/learn/check': 'έλεγχος αντιστοιχίας (ίδιο / όχι)', 'POST /api/learn/ai': 'έλεγχος αντιστοιχιών από το AI', 'POST /api/learn/undo': 'αναίρεση ελέγχου αντιστοιχίας', 'POST /api/learn/photo': 'έλεγχος φωτογραφίας', 'POST /api/learn/photo-undo': 'αναίρεση ελέγχου φωτογραφίας', 'POST /api/fixes/approve-sure': 'έγκριση όλων των σίγουρων', 'POST /api/fixes/export': 'αρχείο διορθώσεων',
   'POST /api/codes/find': 'αναζήτηση κωδικών στο internet', 'POST /api/codes/shop': 'έγκριση / απόρριψη καταστήματος του internet', 'POST /api/families/decide': 'οικογένεια προϊόντων (έγκριση)', 'POST /api/families/export': 'αρχεία οικογένειας προϊόντων', 'POST /api/search-keys': 'κλειδιά αναζήτησης', 'POST /api/market/export': 'αρχείο νέων τιμών', 'POST /api/market/decide': 'ίδιο / όχι ίδιο προϊόν', 'POST /api/drafts/export': 'αρχείο νέων προϊόντων',
   'POST /api/knowledge/rule': 'κανόνας λέξεων του καταστήματος', 'POST /api/knowledge/remove': 'αναίρεση κανόνα λέξεων', 'POST /api/knowledge/forget': 'αναίρεση όσων έμαθε το πρόγραμμα',
   'POST /api/settings': 'ρυθμίσεις', 'POST /api/users': 'χρήστης (νέος / αλλαγή)', 'POST /api/users/delete': 'διαγραφή χρήστη', 'POST /api/users/session-end': 'αποσύνδεση συσκευής',
@@ -1245,6 +1257,8 @@ async function systemStatus() {
   // one engine resting is the normal pace (it comes back by itself); only all of them resting is a problem
   const allPaused = loads.length && ['ddg', 'bing', 'yahoo'].every((e) => paused.includes(e));
   add('research', 'Έρευνα internet', !allPaused, allPaused ? 'paused' : 'ok', `${rv.waiting} προϊόντα μένουν · ${rv.perHour} / ώρα${paused.length ? ' · σε παύση: ' + [...new Set(paused)].join(', ') + ' (ξαναδοκιμάζει μόνη της)' : ''}${act0(ws) ? '' : ' · τη δουλειά την κάνει το cloud (αργά)'}`);
+  // the history of the decisions: whole (no line changed or taken out afterwards)?
+  try { const now = Date.now(); if (!systemStatus.dl || now - systemStatus.dl.t > 10 * 60000) systemStatus.dl = { t: now, v: require('./lib/decisionlog').verify() }; const v = systemStatus.dl.v; if (v.n) add('decisions', 'Ιστορικό εγκρίσεων', v.ok, v.ok ? 'ok' : 'crit', v.ok ? `${v.n} αποφάσεις καταγραμμένες· καμία δεν άλλαξε ή χάθηκε μετά (αλυσίδα ελέγχου ακέραιη).` : `ΠΡΟΣΟΧΗ: το ιστορικό άλλαξε μετά την καταγραφή (${v.broken.why}${v.broken.at ? ', ' + v.broken.at.slice(0, 16).replace('T', ' ') : ''}). Δες ποιος είχε πρόσβαση στη βάση.`); } catch (_) { /* not ready */ }
   // which products need research again, and why (counted — the queue takes them a few at a time)
   try { const rs = require('./lib/codefind').restudy().counts; add('restudy', 'Προς έρευνα (με λόγο)', true, 'ok', `${rs.never} δεν ερευνήθηκαν ποτέ · ${rs.oldRules} με παλιά κριτήρια και κάτι λείπει · ${rs.failed} απέτυχε η τελευταία · ${rs.stale} πάνω από 60 μέρες · ${rs.open} με τα σημερινά κριτήρια, στη σειρά τους · ${rs.notNeeded} δεν χρειάζονται. Τα παλιά αποτελέσματα κρατιούνται ώσπου να έρθουν τα νέα.`); } catch (_) { /* not ready */ }
   // the search engines, the last 24 hours: an answer with results apart from an error, a pause, a page that was not results

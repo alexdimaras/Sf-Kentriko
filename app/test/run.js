@@ -135,10 +135,14 @@ function supplierSite() {
   ok(one('st', 203, 'published') && one('st', 203, 'published').to === -1, 'weapons become drafts on the ads site');
   const sure = fixes.approveSure('', '', 'test');
   ok(sure.count >= 6, 'approve all sure fixes in one go', String(sure.count));
+  // (codes, EAN, prices: never in bulk — approved one by one, as a person does)
+  const oneByOne = fixes.compute().items.filter((c) => c.status === 'pending' && c.level === 'high' && fixes.ONE_BY_ONE.has(c.field) && c.exportable !== false).map((c) => c.id);
+  ok(oneByOne.length >= 1 && !fixes.compute().items.some((c) => oneByOne.includes(c.id) && c.status === 'approved'), '«approve all sure» leaves codes / EAN / prices for one-by-one approval', String(oneByOne.length));
+  for (const id of oneByOne) fixes.decide([id], 'approved', 'test');
   ok(require(APP + '/lib/knowledge').learned().counts.examples >= 1, 'approved titles are kept as examples of the shop\'s naming (Ρυθμίσεις → Λέξεις καταστήματος)', JSON.stringify(require(APP + '/lib/knowledge').learned().counts));
   const ex = fixes.exportFile('sf', 'test');
   ok(/^\uFEFFID,Name,/.test(ex.csv) && ex.csv.includes('Cordura 500D') && ex.csv.includes('GTIN, UPC, EAN, or ISBN'), 'one WooCommerce update file with only the changed columns');
-  ok(fixes.compute().items.filter((c) => c.status === 'exported').length === sure.count - fixes.compute().items.filter((c) => c.site === 'st' && c.status === 'approved').length, 'exported fixes are marked');
+  ok(fixes.compute().items.filter((c) => c.status === 'exported').length === sure.count + oneByOne.length - fixes.compute().items.filter((c) => c.site === 'st' && c.status === 'approved').length, 'exported fixes are marked');
   {
     // (24/11: «it keeps the old changes, while nothing changed on the site») — the site read again 20 minutes after the
     // file, and it still has the old values: those changes go back to «waiting», said so; the rest stays «in the file»
