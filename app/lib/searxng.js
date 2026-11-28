@@ -66,6 +66,10 @@ function pthText() { return ['python312.zip', '.', 'Lib\\site-packages', '..\\sr
 function pwdStub() {
   return "# SF Kentro: Windows has no 'pwd' module; SearXNG only imports it (valkey, which is off here)\nimport getpass, os\nclass _Pw:\n    def __init__(self):\n        self.pw_name = getpass.getuser(); self.pw_uid = 0; self.pw_gid = 0; self.pw_dir = os.path.expanduser('~'); self.pw_shell = ''\ndef getpwuid(uid):\n    return _Pw()\ndef getpwnam(name):\n    return _Pw()\n";
 }
+/** searx/version_frozen.py: what SearXNG would ask git (the version it is, where it came from). */
+function frozenText() {
+  return [`VERSION_STRING = "2026.11.28+${SX_REV.slice(0, 8)}"`, 'VERSION_TAG = "2026.11.28"', `DOCKER_TAG = "2026.11.28-${SX_REV.slice(0, 8)}"`, 'GIT_URL = "https://github.com/searxng/searxng"', 'GIT_BRANCH = "master"', ''].join('\n');
+}
 function settingsText(secret) {
   return [
     'use_default_settings: true',
@@ -132,6 +136,9 @@ async function install(opts) {
     try { fs.unlinkSync(path.join(H, 'deps.ok')); } catch (_) { /* first time */ }
     fs.writeFileSync(revFile, SX_REV);
   }
+  // SearXNG learns its own version from git when it starts — there is no git on the shop's PC (seen 28/11:
+  // «No module named 'searx.version_frozen'» → «git … WinError 2», at every start). Its own way without git: this file.
+  fs.writeFileSync(path.join(H, 'src', 'searx', 'version_frozen.py'), frozenText());
   const depsOk = path.join(H, 'deps.ok');
   if (!fs.existsSync(depsOk) || fs.readFileSync(depsOk, 'utf8').trim() !== SX_REV) {
     step('Εγκαθίστανται τα πακέτα του SearXNG (μία φορά, 2–5 λεπτά)');
@@ -244,4 +251,4 @@ function stop() { stopping = true; if (child) { try { child.kill(); } catch (_) 
 /** → { on, ready, step, error, url } for Σύστημα */
 function view() { return { on: can(), ready: state.ready, step: state.step, error: state.error, url: URL_, startedAt: state.startedAt }; }
 
-module.exports = { logTail, logReason, PY_VER, SX_REV, URL: URL_, unzip, pthText, pwdStub, settingsText, install, probe, useIt, start, stop, view, state };
+module.exports = { frozenText, logTail, logReason, PY_VER, SX_REV, URL: URL_, unzip, pthText, pwdStub, settingsText, install, probe, useIt, start, stop, view, state };

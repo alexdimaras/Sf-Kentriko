@@ -438,6 +438,8 @@ const section = (t) => console.log('\n' + t);
       run: async (file, args) => { calls.push('run ' + args.slice(0, 3).join(' ').replace(/.*get-pip\.py/, 'get-pip.py')); if (/get-pip/.test(args[0])) fs.mkdirSync(path.join(H, 'python', 'Lib', 'site-packages', 'pip'), { recursive: true }); return ''; } };
     await SX.install(Object.assign({ home: H }, fake));
     ok(calls.join(' | ') === 'dl www.python.org | dl bootstrap.pypa.io | run get-pip.py --no-warn-script-location --disable-pip-version-check | dl github.com | run -m pip install' && fs.existsSync(pyExe) && /secret_key: "[0-9a-f]{48}"/.test(fs.readFileSync(path.join(H, 'settings.yml'), 'utf8')), 'the first time: Python, pip, SearXNG at its tested version, its packages (Windows wheels only), the settings with a secret of this computer', calls.join(' | '));
+    const vfz = fs.readFileSync(path.join(H, 'src', 'searx', 'version_frozen.py'), 'utf8');
+    ok(['VERSION_STRING', 'VERSION_TAG', 'DOCKER_TAG', 'GIT_URL', 'GIT_BRANCH'].every((k) => new RegExp('^' + k + ' = "', 'm').test(vfz)), 'SearXNG gets its version from a file, not from git (no git on the shop\'s PC — 28/11: «No module named searx.version_frozen» → «git … WinError 2» at every start)');
     const secret = fs.readFileSync(path.join(H, 'settings.yml'), 'utf8').match(/secret_key: "(\w+)"/)[1];
     calls.length = 0;
     await SX.install(Object.assign({ home: H }, fake));
