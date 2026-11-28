@@ -125,7 +125,10 @@ function itemOf(site, p, prev, needs) {
 // A result of older rules is researched again ONLY when the product still lacks something (never the whole catalog),
 // after the products never researched, and its old result is kept until the new one comes.
 const RESEARCH_VERSION = 2;
-const oldRules = (prev) => !!(prev && prev.status && (Number(prev.rv) || 1) < RESEARCH_VERSION);
+// («older rules» that change the result: before 25/11 — the photos were not tied to OUR variant then. A result of
+//  25–28/11 without «rv» already followed them: not «old» — seen 28/11: 4.826 «old» was nearly the whole catalog)
+const RULES_FROM = Date.parse('2026-11-25T00:00:00Z');
+const oldRules = (prev) => !!(prev && prev.status && (Number(prev.rv) || 1) < RESEARCH_VERSION && (Number(prev.rv) || 1) < 2 && new Date(prev.runAt || prev.at || 0).getTime() < RULES_FROM);
 function candidates(limit) {
   const catalog = require('./catalog');
   const L = catalog.links();

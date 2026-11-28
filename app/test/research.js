@@ -1,5 +1,6 @@
 'use strict';
 process.env.SFK_QCACHE = '0'; // (the memory of searches is off in the tests: every scenario asks its own mock engines — it has its own test)
+process.env.SFK_DDG_GAP_MS = process.env.SFK_DDG_GAP_MS || '1200'; // (the mock DuckDuckGo at the common pace; the real one: 8″)
 process.env.SFK_ALLOW_PRIVATE = '1';
 // SF Κέντρο — the research of the internet, piece by piece and the whole way: the searches built for a product, the
 // pages of the shops (several per shop, never one twice), what a page gives (codes, EAN, prices, stock, variants),
@@ -293,10 +294,11 @@ function page(o) {
   {
     W('web-codes', {}); store.forget('web-codes');
     // sf:2 lacks a code; a research of before 28/11 (no «rv») from 5 days ago, «something found, something missing»
-    const at5 = new Date(Date.now() - 5 * 864e5).toISOString();
+    const at5 = '2026-11-20T10:00:00.000Z'; // (before the photo rules of 25/11)
     W('web-codes', { products: { 'sf:2': { status: 'partial', at: at5, runAt: at5, hits: [], needsLeft: ['sku'], rounds: 1 } } }); store.forget('web-codes');
     const c1 = cf.candidates().find((x) => x.k === 'sf:2');
     ok(c1 && cf.oldRules(store.read('web-codes').products['sf:2']), 'a research of older rules with something still missing → due again now (not in 10 days)', JSON.stringify(c1 && c1.needs));
+    ok(!cf.oldRules({ status: 'partial', at: '2026-11-26T10:00:00.000Z', runAt: '2026-11-26T10:00:00.000Z' }), 'a research of 26/11 (already with the photo rules) is not «old» — only those before 25/11 (not the whole catalog)');
     const rs = cf.restudy(true).counts;
     ok(rs.oldRules >= 1 && typeof rs.never === 'number' && typeof rs.notNeeded === 'number', 'counted with its reason (never / older rules / failed / over 60 days / in turn / not needed)', JSON.stringify(rs));
     // the same by today's rules → its normal turn (10 days)

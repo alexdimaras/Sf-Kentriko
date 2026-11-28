@@ -1,5 +1,6 @@
 'use strict';
 process.env.SFK_QCACHE = '0'; // (the memory of searches is off in the tests: every scenario asks its own mock engines — it has its own test)
+process.env.SFK_DDG_GAP_MS = process.env.SFK_DDG_GAP_MS || '1200'; // (the mock DuckDuckGo at the common pace; the real one: 8″)
 // SF Κέντρο — the parts that had no test of their own (checked 24/11): the network guard (DNS rebinding), the ads
 // rules (what may be advertised), the PIN lock and the vault of passwords, the suppliers, the audit log.
 const fs = require('fs');
@@ -463,6 +464,10 @@ const section = (t) => console.log('\n' + t);
     sxs.close(); keys.save({ searxng: { url: '' } });
   }
 
+  {
+    const W = fs.readFileSync(path.join(APP, 'worker.js'), 'utf8');
+    ok(/FLOOR = \{ ddg: Math\.max\(MIN_GAP, Number\(process\.env\.SFK_DDG_GAP_MS\) \|\| \(process\.env\.SFK_SEARCH_GAP_MS \? 0 : 8000\)\) \}, CEIL = \{ ddg: 30000 \}/.test(W) && /Math\.max\(floorOf\(e\)/.test(W), 'DuckDuckGo is asked at most every 8″ (30″ after a refusal), never sped up below that (28/11: 47 answers and 5.618 pauses a day at the common pace)');
+  }
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);
