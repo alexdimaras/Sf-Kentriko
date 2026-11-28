@@ -305,7 +305,7 @@ async function supervise() {
   const floorOf = (e) => FLOOR[e] || MIN_GAP, ceilOf = (e) => CEIL[e] || MAX_GAP;
   const gapBy = {};
   let okSince = Date.now();
-  const lastBy = {}, pausedUntil = {};
+  const lastBy = {}, pausedUntil = {}, engSeen = new Set();
   let stopping = false, paused = false, dormant = false;
   // one question to this computer's Ollama at a time, whichever runner asks (it is one program, one memory)
   const aiQueue = [];
@@ -359,6 +359,7 @@ async function supervise() {
         grant(p, m.id, m.eng, P.domainGap, lane === QUICK_LANE);
       }
       else if (m.t === 'permit') {
+        engSeen.add(String(m.eng).slice(0, 20));
         // one search at a time per engine for the whole computer, at a steady pace
         if ((pausedUntil[m.eng] || 0) > Date.now()) { p.send({ t: 'permit', id: m.id, ok: false }); return; }
         // ten minutes without a refusal: 10% faster (never below the floor)
@@ -419,7 +420,8 @@ async function supervise() {
       runnerList: [...runners.entries()].map(([i, r]) => ({ i, lane: r.lane || '', job: r.job ? r.job.id : '', paused: !!r.paused, rssMB: Math.round((r.rss || 0) / 1048576) })),
       ai: { busy: aiBusy, waiting: aiQueue.length },
       perHour: { products: per('product'), pages: per('page'), searches: per('search'), jobs: per('job') },
-      engines: Object.fromEntries(['ddg', 'bing', 'yahoo'].map((e) => [e, (pausedUntil[e] || 0) > Date.now() ? 'paused' : 'ok'])),
+      // (the three of always, and every other engine this computer asked: SearXNG, Brave, Google — 28/11)
+      engines: Object.fromEntries(['ddg', 'bing', 'yahoo'].concat([...engSeen].filter((e) => !['ddg', 'bing', 'yahoo'].includes(e))).map((e) => [e, (pausedUntil[e] || 0) > Date.now() ? 'paused' : 'ok'])),
       gaps: Object.assign({}, gapBy),
       battery: paused, dormant,
       perf: { profile: P.profile, used: P.used, label: P.label, slots: Math.min(K, P.slots), max: K, pages: P.pages, domainGap: P.domainGap, down: P.down, reason: P.reason },

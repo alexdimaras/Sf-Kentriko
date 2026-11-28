@@ -174,7 +174,16 @@ function apiEngines(cfg) {
   const loop = (u) => /^https?:\/\/(127\.|localhost|\[::1\])/i.test(String(u || ''));
   if (c.searxng && /^https?:\/\//.test(String(c.searxng.url || '')) && !(loop(c.searxng.url) && process.env.RENDER)) {
     const base = String(c.searxng.url).replace(/\/+$/, '');
-    out.push({ id: 'searxng', name: 'SearXNG', api: true, own: true, perDay: Number(c.searxng.perDay) || 0, url: (q) => `${base}/search?format=json&language=el&q=${encodeURIComponent(q)}`, parse: (j) => (j.results || []).map((r) => ({ url: r.url, title: r.title || '', snippet: r.content || '' })) });
+    out.push({ id: 'searxng', name: 'SearXNG', api: true, own: true, perDay: Number(c.searxng.perDay) || 0, url: (q) => `${base}/search?format=json&language=el&q=${encodeURIComponent(q)}`, parse: (j) => {
+      // (which engine inside SearXNG brought each result, and which did not answer: shown in Σύστημα — 28/11
+      //  «να βλέπουμε αν δουλεύουν οι καινούργιες»)
+      const list = (j.results || []).map((r) => ({ url: r.url, title: r.title || '', snippet: r.content || '' }));
+      const inner = {};
+      for (const r of j.results || []) for (const e of (Array.isArray(r.engines) && r.engines.length ? r.engines : [r.engine]).filter(Boolean)) inner[String(e).slice(0, 30)] = (inner[String(e).slice(0, 30)] || 0) + 1;
+      list.inner = inner;
+      list.down = (j.unresponsive_engines || []).map((x) => String(Array.isArray(x) ? x[0] : x).slice(0, 30)).filter(Boolean);
+      return list;
+    } });
   }
   if (c.brave && c.brave.key) out.push({ id: 'brave', name: 'Brave Search API', api: true, perDay: Number(c.brave.perDay) || 60, headers: { 'X-Subscription-Token': c.brave.key, Accept: 'application/json' }, url: (q) => `${process.env.SFK_SEARCH_BRAVE || 'https://api.search.brave.com/res/v1/web/search'}?count=20&q=${encodeURIComponent(q)}`, parse: (j) => (((j.web || {}).results) || []).map((r) => ({ url: r.url, title: r.title || '', snippet: r.description || '' })) });
   if (c.google && c.google.key && c.google.cx) out.push({ id: 'google', name: 'Google Programmable Search', api: true, perDay: Number(c.google.perDay) || 90, url: (q) => `${process.env.SFK_SEARCH_GOOGLE || 'https://www.googleapis.com/customsearch/v1'}?key=${encodeURIComponent(c.google.key)}&cx=${encodeURIComponent(c.google.cx)}&num=10&q=${encodeURIComponent(q)}`, parse: (j) => (j.items || []).map((r) => ({ url: r.link, title: r.title || '', snippet: r.snippet || '' })) });
@@ -301,7 +310,7 @@ async function searchWide0(q, state) {
       state.used.add(eng.name);
       res.forEach((x, i) => { x.rank = i; x.engine = eng.id; });
       out.push(...res);
-      engines.push({ id: eng.id, state: 'ok', n: res.length });
+      engines.push(Object.assign({ id: eng.id, state: 'ok', n: res.length }, res.inner ? { inner: res.inner, down: res.down || [] } : {}));
       serverErrs[eng.id] = 0;
     } catch (e) {
       // an engine that answers «server error» (5xx) again and again does not work for us (seen 28/11: Yahoo, 2.895

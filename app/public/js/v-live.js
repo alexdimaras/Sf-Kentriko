@@ -109,7 +109,7 @@
   function serviceLines(d) {
     const S = (d && d.services) || {};
     return [].concat(
-      (S.engines || []).map((e) => ({ id: 'engine-' + e.id, label: 'Μηχανή ' + e.name, level: SVC_LEVEL[e.state] || 'unknown', state: e.state, text: e.text })),
+      (S.engines || []).map((e) => ({ id: 'engine-' + e.id, label: e.id === 'cache' ? e.name : 'Μηχανή ' + e.name, level: SVC_LEVEL[e.state] || 'unknown', state: e.state, text: e.text })),
       (S.sites || []).map((x) => ({ id: 'site-' + x.name, label: x.name, level: SVC_LEVEL[x.state] || 'unknown', state: x.state, text: x.text })));
   }
 

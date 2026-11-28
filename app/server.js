@@ -1119,15 +1119,26 @@ function servicesView() {
   let ev = {};
   try { ev = require('./lib/codefind').engineView(); } catch (_) { ev = {}; }
   const pausedNow = new Set([...workerLoad.values()].filter((l) => Date.now() - l.at < 60000).flatMap((l) => Object.entries(l.engines || {}).filter(([, v]) => v === 'paused').map(([k]) => k)));
-  const NAMES = { ddg: 'DuckDuckGo', bing: 'Bing', yahoo: 'Yahoo' };
-  out.engines = Object.keys(NAMES).map((id) => {
+  const NAMES = { ddg: 'DuckDuckGo', bing: 'Bing', yahoo: 'Yahoo', searxng: 'SearXNG', brave: 'Brave Search API', google: 'Google Programmable Search', cache: 'Μνήμη αναζητήσεων' };
+  // the three of always, and the new ones as soon as they are set up or used (28/11 «να βλέπουμε αν δουλεύουν»)
+  let apisOn = {};
+  try { apisOn = require('./lib/searchkeys').config() || {}; } catch (_) { apisOn = {}; }
+  const ids = ['ddg', 'bing', 'yahoo'].concat(['searxng', 'brave', 'google'].filter((k) => apisOn[k] || ev[k]), ev.cache ? ['cache'] : []);
+  const INNER = { 'google cse': 'Google', google: 'Google', brave: 'Brave', qwant: 'Qwant', duckduckgo: 'DuckDuckGo', 'duckduckgo web': 'DuckDuckGo', bing: 'Bing', startpage: 'Startpage', mojeek: 'Mojeek', wikipedia: 'Wikipedia' };
+  const innerText = (x) => {
+    const parts = Object.entries(x.inner || {}).sort((a1, b1) => b1[1] - a1[1]).map(([k, v]) => `${INNER[k] || k} ${v}`);
+    const down = Object.entries(x.innerDown || {}).sort((a1, b1) => b1[1] - a1[1]).map(([k, v]) => `${INNER[k] || k} ×${v}`);
+    return (parts.length ? ' · μέσα του: ' + parts.join(' · ') : '') + (down.length ? ' · δεν απάντησαν: ' + down.join(', ') : '');
+  };
+  out.engines = ids.map((id) => {
     const x = ev[id] || {};
     const asked = (x.ok || 0) + (x.failed || 0) + (x.blocked || 0) + (x.odd || 0);
     let state, text;
     if ((x.consent || 0) > 0 && !(x.results > 0)) { state = 'warn'; text = `Ζητά συγκατάθεση για cookies (σελίδα ${id === 'yahoo' ? 'consent.yahoo.com' : 'συγκατάθεσης'} για την Ευρώπη) αντί για αποτελέσματα: από εδώ δεν δίνει τίποτα (${x.consent} φορές). Μπαίνει σε παύση μόνη της· οι άλλες μηχανές συνεχίζουν — δεν χρειάζεται κάτι από σένα.`; }
     else if (pausedNow.has(id)) { state = 'paused'; text = 'Σε παύση τώρα (ζήτησε να κάνουμε πιο αργά)'; }
-    else if (!asked) { state = 'unknown'; text = 'Καμία αναζήτηση σήμερα / χθες'; }
-    else if ((x.results || 0) > 0) { state = 'ok'; text = `Δίνει αποτελέσματα: ${x.results} σε ${x.ok} αναζητήσεις`; }
+    else if (!asked) { state = 'unknown'; text = id === 'searxng' ? 'Ρυθμισμένο, αλλά καμία αναζήτηση ακόμα (περιμένει να ξεκινήσει / την πρώτη έρευνα)' : 'Καμία αναζήτηση σήμερα / χθες'; }
+    else if (id === 'cache' && (x.ok || 0) > 0) { state = 'ok'; text = `Αναζητήσεις που δεν ξαναγίναν (από τις τελευταίες 3 μέρες): ${x.ok} με ${x.results} αποτελέσματα`; }
+    else if ((x.results || 0) > 0) { state = 'ok'; text = `Δίνει αποτελέσματα: ${x.results} σε ${x.ok} αναζητήσεις` + innerText(x); }
     else if ((x.odd || 0) > 0) { state = 'warn'; text = `Απαντά (HTTP 200) αλλά όχι με σελίδα αποτελεσμάτων (${x.odd} φορές): δεν μετράει ως λειτουργική`; }
     else if ((x.ok || 0) > 0) { state = 'warn'; text = `Απαντά χωρίς κανένα αποτέλεσμα (${x.ok} αναζητήσεις)`; }
     else if ((x.blocked || 0) > 0) { state = 'crit'; text = `Μπλοκάρει (${x.blocked} φορές)`; }
@@ -1135,7 +1146,8 @@ function servicesView() {
     else { state = 'crit'; text = `Σφάλματα (${x.failed}: δίκτυο ${x.net || 0}, ανάγνωση ${x.parse || 0}, όριο ρυθμού ${x.rate || 0})`; }
     // the last thing that went wrong, as it was (which error, when) — not only «error»
     if (x.last && state !== 'ok') text += ` · τελευταίο: ${LASTWHY[x.last.why] || x.last.why || x.last.state}${x.last.error ? ' — ' + x.last.error : ''} (${new Date(x.last.at).toLocaleString('el-GR', { timeZone: 'Europe/Athens', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })})`;
-    return { id, name: NAMES[id], state, text, last: x.last || null, counts: { asked, ok: x.ok || 0, results: x.results || 0, blocked: x.blocked || 0, failed: x.failed || 0, odd: x.odd || 0, net: x.net || 0, parse: x.parse || 0, rate: x.rate || 0 } };
+    if (id === 'searxng' && state !== 'ok') text += innerText(x);
+    return { id, name: NAMES[id], state, text, last: x.last || null, inner: x.inner || null, counts: { asked, ok: x.ok || 0, results: x.results || 0, blocked: x.blocked || 0, failed: x.failed || 0, odd: x.odd || 0, net: x.net || 0, parse: x.parse || 0, rate: x.rate || 0 } };
   });
   // our two sites: the last reading, and a Cloudflare refusal in the last day (said apart: a person's action may be needed)
   const s = settings.all();

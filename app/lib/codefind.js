@@ -514,7 +514,7 @@ async function lookUp(it, io) {
       queries++;
     }
     const eng = (results && results.engines) || null;
-    if (eng) for (const x of eng) { if (x.id === 'catalog') continue; const E = sum.engines[x.id] = sum.engines[x.id] || { ok: 0, failed: 0, blocked: 0, results: 0, odd: 0, net: 0, parse: 0, rate: 0 }; if (x.state === 'ok') { E.ok++; E.results += x.n || 0; engineOk++; } else if (x.state === 'blocked' || x.state === 'paused' || x.state === 'quota') { E.blocked++; if (x.why === 'ratelimit') E.rate = (E.rate || 0) + 1; if (x.why === 'consent') E.consent = (E.consent || 0) + 1; if (x.why === 'down') E.down = (E.down || 0) + 1; } else { E.failed++; if (x.state === 'unrecognized') E.odd = (E.odd || 0) + 1; if (x.kind === 'network') E.net = (E.net || 0) + 1; if (x.kind === 'parser') E.parse = (E.parse || 0) + 1; engineErr++; }
+    if (eng) for (const x of eng) { if (x.id === 'catalog') continue; const E = sum.engines[x.id] = sum.engines[x.id] || { ok: 0, failed: 0, blocked: 0, results: 0, odd: 0, net: 0, parse: 0, rate: 0 }; if (x.state === 'ok') { E.ok++; E.results += x.n || 0; engineOk++; if (x.inner) { E.inner = E.inner || {}; for (const [k, v] of Object.entries(x.inner)) E.inner[k] = (E.inner[k] || 0) + v; } if ((x.down || []).length) { E.innerDown = E.innerDown || {}; for (const k of x.down) E.innerDown[k] = (E.innerDown[k] || 0) + 1; } } else if (x.state === 'blocked' || x.state === 'paused' || x.state === 'quota') { E.blocked++; if (x.why === 'ratelimit') E.rate = (E.rate || 0) + 1; if (x.why === 'consent') E.consent = (E.consent || 0) + 1; if (x.why === 'down') E.down = (E.down || 0) + 1; } else { E.failed++; if (x.state === 'unrecognized') E.odd = (E.odd || 0) + 1; if (x.kind === 'network') E.net = (E.net || 0) + 1; if (x.kind === 'parser') E.parse = (E.parse || 0) + 1; engineErr++; }
       // (the last thing that went wrong, said as it was: «which error» — 28/11 «λέει σφάλμα Yahoo»)
       if (x.state !== 'ok' && x.state !== 'paused') E.last = { state: x.state, why: x.why || x.kind || '', error: String(x.error || '').slice(0, 140) }; }
     else if (!step.known) engineOk++;
@@ -771,6 +771,7 @@ function engineStats(results) {
     if (!en || (r.run && r.run.measured)) continue;
     for (const [id, e] of Object.entries(en)) {
       const a = add[id] || (add[id] = { ok: 0, results: 0, failed: 0, blocked: 0, odd: 0, net: 0, parse: 0, rate: 0, products: 0 });
+      for (const f of ['inner', 'innerDown']) if (e[f]) { a[f] = a[f] || {}; for (const [k, v] of Object.entries(e[f])) a[f][k] = (a[f][k] || 0) + v; }
       a.ok += e.ok || 0; a.results += e.results || 0; a.failed += e.failed || 0; a.blocked += e.blocked || 0; a.odd += e.odd || 0; a.net += e.net || 0; a.parse += e.parse || 0; a.rate += e.rate || 0; a.consent = (a.consent || 0) + (e.consent || 0); a.down = (a.down || 0) + (e.down || 0); a.products++;
       if (e.last) a.last = Object.assign({ at: new Date().toISOString() }, e.last);
     }
@@ -779,7 +780,7 @@ function engineStats(results) {
   store.update(ENGINE_KEY, { days: {} }, (s) => {
     s.days = s.days || {};
     const d = s.days[dayK] || (s.days[dayK] = {});
-    for (const [id, a] of Object.entries(add)) { const x = d[id] || (d[id] = { ok: 0, results: 0, failed: 0, blocked: 0, odd: 0, net: 0, parse: 0, rate: 0, products: 0 }); for (const k of Object.keys(a)) { if (k === 'last') x.last = a.last; else x[k] = (x[k] || 0) + a[k]; } }
+    for (const [id, a] of Object.entries(add)) { const x = d[id] || (d[id] = { ok: 0, results: 0, failed: 0, blocked: 0, odd: 0, net: 0, parse: 0, rate: 0, products: 0 }); for (const k of Object.keys(a)) { if (k === 'last') x.last = a.last; else if (k === 'inner' || k === 'innerDown') { x[k] = x[k] || {}; for (const [n, v] of Object.entries(a[k])) x[k][n] = (x[k][n] || 0) + v; } else x[k] = (x[k] || 0) + a[k]; } }
     for (const k of Object.keys(s.days).sort().slice(0, -14)) delete s.days[k];
     return s;
   });
@@ -789,7 +790,7 @@ function engineView() {
   const s = store.read(ENGINE_KEY, { days: {} });
   const days = Object.keys(s.days || {}).sort().slice(-2);
   const out = {};
-  for (const k of days) for (const [id, x] of Object.entries(s.days[k])) { const o = out[id] || (out[id] = { ok: 0, results: 0, failed: 0, blocked: 0, odd: 0, net: 0, parse: 0, rate: 0, consent: 0, down: 0, products: 0 }); for (const f of Object.keys(o)) o[f] += x[f] || 0; if (x.last && (!o.last || x.last.at > o.last.at)) o.last = x.last; }
+  for (const k of days) for (const [id, x] of Object.entries(s.days[k])) { const o = out[id] || (out[id] = { ok: 0, results: 0, failed: 0, blocked: 0, odd: 0, net: 0, parse: 0, rate: 0, consent: 0, down: 0, products: 0 }); for (const f of Object.keys(o)) if (typeof o[f] === 'number') o[f] += x[f] || 0; for (const f of ['inner', 'innerDown']) if (x[f]) { o[f] = o[f] || {}; for (const [n, v] of Object.entries(x[f])) o[f][n] = (o[f][n] || 0) + v; } if (x.last && (!o.last || x.last.at > o.last.at)) o.last = x.last; }
   return out;
 }
 function ownHosts() { const s = require('./settings').all(); return new Set(['sf', 'st'].map((x) => hostOf(s.sites[x] && s.sites[x].url)).filter(Boolean)); }

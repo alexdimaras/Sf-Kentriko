@@ -463,6 +463,17 @@ const section = (t) => console.log('\n' + t);
     delete process.env.RENDER;
     ok(!apis.some((e) => e.id === 'searxng') && require(APP + '/lib/supplierfind').apiEngines({ searxng: { url: u } }).some((e) => e.id === 'searxng'), 'the cloud (Render) never asks its own 127.0.0.1 for the PC\'s SearXNG; the PC does');
     ok(!SX.view().on, 'not on Windows / not the program on the PC: never set up');
+    {
+      // which engine inside SearXNG brought the results, which did not answer — kept and shown (28/11)
+      const sf = require(APP + '/lib/supplierfind');
+      const eng = sf.apiEngines({ searxng: { url: 'http://127.0.0.1:8888' } }).find((e) => e.id === 'searxng');
+      const lst = eng.parse({ results: [{ url: 'https://a.gr/1', title: 'a', engines: ['google cse', 'brave'] }, { url: 'https://b.gr/2', title: 'b', engine: 'qwant' }], unresponsive_engines: [['duckduckgo', 'CAPTCHA']] });
+      ok(lst.length === 2 && lst.inner['google cse'] === 1 && lst.inner.brave === 1 && lst.inner.qwant === 1 && lst.down[0] === 'duckduckgo', 'SearXNG: what each engine inside it brought, and which did not answer', JSON.stringify([lst.inner, lst.down]));
+      const cfy = require(APP + '/lib/codefind');
+      cfy.save({ 'sf:9': { hits: [], read: 0, status: 'coverage_limited', queries: 1, sum: { engines: { searxng: { ok: 2, results: 6, failed: 0, blocked: 0, inner: { 'google cse': 4, brave: 2 }, innerDown: { duckduckgo: 1 } } } }, trace: { at: new Date().toISOString(), queries: [], pages: [] } } });
+      const evs = cfy.engineView().searxng;
+      ok(evs && evs.inner['google cse'] >= 4 && evs.inner.brave >= 2 && evs.innerDown.duckduckgo >= 1, 'kept per day with the engine (Σύστημα: «SearXNG … μέσα του: Google 4 · Brave 2 · δεν απάντησαν: DuckDuckGo ×1»)', JSON.stringify(evs));
+    }
     fs.writeFileSync(path.join(H, 'searxng.log'), ['2026-11-28 ERROR:searx.botdetection: X-Forwarded-For nor X-Real-IP header is set!', 'Traceback (most recent call last):', '  File "searx/webapp.py", line 5', 'OSError: [WinError 10048] Only one usage of each socket address is normally permitted'].join('\r\n'));
     const why = SX.logReason(H);
     ok(/WinError 10048/.test(why) && !/X-Forwarded-For/.test(why) && SX.logTail(H, 2).split('\n').length === 2, 'it does not answer: the reason is taken from searxng.log (a Python error, a port in use) — not its harmless warnings', why);
