@@ -384,8 +384,18 @@
               btn('Αντιγραφή', { icon: 'copy' }, () => { (navigator.clipboard ? navigator.clipboard.writeText(r.markdown) : Promise.reject(new Error('x'))).then(() => toast('Αντιγράφηκε. Επικόλλησέ το στο Claude.')).catch(() => { ta.select(); document.execCommand('copy'); toast('Αντιγράφηκε.'); }); }),
               btn('Λήψη (.md)', { cls: 'primary', icon: 'download' }, () => { const a = h('a', { href: URL.createObjectURL(new Blob([r.markdown], { type: 'text/markdown' })), download: r.name }); document.body.appendChild(a); a.click(); a.remove(); }))));
         }).catch(fail));
+        // (asked 29/11: «θα ήθελα να δεις εσύ τα δεδομένα»): one file with the numbers and samples of the research, the
+        // approvals and the learning — to hand to Claude; no passwords, keys, e-mails or names of users
+        const analysisBtn = btn('Δεδομένα για ανάλυση', { cls: 'sm', icon: 'download', title: 'Ένα αρχείο .json με τους αριθμούς και δείγματα της έρευνας, των εγκρίσεων και της εκμάθησης — για να το δώσεις στο Claude' }, () => {
+          toast('Ετοιμάζω το αρχείο…');
+          GET('/api/analysis/pack').then((r) => {
+            const a = h('a', { href: URL.createObjectURL(new Blob([r.json], { type: 'application/json' })), download: r.name });
+            document.body.appendChild(a); a.click(); a.remove();
+            toast(`Κατέβηκε «${r.name}» (${fmt.num(Math.round(r.size / 1024))} KB). Ανέβασέ το στη συζήτηση με το Claude.`, { ms: 10000 });
+          }).catch(fail);
+        });
         box.appendChild(h('div', { class: 'panel' },
-          h('div', { class: 'row', style: { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' } }, h('h2', { style: { margin: 0 } }, 'Συμβάντα'), h('div', { class: 'row tight', style: { flexWrap: 'wrap' } }, evSel, bundleBtn)),
+          h('div', { class: 'row', style: { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' } }, h('h2', { style: { margin: 0 } }, 'Συμβάντα'), h('div', { class: 'row tight', style: { flexWrap: 'wrap' } }, evSel, bundleBtn, analysisBtn)),
           h('p', { class: 'faint', style: { margin: '6px 0' } }, 'Ό,τι πήγε στραβά, από όλα τα μέρη του προγράμματος και τους υπολογιστές (14 μέρες). Το «Πακέτο διάγνωσης» είναι ό,τι χρειάζεται ένα AI για να βοηθήσει.'),
           evList));
 

@@ -128,7 +128,11 @@ function page(o) {
     page: async (url) => { reads.push(url); const p = PAGES[url.replace(/\?.*$/, '')]; if (!p) throw new Error('404'); if (p.fail) throw new Error('Η σελίδα δεν απάντησε (503)'); return p; },
   }, opts || {});
   const it = { k: 'sf:1', name: 'ΣΑΚΙΔΙΟ PENTAGON KYLER 36L ΜΑΥΡΟ', brand: 'PENTAGON', sku: '', ean: '', price: 79.9, needs: ['sku', 'images', 'price'] };
-  const r = await cf.lookUp(it, io());
+  const acts = [];
+  const r = await cf.lookUp(it, io({ act: (e) => acts.push(e) }));
+  // «τι ψάχνει, ποιες σελίδες ανοίγει τώρα» (29/11): every search, its answer, every page and what it said
+  ok(acts.some((e) => e.k === 'q' && e.t && e.p === it.name) && acts.some((e) => e.k === 'r' && e.n > 0 && e.e.includes('ddg') && e.x.includes('bing')) && acts.some((e) => e.k === 'open' && /shop-a\.gr/.test(e.u)) && acts.some((e) => e.k === 'page' && e.o === 'same') && acts.some((e) => e.k === 'page' && e.o === 'error'),
+    'the live steps of a research: search → results (which engines answered, which did not), page opened → what it said', JSON.stringify(acts.slice(0, 6)));
   const hosts = r.hits.map((h) => h.host).sort();
   ok(hosts.includes('shop-a.gr'), 'shop A found although its first page was another colour (a second page of the same shop is read)', JSON.stringify(hosts));
   ok(hosts.includes('shop-b.gr'), 'shop B found although its first page did not open', JSON.stringify(hosts));

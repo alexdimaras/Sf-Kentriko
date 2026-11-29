@@ -238,6 +238,8 @@ function registerCodes() {
         // on a computer: one page of a shop at a time for all its runners, at the pace of its profile (Ρυθμίσεις → Υπολογιστές)
         page: async (url) => { if (process.env.SFK_RUNNER && process.send) await sfind.askPermit('site:' + U.siteOf(U.hostOf(url))); return extract.fromUrl(url, { gap: 1500, signal: state.signal }); },
         cancelled: api.cancelled, parallel: api.cloud ? 2 : Math.max(1, Math.min(6, Number(process.env.SFK_PAGES_PARALLEL) || 2)) };
+      // (what it searches and which pages it opens, now: to the live screen)
+      if (api.act) io.act = api.act;
       // the AI of this computer, when it has one: a few more searches, and a second look at doubtful pages (never more)
       const aiTools = payload.ai && !api.cloud ? require('./airesearch').forWorker(api, payload.aiModel || '') : null;
       if (aiTools) io.judge = aiTools.judge;

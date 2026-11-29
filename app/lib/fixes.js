@@ -40,6 +40,25 @@ function greekShare(text) {
   return all ? gr / all : 1;
 }
 /** GTIN-8/12/13/14 with a correct check digit. */
+// what an EAN proposal rests on (asked 29/11 «κατηγοριοποίηση το τι είναι EAN»): the supplier · 3+ shops · 2 shops ·
+// 2 shops but our title names no colour (each colour has its own EAN) · one shop only (never «sure»)
+const EAN_PROOF = { supplier: 'Από τον αντιπρόσωπο', shops3: '3+ καταστήματα συμφωνούν', shops2: '2 καταστήματα συμφωνούν', weak: '2+ καταστήματα, χωρίς χρώμα στον τίτλο', one: 'Ένα κατάστημα μόνο' };
+function eanProof(srcs, weak) {
+  if ((srcs || []).some((x) => x.kind === 'supplier')) return 'supplier';
+  const n = new Set((srcs || []).map((x) => String(x.label || '').split(' ')[0])).size;
+  return n >= 2 && weak ? 'weak' : n >= 3 ? 'shops3' : n >= 2 ? 'shops2' : 'one';
+}
+// the first digits of an EAN say WHERE the code was registered (GS1), not where the product was made
+const GS1 = [[0, 19, 'ΗΠΑ / Καναδάς'], [20, 29, 'εσωτερικός κωδικός καταστήματος'], [30, 37, 'Γαλλία'], [380, 380, 'Βουλγαρία'], [383, 383, 'Σλοβενία'], [385, 385, 'Κροατία'], [400, 440, 'Γερμανία'], [450, 459, 'Ιαπωνία'], [460, 469, 'Ρωσία'], [471, 471, 'Ταϊβάν'], [489, 489, 'Χονγκ Κονγκ'], [490, 499, 'Ιαπωνία'], [500, 509, 'Ηνωμένο Βασίλειο'], [520, 521, 'Ελλάδα'], [529, 529, 'Κύπρος'], [535, 535, 'Μάλτα'], [539, 539, 'Ιρλανδία'], [540, 549, 'Βέλγιο / Λουξεμβούργο'], [560, 560, 'Πορτογαλία'], [570, 579, 'Δανία'], [590, 590, 'Πολωνία'], [594, 594, 'Ρουμανία'], [599, 599, 'Ουγγαρία'], [640, 649, 'Φινλανδία'], [690, 699, 'Κίνα'], [700, 709, 'Νορβηγία'], [729, 729, 'Ισραήλ'], [730, 739, 'Σουηδία'], [750, 750, 'Μεξικό'], [760, 769, 'Ελβετία'], [779, 779, 'Αργεντινή'], [789, 790, 'Βραζιλία'], [800, 839, 'Ιταλία'], [840, 849, 'Ισπανία'], [858, 858, 'Σλοβακία'], [859, 859, 'Τσεχία'], [869, 869, 'Τουρκία'], [870, 879, 'Ολλανδία'], [880, 880, 'Νότια Κορέα'], [885, 885, 'Ταϊλάνδη'], [888, 888, 'Σιγκαπούρη'], [890, 890, 'Ινδία'], [893, 893, 'Βιετνάμ'], [899, 899, 'Ινδονησία'], [900, 919, 'Αυστρία'], [930, 939, 'Αυστραλία'], [940, 949, 'Νέα Ζηλανδία'], [977, 977, 'περιοδικό (ISSN)'], [978, 979, 'βιβλίο (ISBN)']];
+function gs1Of(g0) {
+  const g = String(g0 || '').replace(/\D/g, '');
+  if (g.length === 8) return 'EAN-8 (μικρός κωδικός)';
+  const d = g.length === 12 ? '0' + g : g.length === 14 ? g.slice(1) : g;
+  if (d.length !== 13) return '';
+  const p3 = Number(d.slice(0, 3));
+  for (const [a, b, c] of GS1) { const lo = a < 100 && b < 100 ? a * 10 : a, hi = a < 100 && b < 100 ? b * 10 + 9 : b; if (p3 >= lo && p3 <= hi) return 'Καταχωρημένο: ' + c; }
+  return '';
+}
 function validGtin(s) {
   const g = String(s || '').replace(/\D/g, '');
   if (![8, 12, 13, 14].includes(g.length) || /^0+$/.test(g)) return '';
@@ -813,7 +832,7 @@ function proposalsFor0(site, p, C) {
       if (gv.size === 1) {
         const [g, srcs] = [...gv][0];
         const sure = srcs.some((x) => x.kind === 'supplier') || (srcs.length >= 2 && !weak);
-        add(Object.assign({}, base, { field: 'gtin', from: '', to: g, why: 'Το EAN βοηθά το Google Shopping να δείξει το προϊόν (σωστό ψηφίο ελέγχου).' + (srcs.length > 1 ? ` Το ίδιο EAN σε ${srcs.length} πηγές.` : sure ? '' : ' Μία μόνο πηγή: κατάστημα με το ίδιο προϊόν.') + (weak ? ' Ο τίτλος μας δεν λέει χρώμα: αν το προϊόν έχει πολλά χρώματα, κάθε χρώμα έχει δικό του EAN — έλεγξέ το.' : ''), source: srcs[0], sources: srcs.slice(1), level: sure ? 'high' : 'medium' }));
+        add(Object.assign({}, base, { field: 'gtin', proof: eanProof(srcs, weak), gs1: gs1Of(g), from: '', to: g, why: 'Το EAN βοηθά το Google Shopping να δείξει το προϊόν (σωστό ψηφίο ελέγχου).' + (srcs.length > 1 ? ` Το ίδιο EAN σε ${srcs.length} πηγές.` : sure ? '' : ' Μία μόνο πηγή: κατάστημα με το ίδιο προϊόν.') + (weak ? ' Ο τίτλος μας δεν λέει χρώμα: αν το προϊόν έχει πολλά χρώματα, κάθε χρώμα έχει δικό του EAN — έλεγξέ το.' : ''), source: srcs[0], sources: srcs.slice(1), level: sure ? 'high' : 'medium' }));
       }
     }
   // prices: the two sites must agree (the reference site wins)
@@ -1031,11 +1050,12 @@ function view(q) {
   const all = compute().items;
   const site = q.site === 'st' ? 'st' : q.site === 'sf' ? 'sf' : '';
   const status = ['pending', 'approved', 'exported', 'rejected'].includes(q.status) ? q.status : 'pending';
-  const counts = { groups: {}, origins: {}, status: { pending: 0, approved: 0, exported: 0, rejected: 0 }, high: 0, sites: { sf: 0, st: 0 }, notApplied: 0 };
+  const counts = { groups: {}, origins: {}, status: { pending: 0, approved: 0, exported: 0, rejected: 0 }, high: 0, sites: { sf: 0, st: 0 }, notApplied: 0, sureBy: { gtin: 0, brand: 0, name: 0 }, ean: {} };
   const origin = ORIGINS[q.origin] ? q.origin : '';
   for (const c of all) {
     if (site && c.site !== site) continue;
     counts.status[c.status]++;
+    if (c.status === 'pending' && c.field === 'gtin') counts.ean[c.proof || 'one'] = (counts.ean[c.proof || 'one'] || 0) + 1;
     if (c.status !== status) continue;
     if (c.notApplied) counts.notApplied++;
     counts.origins[c.origin] = (counts.origins[c.origin] || 0) + 1;
@@ -1045,7 +1065,8 @@ function view(q) {
     if (c.level === 'high' && (!q.group || c.group === q.group) && c.exportable !== false) counts.high++;
   }
   for (const c of all) if (c.status === 'approved') counts.sites[c.site]++;
-  let list = all.filter((c) => (!site || c.site === site) && c.status === status && (!q.group || c.group === q.group) && (!origin || c.origin === origin) && (q.level !== 'high' || c.level === 'high') && (q.notApplied !== '1' || c.notApplied));
+  for (const f of BULK_FIELDS) counts.sureBy[f] = sureOf(f, site).length;
+  let list = all.filter((c) => (!site || c.site === site) && c.status === status && (!q.group || c.group === q.group) && (!origin || c.origin === origin) && (q.level !== 'high' || c.level === 'high') && (q.notApplied !== '1' || c.notApplied) && (!q.field || c.field === q.field) && (!q.proof || c.proof === q.proof));
   if (q.q) { const t = U.foldKey(q.q).split(' ').filter(Boolean); list = list.filter((c) => { const h = U.foldKey(c.name + ' ' + (c.sku || '')); return t.every((x) => h.includes(x)); }); }
   // one card per product, the products with the most (and surest) changes first
   const by = new Map();
@@ -1053,10 +1074,14 @@ function view(q) {
   const order = { desc: 0, images: 1, name: 2, price: 3, published: 4, gla: 5, short: 6, brand: 7, cats: 8, gtin: 9, sku: 10, varsku: 11 };
   const cards = [...by.values()];
   for (const cd of cards) cd.changes.sort((a, b) => order[a.field] - order[b.field]);
-  cards.sort((a, b) => b.changes.filter((c) => c.level === 'high').length - a.changes.filter((c) => c.level === 'high').length || b.changes.length - a.changes.length);
+  // waiting: the products with the most (and surest) changes first · decided: the newest decision first (asked 29/11:
+  // «χρονολογική σειρά στο Εγκρίθηκαν»)
+  const lastAt = (cd) => cd.changes.reduce((m, c) => (c.at && c.at > m ? c.at : m), '');
+  if (status === 'pending') cards.sort((a, b) => b.changes.filter((c) => c.level === 'high').length - a.changes.filter((c) => c.level === 'high').length || b.changes.length - a.changes.length);
+  else cards.sort((a, b) => (lastAt(a) < lastAt(b) ? 1 : lastAt(a) > lastAt(b) ? -1 : 0));
   const per = Math.min(100, Number(q.per) || 30), page = Math.max(1, Number(q.page) || 1);
   return {
-    at: compute().at, cacheAt: compute().cacheAt, counts, total: cards.length, cards: cards.slice((page - 1) * per, page * per).map((cd) => Object.assign({}, cd, { changes: cd.changes.map(withFrom) })), groups: GROUPS, origins: ORIGINS, fields: FIELD,
+    at: compute().at, cacheAt: compute().cacheAt, counts, total: cards.length, cards: cards.slice((page - 1) * per, page * per).map((cd) => Object.assign({}, cd, { changes: cd.changes.map(withFrom) })), groups: GROUPS, origins: ORIGINS, fields: FIELD, eanProof: EAN_PROOF,
     quality: ['sf', 'st'].filter((x) => compute().P.q[x]).map((x) => quality(x)),
     ai: !!(settings.all().localAI || {}).enabled,
   };
@@ -1090,15 +1115,17 @@ const photoQueue = [];
 const CODE_RULES_FROM = '2026-11-19';
 function decide0(ids, status, by, edited) {
   const logged = [];
+  const forgetHand = []; // «Αναίρεση» of a value written by hand: the value is forgotten too (else it comes back as a proposal)
   if (!['approved', 'rejected', 'pending'].includes(status)) throw new Error('Λάθος κατάσταση.');
   const items = new Map(compute().items.map((c) => [c.id, c]));
   let n = 0;
   store.update(KEY, {}, (d) => {
     for (const id of [].concat(ids || [])) {
       const c = items.get(id);
-      if (!c && status === 'pending' && d[id]) { const [st0, pid0, f0] = String(id).split(':'); logged.push({ id, site: st0, pid: pid0, field: f0, status: 'undo', from: d[id].status, to: 'σε αναμονή', by }); }
+      if (!c && status === 'pending' && d[id]) { const [st0, pid0, f0] = String(id).split(':'); logged.push({ id, site: st0, pid: pid0, field: f0, status: 'undo', from: d[id].status, to: 'σε αναμονή', by }); forgetHand.push({ site: st0, pid: pid0, field: f0 }); }
       if (!c) { if (status === 'pending' && d[id]) { if (String(id).endsWith(':images') && (d[id].status === 'rejected' || d[id].dropped)) { const k = String(id).split(':').slice(0, 2).join(':'); photoQueue.push(() => require('./photocheck').forgetFromFixes(k)); } delete d[id]; n++; } continue; }
       if (status === 'pending' && d[id]) logged.push(Object.assign({}, c, { status: 'undo', from: d[id].status, to: 'σε αναμονή', by }));
+      if (status === 'pending' && c.source && c.source.kind === 'manual') forgetHand.push(c);
       if (status === 'pending') { if (c.field === 'images' && d[id] && (d[id].status === 'rejected' || d[id].dropped)) photoQueue.push(() => require('./photocheck').forgetFromFixes(c.site + ':' + c.pid)); delete d[id]; n++; continue; }
       const prev = d[id] || {};
       // (with the certainty it was given and where it came from: «we said 98% — how often was it approved?»)
@@ -1130,6 +1157,10 @@ function decide0(ids, status, by, edited) {
     return d;
   });
   if (logged.length) { try { require('./decisionlog').append(logged); } catch (e) { console.error('decision log:', e.message); } }
+  if (forgetHand.length) {
+    store.update(MANUAL, {}, (m) => { for (const c of forgetHand) { const k = c.site + ':' + Number(c.pid); if (m[k]) { delete m[k][c.field]; if (!Object.keys(m[k]).length) delete m[k]; } } return m; });
+    for (const c of forgetHand) refreshProduct(c.site, Number(c.pid));
+  }
   return { count: n };
 }
 function editedValue(c, v) {
@@ -1175,7 +1206,18 @@ function editedValue(c, v) {
 // the policy of each kind of change (APPROVAL_WORKFLOW.md ΣΤ4): codes, EAN and prices — what Google Shopping, the stock
 // and the customer depend on — are never approved in bulk, always one by one (also when «sure»)
 const ONE_BY_ONE = new Set(['sku', 'varsku', 'gtin', 'price']);
-function approveSure(site, group, by) {
+// (asked 29/11: «για τα σίγουρα EAN να γίνουν όλα έγκριση, και οι μάρκες, και οι τίτλοι»): ONE kind at a time, chosen
+// by name, with its count shown and confirmed first — the sure EAN only (the supplier, or ≥2 independent shops with a
+// colour in our title); codes of products / variations and prices stay one by one
+const BULK_FIELDS = new Set(['gtin', 'brand', 'name']);
+function sureOf(field, site) {
+  return compute().items.filter((c) => c.status === 'pending' && c.level === 'high' && c.field === field && (!site || c.site === site) && c.exportable !== false && (field !== 'gtin' || (c.proof && c.proof !== 'one' && c.proof !== 'weak')));
+}
+function approveSure(site, group, by, field) {
+  if (field) {
+    if (!BULK_FIELDS.has(field)) throw new Error('Αυτό το είδος αλλαγής εγκρίνεται μόνο ένα-ένα.');
+    return decide(sureOf(field, site).map((c) => c.id), 'approved', by);
+  }
   const ids = compute().items.filter((c) => c.status === 'pending' && c.level === 'high' && !ONE_BY_ONE.has(c.field) && (!site || c.site === site) && (!group || c.group === group) && c.exportable !== false).map((c) => c.id);
   return decide(ids, 'approved', by);
 }
@@ -1456,4 +1498,4 @@ function summary() {
   } catch (e) { return { pending: 0, sure: 0, approved: 0, exported: 0, products: 0, error: e.message }; }
 }
 
-module.exports = { ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };
+module.exports = { FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };

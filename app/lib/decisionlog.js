@@ -72,13 +72,47 @@ function forProduct(site, pid) {
   for (const k of months(12)) for (const r of (store.read(k, null) || {}).rows || []) if (r.site === site && r.pid === Number(pid)) out.push(r);
   return out.sort((a, b) => (a.at < b.at ? 1 : -1));
 }
-/** The latest lines of everything (Ρυθμίσεις / Διορθώσεις → «Τελευταίες αλλαγές»), with a filter by field. */
+/**
+ * The latest lines of everything (Διορθώσεις → «Πρόσφατα»), newest first, with filters: field, site, who, a word of the
+ * product's name, only the ones that can still be taken back.
+ */
 function recent(o) {
   const q = o || {};
+  const words = String(q.q || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/\s+/).filter(Boolean);
+  const fold = (t) => String(t || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const out = [];
-  for (const k of months(3)) for (const r of (store.read(k, null) || {}).rows || []) if (!q.field || r.field === q.field) out.push(r);
-  return out.sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, Math.min(500, q.n || 100));
+  for (const k of months(3)) for (const r of (store.read(k, null) || {}).rows || []) {
+    if (q.field && r.field !== q.field) continue;
+    if (q.site && r.site !== q.site) continue;
+    if (q.by && r.by !== q.by) continue;
+    if (words.length) { const n = fold(r.name); if (!words.every((w) => n.includes(w))) continue; }
+    out.push(r);
+  }
+  out.sort((a, b) => (a.at < b.at ? 1 : -1));
+  const rows = annotate(out);
+  return (q.open ? rows.filter((r) => r.canUndo) : rows).slice(0, Math.min(1000, q.n || 100));
 }
+/**
+ * What each line is NOW (asked 29/11: «να κοιτάω τι άλλαξα πρόσφατα … να μπορώ να το αναιρέσω εύκολα»): the newest line
+ * of a change is the one that counts; it can be taken back while the decision stands and is not yet in a file
+ * (canUndo: back to «waiting», as if never decided); once in a file (or on the site), the old value comes back only
+ * as a change of its own (canRestore → «Επαναφορά»). Lines written in one go (a bulk approval) share their moment:
+ * `batch` says how many.
+ */
+function annotate(rows) {
+  const dec = store.read('fixes', null) || {};
+  const seen = new Set(), batch = new Map();
+  for (const r of rows) { const b = r.at + '|' + r.status + '|' + r.by; batch.set(b, (batch.get(b) || 0) + 1); }
+  return rows.map((r) => {
+    const latest = !seen.has(r.id);
+    seen.add(r.id);
+    const cur = (dec[r.id] || {}).status || 'pending';
+    const live = latest && (r.status === 'approved' || r.status === 'rejected') && cur === r.status;
+    return Object.assign({}, r, { latest, cur, canUndo: live, canRestore: latest && (cur === 'exported' || (live && r.status === 'approved')) && r.fromRaw != null && r.fromRaw !== '', batch: batch.get(r.at + '|' + r.status + '|' + r.by) || 1 });
+  });
+}
+/** A product's history with what each line is now (for «Αναίρεση» / «Επαναφορά» on the product's own page). */
+function forProductNow(site, pid) { return annotate(forProduct(site, pid)); }
 /**
  * Is the chain whole? Every line's hash again, in order, over the months kept → { ok, n, broken: { at, id } | null }.
  * (a line changed, one taken out, two swapped: all break it)
@@ -99,4 +133,4 @@ function verify() {
   return { ok: true, n, broken: null };
 }
 
-module.exports = { append, forProduct, recent, verify, short, RAW_FIELDS, HEAD, monthKey };
+module.exports = { append, forProduct, forProductNow, annotate, recent, verify, short, RAW_FIELDS, HEAD, monthKey };

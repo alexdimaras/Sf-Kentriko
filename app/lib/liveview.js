@@ -123,7 +123,7 @@ function jobState(j, held, fresh, t, cloud) {
   return {
     id: j.id, kind, kindLabel, label: j.label, what: j.what, state, text, runner: byRunner ? h.runner : null, lane: byRunner ? h.lane : '',
     startedAt: j.startedAt, ms: j.startedAt ? t - j.startedAt : null, beatAgoMs: j.beatAt ? t - j.beatAt : null, progressAgoMs: j.progressAt ? t - j.progressAt : null,
-    done: j.done, total: j.total, msg: j.msg, via: ENGINE_OF(j.msg || ''), attempts: j.attempts, maxAttempts: j.maxAttempts, error: j.error, cancel: j.cancel,
+    done: j.done, total: j.total, msg: j.msg, act: j.act || [], via: ENGINE_OF(j.msg || ''), attempts: j.attempts, maxAttempts: j.maxAttempts, error: j.error, cancel: j.cancel,
   };
 }
 

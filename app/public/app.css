@@ -1133,3 +1133,47 @@ html.lb-open, html.lb-open body { overflow: hidden; }
 .src-fields { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .src-f { border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; font-size: 12.5px; }
 .src-f.ok { border-color: var(--ok); } .src-f.warn { border-color: var(--amber); } .src-f.crit { border-color: var(--signal); color: var(--signal); }
+
+/* Σύστημα → «Τώρα»: what the research searches, which pages it opens, what the AI judges (29/11) */
+.lv-jobw { display: grid; gap: 6px; }
+.lv-now { border: 1px solid var(--line); border-left: 3px solid var(--ranger); border-radius: 10px; padding: 8px 10px; background: var(--surface-2); min-width: 0; }
+.lv-now-h { display: flex; gap: 6px; align-items: baseline; font-size: 13px; margin-bottom: 4px; min-width: 0; }
+.lv-now-h b { flex: none; } .lv-now-h > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.lv-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; animation: lvpulse 1.6s ease-in-out infinite; }
+@keyframes lvpulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .lv-dot { animation: none; } }
+.lv-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.lv-st { display: grid; grid-template-columns: 20px 1fr auto; gap: 6px; align-items: baseline; font-size: 13px; min-width: 0; }
+.lv-st-t { min-width: 0; overflow-wrap: anywhere; }
+.lv-st-at { font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.lv-st.ai .lv-st-t { color: var(--info); }
+.lv-st-live { color: var(--ink-2); font-style: italic; font-weight: 600; }
+.lv-st .pill.sm { height: 19px; font-size: 11px; padding: 0 6px; }
+.lv-more summary { font-size: 12.5px; color: var(--ink-3); cursor: pointer; margin-top: 3px; }
+@media (max-width: 600px) { .lv-st { grid-template-columns: 18px 1fr; } .lv-st-at { grid-column: 2; } }
+
+/* Διορθώσεις → έγκριση ανά είδος (σίγουρα EAN / μάρκες / τίτλοι) και «Πρόσφατα» (29/11) */
+.fx-bulk { padding: 12px 14px; display: grid; gap: 10px; }
+.fx-bulk-h { font-size: 14px; }
+.fx-bulk-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.fx-bulk-t { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 6px; align-content: start; min-width: 0; }
+.fx-bulk-t.none { opacity: .7; }
+.fx-bulk-n { font-size: 15px; } .fx-bulk-n b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.fx-proofs .chip { font-size: 12px; }
+.fx-bulk-prev { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; max-height: 50vh; overflow: auto; }
+.fx-bulk-prev li { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; overflow-wrap: anywhere; font-size: 13px; }
+.fx-bulk-name { font-weight: 600; font-size: 12.5px; color: var(--ink-2); }
+.rc-day { margin: 10px 0 4px; font-size: 13px; color: var(--ink-2); text-transform: capitalize; }
+.rc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.rc-row { display: grid; grid-template-columns: 44px 1fr auto; gap: 8px; align-items: start; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--surface); min-width: 0; }
+.rc-row.old { opacity: .62; }
+.rc-at { font-variant-numeric: tabular-nums; font-size: 12.5px; padding-top: 2px; }
+.rc-main { min-width: 0; overflow-wrap: anywhere; display: grid; gap: 3px; }
+.rc-head { font-size: 13.5px; }
+.rc-meta { font-size: 12px; }
+.rc-act { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.rc-batch > details { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--surface-2); }
+.rc-batch summary { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; cursor: pointer; }
+.rc-batch summary .btn { margin-left: auto; }
+.rc-batch .rc-list { margin-top: 8px; }
+@media (max-width: 600px) { .rc-row { grid-template-columns: 1fr; } .rc-act { justify-content: flex-start; } }

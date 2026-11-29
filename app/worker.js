@@ -16,6 +16,7 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const ACTS = 14; // the last steps of a job shown live (Σύστημα → τι κάνει τώρα)
 
 const VERSION = require('./package.json').version;
 // its own small folder: settings, the token (protected by Windows), the competitor catalogs it read last
@@ -170,15 +171,19 @@ async function runJob(api, conf, j) {
   log(`εργασία ${j.id} (${j.type}) — ${j.payload.comp ? j.payload.comp.name : (j.payload.items || []).length + ' προϊόντα'}, προσπάθεια ${j.attempt}`);
   const ctl = new AbortController();
   let cancel = false, prog = { done: 0, total: 0, msg: 'Ξεκινάει…' }, lines = [];
+  // «what it does now»: the last searches / pages / AI questions (lib/codefind.js io.act), sent with «still working»
+  const acts = [];
   // «still working», every 15 s (the cloud gives the job to another computer if this one goes silent for 90 s)
   // parts of the result handed in with the next «still working» (a computer switched off loses nothing found)
   let parts = null, beating = null;
+  let lastBeat = Date.now();
   const beat = async () => {
     if (beating) return beating;
+    lastBeat = Date.now();
     const part = parts; parts = null;
     beating = (async () => {
       try {
-        const r = await api.call('POST', '/api/worker/heartbeat', Object.assign({ id: j.id, attempt: j.attempt, progress: prog, log: lines.splice(0) }, part ? { partial: part } : {}));
+        const r = await api.call('POST', '/api/worker/heartbeat', Object.assign({ id: j.id, attempt: j.attempt, progress: Object.assign({}, prog, acts.length ? { act: acts.slice(-ACTS) } : {}), log: lines.splice(0) }, part ? { partial: part } : {}));
         if (r.cancel) { cancel = true; ctl.abort(); }
       } catch (e) {
         if (e.fatal) { cancel = true; ctl.abort(); }
@@ -193,6 +198,8 @@ async function runJob(api, conf, j) {
     cancelled: () => cancel,
     progress: (done, total, msg) => { prog = { done: done == null ? prog.done : done, total: total == null ? prog.total : total, msg: msg || prog.msg }; },
     log: (l) => lines.push(String(l)),
+    // (a new step is said within ~5″, not only with the «still working» of every 15″)
+    act: (e) => { acts.push(Object.assign({ at: Date.now() }, e)); if (acts.length > ACTS * 2) acts.splice(0, acts.length - ACTS); if (Date.now() - lastBeat > 5000) beat(); },
     partial: (part) => { parts = mergeParts(parts, part); },
   };
   // the same idempotency key for every attempt to deliver this result (a lost answer is sent again, written once)

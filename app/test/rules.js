@@ -462,6 +462,33 @@ function shop() {
           store.write(mk, keep);
           ok(DL.verify().ok, 'restored → whole again');
           ok(fixes.ONE_BY_ONE.has('gtin') && fixes.ONE_BY_ONE.has('sku') && fixes.ONE_BY_ONE.has('price') && !fixes.ONE_BY_ONE.has('name'), 'codes, EAN and prices are never approved in bulk («Έγκριση όλων των σίγουρων» leaves them one by one)');
+          // «Πρόσφατα» (29/11): newest first, what each line is now, «Αναίρεση» while it stands
+          const rec = DL.recent({ q: 'rush', n: 50 });
+          const rb = rec.find((x) => x.pid === 15 && x.field === 'brand');
+          ok(rb && rb.latest && rb.canUndo && rec.filter((x) => x.pid === 15 && x.field === 'brand' && !x.latest).every((x) => !x.canUndo) && DL.recent({ field: 'gtin', n: 50 }).every((x) => x.field === 'gtin'),
+            '«Πρόσφατα»: the newest line of a change can be taken back; the older ones say «changed later»; the filter by field', JSON.stringify(rb));
+          fixes.decide(['sf:15:brand'], 'pending', 'alex');
+          fixes.invalidate();
+          ok(!fixes.compute().items.some((c) => c.pid === 15 && c.field === 'brand' && c.manual) && !((store.read('fixes-manual', {}) || {})['sf:15'] || {}).brand && DL.recent({ n: 5 })[0].status === 'undo',
+            '«Αναίρεση» of a value written by hand: the value is forgotten (it does not come back as a proposal), a line «αναιρέθηκε»');
+          // one kind at a time (29/11): never codes or prices; the titles: all the sure ones and nothing else
+          let thrown = '';
+          try { fixes.approveSure('', '', 'alex', 'sku'); } catch (e) { thrown = e.message; }
+          ok(/ένα-ένα/.test(thrown) && fixes.BULK_FIELDS.has('gtin') && !fixes.BULK_FIELDS.has('price'), 'bulk by kind: EAN / brands / titles only — codes and prices stay one by one');
+          const nameN = fixes.sureOf('name', '').length;
+          const before = fixes.compute().items.filter((c) => c.status === 'approved' && c.field !== 'name').length;
+          const rn = fixes.approveSure('', '', 'alex', 'name');
+          ok(rn.count === nameN && !fixes.sureOf('name', '').length && fixes.compute().items.filter((c) => c.status === 'approved' && c.field !== 'name').length === before, 'all the sure titles approved, nothing of another kind', JSON.stringify([rn, nameN]));
+          ok(fixes.eanProof([{ kind: 'supplier', label: 'X' }]) === 'supplier' && fixes.eanProof([{ kind: 'web', label: 'a.gr (…)' }, { kind: 'web', label: 'b.gr (…)' }]) === 'shops2' && fixes.eanProof([{ kind: 'web', label: 'a.gr (…)' }, { kind: 'web', label: 'b.gr (…)' }], true) === 'weak' && fixes.eanProof([{ kind: 'web', label: 'a.gr x' }, { kind: 'web', label: 'a.gr y' }]) === 'one',
+            'what an EAN rests on: the supplier · 2 shops · 2 shops without a colour in the title · the same shop twice = one');
+          ok(/Ελλάδα/.test(fixes.gs1Of('5201234567890')) && /Γερμανία/.test(fixes.gs1Of('4006381333931')) && /ΗΠΑ/.test(fixes.gs1Of('012345678905')) && /Κίνα/.test(fixes.gs1Of('6901234567892')) && /EAN-8/.test(fixes.gs1Of('12345670')),
+            'where an EAN was registered (GS1 prefix): Greece 520, Germany 400, USA 0, China 690, EAN-8');
+          // «Δεδομένα για ανάλυση»: the numbers, never a name of a user or a secret
+          const pk = require(APP + '/lib/analysis').pack({ version: 't' });
+          ok(pk.json.length > 200 && !/alex/i.test(pk.json) && /Χρήστης 1/.test(pk.json) && JSON.parse(pk.json).decisions.last.length > 0 && JSON.parse(pk.json).proposals.byField,
+            'the file for analysis: proposals, decisions, learning, research — the users become «Χρήστης 1»', pk.json.slice(0, 200));
+          ok(require(APP + '/lib/analysis').clean({ a: 'postgres://u:p@h/db x', token: 'abc', b: 'x@y.gr' }).a === '[μυστικό] x' && require(APP + '/lib/analysis').clean({ token: 'abc' }).token === undefined && require(APP + '/lib/analysis').clean({ b: 'mail x@y.gr' }).b === 'mail [email]',
+            'no database address, token or e-mail ever goes into it');
           // an edit of a proposal of the program: the person's value wins
           store.update('fixes-manual', {}, (d) => { delete d['sf:15']; return d; });
           fixes.invalidate();

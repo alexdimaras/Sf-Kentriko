@@ -11,14 +11,57 @@
   // the outside services in the four levels of «Κατάσταση συστήματος»
   const SVC_LEVEL = { ok: 'ok', warn: 'warn', paused: 'warn', crit: 'crit', error: 'crit', unknown: 'unknown' };
   const dur = (ms) => (ms == null ? '—' : ms < 60000 ? Math.max(1, Math.round(ms / 1000)) + '″' : ms < 3600000 ? Math.round(ms / 60000) + '′' : (ms / 3600000).toFixed(1).replace('.', ',') + ' ώρες');
-  const time = (t) => new Date(t).toLocaleTimeString('el-GR', { timeZone: 'Europe/Athens', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const time = (t) => new Date(t).toLocaleTimeString('el-GR', { timeZone: 'Europe/Athens', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
   const nz = (v) => fmt.num(Number(v) || 0);
   const ENGINE = { ddg: 'DuckDuckGo', bing: 'Bing', yahoo: 'Yahoo', searxng: 'SearXNG', brave: 'Brave', google: 'Google' };
+
+  // ---------- «what it does right now» (asked 29/11): the searches, the pages it opens and what each said, the AI ----------
+  const OUT = { same: ['✓ ίδιο προϊόν', 'ok'], family: ['ίδιο μοντέλο, άλλη παραλλαγή', 'warn'], similar: ['παρόμοιο, όχι ίδιο', ''], other: ['άλλο προϊόν', ''], duplicate: ['ίδιο site, ξανά', ''], error: ['δεν άνοιξε', 'crit'], no_data: ['χωρίς στοιχεία προϊόντος', ''], not_product: ['όχι σελίδα προϊόντος', ''] };
+  const shortUrl = (u) => { try { const x = new URL(u); const p = decodeURIComponent(x.pathname).replace(/\/+$/, ''); return x.hostname.replace(/^www\./, '') + (p.length > 38 ? p.slice(0, 18) + '…' + p.slice(-16) : p); } catch (_) { return String(u || '').slice(0, 60); } };
+  /** The steps the computer sent, newest first: a search with its answer, a page with what it said. */
+  function stepsOf(act) {
+    const rows = [], byQ = new Map(), byU = new Map();
+    for (const e of act || []) {
+      if (e.k === 'q') { const r = { k: 'q', at: e.at, t: e.t, p: e.p }; byQ.set(e.t, r); rows.push(r); }
+      else if (e.k === 'r') { const r = byQ.get(e.t); if (r) Object.assign(r, { n: e.n, e: e.e, x: e.x, done: true }); else rows.push({ k: 'q', at: e.at, t: e.t, n: e.n, e: e.e, x: e.x, done: true }); }
+      else if (e.k === 'open') { const r = { k: 'page', at: e.at, u: e.u }; byU.set(e.u, r); rows.push(r); }
+      else if (e.k === 'page') { const r = byU.get(e.u); if (r) Object.assign(r, { o: e.o, w: e.w }); else rows.push({ k: 'page', at: e.at, u: e.u, o: e.o, w: e.w }); }
+      else if (e.k === 'ai') { const r = byU.get(e.u); if (r) r.ai = true; rows.push({ k: 'ai', at: e.at, u: e.u, t: e.t }); }
+    }
+    return rows.reverse();
+  }
+  function nowFeed(j) {
+    const rows = stepsOf(j.act);
+    if (!rows.length) return null;
+    const prod = (rows.find((r) => r.p) || {}).p;
+    const line = (r) => {
+      if (r.k === 'q') {
+        return h('li', { class: 'lv-st q' }, h('span', { class: 'lv-st-i', 'aria-hidden': 'true' }, '🔎'),
+          h('span', { class: 'lv-st-t' }, '«', h('b', null, r.t), '»', ' ',
+            r.done ? h('span', { class: 'faint' }, `→ ${fmt.plural(r.n || 0, 'αποτέλεσμα', 'αποτελέσματα')}${(r.e || []).length ? ' · ' + r.e.map((x) => ENGINE[x] || x).join(', ') : ''}`) : h('span', { class: 'lv-st-live' }, 'ψάχνει…'),
+            (r.x || []).length ? h('span', { class: 'crit' }, ' · δεν απάντησε: ' + r.x.map((x) => ENGINE[x] || x).join(', ')) : null),
+          h('span', { class: 'lv-st-at faint' }, time(r.at)));
+      }
+      if (r.k === 'ai') return h('li', { class: 'lv-st ai' }, h('span', { class: 'lv-st-i', 'aria-hidden': 'true' }, '🤖'), h('span', { class: 'lv-st-t' }, 'Το AI κρίνει αν είναι το ίδιο: ', h('b', null, r.t || shortUrl(r.u)), h('span', { class: 'faint' }, ' (σελίδα αμφίβολη: ούτε ίδιος κωδικός ούτε ίδιο EAN)')), h('span', { class: 'lv-st-at faint' }, time(r.at)));
+      const o = OUT[r.o];
+      return h('li', { class: 'lv-st page' }, h('span', { class: 'lv-st-i', 'aria-hidden': 'true' }, '📄'),
+        h('span', { class: 'lv-st-t' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(r.u); }, title: r.u }, shortUrl(r.u)), ' ',
+          o ? h('span', { class: 'pill sm ' + o[1] }, o[0]) : h('span', { class: 'lv-st-live' }, 'ανοίγει…'),
+          r.w && r.o !== 'same' ? h('span', { class: 'faint' }, ' ' + r.w.replace(/^ίδιο μοντέλο, άλλη παραλλαγή:\s*/, '').replace(/^παρόμοιο, όχι ίδιο:\s*/, '')) : r.w ? h('span', { class: 'faint' }, ' · ' + r.w.replace(/^ίδιο (EAN|προϊόν)|^ίδιος κωδικός/, '').replace(/^ · /, '')) : null),
+        h('span', { class: 'lv-st-at faint' }, time(r.at)));
+    };
+    const first = rows.slice(0, 6), more = rows.slice(6);
+    return h('div', { class: 'lv-now' },
+      h('div', { class: 'lv-now-h' }, h('span', { class: 'lv-dot', 'aria-hidden': 'true' }), h('b', null, 'Τώρα'), prod ? h('span', null, '· ' + prod) : null),
+      h('ul', { class: 'lv-steps' }, first.map(line)),
+      more.length ? h('details', { class: 'lv-more', 'data-k': 'now-' + j.id }, h('summary', null, `και ${more.length} πιο πριν`), h('ul', { class: 'lv-steps' }, more.map(line))) : null);
+  }
 
   function jobRow(j) {
     const st = STATE[j.state] || STATE.unknown;
     const pct = j.total ? Math.min(100, Math.round((j.done / j.total) * 100)) : null;
-    return h('details', { class: 'lv-job ' + st[1], 'data-k': 'job-' + j.id },
+    const feed = nowFeed(j);
+    const box = h('details', { class: 'lv-job ' + st[1], 'data-k': 'job-' + j.id },
       h('summary', null,
         h('span', { class: 'pill ' + st[1] }, st[0]),
         h('span', { class: 'lv-job-what' }, h('b', null, j.kindLabel.split(' (')[0]), j.what ? ' · ' + j.what : ''),
@@ -32,6 +75,7 @@
         h('li', null, h('b', null, 'Τελευταίο «ζω»: '), j.beatAgoMs != null ? `πριν από ${dur(j.beatAgoMs)}` : '—', ' · ', h('b', null, 'πρόοδος: '), j.progressAgoMs != null ? `πριν από ${dur(j.progressAgoMs)}` : '—'),
         h('li', null, h('b', null, 'Προσπάθεια: '), `${j.attempts || 1} από ${j.maxAttempts || '?'}`),
         j.error ? h('li', { class: 'crit' }, h('b', null, 'Σφάλμα: '), j.error) : null));
+    return feed ? h('div', { class: 'lv-jobw' }, box, feed) : box;
   }
 
   const spark = (vals) => {
@@ -120,5 +164,5 @@
     for (const d of box.querySelectorAll('details[data-k]')) { const k = d.getAttribute('data-k'); if (was.has(k)) d.open = was.get(k); }
   }
 
-  App.sysLive = { keepOpen, jobRow, computerCard, queueBlock, serviceLines, time, load: () => GET('/api/workers/live') };
+  App.sysLive = { keepOpen, jobRow, stepsOf, nowFeed, computerCard, queueBlock, serviceLines, time, load: () => GET('/api/workers/live') };
 })();

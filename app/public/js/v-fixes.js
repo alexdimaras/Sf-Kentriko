@@ -2,7 +2,8 @@
 'use strict';
 (function () {
   const { h, clear, btn, icon, fmt, GET, POST, toast, fail, modal, dlgHead, thumb, pageHead, siteName, sitePill, fileReady, watchJob, debounce } = App;
-  const STATUS = [['pending', 'Περιμένουν'], ['approved', 'Εγκρίθηκαν'], ['exported', 'Στο αρχείο'], ['rejected', 'Απορρίφθηκαν']];
+  const STATUS = [['pending', 'Περιμένουν'], ['recent', 'Πρόσφατα'], ['approved', 'Εγκρίθηκαν'], ['exported', 'Στο αρχείο'], ['rejected', 'Απορρίφθηκαν']];
+  const EAN_PROOF_CLS = { supplier: 'ok', shops3: 'ok', shops2: 'ok', weak: 'warn', one: 'warn' };
   const LEVEL = { high: ['Σίγουρο', 'ok'], medium: ['Δες το', 'warn'] };
 
   // word-level difference of two titles → the old title with what leaves marked, the new one with what comes marked
@@ -54,7 +55,7 @@
       case 'published': return beforeAfter(h('del', null, 'Δημοσιευμένο'), h('ins', null, 'Πρόχειρο (δεν φαίνεται στο site)'));
       case 'gla': return beforeAfter(h('del', null, 'Στο site και στο Google Shopping'), h('ins', null, 'Μόνο στο site'));
       case 'brand': return beforeAfter(from ? h('del', null, from) : none('Χωρίς μάρκα'), h('ins', null, to));
-      case 'gtin': return beforeAfter(from ? h('del', null, from) : none('Χωρίς EAN'), [h('ins', { class: 'mono' }, to), h('span', { class: 'faint' }, ' · σωστό ψηφίο ελέγχου')]);
+      case 'gtin': return beforeAfter(from ? h('del', null, from) : none('Χωρίς EAN'), [h('ins', { class: 'mono' }, to), h('span', { class: 'faint' }, ' · σωστό ψηφίο ελέγχου'), c.proof && App.EAN_PROOF ? [' ', h('span', { class: 'pill ' + (EAN_PROOF_CLS[c.proof] || '') }, App.EAN_PROOF[c.proof])] : null, c.gs1 ? h('div', { class: 'faint', style: { fontSize: '12px' } }, c.gs1 + ' (τα πρώτα ψηφία λένε πού καταχωρήθηκε ο κωδικός, όχι πού φτιάχτηκε)') : null]);
       case 'sku': return beforeAfter(from ? h('del', null, from) : none('Χωρίς κωδικό'), [h('ins', { class: 'mono' }, to), (c.vars || []).length ? varList(c.vars) : null]);
       case 'varsku': return beforeAfter(Array.isArray(from) && from.length ? [none(`${(to || []).length - from.length ? (to || []).length - from.length + ' χωρίς κωδικό · ' : ''}${from.length} με κωδικό που δεν είναι πραγματικός:`), varList(from)] : none(`${(to || []).length} χωρίς κωδικό`), varList(to || []));
       default: return null;
@@ -156,6 +157,9 @@
       let level = p.level === 'high' ? 'high' : '';
       let origin = p.origin || '';
       let notApplied = p.na === '1';
+      let field = p.field || '', proof = p.proof || '';
+      // «Πρόσφατα»: its own filters
+      const R = { field: '', open: false, q: '' };
       let q = p.q || '';
       let page = Math.max(1, Number(p.page) || 1);
       const head = h('div');
@@ -250,6 +254,94 @@
           url, h('div', { class: 'dlg-foot' }, btn('Άκυρο', () => modal.close()), btn('Ανάγνωση', { cls: 'primary', icon: 'download' }, () => POST('/api/fixes/page', { site: card.site, id: card.pid, url: url.value }).then((r) => { modal.close(); toast(r.sameProduct ? 'Διαβάστηκε: «' + r.name + '».' : 'Διαβάστηκε, αλλά ο τίτλος της σελίδας («' + r.name + '») δεν μοιάζει με το προϊόν — έλεγξε την πρόταση.', { ms: 9000, err: !r.sameProduct }); load(); }).catch(fail)))));
       };
 
+      // ---------- one kind at a time: all the sure EAN / brands / titles (asked 29/11) ----------
+      const BULK = [['gtin', 'EAN', 'Μόνο από τον αντιπρόσωπο ή από ≥2 ανεξάρτητα καταστήματα (το ίδιο EAN, σωστό ψηφίο ελέγχου). Όσα έχουν μία πηγή ή τίτλο χωρίς χρώμα μένουν για έλεγχο ένα-ένα.'], ['brand', 'Μάρκες', 'Ο αντιπρόσωπος ή ≥2 πηγές που συμφωνούν.'], ['name', 'Τίτλοι', 'Κανόνες τίτλων: κεφαλαία, κενά, τόνοι, σειρά ΕΙΔΟΣ ΜΑΡΚΑ ΜΟΝΤΕΛΟ.']];
+      const bulkBox = (v) => {
+        const sb = v.counts.sureBy || {}, ean = v.counts.ean || {};
+        if (!BULK.some(([k]) => sb[k]) && !Object.keys(ean).length) return null;
+        return h('div', { class: 'panel fx-bulk' },
+          h('div', { class: 'fx-bulk-h' }, h('b', null, 'Έγκριση ανά είδος'), h('span', { class: 'faint' }, ' · μόνο τα σίγουρα, ένα είδος τη φορά — βλέπεις πρώτα τι εγκρίνεις, και αναιρείται από τα «Πρόσφατα»')),
+          h('div', { class: 'fx-bulk-grid' }, BULK.map(([k, label, rule]) => h('div', { class: 'fx-bulk-t' + (sb[k] ? '' : ' none') },
+            h('div', { class: 'fx-bulk-n' }, h('b', null, fmt.num(sb[k] || 0)), ' ', label),
+            h('div', { class: 'hint', style: { margin: 0 } }, rule),
+            k === 'gtin' && Object.keys(ean).length ? h('div', { class: 'row tight fx-proofs' }, Object.entries(v.eanProof || {}).filter(([pk]) => ean[pk]).map(([pk, pl]) => h('button', { type: 'button', class: 'chip ' + (EAN_PROOF_CLS[pk] || '') + (field === 'gtin' && proof === pk ? ' on' : ''), title: 'Δες μόνο αυτά', onclick: () => { const was = field === 'gtin' && proof === pk; field = was ? '' : 'gtin'; proof = was ? '' : pk; page = 1; load(); } }, pl, ' ', h('b', null, fmt.num(ean[pk]))))) : null,
+            sb[k] ? h('div', { class: 'row tight' }, btn(`Έγκριση όλων (${fmt.num(sb[k])})`, { cls: 'sm primary', icon: 'check' }, () => confirmBulk(k, label, sb[k])), h('button', { type: 'button', class: 'linkish', onclick: () => { field = k; proof = ''; level = 'high'; page = 1; load(); } }, 'δες τα')) : h('span', { class: 'faint' }, 'κανένα σίγουρο τώρα')))));
+      };
+      const confirmBulk = async (k, label, n) => {
+        let prev;
+        try { prev = await GET('/api/fixes', { site, status: 'pending', level: 'high', field: k, per: 12 }); } catch (e) { return fail(e); }
+        const ch = prev.cards.flatMap((cd) => cd.changes.filter((c) => c.field === k && c.level === 'high' && (k !== 'gtin' || (c.proof && c.proof !== 'one' && c.proof !== 'weak')))).slice(0, 10);
+        const val = (x) => (x == null || x === '' ? '—' : typeof x === 'string' ? x : x.path || JSON.stringify(x));
+        modal.open(h('div', null, dlgHead(`Έγκριση ${fmt.num(n)} · ${label}`, site ? siteName(site) : 'Και τα δύο sites'),
+          h('p', { class: 'muted' }, `Εγκρίνονται ${fmt.plural(n, 'σίγουρη αλλαγή', 'σίγουρες αλλαγές')} «${label}». Μπαίνουν στο αρχείο όταν το φτιάξεις — όχι στο site μόνες τους. Αν κάτι δεν σου αρέσει μετά: Διορθώσεις → «Πρόσφατα» → «Αναίρεση όλων».`),
+          h('ul', { class: 'fx-bulk-prev' }, ch.map((c) => h('li', null, h('div', { class: 'fx-bulk-name' }, c.name), h('div', null, h('del', null, val(c.from)), ' → ', h('ins', { class: k === 'gtin' ? 'mono' : '' }, val(c.to)), c.proof && v0(c.proof) ? [' ', h('span', { class: 'pill ' + (EAN_PROOF_CLS[c.proof] || '') }, v0(c.proof))] : null)))),
+          n > ch.length ? h('p', { class: 'faint' }, `… και ${fmt.num(n - ch.length)} ακόμα του ίδιου είδους.`) : null,
+          h('div', { class: 'dlg-foot' }, btn('Άκυρο', () => modal.close()), btn(`Ναι, έγκριση ${fmt.num(n)}`, { cls: 'primary', icon: 'check' }, () => POST('/api/fixes/approve-sure', { site, field: k, expect: n }).then((r) => { modal.close(); toast(`Εγκρίθηκαν ${fmt.num(r.count)} · ${label}. Αναιρούνται από τα «Πρόσφατα».`, { ms: 8000 }); App.refreshBadges(); load(); }).catch((e) => { modal.close(); fail(e); load(); })))));
+      };
+      const v0 = (pk) => (App.EAN_PROOF || {})[pk];
+
+      // ---------- «Πρόσφατα»: what was decided, newest first, by day and by moment (a bulk approval = one group) ----------
+      const RST = { approved: ['Εγκρίθηκε', 'ok'], rejected: ['Απορρίφθηκε', 'warn'], undo: ['Αναιρέθηκε', ''], exported: ['Στο αρχείο', 'ok'] };
+      const dayOf = (t) => new Date(t).toLocaleDateString('el-GR', { timeZone: 'Europe/Athens', weekday: 'long', day: 'numeric', month: 'long' });
+      const hm = (t) => new Date(t).toLocaleTimeString('el-GR', { timeZone: 'Europe/Athens', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+      const undoIds = (ids, text) => App.confirmBox('Αναίρεση;', text, 'Αναίρεση').then((ok) => { if (!ok) return; POST('/api/fixes/decide', { ids, status: 'pending' }).then((r) => { toast(`Αναιρέθηκαν ${fmt.num(r.count)}: γύρισαν στις «Περιμένουν».`); App.refreshBadges(); load(); }).catch(fail); });
+      const recentView = async () => {
+        clear(list);
+        const fbar = h('div', { class: 'toolbar' });
+        const box = h('div', { class: 'stack s' });
+        list.appendChild(fbar); list.appendChild(box);
+        let r;
+        try { r = await GET('/api/decisions/recent', { site, field: R.field, open: R.open ? '1' : '', q: R.q, n: 400 }); } catch (e) { box.appendChild(h('div', { class: 'note crit' }, e.message)); return; }
+        const fields = r.fields || {};
+        const sq = h('input', { type: 'search', placeholder: 'Αναζήτηση προϊόντος', value: R.q, oninput: debounce((e) => { R.q = e.target.value; recentView(); }, 350) });
+        fbar.appendChild(App.seg([['', 'Και τα δύο'], ['sf', siteName('sf')], ['st', siteName('st')]], site, (x) => { site = x; load(); }));
+        fbar.appendChild(h('div', { class: 'row tight' }, h('button', { type: 'button', class: 'chip' + (!R.field ? ' on' : ''), onclick: () => { R.field = ''; recentView(); } }, 'Όλα'),
+          ['name', 'gtin', 'brand', 'sku', 'images', 'desc', 'short', 'cats', 'price', 'varsku'].map((k) => h('button', { type: 'button', class: 'chip' + (R.field === k ? ' on' : ''), onclick: () => { R.field = R.field === k ? '' : k; recentView(); } }, fields[k] || k)),
+          h('button', { type: 'button', class: 'chip' + (R.open ? ' on' : ''), title: 'Μόνο όσα ισχύουν ακόμα και δεν έχουν μπει σε αρχείο', onclick: () => { R.open = !R.open; recentView(); } }, 'Μόνο όσα αναιρούνται')));
+        fbar.appendChild(sq);
+        const rows = r.rows || [];
+        if (!rows.length) { box.appendChild(h('div', { class: 'panel empty' }, h('h3', null, 'Καμία απόφαση εδώ'), h('p', null, 'Κάθε έγκριση, απόρριψη, αναίρεση ή αλλαγή με το χέρι γράφεται εδώ με την ώρα της — και δεν αλλάζει ποτέ μετά.'))); return; }
+        box.appendChild(h('p', { class: 'hint', style: { margin: 0 } }, `${fmt.plural(rows.length, 'απόφαση', 'αποφάσεις')}, η πιο πρόσφατη πρώτη (τελευταίοι 3 μήνες). «Αναίρεση» = πίσω στις «Περιμένουν», σαν να μην αποφασίστηκε· όσα μπήκαν ήδη σε αρχείο γυρίζουν με «Επαναφορά» (νέα αλλαγή, με το αρχείο).`));
+        const line = (x) => {
+          const st = RST[x.status] || [x.status, ''];
+          return h('li', { class: 'rc-row' + (x.latest ? '' : ' old') },
+            h('span', { class: 'rc-at faint' }, hm(x.at)),
+            h('div', { class: 'rc-main' },
+              h('div', { class: 'rc-head' }, h('span', { class: 'pill ' + st[1] }, st[0]), ' ', h('b', null, x.label || x.field), x.hand ? h('span', { class: 'pill' }, 'με το χέρι') : null, ' · ',
+                h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openProduct(x.site, x.pid); } }, x.name || ('#' + x.pid)), ' ', sitePill(x.site)),
+              x.from || x.to ? h('div', { class: 'hist-ba' }, x.from ? h('span', { class: 'strike' }, x.from) : h('span', { class: 'faint' }, '—'), ' → ', h('b', null, x.to || '—')) : null,
+              h('div', { class: 'faint rc-meta' }, [x.src ? 'Πηγή: ' + x.src : '', x.mech ? x.mech : '', x.cf ? 'σιγουριά ' + x.cf + '%' : '', x.by ? 'από ' + x.by : '', !x.latest ? 'άλλαξε αργότερα' : x.cur === 'exported' ? 'μπήκε σε αρχείο' : ''].filter(Boolean).join(' · '))),
+            h('div', { class: 'rc-act' },
+              x.canUndo ? btn('Αναίρεση', { cls: 'sm ghost', title: 'Πίσω στις «Περιμένουν»' }, () => undoIds([x.id], `«${x.label}» του «${x.name}» γυρίζει στις «Περιμένουν», σαν να μην αποφασίστηκε.`)) : null,
+              !x.canUndo && x.canRestore ? btn('Επαναφορά', { cls: 'sm ghost', icon: 'sync', title: 'Η παλιά τιμή ως νέα αλλαγή (με το αρχείο)' }, async () => {
+                if (!(await App.confirmBox('Επαναφορά;', `Το «${x.label}» γίνεται ξανά «${x.from}». Είναι νέα αλλαγή: εγκρίνεται τώρα και μπαίνει στο αρχείο για το site.`, 'Επαναφορά'))) return;
+                POST('/api/product/restore', { site: x.site, id: x.pid, hash: x.hash, which: 'from' }).then(() => { toast('Έγινε: η παλιά τιμή περιμένει στο αρχείο των Διορθώσεων.'); load(); }).catch(fail);
+              }) : null));
+        };
+        let day = '', i = 0;
+        let ul = null;
+        while (i < rows.length) {
+          const x = rows[i];
+          const d = dayOf(x.at);
+          if (d !== day) { day = d; box.appendChild(h('h4', { class: 'rc-day' }, d)); ul = h('ul', { class: 'rc-list' }); box.appendChild(ul); }
+          // the lines of one moment (one bulk approval): one group, with «Αναίρεση όλων»
+          let j = i + 1;
+          while (j < rows.length && rows[j].at === x.at && rows[j].status === x.status && rows[j].by === x.by) j++;
+          const group = rows.slice(i, j);
+          if (group.length >= 3) {
+            const by = {};
+            for (const g of group) by[g.label || g.field] = (by[g.label || g.field] || 0) + 1;
+            const open = group.filter((g) => g.canUndo).map((g) => g.id);
+            const st = RST[x.status] || [x.status, ''];
+            ul.appendChild(h('li', { class: 'rc-batch' }, h('details', { 'data-k': 'b-' + x.at },
+              h('summary', null, h('span', { class: 'rc-at faint' }, hm(x.at)), h('span', { class: 'pill ' + st[1] }, (x.status === 'approved' ? 'Μαζική έγκριση' : x.status === 'undo' ? 'Μαζική αναίρεση' : st[0])), ' ', h('b', null, fmt.plural(group.length, 'αλλαγή', 'αλλαγές')), h('span', { class: 'faint' }, ' · ' + Object.entries(by).map(([k2, n2]) => `${k2} ${n2}`).join(', ') + (x.by ? ' · από ' + x.by : '')),
+                open.length ? btn(`Αναίρεση όλων (${fmt.num(open.length)})`, { cls: 'sm ghost' }, (e) => { e.preventDefault(); undoIds(open, `${fmt.plural(open.length, 'αλλαγή', 'αλλαγές')} αυτής της ομάδας γυρίζουν στις «Περιμένουν». Όσες μπήκαν ήδη σε αρχείο δεν αγγίζονται.`); }) : null),
+              h('ul', { class: 'rc-list' }, group.map(line)))));
+          } else for (const g of group) ul.appendChild(line(g));
+          i = j;
+        }
+      };
+
       const drawHead = (v) => {
         clear(head).appendChild(pageHead('Διορθώσεις', 'Ό,τι λείπει ή είναι λάθος, το πρόγραμμα το συμπληρώνει μόνο του — εδώ, όχι στα sites. Εσύ εγκρίνεις· ένα αρχείο τα περνάει στο WooCommerce.', [
           btn('Βρες περιγραφές και φωτογραφίες', { icon: 'search', title: 'Στους τιμοκαταλόγους και στις σελίδες των αντιπροσώπων (γίνεται και μόνο του κάθε μέρα)' }, find),
@@ -272,13 +364,18 @@
       };
 
       const load = async () => {
-        App.keep({ tab: status === 'pending' ? '' : status, site, group, level, origin, na: notApplied ? '1' : '', q, page: page > 1 ? page : '' });
+        App.keep({ tab: status === 'pending' ? '' : status, site, group, level, origin, na: notApplied ? '1' : '', q, page: page > 1 ? page : '', field, proof });
         let v;
-        try { v = await GET('/api/fixes', { site, status, group, level, origin, notApplied: notApplied ? '1' : '', q, page, per: 30 }); } catch (e) { if (e && e.locked) return; clear(list).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
+        const recentTab = status === 'recent';
+        try { v = await GET('/api/fixes', { site, status: recentTab ? 'pending' : status, group, level, origin, notApplied: notApplied ? '1' : '', q, page, per: recentTab ? 1 : 30, field, proof }); } catch (e) { if (e && e.locked) return; clear(list).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
         if (!main.isConnected || waiting) return; // a newer decision is on its way: its own refresh follows
         drawHead(v);
+        App.EAN_PROOF = v.eanProof || App.EAN_PROOF;
         clear(tabs);
         for (const [k, l] of STATUS) tabs.appendChild(h('button', { 'aria-selected': String(status === k), 'data-k': k, onclick: () => { status = k; page = 1; load(); } }, l, h('span', { class: 'badge' + (k === 'pending' ? ' coy' : ''), hidden: v.counts.status[k] ? null : '' }, fmt.num(v.counts.status[k] || 0))));
+        // «Πρόσφατα»: everything decided, newest first, with «Αναίρεση» (its own list, not the cards)
+        if (recentTab) { bar.hidden = true; clear(act); clear(pager); recentView(); return; }
+        bar.hidden = false;
         // the site switch and the search box are made once (the search keeps the focus while you type)
         if (!bar.firstChild) { bar.appendChild(App.seg([['', 'Και τα δύο'], ['sf', siteName('sf')], ['st', siteName('st')]], site, (x) => { site = x; page = 1; load(); })); bar.appendChild(chips); bar.appendChild(ochips); bar.appendChild(search); }
         clear(chips);
@@ -292,11 +389,13 @@
         for (const [k, l] of Object.entries(v.origins || {})) if ((v.counts.origins || {})[k] || origin === k) ochips.appendChild(h('button', { type: 'button', class: 'chip o-' + k + (origin === k ? ' on' : ''), onclick: () => { origin = k; page = 1; load(); } }, l, ' ', h('b', null, fmt.num((v.counts.origins || {})[k] || 0))));
         if (status === 'pending' && (v.counts.notApplied || notApplied)) ochips.appendChild(h('button', { type: 'button', class: 'chip warn' + (notApplied ? ' on' : ''), title: 'Μπήκαν σε αρχείο, αλλά το site δεν άλλαξε μετά', onclick: () => { notApplied = !notApplied; page = 1; load(); } }, 'Δεν μπήκαν στο site ', h('b', null, fmt.num(v.counts.notApplied || 0))));
         clear(act);
+        if (field) act.appendChild(h('div', { class: 'row tight' }, h('span', { class: 'chip on' }, 'Μόνο: ', h('b', null, (v.fields || {})[field] || field), proof && v.eanProof ? ' · ' + v.eanProof[proof] : ''), h('button', { type: 'button', class: 'linkish', onclick: () => { field = ''; proof = ''; page = 1; load(); } }, '✕ όλα')));
+        if (status === 'pending') { const bx = bulkBox(v); if (bx) act.appendChild(bx); }
         // what these tabs mean, said plainly: «approved» is NOT on the site yet (it waits for the file)
         if (status === 'approved' && v.counts.status.approved) act.appendChild(h('div', { class: 'note' }, h('b', null, 'Εγκρίθηκαν = περιμένουν το αρχείο: ΔΕΝ είναι ακόμα στο site. '), 'Μπαίνουν στο site όταν κατεβάσεις το αρχείο (κουμπί «Αρχείο») και το ανεβάσεις στο WooCommerce. Ό,τι δεν θέλεις πια: «Αναίρεση» (πίσω στις «Περιμένουν»).'));
         if (status === 'exported') act.appendChild(h('div', { class: 'note' }, 'Στο αρχείο = μπήκαν σε αρχείο. Αν μετά την εισαγωγή το site δεν άλλαξε, γυρίζουν μόνες τους στις «Περιμένουν» με σήμα «δεν μπήκε στο site».'));
         if (status === 'pending' && v.counts.notApplied && !notApplied) act.appendChild(h('div', { class: 'note warn' }, `${fmt.plural(v.counts.notApplied, 'αλλαγή', 'αλλαγές')} μπήκαν σε αρχείο για το site, αλλά το site δεν άλλαξε μετά: το αρχείο δεν ανέβηκε στο WooCommerce (ή δεν πέρασε). Ξαναμπαίνουν εδώ — έγκριση και νέο αρχείο, μετά WooCommerce → Εισαγωγή με «Ενημέρωση υπαρχόντων».`));
-        if (status === 'pending' && v.counts.high) act.appendChild(h('div', { class: 'fx-sure' }, icon('check'), h('div', null, h('b', null, `${fmt.plural(v.counts.high, 'σίγουρη διόρθωση', 'σίγουρες διορθώσεις')}${group ? ' (' + v.groups[group] + ')' : ''}`), h('div', { class: 'hint', style: { margin: 0 } }, 'Από κανόνες (κενά, κεφαλαία, τόνοι, γράμματα, τιμές, διαφημίσεις) ή από σίγουρη πηγή (ίδιο EAN / κωδικός στον αντιπρόσωπο, το άλλο μας site). Κωδικοί, EAN και τιμές δεν εγκρίνονται μαζικά: πάντα ένας-ένας.')),
+        if (status === 'pending' && v.counts.high) act.appendChild(h('div', { class: 'fx-sure' }, icon('check'), h('div', null, h('b', null, `${fmt.plural(v.counts.high, 'σίγουρη διόρθωση', 'σίγουρες διορθώσεις')}${group ? ' (' + v.groups[group] + ')' : ''}`), h('div', { class: 'hint', style: { margin: 0 } }, 'Από κανόνες (κενά, κεφαλαία, τόνοι, γράμματα, τιμές, διαφημίσεις) ή από σίγουρη πηγή (ίδιο EAN / κωδικός στον αντιπρόσωπο, το άλλο μας site). Κωδικοί και τιμές δεν εγκρίνονται μαζικά: πάντα ένας-ένας. Τα σίγουρα EAN εγκρίνονται από το «Έγκριση ανά είδος».')),
           btn('Έγκριση όλων των σίγουρων', { cls: 'primary', icon: 'check' }, () => POST('/api/fixes/approve-sure', { site, group }).then((r) => { toast(`Εγκρίθηκαν ${fmt.num(r.count)}. Φτιάξε το αρχείο από πάνω δεξιά.`); App.refreshBadges(); load(); }).catch(fail))));
         if (!v.cards.length) {
           clear(list).appendChild(h('div', { class: 'panel empty' }, h('h3', null, status === 'pending' ? 'Τίποτα δεν περιμένει' : 'Κανένα εδώ'),

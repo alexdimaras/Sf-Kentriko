@@ -484,7 +484,10 @@ async function lookUp(it, io) {
   const ctx = { own: io.own, compHosts: io.compHosts, supplierHosts: io.supplierHosts, brand: it.brand || guessBrand(it.name) };
   const domains = new Map(); // host → class
   const reason = (k) => { sum.reasons[k] = (sum.reasons[k] || 0) + 1; };
-  const note = (pg0, outcome, why, extra) => { if (trace.pages.length < 200) trace.pages.push(Object.assign({ url: String(pg0.url).slice(0, 300), host: pg0.host, q: pg0.qi, cls: domains.get(pg0.host) || '', outcome, why: String(why || '').slice(0, 160), at: U.nowIso() }, extra || {})); };
+  // «what it does right now» (asked 29/11): every search, every page opened and what it said, every question to the AI —
+  // a few words each, to the live screen (Σύστημα → τι κάνει τώρα); never the whole trace
+  const act = typeof io.act === 'function' ? (e) => { try { io.act(e); } catch (_) { /* the screen never stops the research */ } } : () => {};
+  const note = (pg0, outcome, why, extra) => { act({ k: 'page', u: String(pg0.url).slice(0, 200), o: outcome, w: String(why || '').slice(0, 120) }); if (trace.pages.length < 200) trace.pages.push(Object.assign({ url: String(pg0.url).slice(0, 300), host: pg0.host, q: pg0.qi, cls: domains.get(pg0.host) || '', outcome, why: String(why || '').slice(0, 160), at: U.nowIso() }, extra || {})); };
   const plan = planOf(it, maxQ);
   // the pages of the competitors' catalogs the price research already found for it: read first (no search needed)
   const known = (it.known || []).filter((x) => x && /^https?:\/\//.test(x.url));
@@ -501,6 +504,7 @@ async function lookUp(it, io) {
     let results;
     if (step.known) { results = step.known.map((x, i) => ({ url: x.url, title: x.shop, rank: i, engine: 'catalog' })); results.engines = [{ id: 'catalog', state: 'ok', n: results.length }]; }
     else {
+      act({ k: 'q', t: String(step.q).slice(0, 140), p: String(it.name || '').slice(0, 80) });
       try { results = await io.search(step.q); } catch (e) {
         if (e instanceof sfind.Blocked) {
           if (!queries) throw e; // nothing done yet: the job waits and asks again for this product
@@ -521,6 +525,7 @@ async function lookUp(it, io) {
     if (eng && !step.known) deadRun = eng.some((x) => x.state === 'ok') ? 0 : deadRun + 1;
     const qi = trace.queries.length;
     trace.queries.push({ q: step.q, why: step.why, n: (results || []).length, engines: eng });
+    act({ k: 'r', t: String(step.q).slice(0, 140), n: (results || []).length, e: (eng || []).filter((x) => x.state === 'ok' && x.id !== 'catalog').map((x) => x.id).slice(0, 6), x: (eng || []).filter((x) => x.state !== 'ok' && x.state !== 'paused' && x.id !== 'catalog').map((x) => x.id).slice(0, 6) });
     sum.results += step.known ? 0 : (results || []).length;
     const pages = [];
     // the likelier pages first (a title with our code or brand), another colour last: fewer pages to open
@@ -552,6 +557,7 @@ async function lookUp(it, io) {
       if (io.cancelled && io.cancelled()) return;
       let pg;
       sum.opened++;
+      act({ k: 'open', u: String(pg0.url).slice(0, 200) });
       try { pg = await io.page(pg0.url); read++; sum.read++; sfind.count('page'); } catch (e) { sum.errors++; reason('error'); note(pg0, 'error', e.message || e); return; }
       if (!pg || !pg.name) { reason('no_data'); note(pg0, 'no_data', 'η σελίδα δεν έδωσε στοιχεία προϊόντος'); return; }
       if (pg.isProduct === false && !(Number(pg.price) > 0) && !pg.code && !pg.sku && !pg.ean) { reason('not_product'); note(pg0, 'not_product', 'δεν είναι σελίδα ενός προϊόντος', { title: String(pg.name).slice(0, 120) }); return; }
@@ -591,6 +597,7 @@ async function lookUp(it, io) {
       // yes, never make a page «the same» by itself
       let ai = null;
       if (io.judge && (match === 'code' || (!match && chk.match === 'similar') || (match === 'exact' && how === 'words' && !view.ean && !facts.sku))) {
+        act({ k: 'ai', u: String(pg0.url).slice(0, 200), t: String(pg.name || '').slice(0, 100) });
         try { ai = await io.judge(our, { name: pg.name, brand: pg.brand || '', sku: pg.sku || pg.code || '', ean: view.ean, price: view.price, avail: view.avail, variants: (pg.variants || []).slice(0, 12).map((v) => [v.color, v.size, v.sku].filter(Boolean).join(' ')), url: pg0.url }, { match: match || chk.match, why: chk.why || '' }); } catch (_) { ai = null; }
         if (ai && match === 'exact' && ai.verdict && ai.verdict !== 'exact') { match = ai.verdict === 'family' ? 'family' : ''; why = 'το AI: ' + (ai.reason || ai.verdict); if (!match) { chk.match = 'similar'; chk.why = 'το AI είδε διαφορά: ' + (ai.reason || ''); } }
       }

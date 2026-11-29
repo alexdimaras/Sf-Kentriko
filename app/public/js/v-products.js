@@ -304,11 +304,16 @@
    * approved, into the CSV like every change).
    */
   function historyPanel(site, id, refresh) {
-    const box = h('details', { class: 'panel hist' }, h('summary', null, h('b', null, 'Ιστορικό αλλαγών'), h('span', { class: 'faint' }, ' · φόρτωση…')));
-    const ST = { approved: ['Εγκρίθηκε', 'ok'], rejected: ['Απορρίφθηκε', 'warn'], exported: ['Στο αρχείο', 'ok'], undo: ['Αναίρεση', ''] };
+    const box = h('details', { class: 'panel hist' }, h('summary', null, h('b', null, 'Αλλαγές που εγκρίναμε · ιστορικό'), h('span', { class: 'faint' }, ' · φόρτωση…')));
+    const ST = { approved: ['Εγκρίθηκε', 'ok'], rejected: ['Απορρίφθηκε', 'warn'], exported: ['Στο αρχείο', 'ok'], undo: ['Αναιρέθηκε', ''] };
     GET('/api/product/history', { site, id }).then((r) => {
       const rows = r.rows || [];
-      box.firstChild.lastChild.textContent = rows.length ? ` · ${rows.length} ${rows.length === 1 ? 'απόφαση' : 'αποφάσεις'}` : ' · καμία απόφαση ακόμα';
+      // (asked 29/11: «όταν ανοίγω το προϊόν να έχει τις αλλαγές που έχουμε εγκρίνει»): what stands now is said first,
+      // and the box is open when something was decided in the last 30 days
+      const standing = rows.filter((x) => x.latest && x.status === 'approved' && (x.cur === 'approved' || x.cur === 'exported'));
+      const waiting = standing.filter((x) => x.cur === 'approved').length;
+      box.firstChild.lastChild.textContent = rows.length ? ` · ${standing.length ? standing.length + ' εγκεκριμένες' + (waiting ? ` (${waiting} περιμένουν το αρχείο)` : '') + ' · ' : ''}${rows.length} ${rows.length === 1 ? 'απόφαση' : 'αποφάσεις'}` : ' · καμία απόφαση ακόμα';
+      if (rows.some((x) => Date.now() - new Date(x.at).getTime() < 30 * 864e5)) box.open = true;
       if (!rows.length) { box.appendChild(h('p', { class: 'faint' }, 'Όταν εγκρίνεις, απορρίψεις ή αλλάξεις κάτι σε αυτό το προϊόν, γράφεται εδώ — και δεν αλλάζει ποτέ μετά.')); return; }
       const ul = h('ul', { class: 'hist-list' });
       for (const x of rows) {
@@ -319,7 +324,12 @@
             h('span', { class: 'faint num' }, new Date(x.at).toLocaleString('el-GR', { timeZone: 'Europe/Athens', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }))),
           x.from || x.to ? h('div', { class: 'hist-ba' }, x.from ? h('span', { class: 'strike' }, x.from) : h('span', { class: 'faint' }, '—'), ' → ', h('b', null, x.to || '—')) : null,
           h('div', { class: 'faint' }, [x.src ? 'Πηγή: ' + x.src : '', x.mech ? 'μηχανισμός: ' + x.mech : '', x.cf ? 'σιγουριά ' + x.cf + '%' : '', x.by ? 'από ' + x.by : ''].filter(Boolean).join(' · ')),
-          x.status === 'approved' && x.fromRaw != null && x.fromRaw !== '' ? h('div', { style: { marginTop: '4px' } }, btn('Επαναφορά στο «' + String(x.from).slice(0, 40) + '»', { cls: 'sm ghost', icon: 'sync' }, async () => {
+          !x.latest ? h('div', { class: 'faint' }, 'άλλαξε αργότερα (δες πιο πάνω)') : x.cur === 'approved' && x.status === 'approved' ? h('div', { class: 'faint' }, 'Εγκρίθηκε — περιμένει το αρχείο των Διορθώσεων (δεν είναι ακόμα στο site).') : x.cur === 'exported' ? h('div', { class: 'faint' }, 'Μπήκε σε αρχείο για το site.') : null,
+          x.canUndo ? h('div', { style: { marginTop: '4px' } }, btn('Αναίρεση', { cls: 'sm ghost', title: 'Πίσω στις «Περιμένουν», σαν να μην αποφασίστηκε' }, async () => {
+            if (!(await App.confirmBox('Αναίρεση;', `«${x.label}» γυρίζει στις «Περιμένουν», σαν να μην αποφασίστηκε.`, 'Αναίρεση'))) return;
+            POST('/api/fixes/decide', { ids: [x.id], status: 'pending' }).then(() => { toast('Αναιρέθηκε.'); refresh(); }).catch(fail);
+          })) : null,
+          !x.canUndo && x.canRestore ? h('div', { style: { marginTop: '4px' } }, btn('Επαναφορά στο «' + String(x.from).slice(0, 40) + '»', { cls: 'sm ghost', icon: 'sync' }, async () => {
             if (!(await App.confirmBox('Επαναφορά;', `Το «${x.label}» γίνεται ξανά «${x.from}». Είναι μια νέα αλλαγή: εγκρίνεται τώρα και μπαίνει στο αρχείο για το site, όπως κάθε αλλαγή.`, 'Επαναφορά'))) return;
             POST('/api/product/restore', { site, id, hash: x.hash, which: 'from' }).then(() => { toast('Έγινε: η παλιά τιμή περιμένει στο αρχείο των Διορθώσεων.'); refresh(); }).catch(fail);
           })) : null));

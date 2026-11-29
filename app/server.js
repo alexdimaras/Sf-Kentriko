@@ -243,8 +243,8 @@ const routes = {
   'GET /api/products': (q) => catalog.productsView(q),
   // a product's history (every decision, never written over) and «Επαναφορά» of an earlier value (a change of its own)
   'GET /api/sources/reliability': () => require('./lib/sources').view(),
-  'GET /api/product/history': (q) => ({ rows: require('./lib/decisionlog').forProduct(q.site === 'st' ? 'st' : 'sf', Number(q.id)).slice(0, 200) }),
-  'GET /api/decisions/recent': (q) => ({ rows: require('./lib/decisionlog').recent({ field: q.field ? String(q.field) : '', n: Number(q.n) || 100 }) }),
+  'GET /api/product/history': (q) => ({ rows: require('./lib/decisionlog').forProductNow(q.site === 'st' ? 'st' : 'sf', Number(q.id)).slice(0, 200) }),
+  'GET /api/decisions/recent': (q) => ({ rows: require('./lib/decisionlog').recent({ field: q.field ? String(q.field).slice(0, 20) : '', site: q.site === 'st' || q.site === 'sf' ? q.site : '', by: q.by ? String(q.by).slice(0, 60) : '', q: q.q ? String(q.q).slice(0, 80) : '', open: q.open === '1', n: Number(q.n) || 150 }), fields: fixes.FIELDS }),
   'POST /api/product/restore': (b, _, ctx) => {
     const site = b.site === 'st' ? 'st' : 'sf';
     const row = require('./lib/decisionlog').forProduct(site, Number(b.id)).find((r) => r.hash === String(b.hash || ''));
@@ -290,7 +290,12 @@ const routes = {
   // Fixes waiting for approval: everything the program can correct by itself, filled in here (never on the sites)
   'GET /api/fixes': (q) => fixes.view(q),
   'POST /api/fixes/decide': (b, _, ctx) => fixes.decide(b.ids || [], b.status, ctx.user ? ctx.user.name : '', b.edited),
-  'POST /api/fixes/approve-sure': (b, _, ctx) => fixes.approveSure(b.site === 'st' ? 'st' : b.site === 'sf' ? 'sf' : '', b.group || '', ctx.user ? ctx.user.name : ''),
+  'POST /api/fixes/approve-sure': (b, _, ctx) => {
+    const site = b.site === 'st' ? 'st' : b.site === 'sf' ? 'sf' : '';
+    // one kind by name (EAN / brand / title): only when the person saw the same count (nothing new slipped in meanwhile)
+    if (b.field) { const n = fixes.sureOf(String(b.field), site).length; if (b.expect != null && Number(b.expect) !== n) { const e = new Error(`Άλλαξαν στο μεταξύ: τώρα είναι ${n}. Ξαναδές τη λίστα.`); e.status = 409; throw e; } }
+    return fixes.approveSure(site, b.group || '', ctx.user ? ctx.user.name : '', b.field ? String(b.field) : '');
+  },
   'POST /api/fixes/export': (b, _, ctx) => { const site = b.site === 'st' ? 'st' : 'sf'; const r = fixes.exportFile(site, ctx.user ? ctx.user.name : ''); return Object.assign({ count: r.count, products: r.products, changes: r.changes, site, gtin: r.gtin }, saveExport(r.name, r.csv)); },
   'POST /api/fixes/find': (b) => jobs.start('fixes', 'Αναζήτηση στοιχείων στους αντιπροσώπους', (job) => heldWhile(() => fixes.findSources(job, { maxPages: Math.min(1000, Number(b.maxPages) || 150) })), { heavy: true }),
   'POST /api/fixes/page': (b) => fixes.fromPage(b.site === 'st' ? 'st' : 'sf', b.id, b.url),
@@ -756,6 +761,8 @@ const routes = {
       failed: coordReady ? (await coord.recent(80)).filter((j) => j.status === 'failed') : [], settings: settings.all(),
     });
   },
+  // «Δεδομένα για ανάλυση»: the numbers and samples of the research, the approvals and the learning, for an AI to look at
+  'GET /api/analysis/pack': async () => require('./lib/analysis').pack({ version: VERSION, workerRev: WORKER_REV, workers: coordReady ? await coord.workersView() : [] }),
   'POST /api/system/check': () => systemCheck(),
   'POST /api/workers/mode': async (b) => ({ ok: await coord.setMode(String(b.id || ''), String(b.mode || '')) }),
   'POST /api/workers/perf': async (b) => ({ ok: await coord.setPerf(String(b.id || ''), String(b.profile || '')) }),
@@ -785,7 +792,7 @@ const routes = {
 };
 // server mode: open without a session / only for administrators
 const PUBLIC_ROUTES = new Set(['GET /api/session', 'POST /api/login', 'POST /api/setup', 'POST /api/logout']);
-const ADMIN_ROUTES = new Set(['POST /api/system/check-update', 'POST /api/system/stop', 'GET /api/system/log', 'POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
+const ADMIN_ROUTES = new Set(['POST /api/system/check-update', 'POST /api/system/stop', 'GET /api/system/log', 'POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/analysis/pack', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
 
 const OPEN_WHEN_LOCKED = new Set(['GET /api/lock', 'POST /api/unlock', 'POST /api/shutdown', 'GET /api/session']);
 function safeEq(a, b) { a = Buffer.from(String(a || '')); b = Buffer.from(String(b || '')); return a.length === b.length && crypto.timingSafeEqual(a, b); }

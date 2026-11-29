@@ -121,6 +121,24 @@ async function claim(workerId, max, types) {
   return out;
 }
 
+/**
+ * The last steps of a job as the computer sent them (searches, pages, AI questions — lib/codefind.js io.act): only known
+ * kinds, short texts, at most 14 (never a whole page or anything else a computer might send).
+ */
+const ACT_KINDS = new Set(['q', 'r', 'open', 'page', 'ai']);
+function actsOf(list) {
+  if (!Array.isArray(list)) return null;
+  const s = (v, n) => (v == null ? undefined : String(v).slice(0, n));
+  return list.filter((e) => e && ACT_KINDS.has(e.k)).slice(-14).map((e) => {
+    const o = { k: e.k, at: Number(e.at) || now() };
+    for (const [k, n] of [['t', 140], ['p', 80], ['u', 200], ['o', 20], ['w', 120]]) if (e[k] != null && e[k] !== '') o[k] = s(e[k], n);
+    if (e.n != null) o.n = Number(e.n) || 0;
+    if (Array.isArray(e.e)) o.e = e.e.slice(0, 6).map((x) => s(x, 20));
+    if (Array.isArray(e.x) && e.x.length) o.x = e.x.slice(0, 6).map((x) => s(x, 20));
+    return o;
+  });
+}
+const actLast = (a) => (Array.isArray(a) && a.length ? a[a.length - 1].at + a[a.length - 1].k : '');
 /** «Still working»: the lease is extended, the progress shown. → { cancel } (the person stopped it: end now). */
 // (attempt fencing: a try of a job that was given out again — even to the same computer — is not the job any more)
 const staleTry = (j, attempt) => attempt != null && attempt !== '' && Number(attempt) !== Number(j.attempts);
@@ -132,8 +150,10 @@ async function heartbeat(workerId, jobId, progress, logLines, partial, attempt) 
   j.beatAt = now();
   if (progress) {
     const np = { done: Number(progress.done) || 0, total: Number(progress.total) || 0, msg: String(progress.msg || '').slice(0, 300) };
-    // (real progress: the count or the step changed — a «still working» alone is not progress)
-    if (!j.progress || np.done !== j.progress.done || np.msg !== j.progress.msg || np.total !== j.progress.total) j.progressAt = now();
+    const act = actsOf(progress.act);
+    if (act) np.act = act;
+    // (real progress: the count or the step changed, or a new search / page — a «still working» alone is not progress)
+    if (!j.progress || np.done !== j.progress.done || np.msg !== j.progress.msg || np.total !== j.progress.total || (act && actLast(act) !== actLast(j.progress.act))) j.progressAt = now();
     j.progress = np;
   }
   const newLog = Array.isArray(logLines) && logLines.length > 0;
@@ -442,6 +462,7 @@ async function cloudTick(opts) {
       partial: async (part) => { try { if (await takePartial(j, part)) await backend.save(j); } catch (_) { /* the whole result comes at the end anyway */ } },
       progress: (done, total, msg) => { j.progress = { done: done == null ? j.progress.done : done, total: total == null ? j.progress.total : total, msg: msg || j.progress.msg }; j.leaseUntil = now() + 3600e3; changed(); },
       log: (l) => { j.log = (j.log || []).concat([String(l).slice(0, 300)]).slice(-100); },
+      act: (e) => { const a = ((j.progress || {}).act || []).concat([Object.assign({ at: now() }, e)]); j.progress = Object.assign({}, j.progress, { act: actsOf(a) }); },
     };
     const stopWatch = setInterval(async () => { const cur = await backend.job(j.id); if (cur && cur.cancel) { j.cancel = true; ctl.abort(); } }, 1000);
     try {
@@ -488,7 +509,7 @@ async function snapshot(n) {
   const what = (j) => { const p = j.payload || {}; if (p.comp && p.comp.name) return p.comp.name; const it = Array.isArray(p.items) ? p.items : []; return it.length ? (it[0].name || it[0].k || '') + (it.length > 1 ? ` (+${it.length - 1})` : '') : (p.what || ''); };
   const row = (j) => ({ id: j.id, type: j.type, label: j.label || j.type, status: j.status, workerId: j.workerId || '', worker: j.workerName || '', attempts: j.attempts || 0, maxAttempts: j.maxAttempts || 0,
     what: String(what(j)).slice(0, 120), createdAt: j.createdAt, startedAt: j.startedAt ? new Date(j.startedAt).getTime() : null, beatAt: j.beatAt || null, progressAt: j.progressAt || null,
-    leaseUntil: j.leaseUntil || 0, done: (j.progress || {}).done || 0, total: (j.progress || {}).total || 0, msg: (j.progress || {}).msg || '', error: j.error || '', cancel: !!j.cancel,
+    leaseUntil: j.leaseUntil || 0, done: (j.progress || {}).done || 0, total: (j.progress || {}).total || 0, msg: (j.progress || {}).msg || '', act: j.status === 'queued' ? [] : (j.progress || {}).act || [], error: j.error || '', cancel: !!j.cancel,
     endedAt: j.completedAt ? new Date(j.completedAt).getTime() : null, auto: !!j.auto, notBefore: j.notBefore || 0 });
   return { at, live: (await backend.live()).map(row), recent: (await backend.recent(n || 60)).map(row) };
 }

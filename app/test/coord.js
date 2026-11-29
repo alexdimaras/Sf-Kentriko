@@ -83,6 +83,12 @@ async function makeBackend() {
 
   section('Heartbeat, μίσθωση, επανάληψη σε άλλον');
   ok(!(await coord.heartbeat(big.id, h1.id, { done: 1, total: 4, msg: 'δουλεύει' })).cancel, 'heartbeat: the job goes on');
+  await coord.heartbeat(big.id, h1.id, { done: 1, total: 4, msg: 'δουλεύει', act: [{ k: 'q', t: 'x'.repeat(500), p: 'ΣΑΚΙΔΙΟ', at: 5 }, { k: 'evil', t: '<script>' }, { k: 'page', u: 'https://a.gr/p', o: 'same', w: 'ίδιο EAN', html: '<b>' }].concat(Array.from({ length: 30 }, (_, i) => ({ k: 'open', u: 'https://b.gr/' + i }))) });
+  { const row = (await coord.snapshot()).live.find((x) => x.id === h1.id); const a = row && row.act;
+    ok(a && a.length === 14 && a.every((e) => ['q', 'r', 'open', 'page', 'ai'].includes(e.k) && !e.html) && a[a.length - 1].u === 'https://b.gr/29', 'the live steps a computer sends: only known kinds, short, the last 14 (shown in Σύστημα → «Τώρα»)', JSON.stringify(a && a.slice(0, 2)));
+    await coord.heartbeat(big.id, h1.id, { done: 1, total: 4, msg: 'δουλεύει', act: [{ k: 'q', t: 'y'.repeat(500), at: 9 }] });
+    const b = (await coord.snapshot()).live.find((x) => x.id === h1.id).act;
+    ok(b.length === 1 && b[0].t.length === 140, 'a search text is cut at 140 characters'); }
   ok((await coord.heartbeat(old.id, h1.id, {})).gone, 'another computer cannot speak for a job that is not its own');
   later(60000); await coord.heartbeat(big.id, h1.id, {}); later(60000); await coord.sweep();
   ok((await coord.job(h1.id)).status === 'running', 'a worker that keeps saying «still working» keeps its job beyond the first 90 s');
