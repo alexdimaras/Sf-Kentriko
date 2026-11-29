@@ -551,6 +551,37 @@ function page(o) {
     sf2.sxEnginesParam(); // (the first: the hourly «ask them all»)
     ok(sf2.sxView().dead.join() === 'duckduckgo,qwant' && sf2.sxEnginesParam() === '&engines=google', 'SearXNG: DuckDuckGo and Qwant that never answer are left out of its searches (no waiting for them)', JSON.stringify(sf2.sxView()));
     sf2.sxReset();
+    // (29/11 diagnosis: Google inside SearXNG failed 91% but brought 6.792 results) — kept; only the useless are left out
+    for (let i = 0; i < 40; i++) sf2.sxLearn(i % 8 === 0 ? { google: 5 } : {}, i % 8 === 0 ? ['duckduckgo'] : ['google', 'duckduckgo']);
+    ok(!sf2.sxView().dead.includes('google') && sf2.sxView().dead.includes('duckduckgo'), 'an inner engine that fails often but brings results (Google) stays; one that never brings anything goes', JSON.stringify(sf2.sxView()));
+    sf2.sxReset();
+    // (29/11) a slow engine never holds a search back: Bing is waited for, the others only if their turn comes soon
+    {
+      const eg = http.createServer((q, res) => { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<ol id="b_results"><li class="b_algo"><h2><a href="https://z.gr/p/1">Z</a></h2></li></ol><a class="result__a" href="https://z.gr/p/1">Z</a>'); });
+      await new Promise((x) => eg.listen(0, '127.0.0.1', x));
+      const base = 'http://127.0.0.1:' + eg.address().port;
+      const keep = { d: process.env.SFK_SEARCH_DDG, b: process.env.SFK_SEARCH_BING, y: process.env.SFK_SEARCH_YAHOO, f: process.env.SFK_SEARCH_FAST, g: process.env.SFK_SEARCH_GAP_MS };
+      Object.assign(process.env, { SFK_SEARCH_DDG: base + '/ddg', SFK_SEARCH_BING: base + '/bing', SFK_SEARCH_YAHOO: base + '/yahoo', SFK_SEARCH_GAP_MS: '2500' });
+      delete process.env.SFK_SEARCH_FAST;
+      sf2.resetEngineErrors();
+      const st = { blocked: new Set(), used: new Set(), noCache: true };
+      const r0 = await sf2.searchWide('kyler slow 1', st);
+      const r1 = await sf2.searchWide('kyler slow 2', st);
+      const t0 = Date.now();
+      const rr = await sf2.searchWide('kyler slow 3', st);
+      // (one of the searches right after another: the slow ones' turn is far — that one goes with Bing only)
+      const all3 = [r0, r1, rr].map((x) => Object.fromEntries((x.engines || []).map((e) => [e.id, e.state])));
+      const by = all3.find((x) => x.ddg === 'skipped') || all3[2];
+      for (const [k, v] of Object.entries({ SFK_SEARCH_DDG: keep.d, SFK_SEARCH_BING: keep.b, SFK_SEARCH_YAHOO: keep.y, SFK_SEARCH_FAST: keep.f, SFK_SEARCH_GAP_MS: keep.g })) { if (v == null) delete process.env[k]; else process.env[k] = v; }
+      eg.close();
+      ok(by.bing === 'ok' && by.ddg === 'skipped' && by.yahoo === 'skipped' && all3.every((x) => x.bing === 'ok') && Date.now() - t0 < 6000, 'the next search right after: Bing waits its turn, DuckDuckGo / Yahoo are left out of this one (not waited for, not an error)', JSON.stringify(by));
+    }
+    // a shop's search that finds nothing with all the words → once more, looser (the code, the brand + the model)
+    ok(cf2.shopLooseOf({ name: 'ΣΑΚΙΔΙΟ PENTAGON KYLER 36L ΜΑΥΡΟ', brand: 'PENTAGON', sku: 'K16110-01' }, 'PENTAGON KYLER 36L').join('|') === 'K16110-01|PENTAGON KYLER', 'looser asks: our code, then the brand and the model\'s main word (not «36L»)');
+    const asked4 = [];
+    const io4 = Object.assign({}, io2, { shopSearch: async (host, q) => { asked4.push(q); return { kind: 'woo', list: /^PENTAGON KYLER$/.test(q) ? [{ url: 'https://shop-x.gr/p/kyler', title: 'Pentagon Kyler' }] : [] }; } });
+    const r4 = await cf2.lookUp(Object.assign({}, it2, { k: 'sf:79', shops: ['shop-x.gr'], sku: '' }), io4);
+    ok(asked4.join('|') === 'PENTAGON KYLER 36L|PENTAGON KYLER' && r4.hits.some((h) => h.host === 'shop-x.gr'), 'nothing with «PENTAGON KYLER 36L» → «PENTAGON KYLER» finds the page', JSON.stringify(asked4));
   }
 
   console.log(`\n${passes} ok, ${fails} failed`);

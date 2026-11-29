@@ -318,6 +318,21 @@ async function makeBackend() {
         'a worker that started again: the jobs of its old process back in the queue at once, the try not lost', JSON.stringify([held, back.status, tries, back.attempts]));
       await coord.hello(pcA.id, { boot: Date.now() + 5000 });
       ok((await coord.rawJob(fill[1].id)).status === 'queued', 'the same start said again changes nothing more');
+      // a worker that said its start only now (an older one before it did not): when the lease ends, the job goes back
+      // without using up a try (29/11: 7 failed at the moment of an update)
+      const pcB = await coord.pair((await coord.newPairing('admin')).code.toLowerCase(), 'PC B', { cpus: 4, ramMB: 8000, types: ['test.fence'], slots: 4 });
+      await coord.setMode(pcB.id, 'always');
+      await coord.enqueue('test.fence', { n: 999 }, {});
+      const got = await coord.claim(pcB.id, 1, ['test.fence']);
+      const jbId = got[0].id;
+      const triesB = (await coord.rawJob(jbId)).attempts;
+      await coord.hello(pcB.id, { boot: Date.now() + 30 * 864e5 });
+      coord.setAliveCheck(() => false);
+      later(200000); await coord.sweep();
+      coord.setAliveCheck(null);
+      const jb2 = await coord.rawJob(jbId);
+      ok(got.length === 1 && jb2.status === 'queued' && jb2.attempts === triesB - 1 && jb2.restarts >= 1 && /ξεκίνησε ξανά/.test(jb2.error), 'its job, given before the worker started again: back in the queue at the end of the lease, the try not lost', JSON.stringify([got.length, jb2.status, triesB, jb2.attempts]));
+      await coord.revoke(pcB.id);
     }
     await coord.revoke(pcA.id);
   }

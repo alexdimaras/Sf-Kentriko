@@ -359,6 +359,16 @@ function planOf(it, max) {
   return order.map((x) => ({ q: U.collapse(x.q), why: x.why })).filter((x) => { const k = U.foldKey(x.q.replace(/"/g, '')) + '|' + /"/.test(x.q); if (x.q.replace(/"/g, '').length < 4 || seen.has(k)) return false; seen.add(k); return true; }).slice(0, max || DEFAULT_LIMITS.maxQueries);
 }
 function queriesOf(it, max) { return planOf(it, max).map((x) => x.q); }
+/** Looser asks of a shop's search when the first found nothing: our code (a real one), then the brand + the model's main word. */
+function shopLooseOf(it, first) {
+  const out = [];
+  const sku = U.junkSku(it.sku) ? '' : U.collapse(it.sku || '');
+  if (sku && U.normSku(sku).length >= 5 && /\d/.test(sku)) out.push(sku);
+  const brand = U.collapse(it.brand || guessBrand(it.name) || '');
+  const words = String(first || '').split(/\s+/).filter((w) => w && U.foldKey(w) !== U.foldKey(brand) && !/^\d+([.,]\d+)?[A-ZΑ-Ω]{0,3}$/i.test(w) && w.length >= 3);
+  if (brand && words[0]) out.push(brand + ' ' + words[0]);
+  return [...new Set(out.filter((q) => U.foldKey(q) !== U.foldKey(first)))].slice(0, 2);
+}
 /** What a shop's own search is asked: the brand and the model (no colour, no quotes) — as its titles write it. */
 function shopQueryOf(it, plan) {
   const pick = (w) => (plan || []).find((x) => x.why === w);
@@ -546,7 +556,7 @@ async function lookUp(it, io) {
   const shopHosts = typeof io.shopSearch === 'function' ? (it.shops || []).filter((h) => typeof h === 'string' && h && !(io.own && io.own.has(h))).slice(0, 3) : [];
   const shopQ = shopHosts.length ? shopQueryOf(it, plan) : '';
   const steps = (known.length ? [{ q: '(κατάλογοι ανταγωνιστών)', why: 'catalog', known }] : [])
-    .concat(shopQ ? [{ q: shopQ, why: 'shops', shops: shopHosts }] : []).concat(plan);
+    .concat(shopQ ? [{ q: shopQ, why: 'shops', shops: shopHosts, loose: shopLooseOf(it, shopQ) }] : []).concat(plan);
   for (const step of steps) {
     if (io.cancelled && io.cancelled()) { status = 'cancelled'; stop = 'cancelled'; break; }
     if (sum.opened >= maxPages) { stop = 'pages'; break; }
@@ -571,7 +581,13 @@ async function lookUp(it, io) {
         if (io.cancelled && io.cancelled()) break;
         act({ k: 'q', t: (host + ': ' + step.q).slice(0, 140), p: String(it.name || '').slice(0, 80) });
         let r;
-        try { r = await io.shopSearch(host, step.q); } catch (e) { if (e && e.cancelled) { status = 'cancelled'; stop = 'cancelled'; break; } r = { kind: '', list: [], error: String(e.message || e) }; }
+        // (29/11: 37 searches, 1 result — a shop's search wants ALL the words: «PENTAGON KYLER 36L» finds nothing where the
+        //  title says «36lt») nothing → once more, looser: the code, or the brand and the model's main word
+        for (const q2 of [step.q].concat(step.loose || [])) {
+          try { r = await io.shopSearch(host, q2); } catch (e) { if (e && e.cancelled) { status = 'cancelled'; stop = 'cancelled'; break; } r = { kind: '', list: [], error: String(e.message || e) }; }
+          if ((r.list || []).length || r.kind === 'none' || r.error) break;
+        }
+        if (stop === 'cancelled') break;
         const n = (r.list || []).length;
         act({ k: 'r', t: (host + ': ' + step.q).slice(0, 140), n, e: n ? ['shop'] : [], x: r.error ? ['shop'] : [] });
         st.push({ host, kind: r.kind || '', n, error: r.error ? String(r.error).slice(0, 100) : undefined });
@@ -597,7 +613,7 @@ async function lookUp(it, io) {
       queries++;
     }
     const eng = (results && results.engines) || null;
-    if (eng) for (const x of eng) { if (x.id === 'catalog') continue; const E = sum.engines[x.id] = sum.engines[x.id] || { ok: 0, failed: 0, blocked: 0, results: 0, odd: 0, net: 0, parse: 0, rate: 0 }; if (x.state === 'ok') { E.ok++; E.results += x.n || 0; engineOk++; if (x.inner) { E.inner = E.inner || {}; for (const [k, v] of Object.entries(x.inner)) E.inner[k] = (E.inner[k] || 0) + v; } if ((x.down || []).length) { E.innerDown = E.innerDown || {}; for (const k of x.down) E.innerDown[k] = (E.innerDown[k] || 0) + 1; } } else if (x.state === 'blocked' || x.state === 'paused' || x.state === 'quota') { E.blocked++; if (x.why === 'ratelimit') E.rate = (E.rate || 0) + 1; if (x.why === 'consent') E.consent = (E.consent || 0) + 1; if (x.why === 'down') E.down = (E.down || 0) + 1; } else { E.failed++; if (x.state === 'unrecognized') E.odd = (E.odd || 0) + 1; if (x.kind === 'network') E.net = (E.net || 0) + 1; if (x.kind === 'parser') E.parse = (E.parse || 0) + 1; engineErr++; }
+    if (eng) for (const x of eng) { if (x.id === 'catalog' || x.state === 'skipped') continue; const E = sum.engines[x.id] = sum.engines[x.id] || { ok: 0, failed: 0, blocked: 0, results: 0, odd: 0, net: 0, parse: 0, rate: 0 }; if (x.state === 'ok') { E.ok++; E.results += x.n || 0; engineOk++; if (x.inner) { E.inner = E.inner || {}; for (const [k, v] of Object.entries(x.inner)) E.inner[k] = (E.inner[k] || 0) + v; } if ((x.down || []).length) { E.innerDown = E.innerDown || {}; for (const k of x.down) E.innerDown[k] = (E.innerDown[k] || 0) + 1; } } else if (x.state === 'blocked' || x.state === 'paused' || x.state === 'quota') { E.blocked++; if (x.why === 'ratelimit') E.rate = (E.rate || 0) + 1; if (x.why === 'consent') E.consent = (E.consent || 0) + 1; if (x.why === 'down') E.down = (E.down || 0) + 1; } else { E.failed++; if (x.state === 'unrecognized') E.odd = (E.odd || 0) + 1; if (x.kind === 'network') E.net = (E.net || 0) + 1; if (x.kind === 'parser') E.parse = (E.parse || 0) + 1; engineErr++; }
       // (the last thing that went wrong, said as it was: «which error» — 28/11 «λέει σφάλμα Yahoo»)
       if (x.state !== 'ok' && x.state !== 'paused') E.last = { state: x.state, why: x.why || x.kind || '', error: String(x.error || '').slice(0, 140) }; }
     else if (!step.known && !step.shops) engineOk++;
@@ -1067,4 +1083,4 @@ function status() {
   return { looked: all.filter((e) => !FAILED.has(e.status)).length, withCode: all.filter((e) => (e.hits || []).length).length, waiting: candidates(2000).length, byStatus: by, failed: all.filter((e) => FAILED.has(e.status)).length, sites: Object.keys(d.shops).length };
 }
 
-module.exports = { shopsFor, shopQueryOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };
+module.exports = { shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };

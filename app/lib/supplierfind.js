@@ -197,9 +197,13 @@ function underQuota(id, perDay) {
 // every search waited for them in vain. An inner engine that failed ≥90% of at least 30 searches is left out (the
 // `engines=` of SearXNG's own API) for an hour; then one search asks all of them again and the count starts anew.
 // Nothing is decided for good: an engine that comes back is used again.
-const SX_MIN = 30, SX_DEAD = 0.9, SX_PROBE_MS = 3600e3;
+const ANCHORS = ['bing', 'searxng', 'ddg', 'yahoo'];
+const OPTIONAL_WAIT_MS = Number(process.env.SFK_OPTIONAL_WAIT_MS) || 1500, COMPARE_WAIT_MS = 4000;
+const SX_MIN = 30, SX_DEAD = 0.9, SX_PROBE_MS = 3600e3, SX_USEFUL = 0.03;
 const sx = { stat: {}, since: Date.now(), probeAt: 0, probing: false };
-function sxDead() { return Object.entries(sx.stat).filter(([, x]) => x.asked >= SX_MIN && x.down / x.asked >= SX_DEAD).map(([k]) => k); }
+// (Google inside SearXNG fails 91% of the time but brings most of its results: kept — only one that also almost never
+//  brings anything is left out)
+function sxDead() { return Object.entries(sx.stat).filter(([, x]) => x.asked >= SX_MIN && x.down / x.asked >= SX_DEAD && x.ok / x.asked < SX_USEFUL).map(([k]) => k); }
 function sxEnginesParam() {
   const dead = new Set(sxDead());
   if (!dead.size) return '';
@@ -215,7 +219,7 @@ function sxLearn(inner, down) {
   for (const k of new Set(asked)) {
     const x = sx.stat[k];
     // (after the hourly probe a «dead» one that answered starts again from zero)
-    if (sx.probing && x.asked >= SX_MIN && x.down / x.asked >= SX_DEAD && !(down || []).map((d) => String(d).toLowerCase()).includes(k)) { x.asked = 0; x.down = 0; }
+    if (sx.probing && x.asked >= SX_MIN && x.down / x.asked >= SX_DEAD && x.ok / x.asked < SX_USEFUL && !(down || []).map((d) => String(d).toLowerCase()).includes(k)) { x.asked = 0; x.down = 0; }
     x.asked++;
     if ((down || []).some((d) => String(d).toLowerCase() === k)) x.down++;
     if (inner && inner[k]) x.ok++;
@@ -248,9 +252,9 @@ function apiEngines(cfg) {
   if (c.google && c.google.key && c.google.cx) out.push({ id: 'google', name: 'Google Programmable Search', api: true, perDay: Number(c.google.perDay) || 90, url: (q) => `${process.env.SFK_SEARCH_GOOGLE || 'https://www.googleapis.com/customsearch/v1'}?key=${encodeURIComponent(c.google.key)}&cx=${encodeURIComponent(c.google.cx)}&num=10&q=${encodeURIComponent(q)}`, parse: (j) => (j.items || []).map((r) => ({ url: r.link, title: r.title || '', snippet: r.snippet || '' })) });
   return out;
 }
-async function apiSearch(eng, q, state) {
+async function apiSearch(eng, q, state, maxWait) {
   if (!underQuota(eng.id, eng.perDay)) { const e = new Error('όριο ημέρας του παρόχου'); e.quota = true; throw e; }
-  await paced(eng, state);
+  await paced(eng, state, maxWait);
   if (eng.own) {
     // the person's own instance may be on the shop's network: asked directly (its address was written by an administrator)
     const r = await fetch(eng.url(q), { headers: { Accept: 'application/json' }, signal: AbortSignal.any([AbortSignal.timeout(20000)].concat(state.signal ? [state.signal] : [])) });
@@ -270,22 +274,27 @@ function gapMs() { const g = Number(process.env.SFK_SEARCH_GAP_MS) || 0; return 
 // (app/worker.js): one permit per search, per engine; an engine that turned us away is paused for all of them.
 let permitSeq = 0;
 const permits = new Map();
-function askPermit(eng) {
-  if (!permits.size && !askPermit.on) { askPermit.on = true; process.on('message', (m) => { if (m && m.t === 'permit' && permits.has(m.id)) { const f = permits.get(m.id); permits.delete(m.id); f(m.ok !== false); } }); }
+// maxWait (29/11): «only if your turn comes within this» — the computer answers 'busy' instead of a place far in the line
+function askPermit(eng, maxWait) {
+  if (!permits.size && !askPermit.on) { askPermit.on = true; process.on('message', (m) => { if (m && m.t === 'permit' && permits.has(m.id)) { const f = permits.get(m.id); permits.delete(m.id); f(m.busy ? 'busy' : m.ok !== false); } }); }
   const id = ++permitSeq;
-  return new Promise((ok) => { permits.set(id, ok); process.send({ t: 'permit', id, eng }); });
+  return new Promise((ok) => { permits.set(id, ok); process.send(Object.assign({ t: 'permit', id, eng }, maxWait != null ? { maxWait } : {})); });
 }
 function tellBlocked(eng, why) { if (process.env.SFK_RUNNER && process.send) try { process.send({ t: 'blocked', eng, why: why || '' }); } catch (_) { /* parent gone */ } }
 function count(k) { if (process.env.SFK_RUNNER && process.send) try { process.send({ t: 'count', k }); } catch (_) { /* parent gone */ } }
-async function paced(eng, state) {
+async function paced(eng, state, maxWait) {
   if (process.env.SFK_RUNNER && process.send) {
+    const r = await askPermit(eng.id, maxWait);
+    // its turn is far (a slow engine — DuckDuckGo every 8″ — with many searches waiting): this search goes without it
+    if (r === 'busy') throw Object.assign(new Error('η σειρά της ήταν μακριά: αυτή η αναζήτηση έγινε χωρίς αυτήν'), { skipped: true });
     // refused: that engine is resting (it turned someone away a little while ago) — not a new refusal
-    if (!(await askPermit(eng.id))) throw Object.assign(new Blocked(eng.name), { paused: true });
+    if (!r) throw Object.assign(new Blocked(eng.name), { paused: true });
     if (state.signal && state.signal.aborted) throw new Error('Σταμάτησε.');
     count('search');
     return;
   }
   const wait = (lastBy[eng.id] || 0) + gapMs() - Date.now();
+  if (maxWait != null && wait > maxWait && !process.env.SFK_SEARCH_FAST) throw Object.assign(new Error('η σειρά της ήταν μακριά'), { skipped: true });
   if (wait > 0 && !process.env.SFK_SEARCH_FAST) await http.nap(wait, state.signal);
   if (state.signal && state.signal.aborted) throw new Error('Σταμάτησε.');
   lastBy[eng.id] = Date.now();
@@ -351,13 +360,18 @@ async function searchWide0(q, state, o) {
   // (Skroutz / BestPrice: only when asked — the first search of a product — at their own calm pace; every other search
   //  would wait for them)
   const all = ENGINES.filter((e) => !e.compare || (o && o.compare && (process.env.SFK_COMPARE !== '0' || process.env['SFK_SEARCH_' + e.id.toUpperCase()]))).concat(state.apiEngines || (state.apis ? (state.apiEngines = apiEngines(state.apis)) : []));
+  // (29/11) ONE engine is waited for — the first that works of Bing → SearXNG → DuckDuckGo → Yahoo; every other one only
+  // if its turn comes within a moment: a slow engine never holds every search back (DuckDuckGo is asked every 8″)
+  const usable = (id) => all.some((e) => e.id === id) && !state.blocked.has(id) && !((downUntil[id] || 0) > Date.now());
+  const anchor = ANCHORS.find(usable) || '';
   await Promise.all(all.map(async (eng) => {
     if (state.blocked.has(eng.id) || (downUntil[eng.id] || 0) > Date.now()) { engines.push({ id: eng.id, state: 'paused' }); return; }
+    const maxWait = eng.id === anchor ? null : eng.compare ? COMPARE_WAIT_MS : OPTIONAL_WAIT_MS;
     try {
       let res;
-      if (eng.api) res = await apiSearch(eng, q, state);
+      if (eng.api) res = await apiSearch(eng, q, state, maxWait);
       else {
-        await paced(eng, state);
+        await paced(eng, state, maxWait);
         const r = await http.get(eng.url(q), { retries: 0, timeout: 20000, signal: state.signal });
         if (r.status === 202) throw new Blocked(eng.name);
         // a page that asks for consent to cookies (Yahoo in Europe sends every visitor to consent.yahoo.com /
@@ -374,6 +388,7 @@ async function searchWide0(q, state, o) {
       engines.push(Object.assign({ id: eng.id, state: 'ok', n: res.length }, res.inner ? { inner: res.inner, down: res.down || [] } : {}));
       serverErrs[eng.id] = 0;
     } catch (e) {
+      if (e && e.skipped) { engines.push({ id: eng.id, state: 'skipped' }); return; }
       // an engine that answers «server error» (5xx) again and again does not work for us (seen 28/11: Yahoo, 2.895
       // times in a day): after 3 in a row it rests an hour — on this machine and, through the supervisor, on all its runners
       // (also a network that does not connect again and again — seen 29/11: DuckDuckGo 1.850 «δίκτυο» in a day; an

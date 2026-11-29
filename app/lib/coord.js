@@ -289,6 +289,19 @@ async function sweep() {
     let still = null;
     if (j.workerId !== 'cloud' && !j.cancel) {
       try { still = aliveCheck ? aliveCheck(j) : null; } catch (_) { still = null; }
+      // its computer's worker started AFTER this job was given (an update, a restart — 29/11: 7 failed at once): not the
+      // job's fault — back to the queue without using up a try (up to 3 times)
+      if (still !== true) {
+        const wk = await backend.worker(j.workerId);
+        const boot = Number(wk && wk.caps && wk.caps.boot) || 0;
+        if (boot && j.startedAt && new Date(j.startedAt).getTime() < boot && (j.restarts || 0) < 3) {
+          j.restarts = (j.restarts || 0) + 1; j.attempts = Math.max(0, (j.attempts || 1) - 1);
+          j.error = `Ο worker του «${j.workerName || j.workerId}» ξεκίνησε ξανά: η εργασία συνεχίζει από όπου έμεινε.`;
+          ev({ severity: 'info', service: 'queue', code: 'WORKER_RESTART_REQUEUE', message: `${j.label || j.type}: ${j.error}` });
+          await requeue(j, 0);
+          continue;
+        }
+      }
       if (stalled || (still === true && t - (j.beatAt || 0) < ALIVE_GRACE_MS)) { j.leaseUntil = t + LEASE_MS; await backend.save(j, { light: true }); continue; }
     }
     // given out, never started (no «still working» at all): the answer of the hand-out was lost on the way (a restart,

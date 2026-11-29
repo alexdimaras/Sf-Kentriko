@@ -312,7 +312,7 @@ async function supervise() {
   // (per engine: DuckDuckGo turns a computer away at the common pace — seen 28/11: 47 answers, 5.618 pauses in a day.
   //  Asked at most every 8″, slower up to 30″ after a refusal; it then gives results instead of rests)
   // (Skroutz / BestPrice, 29/11: once per product, at most every 3″ each — polite to the two Greek comparisons)
-  const FLOOR = { ddg: Math.max(MIN_GAP, Number(process.env.SFK_DDG_GAP_MS) || (process.env.SFK_SEARCH_GAP_MS ? 0 : 8000)), skroutz: process.env.SFK_SEARCH_GAP_MS ? MIN_GAP : 3000, bestprice: process.env.SFK_SEARCH_GAP_MS ? MIN_GAP : 3000 }, CEIL = { ddg: 30000, skroutz: 30000, bestprice: 30000 };
+  const FLOOR = { ddg: Math.max(MIN_GAP, Number(process.env.SFK_DDG_GAP_MS) || (process.env.SFK_SEARCH_GAP_MS ? 0 : 8000)), skroutz: process.env.SFK_SEARCH_GAP_MS ? MIN_GAP : 3000, bestprice: process.env.SFK_SEARCH_GAP_MS ? MIN_GAP : 3000, searxng: process.env.SFK_SEARCH_GAP_MS ? MIN_GAP : 2500 }, CEIL = { ddg: 30000, skroutz: 30000, bestprice: 30000 };
   const floorOf = (e) => FLOOR[e] || MIN_GAP, ceilOf = (e) => CEIL[e] || MAX_GAP;
   const gapBy = {};
   let okSince = Date.now();
@@ -365,6 +365,12 @@ async function supervise() {
         const dd = (downDay[m.eng] = downDay[m.eng] && Date.now() - downDay[m.eng].at < 864e5 ? downDay[m.eng] : { at: Date.now(), n: 0 }); dd.n++;
         const hrs = [1, 3, 6][Math.min(2, dd.n - 1)];
         pausedUntil[m.eng] = Date.now() + hrs * 3600000; log(`η μηχανή αναζήτησης ${m.eng} αποτυγχάνει συνέχεια (διακομιστής / δίκτυο): παύση ${hrs} ώρ.`);
+      } else if (m.t === 'blocked' && (m.eng === 'skroutz' || m.eng === 'bestprice')) {
+        // (29/11: Skroutz turns the computer away — asking again every 10′ changes nothing) 1 h, then 3 h, then 6 h the same day
+        const dd = (downDay[m.eng] = downDay[m.eng] && Date.now() - downDay[m.eng].at < 864e5 ? downDay[m.eng] : { at: Date.now(), n: 0 }); dd.n++;
+        const hrs = [1, 3, 6][Math.min(2, dd.n - 1)];
+        tell('SEARCH_BLOCKED_' + String(m.eng).toUpperCase(), 'warn', `το ${m.eng === 'skroutz' ? 'Skroutz' : 'BestPrice'} δεν δέχεται αναζητήσεις από το πρόγραμμα (μπλόκο για robots): παύση ${hrs} ώρ. — οι άλλες μηχανές συνεχίζουν`, 'search');
+        pausedUntil[m.eng] = Date.now() + hrs * 3600000; log(`${m.eng}: μπλόκο, παύση ${hrs} ώρ.`);
       } else if (m.t === 'blocked') { tell('SEARCH_BLOCKED_' + String(m.eng).toUpperCase().replace(/[^A-Z0-9]/g, ''), 'warn', `η μηχανή αναζήτησης ${m.eng} ζήτησε παύση (10 λεπτά, μετά πιο αργά)`, 'search'); pausedUntil[m.eng] = Date.now() + 10 * 60000; gapBy[m.eng] = Math.min(ceilOf(m.eng), (gapBy[m.eng] || Math.max(START_GAP, floorOf(m.eng))) * 2); okSince = Date.now(); log(`η μηχανή αναζήτησης ${m.eng} ζήτησε παύση: 10 λεπτά, μετά πιο αργά (${gapBy[m.eng]} ms)`); }
       // (29/11 the owner: the AI of the research only when nobody works on the PC, or at night — asked by a person: always)
       else if (m.t === 'ailock') { if (!lane && !presence.aiAllowed()) { aiAway++; try { p.send({ t: 'ailock', id: m.id, skip: true }); } catch (_) { /* gone */ } return; } aiQueue.push([p, m.id]); nextAi(); }
@@ -381,6 +387,8 @@ async function supervise() {
         // ten minutes without a refusal: 10% faster (never below the floor)
         if (Date.now() - okSince > 3 * 60000) { for (const e of Object.keys(gapBy)) gapBy[e] = Math.max(floorOf(e), Math.round(gapBy[e] * 0.85)); okSince = Date.now(); }
         const gap = gapBy[m.eng] || (gapBy[m.eng] = Math.max(START_GAP, floorOf(m.eng)));
+        // «only if my turn comes soon» (29/11): a search does not wait 90″ in the line of a slow engine — it goes without it
+        if (m.maxWait != null && lane !== QUICK_LANE && Math.max(Date.now(), (lastBy[m.eng] || 0) + gap) - Date.now() > Number(m.maxWait)) { p.send({ t: 'permit', id: m.id, ok: false, busy: true }); return; }
         grant(p, m.id, m.eng, gap + Math.random() * gap * 0.3, lane === QUICK_LANE);
       }
     });
