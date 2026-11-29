@@ -23,7 +23,7 @@
     const rows = [], byQ = new Map(), byU = new Map();
     for (const e of act || []) {
       if (e.k === 'q') { const r = { k: 'q', at: e.at, t: e.t, p: e.p }; byQ.set(e.t, r); rows.push(r); }
-      else if (e.k === 'r') { const r = byQ.get(e.t); if (r) Object.assign(r, { n: e.n, e: e.e, x: e.x, done: true }); else rows.push({ k: 'q', at: e.at, t: e.t, n: e.n, e: e.e, x: e.x, done: true }); }
+      else if (e.k === 'r') { const r = byQ.get(e.t); if (r) Object.assign(r, { n: e.n, o: e.o, s: e.s, e: e.e, x: e.x, done: true }); else rows.push({ k: 'q', at: e.at, t: e.t, n: e.n, o: e.o, s: e.s, e: e.e, x: e.x, done: true }); }
       else if (e.k === 'open') { const r = { k: 'page', at: e.at, u: e.u }; byU.set(e.u, r); rows.push(r); }
       else if (e.k === 'page') { const r = byU.get(e.u); if (r) Object.assign(r, { o: e.o, w: e.w }); else rows.push({ k: 'page', at: e.at, u: e.u, o: e.o, w: e.w }); }
       else if (e.k === 'ai') { const r = byU.get(e.u); if (r) r.ai = true; rows.push({ k: 'ai', at: e.at, u: e.u, t: e.t }); }
@@ -38,7 +38,7 @@
       if (r.k === 'q') {
         return h('li', { class: 'lv-st q' }, h('span', { class: 'lv-st-i', 'aria-hidden': 'true' }, '🔎'),
           h('span', { class: 'lv-st-t' }, '«', h('b', null, r.t), '»', ' ',
-            r.done ? h('span', { class: 'faint' }, `→ ${fmt.plural(r.n || 0, 'αποτέλεσμα', 'αποτελέσματα')}${(r.e || []).length ? ' · ' + r.e.map((x) => ENGINE[x] || x).join(', ') : ''}`) : h('span', { class: 'lv-st-live' }, 'ψάχνει…'),
+            r.done ? h('span', { class: 'faint' }, `→ ${fmt.plural(r.n || 0, 'αποτέλεσμα', 'αποτελέσματα')}${(r.e || []).length ? ' · ' + r.e.map((x) => ENGINE[x] || x).join(', ') : ''}${r.o != null ? ` · ανοίγει ${r.o}` : ''}${r.s ? ` · ${r.s} άσχετα δεν ανοίγουν` : ''}`) : h('span', { class: 'lv-st-live' }, 'ψάχνει…'),
             (r.x || []).length ? h('span', { class: 'crit' }, ' · δεν απάντησε: ' + r.x.map((x) => ENGINE[x] || x).join(', ')) : null),
           h('span', { class: 'lv-st-at faint' }, time(r.at)));
       }

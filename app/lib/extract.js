@@ -50,7 +50,8 @@ async function fromUrl(url, opts) {
   const gap = (opts && opts.gap) || 0;
   const signal = (opts && opts.signal) || undefined; // a stopped research stops here too (not after the page is read)
   if (!/^https?:\/\//i.test(url)) throw new Error('Δώσε πλήρη διεύθυνση (https://…).');
-  const r = await http.get(url, { timeout: 30000, retries: 1, gap, signal });
+  // (the research asks for less: 15″, no second try — a page that does not answer is not waited a minute for — 29/11)
+  const r = await http.get(url, { timeout: (opts && opts.timeout) || 30000, retries: opts && opts.retries != null ? opts.retries : 1, gap, signal });
   let html = r.text;
   const cs = (html.slice(0, 3000).match(/<meta[^>]+charset=["']?([a-z0-9_-]+)/i) || [])[1];
   if (cs && !/utf-?8/i.test(cs)) {
@@ -59,7 +60,9 @@ async function fromUrl(url, opts) {
   const out = fromHtml(html, r.url || url);
   // Platform APIs give cleaner data than the HTML.
   try {
-    if (out.platform === 'shopify') await enrichShopify(out, r.url || url, gap, signal);
+    // (worth: the research says whether this page can be ours at all — another product's extra data is not asked for)
+    if (opts && typeof opts.worth === 'function' && !opts.worth(out)) out.notes.push('χωρίς τα επιπλέον δεδομένα του καταστήματος (άλλο προϊόν)');
+    else if (out.platform === 'shopify') await enrichShopify(out, r.url || url, gap, signal);
     else if (out.platform === 'woocommerce') await enrichWoo(out, r.url || url, gap, signal);
   } catch (e) { if (signal && signal.aborted) throw e; out.notes.push('Δεν διαβάστηκαν τα επιπλέον δεδομένα του καταστήματος: ' + e.message); }
   finish(out);

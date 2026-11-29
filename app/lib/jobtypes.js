@@ -203,6 +203,19 @@ function cleanResearch(r) {
 }
 
 function registerCodes() {
+  // (29/11) a site that did not answer (timeout, network, 403, 5xx) twice in a row: skipped for half an hour on this
+  // computer — its pages cost 15″ each for nothing
+  const hostFails = new Map();
+  const hostKey = (u) => U.hostOf(String(u || '').includes('://') ? u : 'https://' + u).replace(/^www\./, '');
+  function hostOk(u) { hostFails.delete(hostKey(u)); }
+  function hostFailed(u, e) {
+    const st = Number(e && e.status) || 0;
+    if (st && st < 500 && st !== 403 && st !== 429) return; // (a 404 is the page, not the site)
+    const k = hostKey(u), x = hostFails.get(k) || { n: 0, until: 0 };
+    x.n++; if (x.n >= 2) x.until = Date.now() + 30 * 60000;
+    hostFails.set(k, x);
+  }
+  function hostBad(h) { const x = hostFails.get(hostKey(h)); if (!x || !x.until) return false; if (x.until < Date.now()) { hostFails.delete(hostKey(h)); return false; } return true; }
   // ---- codes (SKU / EAN) of products without one, from the shops of the internet that show the same product ----
   // A shop's computer searches from its own connection (the search engines often turn a cloud machine away); when no
   // computer has been on for a while, the cloud does a few itself (coord.cloudTick), more slowly.
@@ -236,7 +249,11 @@ function registerCodes() {
         limits: api.cloud && cf.lightMachine() ? cf.lightLimits(payload.limits) : payload.limits || null,
         search: (q, o) => sfind.searchWide(q, state, o),
         // on a computer: one page of a shop at a time for all its runners, at the pace of its profile (Ρυθμίσεις → Υπολογιστές)
-        page: async (url) => { if (process.env.SFK_RUNNER && process.send) await sfind.askPermit('site:' + U.siteOf(U.hostOf(url))); return extract.fromUrl(url, { gap: 1500, signal: state.signal }); },
+        page: async (url, o) => {
+          if (process.env.SFK_RUNNER && process.send) await sfind.askPermit('site:' + U.siteOf(U.hostOf(url)));
+          try { const r = await extract.fromUrl(url, { gap: 1500, signal: state.signal, timeout: 15000, retries: 0, worth: o && o.worth }); hostOk(url); return r; } catch (e) { if (!(state.signal && state.signal.aborted)) hostFailed(url, e); throw e; }
+        },
+        skipHost: (h) => hostBad(h),
         cancelled: api.cancelled, parallel: api.cloud ? 2 : Math.max(1, Math.min(6, Number(process.env.SFK_PAGES_PARALLEL) || 2)) };
       // (what it searches and which pages it opens, now: to the live screen)
       if (api.act) io.act = api.act;

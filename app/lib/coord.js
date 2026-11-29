@@ -133,6 +133,8 @@ function actsOf(list) {
     const o = { k: e.k, at: Number(e.at) || now() };
     for (const [k, n] of [['t', 140], ['p', 80], ['u', 200], ['o', 20], ['w', 120]]) if (e[k] != null && e[k] !== '') o[k] = s(e[k], n);
     if (e.n != null) o.n = Number(e.n) || 0;
+    if (e.o != null) o.o = Number(e.o) || 0;
+    if (e.s != null) o.s = Number(e.s) || 0;
     if (Array.isArray(e.e)) o.e = e.e.slice(0, 6).map((x) => s(x, 20));
     if (Array.isArray(e.x) && e.x.length) o.x = e.x.slice(0, 6).map((x) => s(x, 20));
     return o;

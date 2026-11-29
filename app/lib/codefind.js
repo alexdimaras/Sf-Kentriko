@@ -359,6 +359,42 @@ function planOf(it, max) {
   return order.map((x) => ({ q: U.collapse(x.q), why: x.why })).filter((x) => { const k = U.foldKey(x.q.replace(/"/g, '')) + '|' + /"/.test(x.q); if (x.q.replace(/"/g, '').length < 4 || seen.has(k)) return false; seen.add(k); return true; }).slice(0, max || DEFAULT_LIMITS.maxQueries);
 }
 function queriesOf(it, max) { return planOf(it, max).map((x) => x.q); }
+// ---------- (29/11 «ανοίγει πολλές άκυρες σελίδες») is a result worth opening at all? ----------
+// Measured in the synthetic world: of 945 pages opened, 12% were the product, 48% another product, 22% no product at
+// all. A result is opened only when what the engine shows of it (title, text, address) names our code / EAN, or our
+// brand with a word of our model, or most of our model's words when the title leaves the brand out. A result the
+// engine gave without any title is opened as before (nothing to judge it by).
+function relevanceOf(it) {
+  const market = require('./market');
+  const brand = U.collapse(it.brand || it.brandGuess || brandOfTitle(it.name) || '');
+  const sq = (x) => U.foldKey(x).replace(/[^A-Z0-9Α-Ω]/g, '');
+  const brandKeys = [brand].concat(brandAlts(brand)).map(sq).filter((b) => b.length >= 2);
+  const keys = market.features({ name: it.name, brand }).keys.map(sq).filter((k) => k.length >= 2 && !brandKeys.includes(k));
+  const codes = [it.sku, it.mpn].filter((c) => c && !U.junkSku(c)).map((c) => U.normSku(c)).filter((c) => c.length >= 4);
+  return { brandKeys, keys, codes, ean: gtin(it.ean) || '' };
+}
+function worthOpening(rel, r) {
+  // (nothing to judge it by — no title, or one of a letter or two — : opened as before)
+  if (!r || String((r.title || '') + (r.snippet || '')).replace(/[^A-Za-z0-9Α-Ωα-ωΆ-ώ]/g, '').length < 4) return { ok: true };
+  let path = '';
+  try { path = decodeURIComponent(new URL(r.url).pathname).replace(/[-_/.+]+/g, ' '); } catch (_) { path = ''; }
+  const text = `${r.title || ''} ${r.snippet || ''} ${path}`;
+  const squashed = U.foldKey(text).replace(/[^A-Z0-9Α-Ω]/g, '');
+  if (rel.ean && text.replace(/\D/g, ' ').split(/\s+/).some((x) => x === rel.ean || x === rel.ean.replace(/^0/, ''))) return { ok: true, why: 'ean' };
+  if (rel.codes.some((c) => squashed.includes(c))) return { ok: true, why: 'code' };
+  // (words as written: «M-PACT» is MPACT, «8.0» is 80 — split on spaces only, then squashed)
+  const words = U.foldKey(text).split(/[\s,;:|/()\[\]«»"']+/).filter(Boolean);
+  const parts = words.flatMap((t) => t.split(/[^A-Z0-9Α-Ω]+/)).filter(Boolean);
+  // (and two neighbours together: «m-pact» of an address is MPACT)
+  const toks = new Set(words.map((t) => t.replace(/[^A-Z0-9Α-Ω]/g, '')).concat(parts, parts.slice(1).map((t, i) => parts[i] + t)).filter(Boolean));
+  const hasBrand = rel.brandKeys.some((b) => (b.length >= 3 ? squashed.includes(b) : toks.has(b)));
+  if (!rel.keys.length) return { ok: hasBrand || !rel.brandKeys.length, why: 'brand' };
+  const has = (k) => toks.has(k) || (/\d/.test(k) && /[A-Z]/.test(k) && k.length >= 4 && squashed.includes(k)) || (/\d/.test(k) && k.length >= 3 && [...toks].some((t) => t.startsWith(k)));
+  const hits = rel.keys.filter(has).length;
+  if (hasBrand && hits >= 1) return { ok: true, why: 'brand+model' };
+  if (hits >= Math.min(2, rel.keys.length) && hits * 2 >= rel.keys.length) return { ok: true, why: 'model' };
+  return { ok: false, why: hasBrand ? 'η μάρκα χωρίς το μοντέλο μας' : hits ? 'λίγες λέξεις του μοντέλου, όχι η μάρκα' : 'άσχετος τίτλος' };
+}
 /** Looser asks of a shop's search when the first found nothing: our code (a real one), then the brand + the model's main word. */
 function shopLooseOf(it, first) {
   const out = [];
@@ -387,7 +423,8 @@ function normUrl(u) {
   } catch (_) { return String(u || '').toLowerCase(); }
 }
 // pages that are never a product: the shop's search, tags, blog posts, files
-const NOT_PRODUCT = /[?&](s|q|search|query|keyword)=|\/(search|tag|tags|blog|news|article|articles)(\/|$)|\.(pdf|jpe?g|png|webp|gif|zip|docx?|xlsx?)$/i;
+// (29/11: and the shops' categories, brands, collections without a product — a list is never «the same product»)
+const NOT_PRODUCT = /[?&](s|q|search|query|keyword)=|\/(search|tag|tags|blog|news|article|articles|product-category|product-tag|categor(y|ies)|kategori[a-z]*|brands?|manufacturers?|marka|markes)(\/|$)|\/collections\/[^/]+\/?$|route=product\/(category|manufacturer|search)|\.(pdf|jpe?g|png|webp|gif|zip|docx?|xlsx?)$/i;
 
 /**
  * What kind of site a host is: own · competitor · supplier · maker · marketplace · irrelevant · shop (a shop not on our
@@ -550,6 +587,7 @@ async function lookUp(it, io) {
   const act = typeof io.act === 'function' ? (e) => { try { io.act(e); } catch (_) { /* the screen never stops the research */ } } : () => {};
   const note = (pg0, outcome, why, extra) => { act({ k: 'page', u: String(pg0.url).slice(0, 200), o: outcome, w: String(why || '').slice(0, 120) }); if (trace.pages.length < 200) trace.pages.push(Object.assign({ url: String(pg0.url).slice(0, 300), host: pg0.host, q: pg0.qi, cls: domains.get(pg0.host) || '', outcome, why: String(why || '').slice(0, 160), at: U.nowIso() }, extra || {})); };
   const plan = planOf(it, maxQ);
+  const rel = relevanceOf(it);
   // the pages of the competitors' catalogs the price research already found for it: read first (no search needed)
   const known = (it.known || []).filter((x) => x && /^https?:\/\//.test(x.url));
   // the shops that showed this brand's products before, asked through their own search (no search engine)
@@ -620,7 +658,7 @@ async function lookUp(it, io) {
     if (eng && !step.known && !step.shops) deadRun = eng.some((x) => x.state === 'ok') ? 0 : deadRun + 1;
     const qi = trace.queries.length;
     trace.queries.push({ q: step.q, why: step.why, n: (results || []).length, engines: eng });
-    act({ k: 'r', t: String(step.q).slice(0, 140), n: (results || []).length, e: (eng || []).filter((x) => x.state === 'ok' && x.id !== 'catalog').map((x) => x.id).slice(0, 6), x: (eng || []).filter((x) => x.state !== 'ok' && x.state !== 'paused' && x.id !== 'catalog').map((x) => x.id).slice(0, 6) });
+    const notOpenedBefore = sum.notOpened || 0;
     sum.results += step.known || step.shops ? 0 : (results || []).length;
     const pages = [];
     // the likelier pages first (a title with our code or brand), another colour last: fewer pages to open
@@ -640,9 +678,13 @@ async function lookUp(it, io) {
       // our own sites, marketplaces and unrelated sites: recorded, not read
       if (cls === 'own' || cls === 'marketplace' || cls === 'irrelevant') { tried.add(nu); rec.open = cls; continue; }
       if (NOT_PRODUCT.test(r.url)) { tried.add(nu); rec.open = 'όχι σελίδα προϊόντος'; continue; }
+      // a site that did not answer twice a little while ago (this computer): not tried again for half an hour
+      if (io.skipHost && io.skipHost(host)) { tried.add(nu); rec.open = 'το site δεν απαντούσε πριν από λίγο'; continue; }
       // a price comparison: only its page of ONE product, one per product (its lists and categories are not read)
       if (cls === 'compare' && (!/\/(s|item)\/\d+\//.test(r.url) || (perHost.get(host) || 0) >= 1)) { tried.add(nu); rec.open = 'σύγκριση τιμών: μία σελίδα προϊόντος'; continue; }
       if ((perHost.get(host) || 0) >= L.perHost) { tried.add(nu); rec.open = 'όριο σελίδων του site'; continue; }
+      // (the catalogs' pages were matched already; anything else: does its title speak of our product at all?)
+      if (r.engine !== 'catalog' && L.gate !== false) { const w = worthOpening(rel, r); if (!w.ok) { sum.notOpened = (sum.notOpened || 0) + 1; rec.open = 'δεν άνοιξε: ' + w.why; continue; } }
       // over this search's limit: NOT marked as tried — the next search that brings it may open it (it used to be lost)
       if (pages.length >= L.pagesPerQuery || sum.opened + pages.length >= maxPages) { rec.open = 'όριο σελίδων'; continue; }
       tried.add(nu);
@@ -650,12 +692,17 @@ async function lookUp(it, io) {
       rec.open = 'ναι';
       pages.push({ host, url: r.url, qi });
     }
+    // (the answer of this search, said once its results were sorted: how many, which engines, how many will be opened and
+    //  how many were left as unrelated — 29/11 «ανοίγει πολλές άκυρες σελίδες»)
+    if (!step.shops) act({ k: 'r', t: String(step.q).slice(0, 140), n: (results || []).length, o: pages.length, s: (sum.notOpened || 0) - notOpenedBefore, e: (eng || []).filter((x) => x.state === 'ok' && x.id !== 'catalog').map((x) => x.id).slice(0, 6), x: (eng || []).filter((x) => x.state !== 'ok' && x.state !== 'paused' && x.state !== 'skipped' && x.id !== 'catalog').map((x) => x.id).slice(0, 6) });
     await pool(pages, io.parallel || 2, async (pg0) => {
       if (io.cancelled && io.cancelled()) return;
       let pg;
       sum.opened++;
       act({ k: 'open', u: String(pg0.url).slice(0, 200) });
-      try { pg = await io.page(pg0.url); read++; sum.read++; sfind.count('page'); } catch (e) { sum.errors++; reason('error'); note(pg0, 'error', e.message || e); return; }
+      // (another product by what its page says: its shop's extra data is not asked for — one request less per such page)
+      const worth = (x) => !!x && (!!(ourEan && gtin(x.ean) === ourEan) || sameCodeOf(it, x) || market.score(our, { name: x.name || '', sku: x.sku || x.code || '', mpn: x.mpn || '', brand: x.brand || '', ean: x.ean || '' }).match !== 'none');
+      try { pg = await io.page(pg0.url, { worth }); read++; sum.read++; sfind.count('page'); } catch (e) { sum.errors++; reason('error'); note(pg0, 'error', e.message || e); return; }
       if (!pg || !pg.name) { reason('no_data'); note(pg0, 'no_data', 'η σελίδα δεν έδωσε στοιχεία προϊόντος'); return; }
       if (pg.isProduct === false && !(Number(pg.price) > 0) && !pg.code && !pg.sku && !pg.ean) { reason('not_product'); note(pg0, 'not_product', 'δεν είναι σελίδα ενός προϊόντος', { title: String(pg.name).slice(0, 120) }); return; }
       const view = variantView(pg, ourColours, it.sku);
@@ -1083,4 +1130,4 @@ function status() {
   return { looked: all.filter((e) => !FAILED.has(e.status)).length, withCode: all.filter((e) => (e.hits || []).length).length, waiting: candidates(2000).length, byStatus: by, failed: all.filter((e) => FAILED.has(e.status)).length, sites: Object.keys(d.shops).length };
 }
 
-module.exports = { shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };
+module.exports = { NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };

@@ -88,7 +88,7 @@ function engine(q, variant, onlyHost) {
     if (flatQ.length >= 6 && p.data && [p.data.sku, p.data.ean].some((c) => String(c || '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === flatQ)) s += 1;
     if (s >= 0.5) scored.push([s + (variant ? rnd() * 0.2 : 0) + (p.category ? 0.05 : 0), p.url]);
   }
-  return scored.sort((a, b) => b[0] - a[0]).slice(0, 10).map((x) => ({ url: x[1] }));
+  return scored.sort((a, b) => b[0] - a[0]).slice(0, 10).map((x) => ({ url: x[1], title: (world.pages.find((p) => p.url === x[1]) || {}).title || '' }));
 }
 function makeIO() {
   return {
@@ -136,7 +136,7 @@ async function measure(cf, label, limits, withShops) {
   for (const p of world.pages) if (p.truthOf) p.fails = (p.url.length * 7) % 9 === 0;
   const io = makeIO();
   if (limits) io.limits = limits;
-  const m = { label, products: world.ours.length, trueShops: 0, foundTrue: 0, hits: 0, correct: 0, wrong: 0, wrongList: [], newSku: 0, wrongSku: 0, newEan: 0, wrongEan: 0, newPhotos: 0, complete: 0, partial: 0, none: 0, withHit: 0 };
+  const m = { label, products: world.ours.length, trueShops: 0, foundTrue: 0, hits: 0, correct: 0, wrong: 0, wrongList: [], newSku: 0, wrongSku: 0, newEan: 0, wrongEan: 0, newPhotos: 0, complete: 0, partial: 0, none: 0, withHit: 0, outcomes: {} };
   const cfNew = require(path.join(APP, 'lib', 'codefind'));
   for (const o of world.ours) {
     if (!withShops) delete io.shopSearch;
@@ -157,6 +157,8 @@ async function measure(cf, label, limits, withShops) {
     if (r.hits.filter((h) => (h.images || []).length).length >= 2) m.newPhotos++;
     const left = cfNew.openNeeds(o.needs, r.hits.map((h) => Object.assign({ at: new Date().toISOString() }, h)));
     if (!r.hits.length) m.none++; else if (left.length) m.partial++; else m.complete++;
+    for (const pg of (r.trace && r.trace.pages) || []) m.outcomes[pg.outcome] = (m.outcomes[pg.outcome] || 0) + 1;
+    for (const x of (r.trace && r.trace.results) || []) if (/^δεν άνοιξε/.test(x.open || '')) { const pg = world.pages.find((y) => y.url === x.url); if (pg && pg.truthOf === o.k) { m.gateLost = m.gateLost || []; if (m.gateLost.length < 10) m.gateLost.push(`${o.name} ⇐ «${x.title}» (${x.open})`); } }
   }
   m.recall = m.trueShops ? Math.round((1000 * m.foundTrue) / m.trueShops) / 10 : 0;
   m.precision = m.hits ? Math.round((1000 * m.correct) / m.hits) / 10 : 0;

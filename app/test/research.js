@@ -576,6 +576,30 @@ function page(o) {
       eg.close();
       ok(by.bing === 'ok' && by.ddg === 'skipped' && by.yahoo === 'skipped' && all3.every((x) => x.bing === 'ok') && Date.now() - t0 < 6000, 'the next search right after: Bing waits its turn, DuckDuckGo / Yahoo are left out of this one (not waited for, not an error)', JSON.stringify(by));
     }
+    // (29/11 «ανοίγει πολλές άκυρες σελίδες») a result is opened only if what the engine shows speaks of our product
+    {
+      const rel = cf2.relevanceOf({ name: 'ΓΑΝΤΙΑ MECHANIX M-PACT ΜΑΥΡΑ', brand: 'MECHANIX', sku: 'MPT-55-010', ean: '' });
+      const w = (title, url) => cf2.worthOpening(rel, { title, url: url || 'https://a.gr/p/x' }).ok;
+      ok(w('Mechanix M-Pact Gloves Black') && w('ΓΑΝΤΙΑ M-PACT ΜΑΥΡΑ') && w('Γάντια MPT-55-010') && w('', 'https://a.gr/p/1') && w('Gloves', 'https://a.gr/mechanix-m-pact-black'),
+        'opened: brand + model («M-Pact» = MPACT), the model without the brand, our code, a result without a title, the address naming it');
+      ok(!w('Mechanix Original Gloves Black') && !w('Oakley Factory Pilot Gloves') && !w('Γάντια μοτοσυκλέτας'), 'not opened: the brand with another model, another brand, a title about something else');
+      ok(cf2.NOT_PRODUCT.test('https://shop.gr/product-category/gantia/') && cf2.NOT_PRODUCT.test('https://shop.gr/collections/gloves') && !cf2.NOT_PRODUCT.test('https://shop.gr/collections/gloves/products/m-pact') && cf2.NOT_PRODUCT.test('https://shop.gr/index.php?route=product/category&path=20') && !cf2.NOT_PRODUCT.test('https://shop.gr/product/mechanix-m-pact/'),
+        'categories, brands and collections are never opened as a product page; a product page is');
+      // a page of another product: its shop's extra data (WooCommerce Store API) is not asked for
+      let api = 0;
+      const wsrv = http.createServer((q, res) => {
+        if (q.url.startsWith('/wp-json')) { api++; res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('[]'); }
+        res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<html><head><link rel="stylesheet" href="/wp-content/plugins/woocommerce/x.css"><script type="application/ld+json">{"@type":"Product","name":"Oakley Factory Pilot","offers":{"price":"40","priceCurrency":"EUR"}}</script></head><body class="woocommerce">x</body></html>');
+      });
+      await new Promise((x) => wsrv.listen(0, '127.0.0.1', x));
+      const ex = require(APP + '/lib/extract');
+      const u = 'http://127.0.0.1:' + wsrv.address().port + '/product/oakley/';
+      const pA = await ex.fromUrl(u, { worth: () => false, timeout: 5000, retries: 0 });
+      const before = api;
+      await ex.fromUrl(u, { timeout: 5000, retries: 0 });
+      wsrv.close();
+      ok(pA.name === 'Oakley Factory Pilot' && before === 0 && api >= 1, 'another product\'s page: read once, its shop\'s API not asked (one request less); ours: asked as before', JSON.stringify([before, api]));
+    }
     // a shop's search that finds nothing with all the words → once more, looser (the code, the brand + the model)
     ok(cf2.shopLooseOf({ name: 'ΣΑΚΙΔΙΟ PENTAGON KYLER 36L ΜΑΥΡΟ', brand: 'PENTAGON', sku: 'K16110-01' }, 'PENTAGON KYLER 36L').join('|') === 'K16110-01|PENTAGON KYLER', 'looser asks: our code, then the brand and the model\'s main word (not «36L»)');
     const asked4 = [];
