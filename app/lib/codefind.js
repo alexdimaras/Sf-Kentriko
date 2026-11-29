@@ -377,7 +377,8 @@ function worthOpening(rel, r) {
   // (nothing to judge it by — no title, or one of a letter or two — : opened as before)
   if (!r || String((r.title || '') + (r.snippet || '')).replace(/[^A-Za-z0-9Α-Ωα-ωΆ-ώ]/g, '').length < 4) return { ok: true };
   let path = '';
-  try { path = decodeURIComponent(new URL(r.url).pathname).replace(/[-_/.+]+/g, ' '); } catch (_) { path = ''; }
+  // (the site's own name too: www.mil-tec.de says MIL-TEC)
+  try { const x = new URL(r.url); path = (x.hostname.replace(/^www\./, '').replace(/\.[a-z]{2,6}$/i, '') + ' ' + decodeURIComponent(x.pathname)).replace(/[-_/.+]+/g, ' '); } catch (_) { path = ''; }
   const text = `${r.title || ''} ${r.snippet || ''} ${path}`;
   const squashed = U.foldKey(text).replace(/[^A-Z0-9Α-Ω]/g, '');
   if (rel.ean && text.replace(/\D/g, ' ').split(/\s+/).some((x) => x === rel.ean || x === rel.ean.replace(/^0/, ''))) return { ok: true, why: 'ean' };
@@ -684,7 +685,9 @@ async function lookUp(it, io) {
       if (cls === 'compare' && (!/\/(s|item)\/\d+\//.test(r.url) || (perHost.get(host) || 0) >= 1)) { tried.add(nu); rec.open = 'σύγκριση τιμών: μία σελίδα προϊόντος'; continue; }
       if ((perHost.get(host) || 0) >= L.perHost) { tried.add(nu); rec.open = 'όριο σελίδων του site'; continue; }
       // (the catalogs' pages were matched already; anything else: does its title speak of our product at all?)
-      if (r.engine !== 'catalog' && L.gate !== false) { const w = worthOpening(rel, r); if (!w.ok) { sum.notOpened = (sum.notOpened || 0) + 1; rec.open = 'δεν άνοιξε: ' + w.why; continue; } }
+      // (the maker's own site, a supplier, a known competitor: always opened — the maker's page of our model often names
+      //  it otherwise, «US Assault Pack SM», and has our code only on its variants: CI 29/11, test/variants.js)
+      if (r.engine !== 'catalog' && L.gate !== false && !['maker', 'supplier', 'competitor'].includes(cls)) { const w = worthOpening(rel, r); if (!w.ok) { sum.notOpened = (sum.notOpened || 0) + 1; rec.open = 'δεν άνοιξε: ' + w.why; continue; } }
       // over this search's limit: NOT marked as tried — the next search that brings it may open it (it used to be lost)
       if (pages.length >= L.pagesPerQuery || sum.opened + pages.length >= maxPages) { rec.open = 'όριο σελίδων'; continue; }
       tried.add(nu);
