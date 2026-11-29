@@ -92,7 +92,7 @@ function targets() {
 
 // ---------- web search ----------
 class Blocked extends Error {}
-const serverErrs = {}, downUntil = {};
+const serverErrs = {}, downUntil = {}, downDay = {};
 const DOWN_AFTER = 3, DOWN_MS = 60 * 60000;
 // an engine that turns us away: forbidden, too many, unavailable, «accepted, later», and Yahoo's own «999»
 const REFUSED = [403, 429, 503, 202, 999];
@@ -315,9 +315,16 @@ async function searchWide0(q, state) {
     } catch (e) {
       // an engine that answers «server error» (5xx) again and again does not work for us (seen 28/11: Yahoo, 2.895
       // times in a day): after 3 in a row it rests an hour — on this machine and, through the supervisor, on all its runners
-      if (e.status >= 500 && e.status < 600 && !eng.api && (serverErrs[eng.id] = (serverErrs[eng.id] || 0) + 1) >= DOWN_AFTER) {
-        serverErrs[eng.id] = 0; downUntil[eng.id] = Date.now() + DOWN_MS; state.blocked.add(eng.id); tellBlocked(eng.id, 'down');
-        engines.push({ id: eng.id, state: 'blocked', why: 'down', error: 'HTTP ' + e.status + ` ${DOWN_AFTER} φορές στη σειρά: παύση 1 ώρας` });
+      // (also a network that does not connect again and again — seen 29/11: DuckDuckGo 1.850 «δίκτυο» in a day; an
+      //  engine that keeps failing rests longer each time it fails again the same day: 1 h, 3 h, 6 h)
+      const netErr = !e.status && !(e instanceof Blocked) && (e.network || /άργησε|σύνδεση|δεν βρέθηκε το|ECONN|socket/i.test(String(e.message)));
+      if (((e.status >= 500 && e.status < 600) || netErr) && !eng.api && (serverErrs[eng.id] = (serverErrs[eng.id] || 0) + 1) >= DOWN_AFTER) {
+        serverErrs[eng.id] = 0;
+        const today = (downDay[eng.id] = downDay[eng.id] && Date.now() - downDay[eng.id].at < 864e5 ? downDay[eng.id] : { at: Date.now(), n: 0 });
+        today.n++;
+        const ms = [DOWN_MS, 3 * DOWN_MS, 6 * DOWN_MS][Math.min(2, today.n - 1)];
+        downUntil[eng.id] = Date.now() + ms; state.blocked.add(eng.id); tellBlocked(eng.id, 'down');
+        engines.push({ id: eng.id, state: 'blocked', why: 'down', error: (e.status ? 'HTTP ' + e.status : 'δίκτυο') + ` ${DOWN_AFTER} φορές στη σειρά: παύση ${Math.round(ms / 3600000)} ώρ.` });
       } else if (e.quota) engines.push({ id: eng.id, state: 'quota', error: e.message });
       // what went wrong, in kinds (spec 2.0 P1): a limit of the rate (429) apart from a refusal, a network that did not
       // connect apart from an answer of the engine, a page that could not be read
@@ -581,4 +588,4 @@ function dismiss(key, undo) {
   return { ok: true };
 }
 
-module.exports = { qget, qreset, QCACHE_MS, downUntil, consentPage, REFUSED, askPermit, apiEngines, MARKETPLACE, parseYahoo, count, targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor, search, searchWide, NEVER, Blocked };
+module.exports = { resetEngineErrors: () => { for (const o of [serverErrs, downUntil, downDay]) for (const k of Object.keys(o)) delete o[k]; }, qget, qreset, QCACHE_MS, downUntil, consentPage, REFUSED, askPermit, apiEngines, MARKETPLACE, parseYahoo, count, targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor, search, searchWide, NEVER, Blocked };

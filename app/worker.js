@@ -305,7 +305,7 @@ async function supervise() {
   const floorOf = (e) => FLOOR[e] || MIN_GAP, ceilOf = (e) => CEIL[e] || MAX_GAP;
   const gapBy = {};
   let okSince = Date.now();
-  const lastBy = {}, pausedUntil = {}, engSeen = new Set();
+  const lastBy = {}, pausedUntil = {}, engSeen = new Set(), downDay = {};
   let stopping = false, paused = false, dormant = false;
   // one question to this computer's Ollama at a time, whichever runner asks (it is one program, one memory)
   const aiQueue = [];
@@ -348,8 +348,11 @@ async function supervise() {
         pausedUntil[m.eng] = Date.now() + 6 * 3600000; log(`η μηχανή αναζήτησης ${m.eng} ζητά συγκατάθεση cookies: παύση 6 ωρών`);
       } else if (m.t === 'blocked' && m.why === 'down') {
         // «server error» again and again (Yahoo 28/11): an hour for all the runners, then tried again
-        tell('SEARCH_DOWN_' + String(m.eng).toUpperCase().replace(/[^A-Z0-9]/g, ''), 'warn', `η μηχανή αναζήτησης ${m.eng} απαντά συνέχεια «σφάλμα διακομιστή»: παύση 1 ώρας (οι άλλες συνεχίζουν)`, 'search');
-        pausedUntil[m.eng] = Date.now() + 60 * 60000; log(`η μηχανή αναζήτησης ${m.eng} απαντά συνέχεια σφάλμα διακομιστή: παύση 1 ώρας`);
+        tell('SEARCH_DOWN_' + String(m.eng).toUpperCase().replace(/[^A-Z0-9]/g, ''), 'warn', `η μηχανή αναζήτησης ${m.eng} αποτυγχάνει συνέχεια (σφάλμα διακομιστή ή δικτύου): παύση 1–6 ωρών (οι άλλες συνεχίζουν)`, 'search');
+        // (again the same day: longer each time — 1 h, 3 h, 6 h; a new day starts at 1 h)
+        const dd = (downDay[m.eng] = downDay[m.eng] && Date.now() - downDay[m.eng].at < 864e5 ? downDay[m.eng] : { at: Date.now(), n: 0 }); dd.n++;
+        const hrs = [1, 3, 6][Math.min(2, dd.n - 1)];
+        pausedUntil[m.eng] = Date.now() + hrs * 3600000; log(`η μηχανή αναζήτησης ${m.eng} αποτυγχάνει συνέχεια (διακομιστής / δίκτυο): παύση ${hrs} ώρ.`);
       } else if (m.t === 'blocked') { tell('SEARCH_BLOCKED_' + String(m.eng).toUpperCase().replace(/[^A-Z0-9]/g, ''), 'warn', `η μηχανή αναζήτησης ${m.eng} ζήτησε παύση (10 λεπτά, μετά πιο αργά)`, 'search'); pausedUntil[m.eng] = Date.now() + 10 * 60000; gapBy[m.eng] = Math.min(ceilOf(m.eng), (gapBy[m.eng] || Math.max(START_GAP, floorOf(m.eng))) * 2); okSince = Date.now(); log(`η μηχανή αναζήτησης ${m.eng} ζήτησε παύση: 10 λεπτά, μετά πιο αργά (${gapBy[m.eng]} ms)`); }
       else if (m.t === 'ailock') { aiQueue.push([p, m.id]); nextAi(); }
       else if (m.t === 'aicancel') { const k = aiQueue.findIndex(([q, id]) => q === p && id === m.id); if (k >= 0) aiQueue.splice(k, 1); }

@@ -1120,6 +1120,7 @@ async function aiWhy() {
  * the daily copy, the cloud machine itself, our two WooCommerce sites.
  */
 const LASTWHY = { down: 'σφάλματα διακομιστή στη σειρά (παύση 1 ώρας)', consent: 'σελίδα συγκατάθεσης cookies', ratelimit: 'όριο ρυθμού', refused: 'άρνηση', network: 'δίκτυο', parser: 'η σελίδα δεν διαβάστηκε', http: 'σφάλμα HTTP', other: 'σφάλμα', unrecognized: 'όχι σελίδα αποτελεσμάτων' };
+const fmtN = (n) => Number(n || 0).toLocaleString('el-GR');
 function servicesView() {
   const out = {};
   const H = require('./lib/health').view();
@@ -1219,7 +1220,15 @@ async function systemStatus() {
   // image — and every computer got «HTTP 400»)
   // SearXNG on the PC: running, being set up (and which step), or why not
   { const sx = require('./lib/searxng').view();
-    if (sx.on && sx.ready) add('searxng', 'SearXNG (μηχανή αναζήτησης στον υπολογιστή)', true, 'ok', `Τρέχει (${sx.url}): DuckDuckGo, Google, Brave, Qwant μαζί — μία ακόμα μηχανή της έρευνας.`);
+    // (what it really did, the last 24 hours: its searches and what each engine inside it brought — 29/11 «να είναι
+    //  εμφανές ότι λειτουργεί και τι μηχανές χρησιμοποιεί»)
+    let sxe = null;
+    try { sxe = require('./lib/codefind').engineView().searxng || null; } catch (_) { sxe = null; }
+    const IN = { 'google cse': 'Google', google: 'Google', brave: 'Brave', qwant: 'Qwant', duckduckgo: 'DuckDuckGo', 'duckduckgo web': 'DuckDuckGo', bing: 'Bing', startpage: 'Startpage', mojeek: 'Mojeek' };
+    const inner = sxe && sxe.inner ? Object.entries(sxe.inner).reduce((m, [k, v]) => { const n = IN[k] || k; m[n] = (m[n] || 0) + v; return m; }, {}) : {};
+    const inTxt = Object.entries(inner).sort((a1, b1) => b1[1] - a1[1]).map(([k, v]) => `${k} ${fmtN(v)}`).join(' · ');
+    const downTxt = sxe && sxe.innerDown ? Object.entries(sxe.innerDown).sort((a1, b1) => b1[1] - a1[1]).map(([k, v]) => `${IN[k] || k} ×${fmtN(v)}`).join(', ') : '';
+    if (sx.on && sx.ready) add('searxng', 'SearXNG (μηχανή αναζήτησης στον υπολογιστή)', true, 'ok', `✓ Τρέχει (${sx.url})` + (sxe && sxe.ok ? ` · 24 ώρες: ${fmtN(sxe.ok)} αναζητήσεις → ${fmtN(sxe.results)} αποτελέσματα` : ' · περιμένει την πρώτη έρευνα') + (inTxt ? ` · αποτελέσματα ανά μηχανή μέσα του: ${inTxt}` : ' · μηχανές μέσα του: DuckDuckGo, Google, Brave, Qwant') + (downTxt ? ` · δεν απάντησαν κάποιες φορές: ${downTxt}` : '') + '.');
     else if (sx.on && sx.error) add('searxng', 'SearXNG (μηχανή αναζήτησης στον υπολογιστή)', false, 'warn', `Δεν στήθηκε (${sx.step || '—'}): ${sx.error}. Ξαναδοκιμάζει στην επόμενη εκκίνηση· οι άλλες μηχανές δουλεύουν κανονικά.`);
     else if (sx.on) add('searxng', 'SearXNG (μηχανή αναζήτησης στον υπολογιστή)', false, 'unknown', `Στήνεται μόνο του (μία φορά, 5–10 λεπτά): ${sx.step || 'ξεκινά σε λίγο'}.`);
     { const sl = items.find((x) => x.id === 'searxng'); if (sl && sx.on) sl.actions = [{ label: 'Αρχείο καταγραφής SearXNG', get: '/api/system/log?which=searxng' }]; } }
@@ -1526,6 +1535,7 @@ function serveStatic(req, res, url) {
   });
 }
 
+let GATEWAY = false;
 const server = http.createServer((req, res) => {
   const host = String(req.headers.host || '').toLowerCase();
   if (SERVER) {
@@ -1540,6 +1550,10 @@ const server = http.createServer((req, res) => {
     if (origin && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) return send(res, 403, 'Forbidden', 'text/plain');
   }
   const url = new URL(req.url, 'http://127.0.0.1');
+  if (GATEWAY) {
+    if (url.pathname === '/ping') return send(res, 200, { app: 'sf-kentro', gateway: true, version: VERSION });
+    return send(res, 200, require('./lib/gateway').page(), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
+  }
   if (url.pathname === '/ping') { const e = engine.status(); return send(res, 200, { app: 'sf-kentro', version: VERSION, sha: build.sha.slice(0, 12), local: require('./lib/localapp').view().current, branch: build.branch, workerRev: WORKER_REV, up: Math.round(process.uptime()), starting, ready: e.ready, busy: e.busy, step: e.step || '', buildMs: e.buildMs || 0, bootMs: e.bootMs, mem: Math.round(process.memoryUsage().rss / 1048576), heap: Math.round(process.memoryUsage().heapUsed / 1048576), ext: Math.round(process.memoryUsage().external / 1048576), lag: lagMax(), store: (() => { const c = cloudsave.status(); return !c.enabled ? 'disk' : c.where === 'βάση δεδομένων' ? (c.error ? 'db-error' : c.loadedAt ? 'db' : 'db-starting') : 'github'; })() }); }
   if (url.pathname.startsWith('/r/')) return serveReport(req, res, url);
   if (url.pathname.startsWith('/api/')) { uiSeen = true; return handleApi(req, res, url); }
@@ -1568,6 +1582,10 @@ function listen(p, tries) {
     console.log('  Running at ' + url + (SERVER ? '  (listening on ' + BIND + ':' + p + ')' : ''));
     console.log('  Data folder: ' + store.dir());
     if (SERVER) return cloudData().then(() => {
+      // the program lives on the shop's PC: the cloud is only its fixed door for the phone (lib/gateway.js) — no second
+      // program on the same data, no research, no writes
+      const gw = require('./lib/gateway');
+      if (gw.shouldGateway()) { GATEWAY = true; gw.start(); console.log('  Gateway: the program runs on the shop PC — this is only the fixed address for the phone.'); return; }
       const code = users.ensureAdmin();
       if (code) { console.log(''); console.log('  FIRST START: open the program in a browser and use this setup code: ' + code); console.log('  ΠΡΩΤΗ ΕΚΚΙΝΗΣΗ: άνοιξε το πρόγραμμα στον browser και γράψε τον κωδικό: ' + code); }
       const others = connectUrls();
@@ -1674,6 +1692,8 @@ function afterStart() {
   // the photos of the photo proposals, fingerprinted in the background (the same picture under another name: lib/photohash.js)
   if (process.env.SFK_PHOTO_HASH !== '0') engine.ready().then(() => require('./lib/photohash').start()).catch(() => {});
   try { require('./lib/localapp').start(); } catch (_) { /* never stops the program */ }
+  // (the PC is the program: its phone link to the database, for the cloud's fixed door)
+  try { if (require('./lib/localapp').canRestart()) require('./lib/gateway').startBeat(); } catch (_) { /* never stops the program */ }
   // SearXNG on the shop's PC (Windows, the program on the PC only): set up by itself once, started with the program
   engine.ready().then(() => { try { require('./lib/searxng').start(); } catch (_) { /* said in Σύστημα */ } }).catch(() => {});
   process.on('exit', () => { try { require('./lib/searxng').stop(); } catch (_) { /* nothing running */ } });

@@ -405,7 +405,7 @@ const section = (t) => console.log('\n' + t);
     gh.close(); delete process.env.SFK_LOCAL; delete process.env.SFK_LOCAL_SHA; delete process.env.SFK_ALLOW_PRIVATE;
     ok(!LA.canRestart(), 'not started by the launcher: «Ενημέρωση τώρα» is not offered (the program would only stop)');
     const SV = fs.readFileSync(path.join(APP, 'server.js'), 'utf8'), VS = fs.readFileSync(path.join(APP, 'public', 'js', 'v-settings.js'), 'utf8');
-    ok(SV.includes("'POST /api/system/check-update'") && SV.includes("label: 'Έλεγχος για ενημέρωση'") && /PIN = \['program', 'phone'\]/.test(VS) && /const waitRestart/.test(VS) && /setTimeout\(tick, 5000\)/.test(fs.readFileSync(path.join(APP, 'lib', 'localapp.js'), 'utf8')),
+    ok(SV.includes("'POST /api/system/check-update'") && SV.includes("label: 'Έλεγχος για ενημέρωση'") && /PIN = \['program', 'searxng', 'phone'\]/.test(VS) && /const waitRestart/.test(VS) && /setTimeout\(tick, 5000\)/.test(fs.readFileSync(path.join(APP, 'lib', 'localapp.js'), 'utf8')),
       'the version line is always in sight with «Έλεγχος για ενημέρωση» (a plain answer now), the check runs 5″ after the start and every 10′, and after an update / restart the page waits and opens again by itself (28/11 «δεν βγάζει ποτέ το ενημέρωση»)');
   }
 
@@ -502,6 +502,32 @@ const section = (t) => console.log('\n' + t);
       'one shop: reliable for EAN, unreliable for codes, photos apart (12/12 = 76% lower bound: «limited», never «100%»)', JSON.stringify(g && [g.level, g.fields.gtin.low, g.fields.sku.low, g.fields.photo.low]));
     ok(n && n.level === 'unconfirmed', 'fewer than 10 checked → «Ανεπιβεβαίωτη» (never a 100% from 4)');
     store.write('fixes', keepF || {}); store.write('photo-checks', keepP || { items: {} });
+  }
+
+  section('Ο υπολογιστής είναι το πρόγραμμα· το cloud μόνο η σταθερή πόρτα για το κινητό (29/11)');
+  {
+    const GW = require(APP + '/lib/gateway');
+    const now = new Date().toISOString(), old = new Date(Date.now() - 40 * 864e5).toISOString();
+    ok(GW.shouldGateway({ mode: 'pc', at: now }) && !GW.shouldGateway({ mode: 'pc', at: old }) && !GW.shouldGateway(null), 'the cloud is only the door when the PC said «I am the program» this month (a PC not seen for a month: the cloud is the program again)');
+    process.env.SFK_GATEWAY = '0'; ok(!GW.shouldGateway({ mode: 'pc', at: now }), 'SFK_GATEWAY=0 on the cloud: the full program'); delete process.env.SFK_GATEWAY;
+    const go = GW.page({ mode: 'pc', phone: 'https://abc-def-ghi.trycloudflare.com', at: now });
+    const off = GW.page({ mode: 'pc', phone: 'https://abc-def-ghi.trycloudflare.com', at: new Date(Date.now() - 20 * 60000).toISOString(), host: 'STUDIODESKTOP' });
+    const evil = GW.page({ mode: 'pc', phone: 'https://evil.example.com', at: now });
+    ok(/location\.replace\("https:\/\/abc-def-ghi\.trycloudflare\.com"\)/.test(go) && /δεν απαντά τώρα/.test(off) && /STUDIODESKTOP/.test(off) && !/evil\.example/.test(evil.replace(/<script>[\s\S]*<\/script>/, '')) && !/location\.replace/.test(evil),
+      'the door sends the phone to the PC\'s current link; the PC off → «δεν απαντά τώρα» (tries again by itself); never to an address that is not the PC\'s tunnel');
+    // a whole program started as the cloud, with the PC's sign in its data: every address is the door
+    const gtmp = path.join(tmp, 'gw'); fs.mkdirSync(path.join(gtmp, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(gtmp, 'data', 'pc-primary.json'), JSON.stringify({ mode: 'pc', phone: 'https://abc-def-ghi.trycloudflare.com', at: now, host: 'STUDIODESKTOP' }));
+    const gport = 19900 + Math.floor(Math.random() * 90);
+    const { spawn } = require('child_process');
+    const gs = spawn(process.execPath, [path.join(APP, 'server.js')], { env: Object.assign({}, process.env, { SFK_MODE: 'server', SFK_PORT: String(gport), SFK_DATA: path.join(gtmp, 'data'), APPDATA: path.join(gtmp, 'cfg'), SFK_NO_AUTOSYNC: '1', SFK_ADMIN_USER: 'admin', SFK_ADMIN_PASSWORD: 'Test-pass-123456', SFK_LOCAL: '' }) });
+    let glog = ''; gs.stdout.on('data', (b) => { glog += b; }); gs.stderr.on('data', (b) => { glog += b; });
+    for (let i = 0; i < 100 && !/Gateway:/.test(glog); i++) await new Promise((r) => setTimeout(r, 100));
+    const home = await fetch(`http://127.0.0.1:${gport}/`).then((r) => r.text()).catch(() => '');
+    const api = await fetch(`http://127.0.0.1:${gport}/api/session`).then((r) => r.text()).catch(() => '');
+    const ping = await fetch(`http://127.0.0.1:${gport}/ping`).then((r) => r.json()).catch(() => ({}));
+    gs.kill();
+    ok(/Gateway:/.test(glog) && /trycloudflare/.test(home) && /trycloudflare/.test(api) && ping.gateway === true && !/Ready:/.test(glog), 'started as the cloud: no second program on the same data (no screens\' data, no queue) — every address answers with the door', glog.slice(-300));
   }
 
   console.log(`\n${passes} ok, ${fails} failed`);

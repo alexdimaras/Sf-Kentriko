@@ -413,12 +413,24 @@ function page(o) {
       const y5 = http.createServer((q, res) => { res.writeHead(500, { 'Content-Type': 'text/html' }); res.end('oops'); });
       await new Promise((x) => y5.listen(0, '127.0.0.1', x));
       process.env.SFK_SEARCH_YAHOO = 'http://127.0.0.1:' + y5.address().port + '/search';
+      sfw.resetEngineErrors(); // (the network error of the test before is not part of this one)
       const seen5 = [];
       for (let i = 0; i < 4; i++) { const rr = await sfw.searchWide('nitecore mh40 e' + i, { blocked: new Set(), used: new Set() }); seen5.push((rr.engines || []).find((e) => e.id === 'yahoo')); }
       process.env.SFK_SEARCH_YAHOO = oldY; y5.close();
       ok(seen5[0].state === 'error' && seen5[1].state === 'error' && seen5[2].state === 'blocked' && seen5[2].why === 'down' && seen5[3].state === 'paused' && sfw.downUntil.yahoo > Date.now() + 50 * 60000,
         'Yahoo answering «server error» 3 times in a row → a pause of an hour (not 2.895 errors a day); the other engines go on', JSON.stringify(seen5));
       delete sfw.downUntil.yahoo;
+      // a network that does not connect, again and again (DuckDuckGo 29/11: 1.850 in a day) → a pause too; again the same day → longer
+      sfw.resetEngineErrors();
+      process.env.SFK_SEARCH_YAHOO = 'http://127.0.0.1:9/closed';
+      const net = [];
+      for (let i = 0; i < 3; i++) { const rr = await sfw.searchWide('nitecore mh40 n' + i, { blocked: new Set(), used: new Set() }); net.push((rr.engines || []).find((e) => e.id === 'yahoo')); }
+      const first = sfw.downUntil.yahoo - Date.now();
+      delete sfw.downUntil.yahoo;
+      for (let i = 0; i < 3; i++) await sfw.searchWide('nitecore mh40 m' + i, { blocked: new Set(), used: new Set() });
+      const second = sfw.downUntil.yahoo - Date.now();
+      process.env.SFK_SEARCH_YAHOO = oldY; sfw.resetEngineErrors();
+      ok(net[2].state === 'blocked' && net[2].why === 'down' && first > 50 * 60000 && first < 70 * 60000 && second > 2.5 * 3600000, 'a network that does not connect 3 times in a row → a pause of 1 h; again the same day → 3 h (then 6 h)', JSON.stringify([net[2], Math.round(first / 60000), Math.round(second / 60000)]));
     }
     {
       // the memory of searches (28/11 §21): a product cut in the middle is taken up again without the same questions

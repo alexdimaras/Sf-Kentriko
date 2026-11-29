@@ -287,7 +287,7 @@
           clear(sysList);
           // the system's own lines and the outside services it does not already say (each engine, each site)
           const rows = lastSys.items.concat(lastLive ? L.serviceLines(lastLive) : []);
-          const PIN = ['program', 'phone'], pin = rows.filter((x) => PIN.includes(x.id) && x.level === 'ok'); // (the program's version and buttons, the phone link: always in sight — never folded in «εντάξει»)
+          const PIN = ['program', 'searxng', 'phone'], pin = rows.filter((x) => PIN.includes(x.id) && x.level === 'ok'); // (the program's version and buttons, the phone link: always in sight — never folded in «εντάξει»)
           const look = rows.filter((x) => x.level !== 'ok' && x.state !== 'disabled'), fine = rows.filter((x) => (x.level === 'ok' || x.state === 'disabled') && !PIN.includes(x.id));
           const all = LVL[lastSys.level] || LVL.unknown;
           // «not checked yet» (just after a start: the checks run by themselves in a minute) — one line, not four
