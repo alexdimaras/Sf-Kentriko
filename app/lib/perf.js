@@ -38,6 +38,9 @@ function policy(m) {
   if (ram >= 92 && used !== 'gentle') { used = 'gentle'; why.push('μνήμη σχεδόν γεμάτη'); }
   // the processor busy with the person's own work (not ours): one step down
   if ((Number(m && m.cpuPct) || 0) >= 90 && used !== 'gentle') { used = ORDER[ORDER.indexOf(used) - 1]; why.push(`επεξεργαστής ${m.cpuPct}%`); }
+  // (29/11 the owner: «στο τέρμα όταν δεν κάνω κάτι στο PC και τη νύχτα») someone works on it now: «Ενίσχυση» waits —
+  // «Κανονική» until the keyboard / mouse rest 2 minutes or it is night (the pace of the engines is the same: little is lost)
+  if (m && m.active && used === 'boost') { used = 'normal'; why.push('δουλεύεις στο PC (ενίσχυση ξανά όταν σταματήσεις ή τη νύχτα)'); }
   const P = PROFILES[used];
   const cpus = Math.max(1, Number(m && m.cpus) || 1);
   let slots = Math.max(1, Math.min(P.maxSlots, Math.round(cpus * P.share)));

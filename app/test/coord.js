@@ -1,5 +1,5 @@
 'use strict';
-process.env.SFK_QCACHE = '0'; // (the memory of searches is off in the tests: every scenario asks its own mock engines — it has its own test)
+process.env.SFK_QCACHE = '0'; process.env.SFK_COMPARE = process.env.SFK_COMPARE || '0'; // (Skroutz / BestPrice: not asked in the tests unless a test points them to a mock) // (the memory of searches is off in the tests: every scenario asks its own mock engines — it has its own test)
 process.env.SFK_DDG_GAP_MS = process.env.SFK_DDG_GAP_MS || '1200'; // (the mock DuckDuckGo at the common pace; the real one: 8″)
 // the little shops of the tests run on this machine: the program may open private addresses here (never in use)
 process.env.SFK_ALLOW_PRIVATE = '1';
@@ -306,6 +306,19 @@ async function makeBackend() {
     const one = await coord.enqueue('codes.one', { items: [{ k: 'sf:1' }] }, { priority: 40, by: 'person' });
     const q = await coord.claim(pcA.id, 1, ['codes.one']);
     ok(q.length === 1 && q[0].id === one.id, 'the research of one product a person asked for is taken at once on the quick lane', JSON.stringify(q.map((x) => x.type)));
+    // (29/11: LEASE_EXPIRED after every update of the PC) its worker starts again → what the old process held goes back
+    // to the queue at once, without using up a try
+    {
+      await coord.hello(pcA.id, { boot: 1000 });
+      const held = (await coord.workersView()).find((x) => x.id === pcA.id).jobs.length;
+      const tries = (await coord.rawJob(fill[0].id)).attempts;
+      await coord.hello(pcA.id, { boot: Date.now() + 5000 });
+      const back = await coord.rawJob(fill[0].id);
+      ok(held >= 4 && back.status === 'queued' && back.attempts === tries - 1 && /ξεκίνησε ξανά/.test(back.error) && (await coord.workersView()).find((x) => x.id === pcA.id).jobs.length === 0,
+        'a worker that started again: the jobs of its old process back in the queue at once, the try not lost', JSON.stringify([held, back.status, tries, back.attempts]));
+      await coord.hello(pcA.id, { boot: Date.now() + 5000 });
+      ok((await coord.rawJob(fill[1].id)).status === 'queued', 'the same start said again changes nothing more');
+    }
     await coord.revoke(pcA.id);
   }
 

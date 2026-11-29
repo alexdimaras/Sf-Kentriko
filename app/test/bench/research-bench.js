@@ -76,12 +76,13 @@ for (let i = 0; i < 40; i++) world.pages.push({ url: `https://www.skroutz.gr/s/$
 
 // ---------- two search engines over this world ----------
 const fold = (s) => String(s || '').toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Z0-9Α-Ω ]+/g, ' ').split(/\s+/).filter(Boolean);
-let searches = 0, opened = 0;
-function engine(q, variant) {
+let searches = 0, opened = 0, shopAsks = 0;
+function engine(q, variant, onlyHost) {
   const qt = fold(q);
   const flatQ = q.toUpperCase().replace(/[^A-Z0-9]/g, '');
   const scored = [];
   for (const p of world.pages) {
+    if (onlyHost && p.host !== onlyHost) continue;
     const pt = new Set(fold(p.title + ' ' + ((p.data && (p.data.sku + ' ' + p.data.ean)) || '')));
     let s = qt.filter((t) => pt.has(t)).length / Math.max(1, qt.length);
     if (flatQ.length >= 6 && p.data && [p.data.sku, p.data.ean].some((c) => String(c || '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === flatQ)) s += 1;
@@ -103,6 +104,8 @@ function makeIO() {
       out.engines = [{ id: 'ddg', state: 'ok', n: a.length }, fail ? { id: 'bing', state: 'error', error: 'timeout' } : { id: 'bing', state: 'ok', n: b.length }];
       return out;
     },
+    // (έρευνα v2 «στάδιο 2») a shop's own search: the pages of that shop only, by the words of the query
+    shopSearch: async (host, q) => { shopAsks++; return { kind: 'woo', list: engine(q, 0, host).map((x) => ({ url: x.url, title: '' })) }; },
     page: async (url) => {
       opened++;
       const p = world.pages.find((x) => x.url === url);
@@ -121,8 +124,14 @@ function oldEngine() {
   fs.writeFileSync(f, src);
   return require(f);
 }
-async function measure(cf, label, limits) {
-  searches = 0; opened = 0;
+// the shops a brand was found at before (as the history of the program would say): those carrying ≥3 of its products
+function shopsOfBrand(brand) {
+  const by = new Map();
+  for (const o of world.ours) if (o.truth.brand === brand) for (const h of o.shops) by.set(h, (by.get(h) || 0) + 1);
+  return [...by].filter(([, n]) => n >= 3).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([h]) => h);
+}
+async function measure(cf, label, limits, withShops) {
+  searches = 0; opened = 0; shopAsks = 0;
   seed = 777; // the same failures for both
   for (const p of world.pages) if (p.truthOf) p.fails = (p.url.length * 7) % 9 === 0;
   const io = makeIO();
@@ -130,7 +139,8 @@ async function measure(cf, label, limits) {
   const m = { label, products: world.ours.length, trueShops: 0, foundTrue: 0, hits: 0, correct: 0, wrong: 0, wrongList: [], newSku: 0, wrongSku: 0, newEan: 0, wrongEan: 0, newPhotos: 0, complete: 0, partial: 0, none: 0, withHit: 0 };
   const cfNew = require(path.join(APP, 'lib', 'codefind'));
   for (const o of world.ours) {
-    const r = await cf.lookUp({ k: o.k, name: o.name, brand: o.brand, sku: o.sku, ean: o.ean, price: o.price, needs: o.needs }, io);
+    if (!withShops) delete io.shopSearch;
+    const r = await cf.lookUp({ k: o.k, name: o.name, brand: o.brand, sku: o.sku, ean: o.ean, price: o.price, needs: o.needs, shops: withShops ? shopsOfBrand(o.truth.brand) : [] }, io);
     m.trueShops += o.shops.size;
     const hosts = new Set();
     for (const h of r.hits) {
@@ -150,7 +160,7 @@ async function measure(cf, label, limits) {
   }
   m.recall = m.trueShops ? Math.round((1000 * m.foundTrue) / m.trueShops) / 10 : 0;
   m.precision = m.hits ? Math.round((1000 * m.correct) / m.hits) / 10 : 0;
-  m.searches = searches; m.pagesOpened = opened;
+  m.searches = searches; m.pagesOpened = opened; m.shopAsks = shopAsks;
   return m;
 }
 
@@ -158,12 +168,12 @@ async function measure(cf, label, limits) {
   require(path.join(APP, 'lib', 'store')).init();
   const cfNow = require(path.join(APP, 'lib', 'codefind'));
   // --light: also the lighter plan of the small cloud machine (lib/codefind.js LIGHT)
-  const res = [await measure(oldEngine(), `παλιά μηχανή (${oldRev})`), await measure(cfNow, 'νέα μηχανή')].concat(args.includes('--light') ? [await measure(cfNow, 'νέα, ελαφριά (cloud)', cfNow.lightLimits())] : []);
+  const res = [await measure(oldEngine(), `παλιά μηχανή (${oldRev})`), await measure(cfNow, 'νέα μηχανή')].concat(args.includes('--shops') ? [await measure(cfNow, 'νέα + καταστήματα', null, true)] : []).concat(args.includes('--light') ? [await measure(cfNow, 'νέα, ελαφριά (cloud)', cfNow.lightLimits())] : []);
   if (asJson) { console.log(JSON.stringify(res, null, 2)); return; }
   const rows = [
     ['Προϊόντα', 'products'], ['Καταστήματα που έχουν πραγματικά το ίδιο', 'trueShops'], ['Βρέθηκαν (σωστά καταστήματα)', 'foundTrue'], ['Recall %', 'recall'], ['Αντιστοιχίσεις «ίδιο»', 'hits'], ['Σωστές', 'correct'],
     ['Λανθασμένες', 'wrong'], ['Precision %', 'precision'], ['Νέα SKU (2 πηγές, σωστά)', 'newSku'], ['SKU λάθος', 'wrongSku'], ['Νέα EAN (2 πηγές, σωστά)', 'newEan'], ['EAN λάθος', 'wrongEan'],
-    ['Νέες φωτογραφίες (≥2 πηγές)', 'newPhotos'], ['Πλήρεις έρευνες', 'complete'], ['Με ελλείψεις', 'partial'], ['Χωρίς αποτέλεσμα', 'none'], ['Αναζητήσεις', 'searches'], ['Σελίδες που άνοιξαν', 'pagesOpened']];
+    ['Νέες φωτογραφίες (≥2 πηγές)', 'newPhotos'], ['Πλήρεις έρευνες', 'complete'], ['Με ελλείψεις', 'partial'], ['Χωρίς αποτέλεσμα', 'none'], ['Αναζητήσεις', 'searches'], ['Αναζητήσεις μέσα σε καταστήματα', 'shopAsks'], ['Σελίδες που άνοιξαν', 'pagesOpened']];
   console.log('Μέτρηση σε συνθετικό κόσμο με γνωστή απάντηση (όχι ζωντανό internet)\n');
   console.log('                                              ' + res.map((r) => r.label.padStart(22)).join(''));
   for (const [t, k] of rows) console.log(t.padEnd(46) + res.map((r) => String(r[k]).padStart(22)).join(''));

@@ -347,6 +347,8 @@ function cleanCaps(caps) {
     // why its Ollama can / cannot answer (shown in Ρυθμίσεις → Υπολογιστές and in the AI test)
     ollamaInfo: c.ollamaInfo && typeof c.ollamaInfo === 'object' ? { ok: !!c.ollamaInfo.ok, version: String(c.ollamaInfo.version || '').slice(0, 20), error: String(c.ollamaInfo.error || '').slice(0, 200), at: Number(c.ollamaInfo.at) || 0 } : null,
     rev: String(c.rev || '').slice(0, 20),
+    // when its worker process started (a worker from 2026-11-29b on): a new one = the old one's jobs are gone
+    boot: Math.max(0, Number(c.boot) || 0),
   };
 }
 /** The worker of a token (constant-time compare of the hashes), or null. */
@@ -390,7 +392,32 @@ async function setPerf(id, profile) {
   changed();
   return true;
 }
-async function hello(workerId, caps) { const w = await backend.worker(workerId); if (!w) return null; await touchWorker(w, caps || {}); changed(); return w; }
+async function hello(workerId, caps) {
+  const w = await backend.worker(workerId);
+  if (!w) return null;
+  const before = Number(w.caps && w.caps.boot) || 0, boot = Number(caps && caps.boot) || 0;
+  await touchWorker(w, caps || {});
+  // (29/11: LEASE_EXPIRED ×60 a day, failed research «σταμάτησε να απαντά» after every update or restart of the PC) The
+  // computer's worker started again: what its old process held is not running any more — back to the queue now, without
+  // using up a try (up to 3 such restarts per job), instead of waiting 90″ and counting it as the job's failure
+  if (boot && before && boot > before) {
+    let n = 0;
+    for (const j of await backend.byWorker(workerId)) {
+      if (j.status === 'queued' || j.workerId !== workerId) continue;
+      const started = j.startedAt ? new Date(j.startedAt).getTime() : 0;
+      if (started && started >= boot) continue; // (given to the new process already)
+      j.restarts = (j.restarts || 0) + 1;
+      j.error = `Ο worker του «${w.name}» ξεκίνησε ξανά (ενημέρωση / επανεκκίνηση): η εργασία συνεχίζει από όπου έμεινε.`;
+      if (j.cancel) await finish(j, 'cancelled');
+      else if (j.restarts <= 3) { j.attempts = Math.max(0, (j.attempts || 1) - 1); await requeue(j, 0); }
+      else continue; // (a job that keeps meeting restarts ends the usual way, with its lease)
+      n++;
+    }
+    if (n) ev({ severity: 'info', service: 'queue', code: 'WORKER_RESTART_REQUEUE', message: `${w.name}: ο worker ξεκίνησε ξανά — ${n} ${n === 1 ? 'εργασία ξαναμπήκε' : 'εργασίες ξαναμπήκαν'} στη σειρά χωρίς να χαθεί προσπάθεια` });
+  }
+  changed();
+  return w;
+}
 async function revoke(id) {
   const w = await backend.worker(id);
   if (!w) return false;

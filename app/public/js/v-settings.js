@@ -353,7 +353,7 @@
             clear(pcs);
             if (d.starting) { pcs.appendChild(h('div', { class: 'note' }, 'Το πρόγραμμα ξεκινάει: σε λίγο.')); return; }
             const byId = new Map(((ws && ws.workers) || []).map((w) => [w.id, w]));
-            for (const c of d.computers) { const w = byId.get(c.id); if (w && w.load) { const a = hist.get(c.id) || []; a.push(w.load.cpu); while (a.length > 40) a.shift(); hist.set(c.id, a); } pcs.appendChild(L.computerCard(c, w, { hist, confirmBox })); }
+            for (const c of d.computers) { const w = byId.get(c.id); if (w && w.load) { const a = hist.get(c.id) || []; a.push(w.load.cpu); while (a.length > 40) a.shift(); hist.set(c.id, a); } pcs.appendChild(L.computerCard(c, w, { hist, confirmBox, services: d.services })); }
             if (!d.computers.length) pcs.appendChild(h('div', { class: 'panel empty' }, h('h3', null, 'Κανένας υπολογιστής ακόμα'), h('p', null, 'Η δουλειά γίνεται αργά από το πρόγραμμα μόνο του. Πρόσθεσε το PC του μαγαζιού (πιο κάτω) για να δουλεύει στο τέρμα.')));
           });
           L.keepOpen(queueBox, () => { clear(queueBox); if (!d.starting) queueBox.appendChild(L.queueBlock(d)); });

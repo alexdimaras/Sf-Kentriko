@@ -13,7 +13,7 @@
   const dur = (ms) => (ms == null ? '—' : ms < 60000 ? Math.max(1, Math.round(ms / 1000)) + '″' : ms < 3600000 ? Math.round(ms / 60000) + '′' : (ms / 3600000).toFixed(1).replace('.', ',') + ' ώρες');
   const time = (t) => new Date(t).toLocaleTimeString('el-GR', { timeZone: 'Europe/Athens', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
   const nz = (v) => fmt.num(Number(v) || 0);
-  const ENGINE = { ddg: 'DuckDuckGo', bing: 'Bing', yahoo: 'Yahoo', searxng: 'SearXNG', brave: 'Brave', google: 'Google' };
+  const ENGINE = { ddg: 'DuckDuckGo', bing: 'Bing', yahoo: 'Yahoo', searxng: 'SearXNG', brave: 'Brave', google: 'Google', skroutz: 'Skroutz', bestprice: 'BestPrice', shop: 'μέσα στο κατάστημα', catalog: 'κατάλογοι', cache: 'μνήμη' };
 
   // ---------- «what it does right now» (asked 29/11): the searches, the pages it opens and what each said, the AI ----------
   const OUT = { same: ['✓ ίδιο προϊόν', 'ok'], family: ['ίδιο μοντέλο, άλλη παραλλαγή', 'warn'], similar: ['παρόμοιο, όχι ίδιο', ''], other: ['άλλο προϊόν', ''], duplicate: ['ίδιο site, ξανά', ''], error: ['δεν άνοιξε', 'crit'], no_data: ['χωρίς στοιχεία προϊόντος', ''], not_product: ['όχι σελίδα προϊόντος', ''] };
@@ -92,6 +92,38 @@
    * One computer, everything in one card. c: the live view of it (/api/workers/live), w: its record and settings
    * (/api/workers), o: { hist, confirmBox }
    */
+  // ---------- the search engines of this computer (asked 29/11: «να φαίνονται όλες οι μηχανές») ----------
+  // each one: now (✓ / σε παύση) and what it gave (results today+yesterday); SearXNG with the engines inside it
+  const INNER = { 'google cse': 'Google', google: 'Google', brave: 'Brave', qwant: 'Qwant', duckduckgo: 'DuckDuckGo', 'duckduckgo web': 'DuckDuckGo', bing: 'Bing', startpage: 'Startpage', mojeek: 'Mojeek', wikipedia: 'Wikipedia' };
+  const ORDER_ENG = ['bing', 'searxng', 'skroutz', 'bestprice', 'shop', 'ddg', 'yahoo', 'brave', 'google', 'cache'];
+  function engineBlock(L, S) {
+    const stats = new Map((S.engines || []).map((e) => [e.id, e]));
+    const ids = [...new Set(ORDER_ENG.filter((k) => k in (L.engines || {}) || stats.has(k)).concat(Object.keys(L.engines || {})))];
+    if (!ids.length) return null;
+    const pill = (k) => {
+      const e = stats.get(k) || {};
+      const cnt = e.counts || {};
+      const now = (L.engines || {})[k];
+      const paused = now === 'paused' || e.state === 'paused';
+      const dead = !paused && (cnt.ok || 0) === 0 && (cnt.failed || cnt.blocked) > 0;
+      const cls = paused ? 'warn' : dead ? 'crit' : (cnt.results || 0) > 0 || now === 'ok' ? 'ok' : '';
+      const name = k === 'cache' ? 'Μνήμη' : k === 'shop' ? 'Μέσα στα καταστήματα' : ENGINE[k] || e.name || k;
+      return h('span', { class: 'lv-eng ' + cls, title: e.text || '' },
+        h('b', null, name), ' ', paused ? 'σε παύση' : dead ? 'δεν απαντά' : '✓',
+        (cnt.results || 0) > 0 ? h('small', null, ' ' + nz(cnt.results) + ' αποτ.') : null);
+    };
+    const sx = stats.get('searxng');
+    const inner = sx ? Object.entries(sx.inner || {}).sort((a, b) => b[1] - a[1]) : [];
+    // (an engine inside it that failed almost every time it was asked)
+    const downRaw = sx ? Object.entries(sx.innerDown || {}).map(([k, v]) => [INNER[k] || k, v]) : [];
+    const searchedN = sx && sx.counts ? sx.counts.ok || 0 : 0;
+    return h('div', { class: 'lv-engs' },
+      h('div', { class: 'lv-engs-h' }, 'Μηχανές αναζήτησης', h('span', { class: 'faint' }, ' · σήμερα και χθες')),
+      h('div', { class: 'lv-engs-row' }, ids.map(pill)),
+      sx && (inner.length || downRaw.length) ? h('div', { class: 'lv-engs-row inner' }, h('span', { class: 'faint' }, 'Μέσα στο SearXNG:'),
+        inner.map(([k, v]) => { const flaky = downRaw.some(([n, d]) => n === (INNER[k] || k) && searchedN && d >= searchedN * 0.9); return h('span', { class: 'lv-eng sm ' + (flaky ? 'warn' : 'ok'), title: flaky ? 'Έφερε αποτελέσματα, αλλά τις περισσότερες φορές δεν απαντά: η έρευνα τη ρωτά λιγότερο (ξαναδοκιμάζει κάθε ώρα)' : '' }, h('b', null, INNER[k] || k), h('small', null, ' ' + nz(v) + ' αποτ.'), flaky ? ' · συχνά δεν απαντά' : ''); }),
+        downRaw.filter(([n, v]) => searchedN && v >= searchedN * 0.9 && !inner.some(([k]) => (INNER[k] || k) === n)).map(([n]) => h('span', { class: 'lv-eng sm crit', title: 'Δεν απαντά σχεδόν ποτέ: η έρευνα δεν τη ρωτά πια μέσα από το SearXNG (ξαναδοκιμάζει κάθε ώρα)' }, h('b', null, n), ' δεν απαντά'))) : null);
+  }
   function computerCard(c, w, o) {
     w = w || {};
     const caps = w.caps || {};
@@ -120,8 +152,8 @@
         h('div', { class: 'lv-ai ' + aiCls }, h('span', null, 'AI'), h('b', null, c.ai.state === 'busy' ? 'δουλεύει' : c.ai.state === 'idle' ? 'συνδεδεμένο' : c.ai.state === 'nomodel' ? 'χωρίς μοντέλο' : 'κλειστό'), h('small', { title: c.ai.text }, c.ai.models.slice(0, 2).join(', ') || c.ai.text))),
       L ? h('div', { class: 'wk-rates' },
         L.perf ? h('span', { class: 'pill ' + (L.perf.down ? 'warn' : ''), title: 'Οι μηχανές αναζήτησης ρωτιούνται πάντα με τον ίδιο ασφαλή ρυθμό· το προφίλ αλλάζει μόνο πόσα προϊόντα δουλεύονται μαζί.' }, `${L.perf.label}: ${nz(L.perf.slots)}/${nz(L.perf.max)} εργασίες` + (L.perf.down ? ' · κατέβηκε μόνο του (' + L.perf.reason + ')' : '')) : null,
-        L.perHour ? h('span', null, h('b', null, nz(L.perHour.products)), ' προϊόντα/ώρα') : null, L.perHour ? h('span', null, h('b', null, nz(L.perHour.searches)), ' αναζητήσεις/ώρα') : null,
-        ...Object.entries(L.engines || {}).map(([k, v]) => h('span', { class: 'pill ' + (v === 'ok' ? 'ok' : 'warn'), title: v === 'ok' ? '' : 'Η μηχανή είναι σε παύση: ξαναδοκιμάζει μόνη της αργότερα. Οι άλλες συνεχίζουν.' }, (ENGINE[k] || k) + (v === 'ok' ? ' ✓' : ' σε παύση')))) : null,
+        L.perHour ? h('span', null, h('b', null, nz(L.perHour.products)), ' προϊόντα/ώρα') : null, L.perHour ? h('span', null, h('b', null, nz(L.perHour.searches)), ' αναζητήσεις/ώρα') : null) : null,
+      L ? engineBlock(L, (o && o.services) || {}) : null,
       h('h4', { class: 'needs-h' }, c.jobs.length ? `Τι εκτελεί τώρα (${c.jobs.length})` : 'Τι εκτελεί τώρα'),
       c.jobs.length ? h('div', { class: 'stack s' }, c.jobs.map(jobRow)) : h('p', { class: 'faint', style: { margin: '2px 0' } }, c.online ? 'Καμία εργασία αυτή τη στιγμή.' : '—'),
       // why the verdict: the seven checks — open only when one of them fails

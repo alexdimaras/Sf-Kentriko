@@ -162,7 +162,7 @@ function cleanResearch(r) {
   const url = (v) => (/^https?:\/\//.test(String(v || '')) ? String(v).slice(0, 500) : '');
   const num = (v) => (Number(v) > 0 ? U.r2(Number(v)) : 0);
   const avail = (v) => (['in', 'out'].includes(v) ? v : 'unknown');
-  const CLS = ['competitor', 'supplier', 'maker', 'marketplace', 'irrelevant', 'shop', 'own'];
+  const CLS = ['competitor', 'supplier', 'maker', 'marketplace', 'irrelevant', 'shop', 'own', 'compare'];
   const cls = (v) => (CLS.includes(v) ? v : '');
   const at = (v) => (/^\d{4}-\d\d-\d\dT/.test(String(v || '')) ? str(v, 30) : U.nowIso());
   const out = { rv: require('./codefind').RESEARCH_VERSION, read: Number(r.read) || 0, hits: r.hits.slice(0, 20).filter((h) => h && typeof h === 'object').map((h) => ({
@@ -234,12 +234,14 @@ function registerCodes() {
       const io = { own: new Set(payload.own || []), compHosts: new Set(payload.compHosts || []), supplierHosts: new Set(payload.supplierHosts || []),
         // the small cloud machine searches lighter (lib/codefind.js LIGHT); a computer, the whole plan
         limits: api.cloud && cf.lightMachine() ? cf.lightLimits(payload.limits) : payload.limits || null,
-        search: (q) => sfind.searchWide(q, state),
+        search: (q, o) => sfind.searchWide(q, state, o),
         // on a computer: one page of a shop at a time for all its runners, at the pace of its profile (Ρυθμίσεις → Υπολογιστές)
         page: async (url) => { if (process.env.SFK_RUNNER && process.send) await sfind.askPermit('site:' + U.siteOf(U.hostOf(url))); return extract.fromUrl(url, { gap: 1500, signal: state.signal }); },
         cancelled: api.cancelled, parallel: api.cloud ? 2 : Math.max(1, Math.min(6, Number(process.env.SFK_PAGES_PARALLEL) || 2)) };
       // (what it searches and which pages it opens, now: to the live screen)
       if (api.act) io.act = api.act;
+      // (έρευνα v2) the shops that showed this brand before: asked through their own search, no search engine
+      io.shopSearch = (host, q) => require('./shopsearch').find(host, q, { signal: state.signal });
       // the AI of this computer, when it has one: a few more searches, and a second look at doubtful pages (never more)
       const aiTools = payload.ai && !api.cloud ? require('./airesearch').forWorker(api, payload.aiModel || '') : null;
       if (aiTools) io.judge = aiTools.judge;

@@ -961,9 +961,12 @@ function cleanLoad(l) {
     ...(Array.isArray(l.held) ? { held: l.held.slice(0, 33).filter((x) => x && typeof x === 'object').map((x) => ({ id: String(x.id || '').slice(0, 40), attempt: Number(x.attempt) || 0, runner: x.runner == null ? null : lnum(x.runner, 64), lane: String(x.lane || '').slice(0, 20), since: lnum(x.since, 1e14) })) } : {}),
     // (a worker from 2026-11-25: every runner, and the AI of the computer busy or not)
     ...(Array.isArray(l.runnerList) ? { runnerList: l.runnerList.slice(0, 40).filter((x) => x && typeof x === 'object').map((x) => ({ i: lnum(x.i, 64), lane: String(x.lane || '').slice(0, 20), job: String(x.job || '').slice(0, 40), paused: !!x.paused, rssMB: lnum(x.rssMB, 1e5) })) } : {}),
-    ...(l.ai && typeof l.ai === 'object' ? { ai: { busy: !!l.ai.busy, waiting: lnum(l.ai.waiting, 1000) } } : {}),
+    ...(l.ai && typeof l.ai === 'object' ? { ai: { busy: !!l.ai.busy, waiting: lnum(l.ai.waiting, 1000), away: lnum(l.ai.away, 1e7) } } : {}),
+    // is someone working on that computer (lib/userpresence.js): the AI of the research waits for a free PC or the night
+    ...(l.presence && typeof l.presence === 'object' ? { presence: { known: !!l.presence.known, idleSec: l.presence.idleSec == null ? null : lnum(l.presence.idleSec, 1e8), night: !!l.presence.night, active: !!l.presence.active, aiAllowed: l.presence.aiAllowed !== false } } : {}),
     perHour: { products: lnum(ph.products, 1e6), pages: lnum(ph.pages, 1e6), searches: lnum(ph.searches, 1e6), jobs: lnum(ph.jobs, 1e6) },
-    engines: { ddg: eng.ddg === 'paused' ? 'paused' : 'ok', bing: eng.bing === 'paused' ? 'paused' : 'ok', yahoo: eng.yahoo === 'paused' ? 'paused' : 'ok' }, dormant: !!l.dormant,
+    // every engine the computer asked (SearXNG, Brave, Google… — 29/11 «να φαίνονται όλες οι μηχανές»), as it is now
+    engines: Object.fromEntries(['ddg', 'bing', 'yahoo'].concat(Object.keys(eng).filter((k) => /^[a-z0-9_-]{2,20}$/.test(k) && !['ddg', 'bing', 'yahoo'].includes(k)).slice(0, 10)).map((k) => [k, eng[k] === 'paused' ? 'paused' : 'ok'])), dormant: !!l.dormant,
     ...(l.perf && typeof l.perf === 'object' ? { perf: { profile: ['gentle', 'normal', 'boost'].includes(l.perf.profile) ? l.perf.profile : 'normal', used: ['gentle', 'normal', 'boost'].includes(l.perf.used) ? l.perf.used : 'normal', label: String(l.perf.label || '').slice(0, 20), slots: lnum(l.perf.slots, 64), max: lnum(l.perf.max, 64), pages: lnum(l.perf.pages, 10), domainGap: lnum(l.perf.domainGap, 60000), down: !!l.perf.down, reason: String(l.perf.reason || '').slice(0, 160) } } : {}),
   };
 }
@@ -1139,11 +1142,11 @@ function servicesView() {
   let ev = {};
   try { ev = require('./lib/codefind').engineView(); } catch (_) { ev = {}; }
   const pausedNow = new Set([...workerLoad.values()].filter((l) => Date.now() - l.at < 60000).flatMap((l) => Object.entries(l.engines || {}).filter(([, v]) => v === 'paused').map(([k]) => k)));
-  const NAMES = { ddg: 'DuckDuckGo', bing: 'Bing', yahoo: 'Yahoo', searxng: 'SearXNG', brave: 'Brave Search API', google: 'Google Programmable Search', cache: 'Μνήμη αναζητήσεων' };
+  const NAMES = { skroutz: 'Skroutz', bestprice: 'BestPrice', ddg: 'DuckDuckGo', bing: 'Bing', yahoo: 'Yahoo', searxng: 'SearXNG', brave: 'Brave Search API', google: 'Google Programmable Search', cache: 'Μνήμη αναζητήσεων', shop: 'Αναζήτηση μέσα στα καταστήματα' };
   // the three of always, and the new ones as soon as they are set up or used (28/11 «να βλέπουμε αν δουλεύουν»)
   let apisOn = {};
   try { apisOn = require('./lib/searchkeys').config() || {}; } catch (_) { apisOn = {}; }
-  const ids = ['ddg', 'bing', 'yahoo'].concat(['searxng', 'brave', 'google'].filter((k) => apisOn[k] || ev[k]), ev.cache ? ['cache'] : []);
+  const ids = ['ddg', 'bing', 'yahoo', 'skroutz', 'bestprice'].concat(['searxng', 'brave', 'google'].filter((k) => apisOn[k] || ev[k]), ev.shop ? ['shop'] : [], ev.cache ? ['cache'] : []);
   const INNER = { 'google cse': 'Google', google: 'Google', brave: 'Brave', qwant: 'Qwant', duckduckgo: 'DuckDuckGo', 'duckduckgo web': 'DuckDuckGo', bing: 'Bing', startpage: 'Startpage', mojeek: 'Mojeek', wikipedia: 'Wikipedia' };
   const innerText = (x) => {
     const parts = Object.entries(x.inner || {}).sort((a1, b1) => b1[1] - a1[1]).map(([k, v]) => `${INNER[k] || k} ${v}`);
@@ -1157,6 +1160,7 @@ function servicesView() {
     if ((x.consent || 0) > 0 && !(x.results > 0)) { state = 'warn'; text = `Ζητά συγκατάθεση για cookies (σελίδα ${id === 'yahoo' ? 'consent.yahoo.com' : 'συγκατάθεσης'} για την Ευρώπη) αντί για αποτελέσματα: από εδώ δεν δίνει τίποτα (${x.consent} φορές). Μπαίνει σε παύση μόνη της· οι άλλες μηχανές συνεχίζουν — δεν χρειάζεται κάτι από σένα.`; }
     else if (pausedNow.has(id)) { state = 'paused'; text = 'Σε παύση τώρα (ζήτησε να κάνουμε πιο αργά)'; }
     else if (!asked) { state = 'unknown'; text = id === 'searxng' ? 'Ρυθμισμένο, αλλά καμία αναζήτηση ακόμα (περιμένει να ξεκινήσει / την πρώτη έρευνα)' : 'Καμία αναζήτηση σήμερα / χθες'; }
+    else if (id === 'shop' && (x.ok || 0) > 0) { state = 'ok'; text = `Καταστήματα που είχαν ήδη δείξει τη μάρκα ρωτήθηκαν μέσα από τη δική τους αναζήτηση (χωρίς μηχανή): ${x.ok} φορές, ${x.results} σελίδες προϊόντων`; }
     else if (id === 'cache' && (x.ok || 0) > 0) { state = 'ok'; text = `Αναζητήσεις που δεν ξαναγίναν (από τις τελευταίες 3 μέρες): ${x.ok} με ${x.results} αποτελέσματα`; }
     else if ((x.results || 0) > 0) { state = 'ok'; text = `Δίνει αποτελέσματα: ${x.results} σε ${x.ok} αναζητήσεις` + innerText(x); }
     else if ((x.odd || 0) > 0) { state = 'warn'; text = `Απαντά (HTTP 200) αλλά όχι με σελίδα αποτελεσμάτων (${x.odd} φορές): δεν μετράει ως λειτουργική`; }
@@ -1167,7 +1171,7 @@ function servicesView() {
     // the last thing that went wrong, as it was (which error, when) — not only «error»
     if (x.last && state !== 'ok') text += ` · τελευταίο: ${LASTWHY[x.last.why] || x.last.why || x.last.state}${x.last.error ? ' — ' + x.last.error : ''} (${new Date(x.last.at).toLocaleString('el-GR', { timeZone: 'Europe/Athens', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })})`;
     if (id === 'searxng' && state !== 'ok') text += innerText(x);
-    return { id, name: NAMES[id], state, text, last: x.last || null, inner: x.inner || null, counts: { asked, ok: x.ok || 0, results: x.results || 0, blocked: x.blocked || 0, failed: x.failed || 0, odd: x.odd || 0, net: x.net || 0, parse: x.parse || 0, rate: x.rate || 0 } };
+    return { id, name: NAMES[id], state, text, last: x.last || null, inner: x.inner || null, innerDown: x.innerDown || null, counts: { asked, ok: x.ok || 0, results: x.results || 0, blocked: x.blocked || 0, failed: x.failed || 0, odd: x.odd || 0, net: x.net || 0, parse: x.parse || 0, rate: x.rate || 0 } };
   });
   // our two sites: the last reading, and a Cloudflare refusal in the last day (said apart: a person's action may be needed)
   const s = settings.all();
@@ -1725,6 +1729,8 @@ function afterStart() {
   // the local AI is on (in the cloud it runs on the computer with the model); nothing changes on the sites
   const aiRound = () => {
     if (!(settings.all().localAI || {}).enabled || jobs.heavyWorking()) return;
+    // (the computer with the AI says someone works on it, and it is not night: later — 29/11)
+    if ([...workerLoad.values()].some((l) => Date.now() - l.at < 60000 && l.presence && l.presence.aiAllowed === false)) { events.record({ severity: 'info', service: 'ai', code: 'AI_MATCH_ROUND_SKIPPED', message: 'Έλεγχος αντιστοιχιών από το AI: αργότερα — δουλεύεις στο PC (γίνεται όταν μείνει ελεύθερο ή τη νύχτα)' }); return; }
     require('./lib/accuracy').aiRound(Number(process.env.SFK_AI_ROUND_N) || 15).then((r) => {
       if (r.judged) events.record({ severity: 'info', service: 'ai', code: 'AI_MATCH_ROUND', message: `Το AI έλεγξε ${r.judged} αντιστοιχίες (σιωπηλά)` });
       else if (r.error) events.record({ severity: 'info', service: 'ai', code: 'AI_MATCH_ROUND_SKIPPED', message: 'Έλεγχος αντιστοιχιών από το AI: όχι τώρα — ' + r.error.slice(0, 160) });

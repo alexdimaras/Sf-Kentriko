@@ -886,7 +886,8 @@ function mergeWeb(byKey) {
     if (!p) continue;
     // (only prices in euro; a page that showed another currency gave none) · in stock only when the page said so
     // (unknown stays unknown) · the date is the day the PAGE was read, not the day of this merge
-    const offers = (hits || []).filter((h) => Number(h.price) > 0 && h.host && !compHosts.has(h.host) && !rejected.has(h.host) && (!h.currency || h.currency === 'EUR')).map((h) => ({
+    // (a price comparison's «from» price is not a shop's offer: shown with its source, never counted — 29/11)
+    const offers = (hits || []).filter((h) => Number(h.price) > 0 && h.host && h.cls !== 'compare' && !compHosts.has(h.host) && !rejected.has(h.host) && (!h.currency || h.currency === 'EUR')).map((h) => ({
       pendingShop: needOk && !approved.has(h.host) && h.cls !== 'supplier' && h.cls !== 'maker',
       shop: h.host, competitorId: 'web:' + h.host, name: h.name || '', sku: h.code || '', brand: h.brand || '', url: h.url, price: U.r2(Number(h.price)), priceMax: 0, regular: Number(h.regular) > h.price ? U.r2(Number(h.regular)) : 0,
       inStock: h.avail === 'in' ? true : h.avail === 'out' ? false : null, avail: h.avail || 'unknown', img: h.img || '',

@@ -136,12 +136,13 @@ function withLock(fn, maxWait) {
       process.on('message', (m) => {
         if (!m || m.t !== 'ailock') return;
         const f = waiting.get(m.id);
-        if (f) { waiting.delete(m.id); f(); } else { try { process.send({ t: 'aiunlock' }); } catch (_) { /* parent gone */ } } // (given after we stopped waiting: given back at once)
+        if (f) { waiting.delete(m.id); f(!!m.skip); } else if (m.skip) { /* refused: nothing to give back */ } else { try { process.send({ t: 'aiunlock' }); } catch (_) { /* parent gone */ } } // (given after we stopped waiting: given back at once)
       });
     }
     return new Promise((ok) => {
       const t = setTimeout(() => { if (waiting.delete(id)) { try { process.send({ t: 'aicancel', id }); } catch (_) { /* parent gone */ } ok(SKIP); } }, maxWait || AI_WAIT_MS);
-      waiting.set(id, () => { clearTimeout(t); ok(null); });
+      // (skip: the computer said «not now» — someone works on it and it is not night: the page stays «doubtful»)
+      waiting.set(id, (skip) => { clearTimeout(t); ok(skip ? SKIP : null); });
       process.send({ t: 'ailock', id });
     }).then(async (skip) => { if (skip === SKIP) return SKIP; try { return await fn(); } finally { try { process.send({ t: 'aiunlock' }); } catch (_) { /* parent gone */ } } });
   }

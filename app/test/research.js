@@ -1,5 +1,5 @@
 'use strict';
-process.env.SFK_QCACHE = '0'; // (the memory of searches is off in the tests: every scenario asks its own mock engines — it has its own test)
+process.env.SFK_QCACHE = '0'; process.env.SFK_COMPARE = process.env.SFK_COMPARE || '0'; // (Skroutz / BestPrice: not asked in the tests unless a test points them to a mock) // (the memory of searches is off in the tests: every scenario asks its own mock engines — it has its own test)
 process.env.SFK_DDG_GAP_MS = process.env.SFK_DDG_GAP_MS || '1200'; // (the mock DuckDuckGo at the common pace; the real one: 8″)
 process.env.SFK_ALLOW_PRIVATE = '1';
 // SF Κέντρο — the research of the internet, piece by piece and the whole way: the searches built for a product, the
@@ -144,7 +144,7 @@ function page(o) {
   ok(r.status === 'complete' && r.needsLeft.length === 0, 'the code is given by two shops, photos by two, a price in stock: «complete»', JSON.stringify([r.status, r.needsLeft]));
   const pg = r.trace.pages;
   ok(pg.some((x) => x.outcome === 'error' && /503/.test(x.why)) && pg.some((x) => x.outcome === 'family' && /MULTICAM/.test(x.why)) && pg.some((x) => x.outcome === 'similar' || x.outcome === 'other') && pg.some((x) => x.outcome === 'same'), 'what happened to each page is written: did not open, the same model in another colour (family), other product (why), the same', JSON.stringify(pg.map((x) => x.outcome)));
-  ok(r.trace.results.some((x) => x.cls === 'marketplace' && x.open === 'marketplace') && r.trace.results.some((x) => x.open === 'όχι σελίδα προϊόντος') && r.trace.results.every((x) => x.url && x.host && x.cls), 'every search result is written (address, site, kind of site, opened or why not): marketplaces and search pages too', JSON.stringify(r.trace.results.map((x) => [x.host, x.cls, x.open])));
+  ok(r.trace.results.some((x) => x.cls === 'compare' && /σύγκριση τιμών/.test(x.open)) && r.trace.results.some((x) => x.open === 'όχι σελίδα προϊόντος') && r.trace.results.every((x) => x.url && x.host && x.cls), 'every search result is written (address, site, kind of site, opened or why not): price comparisons (only one product page of them) and search pages too', JSON.stringify(r.trace.results.map((x) => [x.host, x.cls, x.open])));
   ok(r.family.some((x) => x.host === 'shop-a.gr' && /MULTICAM/.test(x.colour)) && !r.hits.some((h) => /multicam/.test(h.url)), 'the multicam page is kept as «another variant of the model», never as ours');
   ok(r.trace.queries.length >= 1 && r.trace.queries.length < 8 && r.trace.queries[0].engines.some((e) => e.state === 'error') && r.sum.engines.bing.failed >= 1, 'the searches and what each engine did (Bing failed, DuckDuckGo answered); it stopped as soon as all it missed was found', JSON.stringify(r.sum.engines));
 
@@ -218,7 +218,7 @@ function page(o) {
     // two engines answered (0 results each): that is a real «nothing»
     const two = async () => Object.assign([], { engines: [{ id: 'bing', state: 'ok', n: 0 }, { id: 'ddg', state: 'ok', n: 0 }] });
     const rn = await cf.lookUp(Object.assign({}, it, { k: 'sf:31' }), io({ search: two }));
-    ok(rn.status === 'no_results' && rn.coverage === 'adequate' && rn.stop === 'plan', 'two engines answered, nothing anywhere → «καμία σελίδα», the whole plan done (stop: plan)', JSON.stringify([rn.status, rn.coverage, rn.stop]));
+    ok(rn.status === 'no_results' && rn.coverage === 'adequate' && rn.stop === 'stale', 'two engines answered, nothing anywhere → «καμία σελίδα», after the first searches brought nothing (stop: stale — v2, not the whole plan)', JSON.stringify([rn.status, rn.coverage, rn.stop]));
     // no engine answers at all, three times in a row → it stops and says why (not «not found»)
     let calls = 0;
     const dead = async () => { calls++; return Object.assign([], { engines: [{ id: 'bing', state: 'error' }, { id: 'ddg', state: 'blocked' }] }); };
@@ -495,6 +495,63 @@ function page(o) {
   await coord.sweep();
   ok((await coord.rawJob(ex.id)).status === 'cancelled', 'a group nobody could take for 3 days ends, with the reason');
   shop.close();
+
+  // ---------- έρευνα v2 (29/11): fewer searches, the shops' own search, Skroutz / BestPrice, SearXNG tuned ----------
+  {
+    const cf2 = require(APP + '/lib/codefind');
+    const sf2 = require(APP + '/lib/supplierfind');
+    const ss = require(APP + '/lib/shopsearch');
+    // a shop with the Store API of WooCommerce, one with Shopify's search, one with neither
+    const srv = http.createServer((q, res) => {
+      const u = new URL(q.url, 'http://x');
+      const host = String(q.headers.host || '').split(':')[0];
+      res.setHeader('Content-Type', 'application/json');
+      if (u.pathname === '/wp-json/wc/store/v1/products' && host === '127.0.0.1') return res.end(JSON.stringify([{ name: 'Pentagon Kyler 36L Black', permalink: 'http://127.0.0.1:' + srv.address().port + '/p/kyler-black', sku: 'K16110-01' }, { name: 'Elsewhere', permalink: 'https://other.example/p/x' }]));
+      res.statusCode = 404; res.end('{"code":"rest_no_route"}');
+    });
+    await new Promise((x) => srv.listen(0, '127.0.0.1', x));
+    const hostP = 'http://127.0.0.1:' + srv.address().port;
+    const f1 = await ss.find(hostP, 'Pentagon Kyler');
+    ok(f1.kind === 'woo' && f1.list.length === 1 && /kyler-black/.test(f1.list[0].url) && f1.list[0].title === 'Pentagon Kyler 36L Black', 'a shop\'s own search (WooCommerce Store API): its product pages only — never another site\'s address', JSON.stringify(f1));
+    srv.close();
+    const none = http.createServer((q, res) => { res.writeHead(404, { 'Content-Type': 'text/html' }); res.end('<html>not found</html>'); });
+    await new Promise((x) => none.listen(0, '127.0.0.1', x));
+    const hostN = 'http://127.0.0.1:' + none.address().port;
+    const f2 = await ss.find(hostN, 'Pentagon Kyler');
+    ok(f2.kind === 'none' && !f2.list.length && ss.platforms.get(hostN.replace('http://', '')).kind === 'none', 'a shop without such a search: remembered as «none» (not asked again for a day)');
+    none.close();
+    // in the research: the shops of the brand asked first, through their own search; a «dry» search plateau ends it
+    const asked = [];
+    const PAGES2 = { 'https://shop-x.gr/p/kyler': { name: 'Pentagon Kyler 36L Black', brand: 'Pentagon', sku: 'K16110-01', ean: '5205550001117', price: 80, availability: 'in', images: ['https://shop-x.gr/a.jpg'] } };
+    const io2 = { own: new Set(), act: () => {}, search: async () => { asked.push('engine'); const r = []; r.engines = [{ id: 'bing', state: 'ok', n: 0 }]; return r; },
+      shopSearch: async (host, q) => { asked.push('shop:' + host + ':' + q); return { kind: 'woo', list: host === 'shop-x.gr' ? [{ url: 'https://shop-x.gr/p/kyler', title: 'Pentagon Kyler' }] : [] }; },
+      page: async (u) => { const p = PAGES2[u]; if (!p) throw new Error('404'); return Object.assign({ url: u, isProduct: true }, p); } };
+    const it2 = { k: 'sf:77', name: 'ΣΑΚΙΔΙΟ PENTAGON KYLER 36L ΜΑΥΡΟ', brand: 'PENTAGON', sku: '', ean: '', price: 79, needs: ['sku', 'images', 'price'], shops: ['shop-x.gr', 'shop-y.gr'] };
+    const r2 = await cf2.lookUp(it2, io2);
+    ok(asked[0].startsWith('shop:shop-x.gr:') && asked[1].startsWith('shop:shop-y.gr:') && r2.hits.some((h) => h.host === 'shop-x.gr' && h.how === 'ean'.replace('ean', h.how)) && (r2.sum.shopSearch || []).length === 2,
+      'the shops that showed the brand before are asked first through their own search (no search engine), their page read and compared as always', JSON.stringify(asked.slice(0, 3)));
+    ok(asked.filter((x) => x === 'engine').length <= 4 && r2.stop === 'stale', '…and the engines stop after the searches that bring nothing new («stale»), not after all 12', JSON.stringify([asked.filter((x) => x === 'engine').length, r2.stop]));
+    ok(cf2.shopQueryOf({ name: 'ΣΑΚΙΔΙΟ PENTAGON KYLER 36L ΜΑΥΡΟ', brand: 'PENTAGON' }, cf2.planOf({ name: 'ΣΑΚΙΔΙΟ PENTAGON KYLER 36L ΜΑΥΡΟ', brand: 'PENTAGON' })) === 'PENTAGON KYLER 36L', 'a shop\'s search is asked the brand and the model (no colour, no quotes)');
+    // Skroutz / BestPrice: one search per product (the first), their page of ONE product read; their price never a shop's
+    const sk = sf2.parseCompare(/^\/s\/\d+\/[^"#?\s]+\.html/, 'https://www.skroutz.gr/');
+    const skl = sk('<a href="/s/24484245/Pentagon-Kyler-36lt-K16110.html?from=x"><img alt="Pentagon Kyler 36lt" src="a"></a><a href="/c/123/sakidia.html">Σακίδια</a>', 'https://www.skroutz.gr/search?keyphrase=x');
+    ok(skl.length === 1 && skl[0].url === 'https://www.skroutz.gr/s/24484245/Pentagon-Kyler-36lt-K16110.html' && skl[0].title === 'Pentagon Kyler 36lt' && sk('', 'https://www.skroutz.gr/s/9/Foo-Bar.html')[0].title === 'Foo Bar',
+      'Skroutz: the product pages of its results (not its categories); a search that went straight to one product is that product');
+    ok(cf2.classify('skroutz.gr', {}) === 'compare' && cf2.classify('bestprice.gr', {}) === 'compare' && cf2.classify('amazon.de', {}) === 'marketplace', 'Skroutz / BestPrice are price comparisons (read, one source each) — Amazon stays a marketplace (not read)');
+    const opts = [];
+    const io3 = { own: new Set(), search: async (q, o) => { opts.push(!!(o && o.compare)); const r = [{ url: 'https://www.skroutz.gr/s/1/Pentagon-Kyler.html', title: 'Pentagon Kyler 36L Black' }, { url: 'https://www.skroutz.gr/s/2/Pentagon-Kyler-B.html', title: 'Pentagon Kyler' }]; r.engines = [{ id: 'skroutz', state: 'ok', n: 2 }]; return r; },
+      page: async (u) => ({ url: u, isProduct: true, name: 'Pentagon Kyler 36L Black', brand: 'Pentagon', mpn: 'K16110-01', ean: '5205550001117', price: 61, availability: 'in', images: [] }) };
+    const r3 = await cf2.lookUp(Object.assign({}, it2, { k: 'sf:78', shops: [], ean: '5205550001117' }), io3);
+    const skHits = r3.hits.filter((h) => h.host === 'skroutz.gr');
+    ok(opts[0] === true && opts.slice(1).every((x) => !x) && skHits.length === 1 && skHits[0].cls === 'compare', 'Skroutz / BestPrice asked once per product (the first search); one page of it read, one source', JSON.stringify([opts, skHits.length]));
+    ok(cf2.openNeeds(['price'], skHits.concat([Object.assign({}, skHits[0], { host: 'bestprice.gr' })])).includes('price'), 'their «from» price is not a shop\'s offer: the price still needs shops');
+    // the engines inside SearXNG that never answer are left out (and asked again every hour)
+    sf2.sxReset();
+    for (let i = 0; i < 35; i++) sf2.sxLearn({ google: 3 }, ['duckduckgo', 'qwant']);
+    sf2.sxEnginesParam(); // (the first: the hourly «ask them all»)
+    ok(sf2.sxView().dead.join() === 'duckduckgo,qwant' && sf2.sxEnginesParam() === '&engines=google', 'SearXNG: DuckDuckGo and Qwant that never answer are left out of its searches (no waiting for them)', JSON.stringify(sf2.sxView()));
+    sf2.sxReset();
+  }
 
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }

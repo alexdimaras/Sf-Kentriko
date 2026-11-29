@@ -16,6 +16,7 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const BOOT = Date.now(); // when this worker started (the cloud gives back at once what an older process of it held)
 const ACTS = 14; // the last steps of a job shown live (Σύστημα → τι κάνει τώρα)
 
 const VERSION = require('./package.json').version;
@@ -64,6 +65,7 @@ function caps() {
     ollama: ollama.ok ? ollama.models.slice(0, 20) : null,
     ollamaInfo: { ok: ollama.ok, version: ollama.version, error: ollama.ok ? (ollama.models.length ? '' : 'χωρίς μοντέλο που γράφει κείμενο') : ollama.error, at: ollama.at },
     rev: require('./lib/workerrev'),
+    boot: BOOT,
     // as many jobs side by side as the computer can carry: one per core, ~1 GB each
     slots: slotsOf(),
     battery: onBattery(),
@@ -296,6 +298,7 @@ async function supervise() {
   // K: the most this computer can do (its cores and memory); the profile (lib/perf.js) says how many of them work now
   const K = slotsOf();
   const perf = require('./lib/perf');
+  const presence = require('./lib/userpresence');
   let perfName = 'normal', P = perf.policy({ profile: perfName, cpus: (os.cpus() || []).length, ramTotalMB: Math.round(os.totalmem() / 1048576), ollama: false });
   let lastCpu = 0;
   log(`SF Κέντρο worker ${VERSION} — ${conf.name} → ${conf.server} · έως ${K} εργασίες μαζί (${(os.cpus() || []).length} πυρήνες, ${Math.round(os.totalmem() / 1073741824)} GB) · προφίλ ${P.label}: ${Math.min(K, P.slots)}`);
@@ -308,7 +311,8 @@ async function supervise() {
   const MIN_GAP = Math.max(800, Number(process.env.SFK_SEARCH_GAP_MS) || 1200), MAX_GAP = 6000, START_GAP = 1500;
   // (per engine: DuckDuckGo turns a computer away at the common pace — seen 28/11: 47 answers, 5.618 pauses in a day.
   //  Asked at most every 8″, slower up to 30″ after a refusal; it then gives results instead of rests)
-  const FLOOR = { ddg: Math.max(MIN_GAP, Number(process.env.SFK_DDG_GAP_MS) || (process.env.SFK_SEARCH_GAP_MS ? 0 : 8000)) }, CEIL = { ddg: 30000 };
+  // (Skroutz / BestPrice, 29/11: once per product, at most every 3″ each — polite to the two Greek comparisons)
+  const FLOOR = { ddg: Math.max(MIN_GAP, Number(process.env.SFK_DDG_GAP_MS) || (process.env.SFK_SEARCH_GAP_MS ? 0 : 8000)), skroutz: process.env.SFK_SEARCH_GAP_MS ? MIN_GAP : 3000, bestprice: process.env.SFK_SEARCH_GAP_MS ? MIN_GAP : 3000 }, CEIL = { ddg: 30000, skroutz: 30000, bestprice: 30000 };
   const floorOf = (e) => FLOOR[e] || MIN_GAP, ceilOf = (e) => CEIL[e] || MAX_GAP;
   const gapBy = {};
   let okSince = Date.now();
@@ -316,7 +320,8 @@ async function supervise() {
   let stopping = false, paused = false, dormant = false;
   // one question to this computer's Ollama at a time, whichever runner asks (it is one program, one memory)
   const aiQueue = [];
-  let aiBusy = false, aiOwner = null;
+  let aiBusy = false, aiOwner = null, aiAway = 0;
+  presence.start();
   const nextAi = () => { while (!aiBusy && aiQueue.length) { const [p, id] = aiQueue.shift(); if (p.connected === false) continue; aiBusy = true; aiOwner = p; try { p.send({ t: 'ailock', id }); } catch (_) { aiBusy = false; aiOwner = null; } } };
   // The permits of one engine / one shop, in line: each at its own time, the same pace for the whole computer. The
   // quick lane (one product a person waits for) goes first: it takes the next free moment and every waiting permit of
@@ -361,7 +366,8 @@ async function supervise() {
         const hrs = [1, 3, 6][Math.min(2, dd.n - 1)];
         pausedUntil[m.eng] = Date.now() + hrs * 3600000; log(`η μηχανή αναζήτησης ${m.eng} αποτυγχάνει συνέχεια (διακομιστής / δίκτυο): παύση ${hrs} ώρ.`);
       } else if (m.t === 'blocked') { tell('SEARCH_BLOCKED_' + String(m.eng).toUpperCase().replace(/[^A-Z0-9]/g, ''), 'warn', `η μηχανή αναζήτησης ${m.eng} ζήτησε παύση (10 λεπτά, μετά πιο αργά)`, 'search'); pausedUntil[m.eng] = Date.now() + 10 * 60000; gapBy[m.eng] = Math.min(ceilOf(m.eng), (gapBy[m.eng] || Math.max(START_GAP, floorOf(m.eng))) * 2); okSince = Date.now(); log(`η μηχανή αναζήτησης ${m.eng} ζήτησε παύση: 10 λεπτά, μετά πιο αργά (${gapBy[m.eng]} ms)`); }
-      else if (m.t === 'ailock') { aiQueue.push([p, m.id]); nextAi(); }
+      // (29/11 the owner: the AI of the research only when nobody works on the PC, or at night — asked by a person: always)
+      else if (m.t === 'ailock') { if (!lane && !presence.aiAllowed()) { aiAway++; try { p.send({ t: 'ailock', id: m.id, skip: true }); } catch (_) { /* gone */ } return; } aiQueue.push([p, m.id]); nextAi(); }
       else if (m.t === 'aicancel') { const k = aiQueue.findIndex(([q, id]) => q === p && id === m.id); if (k >= 0) aiQueue.splice(k, 1); }
       else if (m.t === 'aiunlock') { if (aiOwner === p) { aiBusy = false; aiOwner = null; } nextAi(); }
       else if (m.t === 'permit' && String(m.eng).startsWith('site:')) {
@@ -428,10 +434,11 @@ async function supervise() {
       held: [...runners.entries()].filter(([, r]) => r.job && r.job.id).map(([i, r]) => ({ id: r.job.id, attempt: r.job.attempt || 0, runner: i, lane: r.lane || '', since: r.jobAt || 0 })),
       // the runners one by one (alive = its process answers; free = no job), and the AI of this computer: busy or not
       runnerList: [...runners.entries()].map(([i, r]) => ({ i, lane: r.lane || '', job: r.job ? r.job.id : '', paused: !!r.paused, rssMB: Math.round((r.rss || 0) / 1048576) })),
-      ai: { busy: aiBusy, waiting: aiQueue.length },
+      ai: { busy: aiBusy, waiting: aiQueue.length, away: aiAway },
+      presence: presence.view(),
       perHour: { products: per('product'), pages: per('page'), searches: per('search'), jobs: per('job') },
       // (the three of always, and every other engine this computer asked: SearXNG, Brave, Google — 28/11)
-      engines: Object.fromEntries(['ddg', 'bing', 'yahoo'].concat([...engSeen].filter((e) => !['ddg', 'bing', 'yahoo'].includes(e))).map((e) => [e, (pausedUntil[e] || 0) > Date.now() ? 'paused' : 'ok'])),
+      engines: Object.fromEntries(['ddg', 'bing', 'yahoo', 'skroutz', 'bestprice'].concat([...engSeen].filter((e) => !['ddg', 'bing', 'yahoo'].includes(e))).map((e) => [e, (pausedUntil[e] || 0) > Date.now() ? 'paused' : 'ok'])),
       gaps: Object.assign({}, gapBy),
       battery: paused, dormant,
       perf: { profile: P.profile, used: P.used, label: P.label, slots: Math.min(K, P.slots), max: K, pages: P.pages, domainGap: P.domainGap, down: P.down, reason: P.reason },
@@ -475,7 +482,7 @@ async function supervise() {
       // the profile chosen for this computer + what it measures now → how many jobs, pages, how polite
       if (h && h.perf) perfName = h.perf;
       const ramUsed = Math.round(100 * (1 - os.freemem() / os.totalmem()));
-      const next = perf.policy({ profile: perfName, cpus: (os.cpus() || []).length, ramTotalMB: Math.round(os.totalmem() / 1048576), ramUsedPct: ramUsed, cpuPct: lastCpu, ollama: !!(c.ollama && c.ollama.length) });
+      const next = perf.policy({ profile: perfName, cpus: (os.cpus() || []).length, ramTotalMB: Math.round(os.totalmem() / 1048576), ramUsedPct: ramUsed, cpuPct: lastCpu, ollama: !!(c.ollama && c.ollama.length), active: presence.active() });
       if (next.slots !== P.slots || next.pages !== P.pages || next.used !== P.used) {
         log(`προφίλ ${next.label}${next.down ? ' (κατέβηκε από ' + perf.PROFILES[next.profile].label + ': ' + next.reason + ')' : ''}: ${Math.min(K, next.slots)} εργασίες μαζί, ${next.pages} σελίδες ανά προϊόν`);
         P = next; applyPerf();

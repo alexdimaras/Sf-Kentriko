@@ -1,5 +1,5 @@
 'use strict';
-process.env.SFK_QCACHE = '0'; // (the memory of searches is off in the tests: every scenario asks its own mock engines — it has its own test)
+process.env.SFK_QCACHE = '0'; process.env.SFK_COMPARE = process.env.SFK_COMPARE || '0'; // (Skroutz / BestPrice: not asked in the tests unless a test points them to a mock) // (the memory of searches is off in the tests: every scenario asks its own mock engines — it has its own test)
 process.env.SFK_DDG_GAP_MS = process.env.SFK_DDG_GAP_MS || '1200'; // (the mock DuckDuckGo at the common pace; the real one: 8″)
 // SF Κέντρο — the parts that had no test of their own (checked 24/11): the network guard (DNS rebinding), the ads
 // rules (what may be advertised), the PIN lock and the vault of passwords, the suppliers, the audit log.
@@ -482,7 +482,7 @@ const section = (t) => console.log('\n' + t);
 
   {
     const W = fs.readFileSync(path.join(APP, 'worker.js'), 'utf8');
-    ok(/FLOOR = \{ ddg: Math\.max\(MIN_GAP, Number\(process\.env\.SFK_DDG_GAP_MS\) \|\| \(process\.env\.SFK_SEARCH_GAP_MS \? 0 : 8000\)\) \}, CEIL = \{ ddg: 30000 \}/.test(W) && /Math\.max\(floorOf\(e\)/.test(W), 'DuckDuckGo is asked at most every 8″ (30″ after a refusal), never sped up below that (28/11: 47 answers and 5.618 pauses a day at the common pace)');
+    ok(/FLOOR = \{ ddg: Math\.max\(MIN_GAP, Number\(process\.env\.SFK_DDG_GAP_MS\) \|\| \(process\.env\.SFK_SEARCH_GAP_MS \? 0 : 8000\)\), skroutz: [^}]*3000[^}]*\}, CEIL = \{ ddg: 30000, skroutz: 30000, bestprice: 30000 \}/.test(W) && /Math\.max\(floorOf\(e\)/.test(W), 'DuckDuckGo is asked at most every 8″ (30″ after a refusal), Skroutz / BestPrice every 3″ — never sped up below that (28/11: 47 answers and 5.618 pauses a day at the common pace)');
   }
   section('Αξιοπιστία πηγών ανά πεδίο (Ε1, 28/11)');
   {
@@ -528,6 +528,24 @@ const section = (t) => console.log('\n' + t);
     const ping = await fetch(`http://127.0.0.1:${gport}/ping`).then((r) => r.json()).catch(() => ({}));
     gs.kill();
     ok(/Gateway:/.test(glog) && /trycloudflare/.test(home) && /trycloudflare/.test(api) && ping.gateway === true && !/Ready:/.test(glog), 'started as the cloud: no second program on the same data (no screens\' data, no queue) — every address answers with the door', glog.slice(-300));
+  }
+
+  section('AI μόνο όταν το PC είναι ελεύθερο ή τη νύχτα · ενίσχυση όταν δεν δουλεύεις (29/11)');
+  {
+    const P = require(APP + '/lib/userpresence');
+    const day = new Date(2026, 10, 29, 14, 0), night = new Date(2026, 10, 29, 3, 0);
+    P.setIdleForTest(null);
+    ok(P.aiAllowed(day) && !P.active(day) && P.view(day).known === false, 'not known (not Windows / no answer): nothing changes — the AI works as before');
+    P.setIdleForTest(30);
+    ok(P.active(day) && !P.aiAllowed(day), 'someone used the keyboard / mouse 30″ ago at 14:00: active — the AI of the research waits');
+    ok(!P.active(night) && P.aiAllowed(night), '…at 03:00 (night 01–08): not «active», the AI works');
+    P.setIdleForTest(400);
+    ok(!P.active(day) && P.aiAllowed(day), 'nobody for ≥5′: the AI works also by day');
+    P.setIdleForTest(null);
+    const perf = require(APP + '/lib/perf');
+    const busy = perf.policy({ profile: 'boost', cpus: 12, ramTotalMB: 16000, ramUsedPct: 50, cpuPct: 40, active: true });
+    const free = perf.policy({ profile: 'boost', cpus: 12, ramTotalMB: 16000, ramUsedPct: 50, cpuPct: 40, active: false });
+    ok(busy.used === 'normal' && /δουλεύεις στο PC/.test(busy.reason) && free.used === 'boost' && free.slots > busy.slots, '«Ενίσχυση» while someone works on the PC → «Κανονική»; free again (or night) → «Ενίσχυση»', JSON.stringify([busy.slots, free.slots]));
   }
 
   console.log(`\n${passes} ok, ${fails} failed`);

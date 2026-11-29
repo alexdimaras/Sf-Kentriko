@@ -16,6 +16,9 @@ const OWN = /(^|\.)(specialforces|stratiotikaeidi)\.gr$/i;
 // marketplaces, social, search engines, directories, news, big chains: never a supplier
 const NEVER = /(^|\.)(skroutz|bestprice|amazon|ebay|aliexpress|alibaba|temu|shein|wish|etsy|facebook|instagram|youtube|youtu|linkedin|wikipedia|wikiwand|pinterest|tiktok|twitter|x|threads|reddit|quora|google|bing|duckduckgo|yahoo|yandex|baidu|xo|vrisko|11888|europages|kompass|dnb|opencorporates|trustpilot|tripadvisor|glami|shopflix|public|plaisio|kotsovolos|e-shop|insomnia|carousell|car|spitogatos|vendora|gumtree|olx|allegro|idealo|pricerunner|kelkoo|ceneo|heureka|zbozi|compari|gunbroker|armslist|reddit|imdb|fandom|scribd|issuu|slideshare|medium|blogspot|wordpress|wix|weebly)\.[a-z.]+$/i;
 // what kind of site a host is, for the research on the internet (recorded, never thrown away silently)
+// (29/11) the two Greek price comparisons: searched like an engine and their product page read (one per product) —
+// one source each, never «2 shops»; their lowest price is never a shop's offer (lib/market.js mergeWeb)
+const COMPARE = /(^|\.)(skroutz|bestprice)\.gr$/i;
 const MARKETPLACE = /(^|\.)(skroutz|bestprice|amazon|ebay|aliexpress|alibaba|temu|shein|wish|etsy|glami|shopflix|public|vendora|gumtree|olx|allegro|idealo|pricerunner|kelkoo|ceneo|heureka|zbozi|compari|gunbroker|armslist|carousell)\.[a-z.]+$/i;
 const DIST = /ΑΝΤΙΠΡΟΣΩΠ|ΕΙΣΑΓΩΓ|ΔΙΑΝΟΜ|ΧΟΝΔΡ|ΑΠΟΚΛΕΙΣΤΙΚ|ΕΠΙΣΗΜΟΣ ΑΝΤΙΠΡ|DISTRIBUT|IMPORTER|IMPORT |WHOLESAL|DEALER|RESELLER|OFFICIAL|EXCLUSIVE|B2B|ΕΜΠΟΡΙΑ/;
 const SHOPISH = /ΚΑΛΑΘΙ|ΑΓΟΡΑ ΤΩΡΑ|ΠΡΟΣΘΗΚΗ|ADD TO CART|BUY NOW|ΤΙΜΗ:|€/;
@@ -119,6 +122,26 @@ function parseDdg(html) {
   }
   return out;
 }
+/**
+ * The result page of a price comparison → its product pages ({ url, title }), at most 8. A search that went straight
+ * to one product (a single result) is that product. The title is the address's own words when the link has none.
+ */
+function parseCompare(re, base) {
+  return (html, finalUrl) => {
+    const out = [], seen = new Set();
+    const add = (path, text) => {
+      const u = new URL(path, base).toString().split(/[?#]/)[0];
+      if (seen.has(u) || out.length >= 8) return;
+      seen.add(u);
+      const slug = decodeURIComponent((u.match(/\/([^/]+)\.html$/) || [])[1] || '').replace(/[-_]+/g, ' ');
+      out.push({ url: u, title: U.collapse(String(text || '').replace(/<[^>]+>/g, ' ')).slice(0, 160) || slug, snippet: '' });
+    };
+    if (finalUrl && re.test(new URL(finalUrl).pathname)) add(new URL(finalUrl).pathname, '');
+    const rx = new RegExp('href="(?:https?://(?:www\\.)?[a-z.]+)?(' + re.source.replace(/^\^/, '') + ')(?:[?#][^"]*)?"[^>]*>([\\s\\S]{0,300}?)</a>', 'gi');
+    for (const m of String(html || '').matchAll(rx)) add(m[1], (m[m.length - 1] || '').replace(/<img[^>]*alt="([^"]*)"[^>]*>/i, '$1'));
+    return out;
+  };
+}
 function parseBing(html) {
   const out = [];
   if (/\/challenge\/|captcha/i.test(html.slice(0, 20000)) && !/b_algo/.test(html)) throw new Blocked('Bing');
@@ -153,6 +176,8 @@ const ENGINES = [
   // (a consent page, a page for robots, a changed layout) is not «0 results» (seen 24/11: «Bing ok 218» with nothing found)
   { id: 'ddg', name: 'DuckDuckGo', url: (q) => (process.env.SFK_SEARCH_DDG || 'https://html.duckduckgo.com/html/') + '?q=' + encodeURIComponent(q) + '&kl=gr-el', parse: parseDdg, host: 'duckduckgo.com', known: /result__a|no-results|class="[^"]*\bresults\b/ },
   { id: 'bing', name: 'Bing', url: (q) => (process.env.SFK_SEARCH_BING || 'https://www.bing.com/search') + '?q=' + encodeURIComponent(q) + '&setlang=el&cc=GR', parse: parseBing, host: 'bing.com', known: /id="b_results"|class="b_no|b_algo/ },
+  { id: 'skroutz', name: 'Skroutz', url: (q) => (process.env.SFK_SEARCH_SKROUTZ || 'https://www.skroutz.gr/search') + '?keyphrase=' + encodeURIComponent(q), parse: parseCompare(/^\/s\/\d+\/[^"#?\s]+\.html/, 'https://www.skroutz.gr/'), host: 'skroutz.gr', wideOnly: true, compare: true, known: /\/s\/\d+\/|keyphrase|δεν βρ[έε]θηκ|no-results/i },
+  { id: 'bestprice', name: 'BestPrice', url: (q) => (process.env.SFK_SEARCH_BESTPRICE || 'https://www.bestprice.gr/search') + '?q=' + encodeURIComponent(q), parse: parseCompare(/^\/item\/\d+\/[^"#?\s]+\.html/, 'https://www.bestprice.gr/'), host: 'bestprice.gr', wideOnly: true, compare: true, known: /\/item\/\d+\/|δεν βρ[έε]θηκ|no-results|search/i },
   { id: 'yahoo', name: 'Yahoo', url: (q) => (process.env.SFK_SEARCH_YAHOO || 'https://search.yahoo.com/search') + '?p=' + encodeURIComponent(q) + '&ei=UTF-8', parse: parseYahoo, host: 'yahoo.com', wideOnly: true, known: /RU=|id="web"|compText|[Nn]o results for/ },
 ];
 // Optional search APIs (the user's choice, with the user's key): never required — without them the engines above are
@@ -167,6 +192,39 @@ function underQuota(id, perDay) {
   usage.n[id] = (usage.n[id] || 0) + 1;
   return true;
 }
+// ---------- the engines INSIDE SearXNG, tuned by themselves (29/11: «να ρυθμίζονται αυτόματα») ----------
+// Seen 29/11: DuckDuckGo and Qwant inside SearXNG did not answer 4.897 / 4.895 times out of 4.895 searches, Brave 4.828:
+// every search waited for them in vain. An inner engine that failed ≥90% of at least 30 searches is left out (the
+// `engines=` of SearXNG's own API) for an hour; then one search asks all of them again and the count starts anew.
+// Nothing is decided for good: an engine that comes back is used again.
+const SX_MIN = 30, SX_DEAD = 0.9, SX_PROBE_MS = 3600e3;
+const sx = { stat: {}, since: Date.now(), probeAt: 0, probing: false };
+function sxDead() { return Object.entries(sx.stat).filter(([, x]) => x.asked >= SX_MIN && x.down / x.asked >= SX_DEAD).map(([k]) => k); }
+function sxEnginesParam() {
+  const dead = new Set(sxDead());
+  if (!dead.size) return '';
+  // once an hour: ask all of them (does a «dead» one answer again?)
+  if (Date.now() - sx.probeAt > SX_PROBE_MS) { sx.probeAt = Date.now(); sx.probing = true; return ''; }
+  const live = Object.keys(sx.stat).filter((k) => !dead.has(k));
+  return live.length ? '&engines=' + encodeURIComponent(live.join(',')) : '';
+}
+function sxLearn(inner, down) {
+  const asked = sx.probing ? Object.keys(sx.stat) : Object.keys(sx.stat).filter((k) => !sxDead().includes(k));
+  const seen = new Set(Object.keys(inner || {}).concat(down || []).map((k) => String(k).toLowerCase()));
+  for (const k of seen) if (!sx.stat[k]) { sx.stat[k] = { asked: 0, down: 0, ok: 0 }; asked.push(k); }
+  for (const k of new Set(asked)) {
+    const x = sx.stat[k];
+    // (after the hourly probe a «dead» one that answered starts again from zero)
+    if (sx.probing && x.asked >= SX_MIN && x.down / x.asked >= SX_DEAD && !(down || []).map((d) => String(d).toLowerCase()).includes(k)) { x.asked = 0; x.down = 0; }
+    x.asked++;
+    if ((down || []).some((d) => String(d).toLowerCase() === k)) x.down++;
+    if (inner && inner[k]) x.ok++;
+    // a sliding count: the last ~200 searches weigh
+    if (x.asked > 200) { x.asked = Math.round(x.asked / 2); x.down = Math.round(x.down / 2); x.ok = Math.round(x.ok / 2); }
+  }
+  sx.probing = false;
+}
+function sxView() { return { stat: JSON.parse(JSON.stringify(sx.stat)), dead: sxDead() }; }
 function apiEngines(cfg) {
   const c = cfg || {};
   const out = [];
@@ -174,7 +232,7 @@ function apiEngines(cfg) {
   const loop = (u) => /^https?:\/\/(127\.|localhost|\[::1\])/i.test(String(u || ''));
   if (c.searxng && /^https?:\/\//.test(String(c.searxng.url || '')) && !(loop(c.searxng.url) && process.env.RENDER)) {
     const base = String(c.searxng.url).replace(/\/+$/, '');
-    out.push({ id: 'searxng', name: 'SearXNG', api: true, own: true, perDay: Number(c.searxng.perDay) || 0, url: (q) => `${base}/search?format=json&language=el&q=${encodeURIComponent(q)}`, parse: (j) => {
+    out.push({ id: 'searxng', name: 'SearXNG', api: true, own: true, perDay: Number(c.searxng.perDay) || 0, url: (q) => `${base}/search?format=json&language=el&q=${encodeURIComponent(q)}${sxEnginesParam()}`, parse: (j) => {
       // (which engine inside SearXNG brought each result, and which did not answer: shown in Σύστημα — 28/11
       //  «να βλέπουμε αν δουλεύουν οι καινούργιες»)
       const list = (j.results || []).map((r) => ({ url: r.url, title: r.title || '', snippet: r.content || '' }));
@@ -182,6 +240,7 @@ function apiEngines(cfg) {
       for (const r of j.results || []) for (const e of (Array.isArray(r.engines) && r.engines.length ? r.engines : [r.engine]).filter(Boolean)) inner[String(e).slice(0, 30)] = (inner[String(e).slice(0, 30)] || 0) + 1;
       list.inner = inner;
       list.down = (j.unresponsive_engines || []).map((x) => String(Array.isArray(x) ? x[0] : x).slice(0, 30)).filter(Boolean);
+      sxLearn(inner, list.down);
       return list;
     } });
   }
@@ -276,20 +335,22 @@ function qput(q, list) {
 }
 function qreset() { qmem = null; qfile = ''; }
 
-async function searchWide(q, state) {
+async function searchWide(q, state, o) {
   // asked already (this computer, the last 3 days) with results: the same answer, no engine asked again
   const hit = state.noCache ? null : qget(q);
   if (hit && hit.list.length) { const l = hit.list.map((x) => Object.assign({}, x)); l.engines = [{ id: 'cache', state: 'ok', n: l.length }]; l.cached = true; return l; }
-  const list = await searchWide0(q, state);
+  const list = await searchWide0(q, state, o);
   if (list.length && (list.engines || []).some((e) => e.state === 'ok' && e.n > 0)) qput(q, list);
   return list;
 }
-async function searchWide0(q, state) {
+async function searchWide0(q, state, o) {
   const out = [], seen = new Set();
   // what each engine did with this search (kept with the research of the product: «which engines, how many results»)
   const engines = [];
   let any = false;
-  const all = ENGINES.concat(state.apiEngines || (state.apis ? (state.apiEngines = apiEngines(state.apis)) : []));
+  // (Skroutz / BestPrice: only when asked — the first search of a product — at their own calm pace; every other search
+  //  would wait for them)
+  const all = ENGINES.filter((e) => !e.compare || (o && o.compare && (process.env.SFK_COMPARE !== '0' || process.env['SFK_SEARCH_' + e.id.toUpperCase()]))).concat(state.apiEngines || (state.apis ? (state.apiEngines = apiEngines(state.apis)) : []));
   await Promise.all(all.map(async (eng) => {
     if (state.blocked.has(eng.id) || (downUntil[eng.id] || 0) > Date.now()) { engines.push({ id: eng.id, state: 'paused' }); return; }
     try {
@@ -303,7 +364,7 @@ async function searchWide0(q, state) {
         // guce.yahoo.com first): not «0 results», not a fault of ours — the engine cannot be used from here (28/11)
         if (consentPage(r.url, r.text, eng)) throw Object.assign(new Blocked(eng.name), { consent: true });
         // (a page the reader cannot take apart is told apart from a network error: «parser»)
-        try { res = eng.parse(r.text); } catch (pe) { if (pe instanceof Blocked) throw pe; throw Object.assign(new Error('η σελίδα αποτελεσμάτων δεν διαβάστηκε: ' + pe.message), { parser: true }); }
+        try { res = eng.parse(r.text, r.url); } catch (pe) { if (pe instanceof Blocked) throw pe; throw Object.assign(new Error('η σελίδα αποτελεσμάτων δεν διαβάστηκε: ' + pe.message), { parser: true }); }
         if (!res.length && eng.known && !eng.known.test(String(r.text || ''))) { engines.push({ id: eng.id, state: 'unrecognized', error: `απάντηση ${r.status} χωρίς σελίδα αποτελεσμάτων (${String(r.text || '').length} bytes)` }); return; }
       }
       any = true;
@@ -588,4 +649,4 @@ function dismiss(key, undo) {
   return { ok: true };
 }
 
-module.exports = { resetEngineErrors: () => { for (const o of [serverErrs, downUntil, downDay]) for (const k of Object.keys(o)) delete o[k]; }, qget, qreset, QCACHE_MS, downUntil, consentPage, REFUSED, askPermit, apiEngines, MARKETPLACE, parseYahoo, count, targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor, search, searchWide, NEVER, Blocked };
+module.exports = { COMPARE, parseCompare, sxView, sxLearn, sxEnginesParam, sxReset: () => { sx.stat = {}; sx.probeAt = 0; sx.probing = false; }, resetEngineErrors: () => { for (const o of [serverErrs, downUntil, downDay]) for (const k of Object.keys(o)) delete o[k]; }, qget, qreset, QCACHE_MS, downUntil, consentPage, REFUSED, askPermit, apiEngines, MARKETPLACE, parseYahoo, count, targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor, search, searchWide, NEVER, Blocked };
