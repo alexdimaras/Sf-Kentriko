@@ -4,3 +4,6 @@ deploy/.env
 deploy/.diakomistis.cmd
 # the packed spelling dictionary (made at install / first start)
 app/lib/dict/el.pack
+# the PC's phone link of this start and the tunnel's log (made by the launcher / lib/tunnel.js)
+kinito.txt
+tunnel.log

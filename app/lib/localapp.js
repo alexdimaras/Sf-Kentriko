@@ -61,8 +61,20 @@ function makeShortcut(target, home) {
   });
   return 'made';
 }
-/** The phone link of this start (Cloudflare, written by the launcher) — shown in Σύστημα, no window needed. */
-function phoneLink() { try { const u = fs.readFileSync(path.join(HOME, 'kinito.txt'), 'utf8').trim(); return /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(u) ? u : ''; } catch (_) { return ''; } }
+/** The phone link: the FIXED one (a named Cloudflare tunnel of the shop's own domain, config\tunnel-host.txt) when it
+ *  is set up, else the link of this start (quick tunnel, written by the launcher / lib/tunnel.js). */
+function phoneLink() { return fixedLink() || quickLink(); }
+function quickLink() { try { const u = fs.readFileSync(path.join(HOME, 'kinito.txt'), 'utf8').trim(); return /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(u) ? u : ''; } catch (_) { return ''; } }
+/** (30/11) the fixed address: config\tunnel-host.txt (e.g. kentro.specialforces.gr) + config\tunnel-token.txt (kept
+ *  only on this PC, never sent anywhere, never in a log) → 'https://kentro.specialforces.gr' · '' */
+function fixedLink() {
+  try {
+    const h = fs.readFileSync(path.join(HOME, 'config', 'tunnel-host.txt'), 'utf8').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.(specialforces\.gr|stratiotikaeidi\.gr)$/.test(h)) return '';
+    return fs.existsSync(path.join(HOME, 'config', 'tunnel-token.txt')) ? 'https://' + h : '';
+  } catch (_) { return ''; }
+}
+function tunnelToken() { try { const t = fs.readFileSync(path.join(HOME, 'config', 'tunnel-token.txt'), 'utf8').trim(); return /^[A-Za-z0-9_=+/.-]{40,}$/.test(t) ? t : ''; } catch (_) { return ''; } }
 /** The last lines of the program's log (logs\server.log of the window-less start). */
 function logTail(n) {
   try {
@@ -103,4 +115,4 @@ function start() {
   timer = setInterval(tick, 10 * 60000); timer.unref();
 }
 
-module.exports = { HOME, phoneLink, logTail, isLocal, canRestart, ensureLauncher, launcherText, checkUpdate, view, start, state, REPO, BRANCH };
+module.exports = { HOME, phoneLink, quickLink, fixedLink, tunnelToken, logTail, isLocal, canRestart, ensureLauncher, launcherText, checkUpdate, view, start, state, REPO, BRANCH };

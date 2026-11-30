@@ -1,0 +1,162 @@
+'use strict';
+// SF Κέντρο — κατανόηση καταλόγου (30/11): μητρώο μαρκών (lib/brands.js) και κατηγορίες από πολλά σήματα
+// (lib/catpredict.js). Συνθετικά δεδομένα με ονόματα που ΔΕΝ υπάρχουν στο μητρώο: ό,τι περνά εδώ το βρίσκει η γενική
+// λογική, όχι μια λίστα γνωστών περιπτώσεων. Η μέτρηση στους πραγματικούς καταλόγους: test/bench/knowledge-bench.js.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const APP = path.join(__dirname, '..');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sfk-brain-'));
+process.env.SFK_DATA = path.join(tmp, 'data'); process.env.APPDATA = path.join(tmp, 'cfg');
+fs.mkdirSync(process.env.SFK_DATA, { recursive: true });
+let fails = 0, passes = 0;
+function ok(cond, name, detail) { if (cond) passes++; else fails++; console.log((cond ? '  ok   ' : '  FAIL ') + name + (cond || detail === undefined ? '' : ' — ' + detail)); }
+const section = (t) => console.log('\n' + t);
+
+const store = require(APP + '/lib/store'); store.init();
+const B = require(APP + '/lib/brands');
+const C = require(APP + '/lib/catpredict');
+
+// a small shop: categories, and products of invented brands
+const cats = [
+  { id: 1, name: 'ΜΑΧΑΙΡΙΑ', parent: 0 }, { id: 2, name: 'ZORVEX', parent: 1 }, { id: 3, name: 'KALDURA', parent: 1 },
+  { id: 4, name: 'ΘΗΚΕΣ', parent: 0 }, { id: 5, name: 'BRAVOLT', parent: 4 }, { id: 6, name: 'QUIETEAR', parent: 4 },
+  { id: 10, name: 'ΕΝΔΥΣΗ', parent: 0 }, { id: 11, name: 'ΠΑΝΤΕΛΟΝΙΑ', parent: 10 }, { id: 12, name: 'NORDHAWK', parent: 11 },
+  { id: 20, name: 'NORDHAWK', parent: 0 }, { id: 21, name: 'ΠΑΝΤΕΛΟΝΙΑ NORDHAWK', parent: 20 },
+  { id: 30, name: 'ΦΛΙΣ', parent: 10 }, { id: 31, name: 'ΛΙΜΕΝΙΚΟ ΣΩΜΑ', parent: 30 }, { id: 32, name: 'ΠΥΡΟΣΒΕΣΤΙΚΗ', parent: 30 },
+  { id: 33, name: 'ΚΑΠΕΛΑ', parent: 10 }, { id: 34, name: 'ΛΙΜΕΝΙΚΟ ΣΩΜΑ', parent: 33 }, { id: 35, name: 'ΠΥΡΟΣΒΕΣΤΙΚΗ', parent: 33 },
+  { id: 40, name: 'ΒΛΗΜΑΤΑ', parent: 0 }, { id: 41, name: '4.5MM', parent: 40 }, { id: 42, name: '5.5MM', parent: 40 },
+  { id: 50, name: 'ΜΟΝΑΧΙΚΗ', parent: 0 },
+];
+const idx = { cats, byId: new Map(cats.map((c) => [c.id, c])), pathOf: (id) => { const o = []; let c = cats.find((x) => x.id === id); while (c) { o.unshift(c.name); c = cats.find((x) => x.id === c.parent); } return o; }, ancestors: (id) => { const o = []; let c = cats.find((x) => x.id === id); while (c) { o.push(c); c = cats.find((x) => x.id === c.parent); } return o; } };
+let nid = 1000;
+const P = (name, brand, catsOf) => ({ id: nid++, type: 'simple', name, brand, cats: catsOf, attrs: [] });
+const products = [];
+for (let i = 0; i < 12; i++) products.push(P(`ΜΑΧΑΙΡΙ ZORVEX MODEL${i} BLACK`, 'ZORVEX', [1, 2]));
+for (let i = 0; i < 3; i++) products.push(P(`ΜΑΧΑΙΡΙ ZORVEX TANTO${i}`, 'ZORVEKS', [1, 2])); // misspelt field, title right
+for (let i = 0; i < 10; i++) products.push(P(`ΜΑΧΑΙΡΙ KALDURA K${i}`, 'KALDURA', [1, 3]));
+for (let i = 0; i < 10; i++) products.push(P(`ΘΗΚΗ ΓΕΜΙΣΤΗΡΩΝ BRAVOLT UNI${i}`, 'BRAVOLT', [4, 5]));
+products.push(P('ΘΗΚΗ ΓΕΜΙΣΤΗΡΩΝ BRAVOLT UNI0 TAN', 'QUIETEAR', [4, 5])); // wrong brand field: title + category + same model say BRAVOLT
+for (let i = 0; i < 8; i++) products.push(P(`ΩΤΟΑΣΠΙΔΕΣ QUIETEAR Q${i}`, 'QUIETEAR', [4, 6]));
+const braInQuiet = P('ΘΗΚΗ BRAVOLT ΓΙΑ ΑΣΥΡΜΑΤΟ R2', 'BRAVOLT', [4, 6]); products.push(braInQuiet); // in another brand's category
+// two views of one pair of trousers (kind tree + brand tree): the shop does it for most
+for (let i = 0; i < 10; i++) products.push(P(`ΠΑΝΤΕΛΟΝΙ NORDHAWK RIDGE${i} ΧΑΚΙ`, 'NORDHAWK', [10, 11, 12, 20, 21]));
+const onlyOne = P('ΠΑΝΤΕΛΟΝΙ NORDHAWK RIDGE99 ΜΑΥΡΟ', 'NORDHAWK', [10, 11, 12]); products.push(onlyOne);
+// colours of ONE model: one decision of the shop, not ten
+for (const col of ['BLACK', 'OLIVE', 'COYOTE', 'TAN', 'GREY', 'NAVY']) products.push(P(`ΜΠΛΟΥΖΑ ODDLY ONE ${col}`, 'ODDLY', [50]));
+const oddOther = P('ΜΠΛΟΥΖΑ ODDLY TWO', 'ODDLY', []); products.push(oddOther);
+// bodies: a dimension the tree repeats
+for (let i = 0; i < 5; i++) products.push(P(`ΖΑΚΕΤΑ ΦΛΙΣ ΛΙΜΕΝΙΚΟ ΣΩΜΑ F${i}`, 'FAGX', [10, 30, 31]));
+for (let i = 0; i < 5; i++) products.push(P(`ΖΑΚΕΤΑ ΦΛΙΣ ΠΥΡΟΣΒΕΣΤΙΚΗ P${i}`, 'FAGX', [10, 30, 32]));
+const navy1 = P('ΖΑΚΕΤΑ ΦΛΙΣ ΠΟΛΕΜΙΚΟ ΝΑΥΤΙΚΟ', 'FAGX', [10, 30]); products.push(navy1);
+const navy2 = P('ΖΑΚΕΤΑ ΦΛΙΣ ΠΟΛΕΜΙΚΟ ΝΑΥΤΙΚΟ ΝΕΑ', 'FAGX', [10, 30]); products.push(navy2);
+const noCat = P('ΖΑΚΕΤΑ ΦΛΙΣ ZX', 'FAGX', []); products.push(noCat);
+// exclusive calibres
+for (let i = 0; i < 9; i++) products.push(P(`ΒΛΗΜΑΤΑ PELLA 4.5MM N${i}`, 'PELLA', [40, 41]));
+for (let i = 0; i < 9; i++) products.push(P(`ΒΛΗΜΑΤΑ PELLA 5.5MM N${i}`, 'PELLA', [40, 42]));
+const p55 = P('ΒΛΗΜΑΤΑ PELLA 5.5MM HEAVY', 'PELLA', [40, 42]); products.push(p55);
+const input = { idx, products };
+const L = [{ site: 'sf', products, categories: cats }];
+
+section('Μάρκες ΧΩΡΙΣ μητρώο: η γενική λογική βρίσκει γραφές, λάθη και αντιφάσεις');
+B.setSeed(false);
+{
+  const A = B.audit(L);
+  const g = A.groups.find((x) => x.names.some((n) => n.name === 'ZORVEKS'));
+  ok(g && g.canon === 'ZORVEX' && g.status === 'candidate', 'ZORVEKS ~ ZORVEX: υποψήφιο (όχι «επιβεβαιωμένο») με κανονική γραφή αυτή των τίτλων', JSON.stringify(g && { canon: g.canon, status: g.status }));
+  ok(g && g.fix[0].pids.every((x) => x.title), 'κάθε προϊόν με «ZORVEKS» έχει απόδειξη στον δικό του τίτλο (γράφει ZORVEX)');
+  const w = A.wrong.find((x) => x.filed === 'QUIETEAR' && /BRAVOLT UNI0 TAN/.test(x.name));
+  ok(w && w.said === 'BRAVOLT' && w.proofs.length >= 3, 'λάθος πεδίο μάρκας: τίτλος + κατηγορία + ίδιο μοντέλο λένε BRAVOLT', JSON.stringify(w));
+  ok(!A.wrong.some((x) => /ΩΤΟΑΣΠΙΔΕΣ/.test(x.name)), 'κανένα «λάθος» στα σωστά QUIETEAR');
+  ok(!A.groups.some((x) => x.names.some((n) => n.name === 'KALDURA') && x.names.some((n) => n.name === 'ZORVEX')), 'διαφορετικές μάρκες που δεν μοιάζουν δεν ενώνονται');
+}
+section('Μάρκες: μια απόφαση ανθρώπου γίνεται γνώση (και αναιρείται)');
+{
+  const r = B.decide({ verdict: 'same', names: ['ZORVEX', 'ZORVEKS'], canon: 'ZORVEX', rel: 'misspelling' }, 'owner');
+  ok(B.same('ZORVEKS', 'ZORVEX') && B.resolve('ZORVEKS').rel === 'misspelling', 'μετά την απόφαση: ZORVEKS = ZORVEX (λάθος γραφή)');
+  ok(B.audit(L).groups.find((x) => x.names.some((n) => n.name === 'ZORVEKS')).status === 'verified' || B.audit(L).groups.find((x) => x.names.some((n) => n.name === 'ZORVEKS')).status === 'merged', 'η ομάδα είναι πια επιβεβαιωμένη');
+  B.decide({ verdict: 'undo', id: r.id, names: ['ZORVEX', 'ZORVEKS'] }, 'owner');
+  ok(!B.same('ZORVEKS', 'ZORVEX'), 'αναίρεση: ξανά άγνωστο');
+  B.decide({ verdict: 'distinct', names: ['KALDURA', 'KALDURRA'] }, 'owner');
+  ok(B.distinct('KALDURA', 'KALDURRA') && !require(APP + '/lib/market').sameBrand('KALDURA', 'KALDURRA'), '«διαφορετικές» ⇒ ποτέ ίδιες, ούτε στην αντιστοίχιση τιμών (που αλλιώς θα τις ένωνε)');
+}
+section('Μάρκες ΜΕ μητρώο: μάρκα ≠ κατασκευαστής ≠ διανομέας');
+B.setSeed(true);
+{
+  ok(B.same('TOKISHU', 'TOKISU') && B.resolve('TOKISHU').rel === 'misspelling', 'TOKISHU = TOKISU (λάθος γραφή, με πηγές)');
+  ok(B.same('COLUMBIA RIVER KNIFE & TOOL', 'CRKT') && B.alts('CRKT').some((x) => /COLUMBIA/i.test(x)), 'CRKT = Columbia River Knife & Tool· οι αναζητήσεις παίρνουν και τις δύο');
+  ok(!B.alts('TOKISU').includes('TOKISHU'), 'οι λάθος γραφές ΔΕΝ μπαίνουν στις αναζητήσεις');
+  ok(B.distinct('AMOMAX', 'EARMOR'), 'AMOMAX / EARMOR: επιβεβαιωμένα διαφορετικές εταιρείες');
+  ok(!B.same('MSA', 'SORDIN') && B.coreKey('MSA') === 'MSA', 'MSA (διανομέας) δεν είναι η μάρκα SORDIN');
+  ok(B.same('STURM', 'MIL-TEC', { maker: true }) && !B.same('STURM', 'MIL-TEC'), 'STURM: κατασκευαστής της MIL-TEC (ίδιος κατασκευαστής για αντιστοίχιση, όχι ίδια μάρκα)');
+  ok(!B.same('H&N', 'H&K') && B.distinct('H&N', 'HECKLER & KOCH'), 'H&N ≠ H&K (ένα γράμμα διαφορά δεν αρκεί)');
+  ok(require(APP + '/lib/market').sameBrand('TOKISHU', 'TOKISU') && require(APP + '/lib/checks').sameBrand('CRKT', 'COLUMBIA RIVER KNIFE'), 'η αντιστοίχιση τιμών και οι τίτλοι χρησιμοποιούν το ίδιο μητρώο');
+}
+
+section('Κατηγορίες από πολλά σήματα (συνθετικός κατάλογος, χωρίς γνωστά ονόματα)');
+B.setSeed(false);
+{
+  const m = C.model('sf', input, { feedback: new Map() });
+  const s1 = C.suggest('sf', onlyOne, { model: m });
+  ok(s1[0] && s1[0].id === 21 && s1[0].kind === 'add', 'δεύτερη κατηγορία από το μοτίβο του καταστήματος (προβολή είδους + μάρκας)', JSON.stringify(s1));
+  ok(s1[0] && /ανεξάρτητα προϊόντα/.test(s1[0].why) && s1[0].n === 10 && /\d+%/.test(s1[0].why), 'με αριθμό ανεξάρτητων προϊόντων και ποσοστό στην αιτιολόγηση', s1[0] && s1[0].why);
+  ok(!s1.some((x) => x.id === 20), 'ποτέ γονική κατηγορία μαζί με τη θυγατρική της');
+  const s2 = C.suggest('sf', oddOther, { model: m });
+  ok(!s2.some((x) => x.id === 50), 'τα 6 χρώματα ΕΝΟΣ μοντέλου μετρούν για ένα προϊόν: καμία κατηγορία από «μοτίβο» 1 προϊόντος', JSON.stringify(s2));
+  const s3 = C.suggest('sf', p55, { model: m });
+  ok(!s3.some((x) => x.id === 41), 'κατηγορίες που το κατάστημα κρατά χωριστά (4.5MM / 5.5MM) δεν προτείνονται μαζί');
+  const s4 = C.suggest('sf', noCat, { model: m });
+  ok(s4[0] && s4[0].kind === 'primary' && s4[0].id === 30, 'χωρίς κατηγορία → η πρώτη, από το είδος', JSON.stringify(s4));
+  const s5 = C.suggest('sf', braInQuiet, { model: m });
+  ok(s5[0] && s5[0].kind === 'move' && s5[0].id === 5 && s5[0].remove.includes(6), 'σε κατηγορία ΑΛΛΗΣ μάρκας → μετακίνηση στην κατηγορία της μάρκας του', JSON.stringify(s5));
+  const g = C.gaps('sf', input);
+  const gn = g.find((x) => x.value === 'ΛΙΜΕΝΙΚΟ ΣΩΜΑ');
+  const gNavy = g.find((x) => /ΠΟΛΕΜΙΚΟ ΝΑΥΤΙΚΟ/.test(x.products.map((p) => p.name).join(' ')));
+  ok(!gn, 'καμία «έλλειψη» για τιμή που ήδη υπάρχει');
+  ok(!gNavy, 'ΠΟΛΕΜΙΚΟ ΝΑΥΤΙΚΟ δεν είναι κατηγορία πουθενά στο δέντρο: δεν επινοείται «κενό»');
+  // a shop that has the dimension (bodies) and the value elsewhere → a gap for a person, ≥2 products to propose
+  cats.push({ id: 60, name: 'ΣΗΜΑΤΑ', parent: 0 }, { id: 61, name: 'ΠΟΛΕΜΙΚΟ ΝΑΥΤΙΚΟ', parent: 60 }, { id: 62, name: 'ΛΙΜΕΝΙΚΟ ΣΩΜΑ', parent: 60 }, { id: 63, name: 'ΠΥΡΟΣΒΕΣΤΙΚΗ', parent: 60 });
+  idx.byId = new Map(cats.map((c) => [c.id, c]));
+  const g2 = C.gaps('sf', input).find((x) => x.value === 'ΠΟΛΕΜΙΚΟ ΝΑΥΤΙΚΟ' && x.parent === 'ΕΝΔΥΣΗ › ΦΛΙΣ');
+  ok(g2 && g2.n === 2 && g2.propose, 'ΦΛΙΣ έχει υποκατηγορίες ανά σώμα αλλά όχι ΠΟΛΕΜΙΚΟ ΝΑΥΤΙΚΟ: 2 προϊόντα → πρόταση για άνθρωπο', JSON.stringify(g2));
+  // a person's no on a rule, twice → the rule is not used again
+  const s0 = C.suggest('sf', onlyOne, { model: m })[0];
+  const fb = new Map([[s0.kindKey + '>' + s0.id, { yes: 0, no: 2 }]]);
+  const m2 = C.model('sf', input, { feedback: fb });
+  ok(!C.suggest('sf', onlyOne, { model: m2 }).some((x) => x.id === 21), 'δύο «όχι» για αυτό το είδος σε αυτή την κατηγορία → δεν ξαναπροτείνεται (σε κανένα όμοιο)');
+  const m3 = C.model('sf', input, { feedback: new Map([[s0.kindKey + '>' + s0.id, { yes: 0, no: 1 }]]) });
+  const s6 = C.suggest('sf', onlyOne, { model: m3 })[0];
+  ok(!s6 || s6.conf < s0.conf, `ένα «όχι» χαμηλώνει τη σιγουριά (${s0.conf} → ${s6 ? s6.conf : 'κάτω από το όριο: δεν προτείνεται'})`);
+  const ev = C.evaluate('sf', input, 3);
+  ok(ev.tested > 0 && ev.recall > 0, `μέτρηση με απόκρυψη: ${ev.tested} προϊόντα, ανάκληση ${ev.recall}%, ακρίβεια ≥ ${ev.precisionLB}%`);
+}
+B.setSeed(true);
+
+section('Προφίλ έρευνας: το PC δεν παίρνει ποτέ το ελαφρύ του cloud');
+{
+  const cf = require(APP + '/lib/codefind');
+  const L = cf.profileLimits('local-full'), Cl = cf.profileLimits('cloud-light'), M = cf.profileLimits('manual');
+  ok(L.shopsPerBrand === 8 && L.maxQueries >= 20 && L.maxPages >= 100 && L.minShops >= 6 && !L.light, 'LOCAL FULL: 8 καταστήματα μάρκας (όχι 3), ≥20 αναζητήσεις, ≥100 σελίδες, δεν σταματά στα 2', JSON.stringify(L));
+  ok(Cl.light && Cl.maxQueries <= 5 && Cl.profile === 'cloud-light', 'CLOUD LIGHT μόνο για το cloud');
+  ok(M.maxQueries === M.fullQueries && M.maxPages === M.fullPages, 'MANUAL PRIORITY: όλο το πλάνο');
+  ok(cf.profileLimits('local-full', { maxQueries: 40 }).maxQueries === 40, 'μεγαλύτερο όριο του ανθρώπου μένει (ποτέ μικρότερο από το προφίλ)');
+}
+
+section('Διασταύρωση: ανεξάρτητες πηγές, όχι σελίδες ούτε συγκρίσεις τιμών');
+{
+  const E = require(APP + '/lib/evidence');
+  const S = (host, ean, extra) => Object.assign({ host, site: require(APP + '/lib/util').siteOf(host), ean, match: 'exact', agg: '' }, extra || {});
+  const c1 = E.crossCheck('ean', '', [S('shop-a.gr', '4046872130007'), S('www.shop-a.gr', '4046872130007')]);
+  ok(c1.level === 'single', 'δύο σελίδες του ίδιου καταστήματος = μία πηγή («αβέβαιο»)', JSON.stringify(c1));
+  const c2 = E.crossCheck('ean', '', [S('shop-a.gr', '4046872130007'), S('skroutz.gr', '4046872130007', { agg: 'compare' }), S('shop-b.de', '4046872130007')]);
+  ok(c2.level === 'strong' && c2.agree.length === 2 && !c2.agree.includes('skroutz.gr'), 'σύγκριση τιμών δεν μετρά ως μάρτυρας· δύο καταστήματα = ισχυρό', JSON.stringify(c2));
+  const c3 = E.crossCheck('sku', 'ABC-1', [S('a.gr', '', { sku: 'ABC-1' }), S('b.gr', '', { sku: 'XYZ-9' })]);
+  ok(c3.level === 'conflict' && c3.disagree.length === 1, 'πηγές που διαφωνούν = «αντίφαση», με ποιες λένε τι');
+  const c4 = E.crossCheck('brand', 'TOKISHU', [S('a.gr', '', { brand: 'Tokisu' }), S('b.es', '', { brand: 'TOKISU' })]);
+  ok(c4.oursAgrees === true && c4.level === 'strong', 'η μάρκα διασταυρώνεται με το μητρώο (TOKISHU = TOKISU)');
+  const c5 = E.crossCheck('ean', '', [S('a.gr', '4046872130007', { match: 'family' }), S('b.gr', '4046872130007', { match: 'similar' })]);
+  ok(c5.level === 'none', 'άλλη παραλλαγή / παρόμοιο προϊόν δεν δίνουν ποτέ EAN');
+}
+console.log(`\n${passes} ok, ${fails} failed`);
+process.exit(fails ? 1 : 0);

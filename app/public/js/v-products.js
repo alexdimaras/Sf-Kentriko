@@ -149,6 +149,7 @@
     // 3. the family: the same model as separate products, one per colour
     body.appendChild(familyPanel(site, p.id));
     // 4. the page as Google reads it · 5. the AI's proposal (title, features), from the real facts only
+    body.appendChild(proofPanel(site, p.id));
     body.appendChild(seoPanel(site, p.id));
     body.appendChild(aiPanel(site, p.id));
 
@@ -428,6 +429,42 @@
       if (done) box.classList.add('done');
     })();
     return box;
+  }
+  // (30/11 §3 / §5) every source of the product, what each one confirms, and ALL the colours of its model — from what
+  // the program keeps (nothing is searched on opening)
+  function proofPanel(site, id) {
+    const out = h('div');
+    const cell = (v) => (v == null || v === '' ? h('span', { class: 'faint' }, '—') : String(v));
+    const lvlCls = { strong: 'ok', extensive: 'ok', single: 'warn', conflict: 'crit', site: '', none: '' };
+    const showProof = () => { clear(out).appendChild(h('span', { class: 'muted' }, 'Φόρτωση…')); GET('/api/product/evidence', { site, id }).then((r) => {
+      clear(out);
+      out.appendChild(h('p', null, h('span', { class: 'pill ' + (r.state.state === 'documented' ? 'ok' : r.state.state === 'contradictory' || r.state.state === 'needs_human' ? 'crit' : 'warn') }, r.state.label),
+        ` · ${r.sum.exact} ίδιο · ${r.sum.family} άλλη παραλλαγή · ${r.sum.similar} παρόμοια · ${r.sum.independent} ανεξάρτητες πηγές`));
+      if (r.state.missing.length) out.appendChild(h('p', { class: 'faint' }, 'Λείπει: ' + r.state.missing.join(', ')));
+      if (r.state.tried) out.appendChild(h('p', { class: 'faint' }, `Έρευνα: ${r.state.tried.statusLabel || r.state.tried.status} · ${r.state.tried.queries} αναζητήσεις · ${r.state.tried.read} σελίδες · ${r.state.tried.rounds} γύροι` + (r.state.tried.stopLabel ? ` · σταμάτησε: ${r.state.tried.stopLabel}` : '')));
+      for (const c of r.state.check) out.appendChild(h('div', { class: 'note warn' }, c));
+      // the cross-check per field: which independent sources say what
+      out.appendChild(h('h4', null, 'Διασταύρωση'));
+      out.appendChild(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['Πεδίο', 'Το site', 'Οι πηγές', 'Ποιες', 'Επίπεδο'].map((x) => h('th', null, x)))),
+        h('tbody', null, Object.values(r.checks).map((c) => h('tr', null, h('td', null, { brand: 'Μάρκα', sku: 'Κωδικός', ean: 'EAN', price: 'Τιμή' }[c.field]), h('td', null, cell(c.ours)), h('td', null, cell(c.value), c.disagree.length ? h('div', { class: 'faint' }, 'αλλιώς: ' + c.disagree.map((d) => `${d.value} (${d.hosts.join(', ')})`).join(' · ')) : null), h('td', null, cell(c.agree.join(', '))), h('td', null, h('span', { class: 'pill ' + (lvlCls[c.level] || '') }, c.levelLabel))))))));
+      out.appendChild(h('h4', null, `Πηγές (${r.sources.length})`));
+      if (!r.sources.length) out.appendChild(h('p', { class: 'faint' }, 'Καμία πηγή ακόμα: η έρευνα δεν έχει βρει το προϊόν (ή δεν έχει τρέξει).'));
+      else out.appendChild(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['Κατάστημα', 'Τίτλος', 'Μάρκα', 'SKU / MPN', 'EAN', 'Χρώμα', 'Τιμή', 'Διαθ.', 'Φωτο', 'Διαβάστηκε', 'Ταίριασμα', 'Γιατί'].map((x) => h('th', null, x)))),
+        h('tbody', null, r.sources.map((x) => h('tr', null, h('td', null, x.url ? h('a', { href: x.url, target: '_blank', rel: 'noopener' }, x.host) : x.host, x.agg ? h('div', { class: 'faint' }, 'σύγκριση τιμών: όχι ανεξάρτητη') : null), h('td', null, cell(x.title)), h('td', null, cell(x.brand)), h('td', null, cell([x.sku, x.mpn].filter(Boolean).join(' / '))), h('td', null, cell(x.ean)), h('td', null, cell(x.colour)), h('td', null, x.price ? fmt.money(x.price) : cell('')), h('td', null, { in: 'ναι', out: 'όχι', unknown: '?' }[x.avail] || cell(x.avail)), h('td', null, x.img ? thumb(x.img) : cell('')), h('td', null, x.at ? fmt.ago(x.at) : cell('')), h('td', null, h('span', { class: 'pill ' + (x.match === 'exact' ? 'ok' : x.match === 'family' ? 'warn' : '') }, x.matchLabel)), h('td', null, cell((x.why || []).join(' · ')))))))));
+    }).catch((e) => { clear(out).appendChild(h('div', { class: 'note crit' }, e.message)); }); };
+    const showColours = () => { clear(out).appendChild(h('span', { class: 'muted' }, 'Φόρτωση…')); GET('/api/product/colours', { site, id }).then((r) => {
+      clear(out);
+      out.appendChild(h('p', null, h('b', null, r.title), r.brand ? ' · ' + r.brand : '', r.missingHere.length ? h('span', { class: 'pill warn', style: { marginLeft: '6px' } }, 'Χρώματα μόνο στο internet: ' + r.missingHere.join(', ')) : null));
+      if (r.note) out.appendChild(h('p', { class: 'faint' }, r.note));
+      const ours = (l) => (l.length ? l.map((q) => h('div', null, q.url ? h('a', { href: q.url, target: '_blank', rel: 'noopener' }, '#' + q.id) : '#' + q.id, q.price ? ' · ' + fmt.money(q.price) : '', q.inStock ? '' : ' · εξαντλημένο')) : h('span', { class: 'faint' }, '—'));
+      out.appendChild(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['Χρώμα', siteName('sf'), siteName('st'), 'Internet', 'SKU / EAN (μόνο αυτού του χρώματος)'].map((x) => h('th', null, x)))),
+        h('tbody', null, r.rows.map((x) => h('tr', null, h('td', null, h('b', null, x.colour)), h('td', null, ours(x.sf)), h('td', null, ours(x.st)),
+          h('td', null, x.web.length ? x.web.slice(0, 5).map((w) => h('div', null, h('a', { href: w.url, target: '_blank', rel: 'noopener' }, w.host), w.price ? ' · ' + fmt.money(w.price) : '', w.avail === 'in' ? ' · διαθέσιμο' : w.avail === 'out' ? ' · εξαντλημένο' : '', w.img ? [' ', thumb(w.img)] : null)) : h('span', { class: 'faint' }, '—')),
+          h('td', null, cell([x.skus.join(', '), x.eans.join(', ')].filter(Boolean).join(' · ')))))))));
+      out.appendChild(h('p', { class: 'faint' }, 'Κάθε χρώμα κρατά μόνο τα δικά του στοιχεία: κωδικός / EAN / τιμή / φωτογραφία άλλου χρώματος δεν μεταφέρεται ποτέ.'));
+    }).catch((e) => { clear(out).appendChild(h('div', { class: 'note crit' }, e.message)); }); };
+    return h('div', { class: 'panel' }, h('div', { class: 'row', style: { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' } }, h('h2', null, 'Αποδείξεις & χρώματα'),
+      h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } }, btn('Αποδείξεις ανά πηγή', { cls: 'sm', icon: 'search' }, showProof), btn('Έλεγχος όλων των χρωμάτων', { cls: 'sm' }, showColours))), out);
   }
   function seoPanel(site, id) {
     const out = h('div');

@@ -514,6 +514,10 @@ function sameBrand(a, b) {
   const x = bsq(a), y = bsq(b);
   if (!x || !y) return false;
   if (x === y) return true;
+  // the brand registry (lib/brands.js) first: a verified relation decides, the spelling rules below only guess
+  const R = require('./brands');
+  if (R.distinct(a, b)) return false;
+  if (R.same(a, b)) return true;
   // (one is the other plus words: H&N = H&N SPORT, FALX = FALX OPTICS)
   const ta = String(a).toUpperCase().split(/\s+/).map(bsq).filter(Boolean), tb = String(b).toUpperCase().split(/\s+/).map(bsq).filter(Boolean);
   const [sh, lo] = ta.length <= tb.length ? [ta, tb] : [tb, ta];

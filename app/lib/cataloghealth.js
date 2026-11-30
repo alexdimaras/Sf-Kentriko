@@ -17,9 +17,15 @@ const METRICS = [
   ['no-brand', 'Χωρίς μάρκα', 'brands'],
   // (30/11, «ΚΙΑΛΙΑ FALCON FALX OPTICS»: the site's brand field is often wrong)
   ['brand-conflict', 'Μάρκα στο site διαφορετική από τον τίτλο (π.χ. FALCON σε FALX)', 'brands'],
+  // (30/11 §2, lib/brands.js) the brand registry over the whole catalog
+  ['brand-dup', 'Μάρκα γραμμένη με άλλη γραφή (ίδια μάρκα, π.χ. λάθος γράμμα / συντομογραφία)', 'brands'],
+  ['brand-wrong', 'Λάθος μάρκα: τίτλος + κατηγορία / ίδιο μοντέλο / μητρώο λένε άλλη', 'brands'],
   ['brand-added-wrong', 'Μάρκα που μπήκε στον τίτλο από το πρόγραμμα και είναι λάθος (επαναφορά)', 'brands'],
   ['cat-none', 'Χωρίς κατηγορία', 'cats'], ['cat-general', 'Μόνο στη γενική κατηγορία', 'cats'], ['cat-parent', 'Χωρίς υποκατηγορία (μόνο σε γονική)', 'cats'],
   ['cat-wrong-brand', 'Σε κατηγορία άλλης μάρκας', 'cats'], ['cat-brand-sub', 'Υπάρχει υποκατηγορία της μάρκας τους', 'cats'], ['cat-unlike', 'Κατηγορία διαφορετική από τα παρόμοια', 'cats'], ['cat-dup', 'Διπλές κατηγορίες', 'cats'],
+  // (30/11 §1, lib/catpredict.js) what the shop's own comparable products show
+  ['cat-add', 'Λείπει κατηγορία που έχουν τα συγκρίσιμα προϊόντα (δεύτερη / πρώτη / λάθος μάρκας)', 'cats'],
+  ['cat-gap', 'Τιμή διάστασης χωρίς υποκατηγορία (π.χ. σώμα που λείπει) — για απόφαση', 'cats'],
   ['dup', 'Πιθανά διπλότυπα (ίδιος τίτλος / κωδικός / EAN)', 'identity'], ['bad-ean', 'EAN με λάθος ψηφίο ελέγχου', 'identity'], ['title-fix', 'Τίτλοι προς διόρθωση', 'identity'],
   ['var-crit', 'Λάθη σε παραλλαγές (διπλές, χωρίς τιμή, ίδια φωτο σε άλλα χρώματα)', 'variants'], ['var-info', 'Ελλείψεις σε παραλλαγές (φωτογραφίες, κωδικοί, EAN)', 'variants'],
   ['no-photo', 'Χωρίς φωτογραφία', 'photos'], ['one-photo', 'Μόνο μία φωτογραφία', 'photos'], ['photo-pending', 'Φωτογραφίες που περιμένουν έλεγχο', 'photos'],
@@ -60,6 +66,13 @@ function measure() {
       const map = { none: 'cat-none', general: 'cat-general', 'parent-only': 'cat-parent', 'wrong-brand': 'cat-wrong-brand', 'brand-sub': 'cat-brand-sub', 'brand-new': 'cat-brand-sub', unlike: 'cat-unlike', 'dup-cat': 'cat-dup' };
       for (const [k, list] of Object.entries(A.items)) for (const x of list) put(map[k], site, x, x.text);
     } catch (e) { m['cat-none'].error = e.message; }
+    // the categories the comparable products have (lib/catpredict.js), and the gaps of the dimensions
+    try {
+      const CP = require('./catpredict');
+      const sc = CP.scan(site);
+      for (const x of sc.items) put('cat-add', site, { id: x.pid, name: x.name }, `${x.kind === 'primary' ? 'Πρώτη' : x.kind === 'move' ? 'Μετακίνηση' : 'Και'}: «${x.path}» (${x.pct}%, ${x.n}/${x.N})`);
+      for (const g of CP.gaps(site)) for (const q of g.products) put('cat-gap', site, q, `«${g.parent}» χωρίς «${g.value}» (${g.n} προϊόντα)`);
+    } catch (e) { m['cat-add'].error = e.message; }
     // variations and duplicates
     try {
       const V = VA.audit(site);
@@ -69,6 +82,21 @@ function measure() {
       }
     } catch (e) { m.dup.error = e.message; }
   }
+  // the brand registry: spellings of one brand, and brand fields proven wrong
+  try {
+    const A = require('./brands').audit();
+    for (const g of A.groups) {
+      if (g.status === 'distinct') continue;
+      for (const f of g.fix) for (const x of f.pids) {
+        const [site, id] = x.k.split(':');
+        if (!(g.status !== 'candidate' || (x.title && g.likeness === 'spelling'))) continue;
+        const p = require('./catalog').byId(site).get(Number(id));
+        if (p) put('brand-dup', site, p, `«${f.from}» → «${f.to}» (${g.status === 'candidate' ? 'ο τίτλος του γράφει ' + f.to : 'μητρώο μαρκών'})`);
+      }
+    }
+    for (const w of A.wrong) put('brand-wrong', w.site, { id: w.id, name: w.name }, `${w.filed} → ${w.said}: ${w.proofs.join(' · ')}`);
+    m['brand-dup'].groups = A.groups.length;
+  } catch (e) { m['brand-dup'].error = e.message; }
   // the brand field against the title, and the brands the program wrote into titles that now prove wrong
   try {
     const checks = require('./checks');
@@ -123,6 +151,8 @@ function measure() {
 /** A measurement, kept (numbers only in the history; the lists of the last one only). */
 function run() {
   const r = measure();
+  // (30/11 §6) the trust of the whole catalog and the person's grouped tasks, measured in the same pass
+  try { store.write('catalog-trust', Object.assign({ measured: true }, require('./evidence').catalogView())); } catch (e) { console.error('catalog trust:', e.message); }
   const nums = Object.fromEntries(Object.entries(r.metrics).map(([id, x]) => [id, x.error ? null : x.n]));
   store.update(KEY, { history: [] }, (d) => { d.history = (d.history || []).concat([{ at: r.at, total: r.total, read: r.read, nums }]).slice(-KEEP); d.last = r; return d; });
   return view();

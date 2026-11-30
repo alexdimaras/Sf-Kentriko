@@ -65,6 +65,25 @@ function lightLimits(lim) {
   o.light = true;
   return o;
 }
+// (30/11 §10.3) THREE explicit profiles of the research, chosen in ONE place by where the work runs — never the cloud's
+// cut-down plan on the PC by accident:
+//   cloud-light  — the free cloud (Render: 0,1 CPU / 512 MB / 5 GB outgoing a month): LIGHT above
+//   local-full   — a computer of the shop: more searches, more pages, more shops of the brand asked directly (8, not 3),
+//                  and it does not stop at the first 2 shops (minShops 6) — coverage over economy. The PACE of the
+//                  engines does NOT change (one search at a time per engine, its pause after a refusal, 429 backoff).
+//   manual       — a product a person asked for («Πλήρης έρευνα Internet»): the whole plan, the most pages
+const LOCAL_FULL = { maxQueries: 20, pagesPerQuery: 10, perHost: 5, maxPages: 100, minQueries: 6, minShops: 6, fullQueries: 30, fullPages: 200, stale: 4, shopsPerBrand: 8 };
+function profileOf(where) { if (where === 'cloud') return lightMachine() ? 'cloud-light' : 'local-full'; return where === 'manual' ? 'manual' : 'local-full'; }
+const PROFILE_LABEL = { 'cloud-light': 'CLOUD LIGHT (συντονισμός, ελαφριά έρευνα)', 'local-full': 'LOCAL FULL (πλήρης έρευνα του PC)', manual: 'MANUAL PRIORITY (ζητήθηκε από άνθρωπο: όλο το πλάνο)' };
+/** The limits of a profile, over what the settings say (a person's higher numbers are kept; never lower than the profile on the PC). */
+function profileLimits(profile, lim) {
+  if (profile === 'cloud-light') return Object.assign(lightLimits(lim), { profile });
+  const o = Object.assign({}, DEFAULT_LIMITS, lim || {});
+  for (const [k, v] of Object.entries(LOCAL_FULL)) o[k] = Math.max(Number(o[k]) || 0, v);
+  if (profile === 'manual') { o.maxQueries = o.fullQueries; o.maxPages = o.fullPages; }
+  o.profile = profile; o.light = false;
+  return o;
+}
 function limits() { try { return Object.assign({}, DEFAULT_LIMITS, require('./settings').all().webResearch || {}); } catch (_) { return Object.assign({}, DEFAULT_LIMITS); } }
 
 /** What a product misses that the internet can give (photos: fewer than `minImages`, not only none). */
@@ -203,7 +222,12 @@ function candidates(limit) {
       if (limit && out.length > limit * 4) break; // enough to choose from (never the whole catalog in memory twice)
     }
   }
-  out.sort((a, b) => b.score - a.score || a.rank - b.rank || b.price - a.price);
+  // (30/11, the owner: «specialforces.gr ΠΡΩΤΑ, ολοκληρωμένα· μετά όλο το stratiotikaeidi.gr») every product of
+  // SpecialForces that still needs research comes before any of StratiotikaEidi (setting researchOrder: 'mixed' = as before)
+  let order = 'sf-first';
+  try { order = require('./settings').all().researchOrder || 'sf-first'; } catch (_) { /* default */ }
+  const siteRank = (x) => (order === 'sf-first' && String(x.k || '').startsWith('st:') ? 1 : 0);
+  out.sort((a, b) => siteRank(a) - siteRank(b) || b.score - a.score || a.rank - b.rank || b.price - a.price);
   return out.slice(0, limit || out.length);
 }
 
@@ -292,6 +316,8 @@ function brandAlts(brand) {
   if (!b) return [];
   const out = [];
   for (const [re, alts] of BRAND_ALT) if (re.test(b)) out.push(...alts);
+  // (30/11) every spelling the brand registry knows (CRKT → Columbia River Knife & Tool), never its misspellings
+  try { out.push(...require('./brands').alts(b)); } catch (_) { /* registry not readable: the list above */ }
   if (/-/.test(b)) out.push(b.replace(/-/g, ''), b.replace(/-/g, ' '));
   const seen = new Set([U.foldKey(b)]);
   return out.filter((x) => { const k = U.foldKey(x); if (seen.has(k)) return false; seen.add(k); return true; });
@@ -578,7 +604,7 @@ async function lookUp(it, io) {
   const needs = Array.isArray(it.needs) && it.needs.length ? it.needs : ['sku', 'images', 'brand', 'price'];
   const hits = [], family = [];
   const tried = new Set(), perHost = new Map(), sameHost = new Set();
-  const trace = { at: U.nowIso(), mode: full ? 'full' : 'auto', light: !!L.light, queries: [], results: [], pages: [] };
+  const trace = { at: U.nowIso(), mode: full ? 'full' : 'auto', light: !!L.light, profile: L.profile || (L.light ? 'cloud-light' : ''), queries: [], results: [], pages: [] };
   const sum = { queries: 0, engines: {}, results: 0, opened: 0, read: 0, exact: 0, family: 0, rejected: 0, errors: 0, domains: 0, newShops: 0, reasons: {} };
   let read = 0, queries = 0, status = '', engineOk = 0, engineErr = 0, stop = '', deadRun = 0, dry = 0, compared = false;
   const t0 = Date.now();
@@ -597,7 +623,9 @@ async function lookUp(it, io) {
   // the pages of the competitors' catalogs the price research already found for it: read first (no search needed)
   const known = (it.known || []).filter((x) => x && /^https?:\/\//.test(x.url));
   // the shops that showed this brand's products before, asked through their own search (no search engine)
-  const shopHosts = typeof io.shopSearch === 'function' ? (it.shops || []).filter((h) => typeof h === 'string' && h && !(io.own && io.own.has(h))).slice(0, 3) : [];
+  // (30/11: 3 shops of the brand was the cloud's economy; on the PC up to L.shopsPerBrand — the best first: it.shops is
+  //  ordered by how often each shop had the brand's products)
+  const shopHosts = typeof io.shopSearch === 'function' ? (it.shops || []).filter((h) => typeof h === 'string' && h && !(io.own && io.own.has(h))).slice(0, Math.max(3, Number(L.shopsPerBrand) || 3)) : [];
   const shopQ = shopHosts.length ? shopQueryOf(it, plan) : '';
   const steps = (known.length ? [{ q: '(κατάλογοι ανταγωνιστών)', why: 'catalog', known }] : [])
     .concat(shopQ ? [{ q: shopQ, why: 'shops', shops: shopHosts, loose: shopLooseOf(it, shopQ) }] : []).concat(plan);
@@ -981,7 +1009,7 @@ function localIO(signal, job) {
   try { state.apis = require('./searchkeys').config(); } catch (_) { /* none */ }
   const ch = contextHosts();
   return {
-    own: ownHosts(), compHosts: new Set(ch.compHosts), supplierHosts: new Set(ch.supplierHosts), limits: lightMachine() ? lightLimits(limits()) : limits(),
+    own: ownHosts(), compHosts: new Set(ch.compHosts), supplierHosts: new Set(ch.supplierHosts), limits: profileLimits(profileOf('cloud'), limits()),
     search: (q) => sfind.searchWide(q, state),
     page: (url) => extract.fromUrl(url, { gap: 1500, signal }),
     cancelled: () => !!(job && job.cancelled()),
@@ -1148,4 +1176,4 @@ function status() {
   return { looked: all.filter((e) => !FAILED.has(e.status)).length, withCode: all.filter((e) => (e.hits || []).length).length, waiting: candidates(2000).length, byStatus: by, failed: all.filter((e) => FAILED.has(e.status)).length, sites: Object.keys(d.shops).length };
 }
 
-module.exports = { NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };
+module.exports = { LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };

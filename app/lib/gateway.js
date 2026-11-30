@@ -44,7 +44,25 @@ async function refresh() {
   } catch (_) { /* the last one known */ }
   return current;
 }
-function start(sign) { current = sign || require('./store').read(KEY, null); setInterval(() => { refresh().catch(() => {}); }, 60000).unref(); }
+// (30/11) every 30″ (was 60″): after a restart of the PC its new link reaches the door within half a minute of its beat
+function start(sign) { current = sign || require('./store').read(KEY, null); setInterval(() => { refresh().catch(() => {}); }, 30000).unref(); }
+/** What a screen asking the door needs: the PC's link, how fresh the sign is. */
+function status(sign) {
+  const s = sign || current || {};
+  const fresh = !!(s.at && Date.now() - new Date(s.at).getTime() < FRESH_MS);
+  return { phone: SAFE.test(String(s.phone || '')) ? String(s.phone).replace(/\/+$/, '') : '', fresh: fresh && SAFE.test(String(s.phone || '')), at: s.at || null, host: s.host || '' };
+}
+/**
+ * (30/11) A phone that kept the whole program from the time the cloud WAS the program keeps opening that old copy
+ * (cache first) and never sees the door's page. The door answers /sw.js with a worker that removes itself and its
+ * copies, then reloads the open pages: they get the door's page, which sends them to the PC.
+ */
+function retireWorker() {
+  return "self.addEventListener('install',function(){self.skipWaiting()});" +
+    "self.addEventListener('activate',function(e){e.waitUntil(caches.keys().then(function(k){return Promise.all(k.map(function(x){return caches.delete(x)}))})" +
+    ".then(function(){return self.registration.unregister()}).then(function(){return self.clients.matchAll({type:'window'})})" +
+    ".then(function(cs){cs.forEach(function(c){try{c.navigate(c.url)}catch(_){}})}))});";
+}
 
 const esc = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 /** The page of the door: to the PC now, or «the PC is off» (and again by itself in 30″). */
@@ -53,10 +71,11 @@ function page(sign) {
   const fresh = s.at && Date.now() - new Date(s.at).getTime() < FRESH_MS;
   const ok = fresh && SAFE.test(String(s.phone || ''));
   const when = s.at ? new Date(s.at).toLocaleString('el-GR', { timeZone: 'Europe/Athens', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
-  const body = ok
+  const retire = '<script>try{navigator.serviceWorker&&navigator.serviceWorker.getRegistrations().then(function(r){r.forEach(function(x){x.unregister()})})}catch(_){}</script>';
+  const body = retire + (ok
     ? `<h1>SF Κέντρο</h1><p>Ανοίγει ο υπολογιστής του μαγαζιού…</p><p><a class="b" href="${esc(s.phone)}">Άνοιγμα</a></p><script>location.replace(${JSON.stringify(s.phone)})</script>`
-    : `<h1>SF Κέντρο</h1><p><b>Ο υπολογιστής του μαγαζιού δεν απαντά τώρα</b> (κλειστός ή χωρίς internet).</p><p class="f">Τελευταίο σήμα: ${esc(when)}${s.host ? ' · ' + esc(s.host) : ''}. Η σελίδα ξαναδοκιμάζει μόνη της.</p><script>setTimeout(function(){location.reload()},30000)</script>`;
+    : `<h1>SF Κέντρο</h1><p><b>Ο υπολογιστής του μαγαζιού δεν απαντά τώρα</b> (κλειστός ή χωρίς internet).</p><p class="f">Τελευταίο σήμα: ${esc(when)}${s.host ? ' · ' + esc(s.host) : ''}. Η σελίδα ξαναδοκιμάζει μόνη της.</p><script>setTimeout(function(){location.reload()},30000)</script>`);
   return `<!doctype html><html lang="el"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SF Κέντρο</title><style>body{font:16px/1.5 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#eef0ea;color:#1d2a1f}main{max-width:420px;padding:24px;text-align:center}h1{font-size:24px}.b{display:inline-block;background:#3c6e47;color:#fff;padding:12px 22px;border-radius:12px;text-decoration:none;font-weight:600}.f{color:#667}</style></head><body><main>${body}</main></body></html>`;
 }
 
-module.exports = { KEY, FRESH_MS, SAFE, beat, startBeat, shouldGateway, refresh, start, page, current: () => current };
+module.exports = { status, retireWorker, KEY, FRESH_MS, SAFE, beat, startBeat, shouldGateway, refresh, start, page, current: () => current };

@@ -177,6 +177,13 @@
       L ? h('div', { class: 'wk-rates' },
         L.perf ? h('span', { class: 'pill ' + (L.perf.down ? 'warn' : ''), title: 'Οι μηχανές αναζήτησης ρωτιούνται πάντα με τον ίδιο ασφαλή ρυθμό· το προφίλ αλλάζει μόνο πόσα προϊόντα δουλεύονται μαζί.' }, `${L.perf.label}: ${nz(L.perf.slots)}/${nz(L.perf.max)} εργασίες` + (L.perf.down ? ' · κατέβηκε μόνο του (' + L.perf.reason + ')' : '')) : null,
         L.perHour ? h('span', null, h('b', null, nz(L.perHour.products)), ' προϊόντα/ώρα') : null, L.perHour ? h('span', null, h('b', null, nz(L.perHour.searches)), ' αναζητήσεις/ώρα') : null) : null,
+      // (30/11 §10.2) the hardware measured on the computer: the GPU / VRAM / temperature, the disks, Ollama's answer time
+      c.hw ? h('div', { class: 'wk-rates' },
+        c.research ? h('span', { class: 'pill ok', title: 'Το PC κάνει την πλήρη έρευνα (περισσότερες αναζητήσεις, σελίδες, καταστήματα)· το cloud μόνο συντονισμό.' }, c.research === 'local-full' ? 'LOCAL FULL' : c.research) : null,
+        c.cpus ? h('span', null, h('b', null, nz(c.cpus)), ' threads') : null,
+        c.hw.gpu ? h('span', { title: c.hw.gpu.name }, 'GPU ', h('b', null, nz(c.hw.gpu.util) + '%'), ` · VRAM ${nz(Math.round(c.hw.gpu.vramUsedMB / 102.4) / 10)}/${nz(Math.round(c.hw.gpu.vramTotalMB / 102.4) / 10)} GB · ${nz(c.hw.gpu.tempC)}°C`) : h('span', { class: 'faint' }, 'GPU: δεν μετρήθηκε'),
+        (c.hw.disks || []).map((d) => h('span', null, `${d.disk} ${nz(d.freeGB)}/${nz(d.totalGB)} GB ελεύθερα`)),
+        h('span', null, 'Ollama ', h('b', null, c.hw.ollamaMs == null ? '—' : nz(c.hw.ollamaMs) + ' ms'))) : null,
       L ? engineBlock(L, (o && o.services) || {}) : null,
       h('h4', { class: 'needs-h' }, c.jobs.length ? `Τι εκτελεί τώρα (${c.jobs.length})` : 'Τι εκτελεί τώρα'),
       c.jobs.length ? h('div', { class: 'stack s' }, c.jobs.map(jobRow)) : h('p', { class: 'faint', style: { margin: '2px 0' } }, c.online ? 'Καμία εργασία αυτή τη στιγμή.' : '—'),

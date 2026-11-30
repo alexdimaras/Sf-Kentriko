@@ -69,6 +69,8 @@ function build(o) {
       ai: aiOf(w, fresh ? l : null, jobs),
       engines: fresh ? l.engines || {} : {},
       perHour: fresh ? l.perHour || {} : {},
+      // (30/11 §10.2) the hardware as measured on the computer, and its research profile (LOCAL FULL, never the cloud's)
+      hw: fresh && l.hw ? l.hw : null, research: fresh ? l.research || '' : '', cpus: fresh ? l.cpus || null : null,
       runners: fresh && l.runnerList ? l.runnerList.map((r) => ({ i: r.i, lane: r.lane, busy: !!r.job, paused: r.paused, rssMB: r.rssMB, job: r.job ? (mine.find((j) => j.id === r.job) || {}).label || r.job : '' })) : [],
       jobs,
       recent: recent.filter((j) => j.workerId === w.id).slice(0, 12).map((j) => ({ id: j.id, kind: kindOf(j.type)[0], kindLabel: kindOf(j.type)[1], label: j.label, what: j.what, status: j.status, endedAt: j.endedAt, ms: j.endedAt && j.startedAt ? j.endedAt - j.startedAt : null, error: j.error })),

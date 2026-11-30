@@ -49,6 +49,24 @@
                 h('span', { class: 'hl-t ' + t[1] }, t[0] + (m.before != null && m.trend !== 'same' && m.trend !== 'none' ? ` (ήταν ${fmt.num(m.before)})` : '')));
             }))));
         }
+        // (30/11 §6) how trustworthy the catalog is, per site, and what remains — as tasks grouped by their common cause
+        try {
+          const T = await GET('/api/catalog/trust');
+          if (T && T.measured) {
+            const L = { brand: 'Μάρκα (χωρίς αντίφαση)', cats: 'Με κατηγορία', sku: 'Κωδικός διασταυρωμένος (≥2 πηγές)', ean: 'EAN διασταυρωμένο (≥2 πηγές)', photos: '≥3 φωτογραφίες', price: 'Τιμή από ≥2 καταστήματα', documented: 'Πλήρως τεκμηριωμένα' };
+            const SL = { documented: 'Τεκμηριωμένα', nothing_new: 'Χωρίς νέα ευρήματα', incomplete: 'Ελλιπή (συνεχίζει)', limited: 'Περιορισμένη κάλυψη', contradictory: 'Αντιφατικά', needs_human: 'Θέλουν άνθρωπο', never: 'Δεν ερευνήθηκαν' };
+            body.appendChild(h('div', { class: 'panel' }, h('h3', { class: 'hl-area' }, 'Αξιοπιστία καταλόγου'),
+              Object.entries(T.sites).map(([site, x]) => h('div', { class: 'stack s' }, h('p', null, sitePill(site), ` ${fmt.num(x.total)} προϊόντα · ερευνημένα ${fmt.num(x.researched)}`),
+                h('div', { class: 'hl-grid' }, Object.entries(x.pct).map(([k, v2]) => h('div', { class: 'hl-tile' + (v2 >= 80 ? '' : ' zero') }, h('span', { class: 'hl-n' }, String(v2).replace('.', ',') + '%'), h('span', { class: 'hl-l' }, L[k] || k)))),
+                h('p', { class: 'faint' }, 'Κατάσταση έρευνας: ' + Object.entries(x.states).map(([k, n]) => `${SL[k] || k} ${fmt.num(n)}`).join(' · ')))),
+              h('h3', { class: 'hl-area' }, `Τι μένει για άνθρωπο (${fmt.num(T.inbox.length)} εργασίες, ομαδοποιημένες)`),
+              T.inbox.length ? h('ul', { class: 'hl-list' }, T.inbox.slice(0, 60).map((t) => h('li', null, h('b', null, fmt.num(t.n) + ' · '), t.title, h('div', { class: 'faint' }, t.what || ''),
+                t.kind === 'brand-group' && t.status === 'candidate' ? h('div', { class: 'row', style: { gap: '6px', marginTop: '4px', flexWrap: 'wrap' } },
+                  btn('Ίδια μάρκα', { cls: 'sm' }, () => { const names = t.title.replace(/^Μάρκα σε \d+ γραφές: /, '').split(' → ')[0].split(' / '); const canon = t.title.split(' → ')[1]; POST('/api/brands/decide', { verdict: 'same', names, canon, rel: 'misspelling' }).then(() => toast('Καταγράφηκε: ίδια μάρκα. Οι διορθώσεις εμφανίζονται στις Διορθώσεις.')).catch(fail); }),
+                  btn('Διαφορετικές', { cls: 'sm ghost' }, () => { const names = t.title.replace(/^Μάρκα σε \d+ γραφές: /, '').split(' → ')[0].split(' / '); POST('/api/brands/decide', { verdict: 'distinct', names }).then(() => toast('Καταγράφηκε: διαφορετικές μάρκες (δεν ξαναπροτείνεται).')).catch(fail); })) : null,
+                (t.products || []).filter((q) => q.id).length ? h('div', { class: 'faint' }, (t.products || []).filter((q) => q.id).slice(0, 4).map((q) => h('a', { href: '#', style: { marginRight: '8px' }, onclick: (e) => { e.preventDefault(); App.openProduct(q.site, q.id); } }, String(q.name).slice(0, 40)))) : null))) : h('p', { class: 'faint' }, 'Τίποτα.')));
+          }
+        } catch (_) { /* the trust is measured with «Νέα μέτρηση» */ }
         if (open) { const m = v.metrics.find((x) => x.id === open); if (m) showItems(m.id, m.label); }
       };
       load();

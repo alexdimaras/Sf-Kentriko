@@ -22,7 +22,8 @@ function decisions() { return store.read(KEY, null) || {}; }
 
 /** The brand of a product: its own, else a known brand written in its title (MIL-TEC of a product filed without brand). */
 function brandOf(p, known) {
-  if (p.brand) return U.foldKey(p.brand).replace(/[^A-Z0-9Α-Ω]/g, '');
+  // (30/11) one family whatever the spelling of the brand (TOKISHU = TOKISU, MIL TEC = MIL-TEC): the registry's key
+  if (p.brand) return require('./brands').coreKey(p.brand);
   // the title's words, also two by two without the dash (MIL-TEC = MILTEC): a known brand is one of those words
   const w = U.foldKey(p.name).split(/[^A-Z0-9Α-Ω]+/).filter(Boolean);
   const words = new Set(w);
@@ -278,4 +279,66 @@ function exportFiles(site, key, opts) {
   };
 }
 
-module.exports = { warm, list, ofProduct, decide, exportFiles, proofOf, keyOf, familyTitle, colourAttribute, KEY };
+/**
+ * (30/11 §5) ΕΛΕΓΧΟΣ ΟΛΩΝ ΤΩΝ ΧΡΩΜΑΤΩΝ of a model: every colour, where it exists — SpecialForces, StratiotikaEidi
+ * (separate products of the model, or colours of a variable product), the internet (shops with the model in that
+ * colour) — each colour with ITS OWN code / EAN / price / photo. Nothing is carried from one colour to another: a value
+ * appears in a row only when a source shows it for that colour (the product of that colour, or a page of that colour).
+ * → { title, brand, key, rows: [{ colour, sf: [...], st: [...], web: [...], skus: [...], eans: [...], ourMissing }], missingHere: [colours], note }
+ */
+function colourMatrix(site, pid) {
+  const catalog = require('./catalog');
+  const market = require('./market');
+  const ev = require('./evidence');
+  const p = catalog.byId(site).get(Number(pid));
+  if (!p) throw new Error('Δεν βρέθηκε το προϊόν.');
+  const known = catalog.knownBrands();
+  const k0 = keyOf(p, known);
+  const colourOf = (t) => [...market.coloursOf(t || '')][0] || '';
+  const rows = new Map();
+  const row = (c) => rows.get(c) || rows.set(c, { colour: c, sf: [], st: [], web: [], skus: new Set(), eans: new Set() }).get(c);
+  const ctx = { market: require('./store').read('market', null) || {}, web: (require('./store').read(require('./codefind').KEY, null) || {}).products || {} };
+  const ours = (s, q, colour) => {
+    const r = row(colour);
+    r[s].push({ id: q.id, name: q.name, url: q.url || '', sku: q.sku || '', ean: q.ean || '', price: q.price || 0, inStock: q.inStock !== false, img: q.thumb || (q.images || [])[0] || '', variation: q.type === 'variation' });
+    if (q.sku) r.skus.add(q.sku); if (q.ean) r.eans.add(q.ean);
+    // the internet for THIS product: its exact sources belong to its colour; its «family» pages to their own colours
+    for (const x of ev.sourcesOf(s, q, ctx)) {
+      if (x.match === 'none' || x.match === 'similar') continue;
+      const c = x.match === 'exact' ? colour : colourOf(x.title) || '';
+      if (!c) continue;
+      const rr = row(c);
+      if (rr.web.some((w) => w.url === x.url)) continue;
+      rr.web.push({ host: x.host, url: x.url, title: x.title, price: x.price, avail: x.avail, img: x.img, sku: x.sku || x.mpn || '', ean: x.ean || '', how: x.match === 'exact' ? (x.why[0] || 'ίδιο') : 'ίδιο μοντέλο σε αυτό το χρώμα' });
+      // a code / EAN only from a page of exactly this product in this colour
+      if (x.match === 'exact' && !x.agg) { if (x.sku) rr.skus.add(x.sku); if (x.ean) rr.eans.add(x.ean); }
+    }
+  };
+  // the members of the model on both sites (separate products, one colour each)
+  const members = [];
+  for (const s of catalog.SITES) {
+    const cat = catalog.load(s);
+    for (const q of cat.products) {
+      if (q.type === 'variation') continue;
+      if (q.id === p.id && s === site) { members.push([s, q]); continue; }
+      if (!k0) continue;
+      const kq = keyOf(q, known);
+      if (kq && kq.key === k0.key) members.push([s, q]);
+    }
+  }
+  for (const [s, q] of members) {
+    // a variable product: each variation in its colour (its own code / EAN / price)
+    const vars = q.type === 'variable' ? (catalog.load(s).products.filter((v) => v.type === 'variation' && v.parent === q.id)) : [];
+    if (vars.length) { for (const v of vars) { const c = colourOf(v.varLabel || v.name); if (c) ours(s, Object.assign({}, v, { name: q.name + ' — ' + (v.varLabel || ''), url: q.url }), c); } continue; }
+    const c = colourOf(q.name) || (k0 ? k0.colour : '');
+    if (c) ours(s, q, c);
+    else if (s === site && q.id === p.id) ours(s, q, '—');
+  }
+  const list = [...rows.values()].map((r) => Object.assign({}, r, { skus: [...r.skus], eans: [...r.eans], ourMissing: !r.sf.length && !r.st.length }));
+  list.sort((a, b) => (b.sf.length + b.st.length) - (a.sf.length + a.st.length) || b.web.length - a.web.length);
+  return { site, id: p.id, title: familyTitle(p), brand: p.brand || (k0 ? k0.brand : ''), key: k0 ? k0.key : '', rows: list,
+    missingHere: list.filter((r) => r.ourMissing && r.colour !== '—').map((r) => r.colour),
+    note: k0 ? '' : 'Ο τίτλος δεν δείχνει ακριβώς ένα χρώμα: φαίνονται μόνο οι παραλλαγές και οι πηγές του ίδιου του προϊόντος.' };
+}
+
+module.exports = { colourMatrix, warm, list, ofProduct, decide, exportFiles, proofOf, keyOf, familyTitle, colourAttribute, KEY };

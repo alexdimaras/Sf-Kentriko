@@ -138,9 +138,18 @@ async function call(method, path, body) {
   try {
     for (let tryNo = 0; ; tryNo++) {
       let netErr = false;
-      try { res = await fetch(path, opt); } catch (_) { netErr = true; }
+      // (30/11) never an endless wait for one answer: 45″ for a read, 120″ for a change (files, research)
+      const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const to = ac ? setTimeout(() => ac.abort(), method === 'GET' ? 45000 : 120000) : null;
+      try { res = await fetch(path, Object.assign({}, opt, ac ? { signal: ac.signal } : {})); } catch (_) { netErr = true; res = undefined; } finally { if (to) clearTimeout(to); }
+      // (30/11) an answer that is not the program (the cloud suspended, an old link of the PC, the cloud's door): not
+      // «it is starting» — the connection is looked for again (public/js/conn.js) and this request says so at once
+      if (MODE === 'server' && window.Conn && res && !res.ok && res.status !== 401 && res.status !== 423) {
+        const peek = Conn.classify({ res: res.clone(), text: await res.clone().text().catch(() => ''), ms: 0 });
+        if (['suspended', 'tunnel', 'gateway', 'not_app'].includes(peek.kind)) { Conn.lost(peek.kind); throw new Error('Χάθηκε η σύνδεση με το πρόγραμμα — ψάχνω τη σωστή διεύθυνση (δες την μπάρα κάτω).'); }
+      }
       // 502/503/504 = the program is (re)starting: nothing was done yet, so trying again is safe
-      const restarting = netErr || (res && (res.status === 502 || res.status === 503 || (res.status === 504 && method === 'GET')));
+      const restarting = (netErr && method === 'GET') || (res && (res.status === 502 || res.status === 503 || (res.status === 504 && method === 'GET')));
       if (!restarting || MODE !== 'server') break;
       if (tryNo >= 40) break; // about 3 minutes
       waking.n++;
@@ -361,7 +370,9 @@ const live = {
     this.es = new EventSource(url);
     // after a gap (phone asleep, Wi-Fi lost, server restarted) changes may have been missed: refresh once
     let opened = false;
-    this.es.onopen = () => { if (opened) this.catchUp(); opened = true; };
+    this.es.onopen = () => { if (opened) this.catchUp(); opened = true; if (window.Conn) Conn.ok(); };
+    // (30/11) the live line dropped: the small dot says «reconnecting»; the browser reopens it by itself (retry 4″)
+    this.es.onerror = () => { const d = document.getElementById('conndot'); if (d && this.es && this.es.readyState !== 1) d.dataset.state = 'retry'; };
     this.es.onmessage = (ev) => {
       let d; try { d = JSON.parse(ev.data); } catch (_) { return; }
       // (a hidden tab does not fetch: it fetches once when it is seen again — every byte the cloud sends counts)

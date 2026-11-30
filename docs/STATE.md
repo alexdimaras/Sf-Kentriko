@@ -1,13 +1,24 @@
-# Κατάσταση (STATE) — ενημερώθηκε 24/11/2026
+# Κατάσταση (STATE) — ενημερώθηκε 30/11/2026
 
 | | |
 |---|---|
 | Έκδοση εφαρμογής | 1.6.0 |
 | Branch | `claude/friendly-sagan-bfjrkj` (κάθε push = deploy στο Render) |
-| Worker (υπολογιστές) | rev `2026-11-24h` — ενημερώνεται μόνος του (και το μενού `SF-Kentro-Worker.cmd`) |
+| Worker (υπολογιστές) | rev `2026-11-30b` — ενημερώνεται μόνος του (και το μενού `SF-Kentro-Worker.cmd`) |
 | CI | `.github/workflows/test.yml`: `npm test` + ουρά/workers/βάση σε PostgreSQL 16 |
-| Τεστ | run 89 · rules 103 · jobs 36 · integrity 43 · coord 69 · workers 46 · ai 40 · research 83 · variants 62 · db 11 |
+| Τεστ | run 98 · rules 179 · knowledge 23 · units 162 · brain 39 · conn 29 · jobs 36 · integrity 46 · coord 79 · workers 52 · ai 100 · research 121 · variants 73 · db 13 (PG) |
 | Πώς βλέπω τι τρέχει | `https://sf-kentro.onrender.com/ping` → `sha`, `workerRev`, `ready`, `busy`, `step` |
+
+## 30/11/2026 (γ) — σύνδεση, κατανόηση καταλόγου, PC πλήρους απόδοσης (αναφορά: docs/KNOWLEDGE_IMPLEMENTATION.md)
+- **Σύνδεση:** αιτία αποδεδειγμένη (Render 503 «Service Suspended» σε κάθε αίτημα + σελίδα από τη μνήμη του κινητού που
+  έλεγε «ξυπνάει»)· νέο `public/js/conn.js`, `/healthz`/`/readyz`, πόρτα με JSON, επόπτης συνδέσμου `lib/tunnel.js`,
+  worker που συνεχίζει τοπικά. TESTED σε πραγματικό browser (29 σενάρια)· **όχι VERIFIED** στο κινητό / στα Windows.
+- **Μητρώο μαρκών** `lib/brands.js`, **κατηγορίες** `lib/catpredict.js`, **αποδείξεις / κατάσταση / εισερχόμενο**
+  `lib/evidence.js`, **όλα τα χρώματα** `families.colourMatrix`: MEASURED στους πραγματικούς δημόσιους καταλόγους
+  (17.309 προϊόντα — όλα): κατηγορίες sf ακρίβεια ≥70,3% / st ≥82,7% (κάτω όριο), μάρκες 34 ομάδες + 27 λάθος πεδία,
+  τα 4 παραδείγματα βρίσκονται και ΧΩΡΙΣ μητρώο.
+- **Προφίλ έρευνας** CLOUD LIGHT / LOCAL FULL / MANUAL PRIORITY· **specialforces.gr πρώτα**· διάγνωση GPU/VRAM/δίσκων/Ollama.
+  Όχι μετρημένα στο PC.
 
 ## Τι λειτουργεί και έχει αποδειχθεί (τεστ ή μέτρηση)
 - Αντιστοίχιση exact / family / similar / none· ίδιο έγκυρο EAN πριν από «άλλη μάρκα» (MIL-TEC = Sturm = Mil Tec).

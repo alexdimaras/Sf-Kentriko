@@ -246,7 +246,8 @@ function registerCodes() {
       try { state.apis = api.cloud ? require('./searchkeys').config() : (io0 && io0.searchKeys ? await io0.searchKeys() : null); } catch (_) { state.apis = null; }
       const io = { own: new Set(payload.own || []), compHosts: new Set(payload.compHosts || []), supplierHosts: new Set(payload.supplierHosts || []),
         // the small cloud machine searches lighter (lib/codefind.js LIGHT); a computer, the whole plan
-        limits: api.cloud && cf.lightMachine() ? cf.lightLimits(payload.limits) : payload.limits || null,
+        // (30/11 §10.3) the cloud: CLOUD LIGHT · a computer: LOCAL FULL · a product a person asked for: MANUAL PRIORITY
+        limits: cf.profileLimits(api.cloud && cf.lightMachine() ? 'cloud-light' : (payload.items || []).some((x) => x && x.mode === 'full') ? 'manual' : 'local-full', payload.limits),
         search: (q, o) => sfind.searchWide(q, state, o),
         // on a computer: one page of a shop at a time for all its runners, at the pace of its profile (Ρυθμίσεις → Υπολογιστές)
         page: async (url, o) => {

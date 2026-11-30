@@ -34,3 +34,5 @@ jobs:
         env:
           COORD_PG: postgres://sfk:sfk-ci@127.0.0.1:5432/sfk
         run: node test/coord.js && node test/workers.js && node test/db.js
+      - name: connection scenarios in a real browser (the cloud suspended, old PC link, start, no internet, restart)
+        run: npm i --no-save playwright@1.63.0 && npx playwright install --with-deps chromium && SFK_REQUIRE_BROWSER=1 node test/conn.js

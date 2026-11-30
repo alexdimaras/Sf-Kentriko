@@ -1216,3 +1216,16 @@ html.lb-open, html.lb-open body { overflow: hidden; }
 .ai-role-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
 .ai-role select { max-width: 100%; }
 .lv-when .chip { font-size: 12.5px; }
+
+/* (30/11) η σύνδεση με το πρόγραμμα: μπάρα με το τι συμβαίνει + κουμπιά, και μια μικρή κουκκίδα κατάστασης */
+.connbar { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 95; width: min(560px, calc(100vw - 32px)); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; padding: 12px 14px; border-radius: 14px; background: var(--ranger-2, #33422E); color: #F4F1E6; font-size: 14px; font-weight: 600; line-height: 1.4; box-shadow: 0 10px 30px rgba(0,0,0,.3); text-align: center; }
+.connbar span { flex: 1 1 100%; }
+.connbar button { font: inherit; font-size: 13px; padding: 8px 12px; min-height: 38px; border-radius: 10px; border: 1px solid rgba(255,255,255,.35); background: rgba(255,255,255,.12); color: inherit; cursor: pointer; }
+.connbar button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 860px) { .connbar { bottom: calc(76px + env(safe-area-inset-bottom)); } }
+.conndot { position: fixed; top: calc(8px + env(safe-area-inset-top)); right: 8px; z-index: 96; width: 14px; height: 14px; padding: 0; border-radius: 50%; border: 2px solid var(--surface); background: var(--ink-3); cursor: pointer; box-shadow: 0 0 0 1px var(--line); }
+.conndot[data-state="ok"] { background: var(--ok); }
+.conndot[data-state="retry"] { background: var(--amber); }
+.conndot[data-state="lost"] { background: var(--signal); }
+/* (30/11) long links / codes inside a proposal never push the page wider than the phone */
+.fx-change, .fx-card, .ba-val { overflow-wrap: anywhere; min-width: 0; }

@@ -826,7 +826,29 @@ const routes = {
   'POST /api/shutdown': () => { if (SERVER) throw new Error('Ο διακομιστής δεν κλείνει από εδώ.'); setTimeout(() => process.exit(0), 300); return { ok: true }; },
 
   // Users and sessions (server mode)
-  'GET /api/session': (q, _, ctx) => ({ mode: MODE, version: VERSION, user: ctx.user || null, csrf: ctx.csrf || '', setup: SERVER && !users.count() }),
+  'GET /api/session': (q, _, ctx) => ({ mode: MODE, version: VERSION, user: ctx.user || null, csrf: ctx.csrf || '', setup: SERVER && !users.count(), addrs: ctx.user ? knownAddrs() : undefined }),
+  // (30/11) what a device kept about its failed connections (cause, time, address) → Συμβάντα, one report
+  // (30/11 §2–§6) the understanding of the catalog: the brand registry, the evidence of a product per source, all its colours,
+  // the trust of the whole catalog and the person's grouped tasks
+  'GET /api/brands/registry': () => require('./lib/brands').view(),
+  'GET /api/brands/audit': () => { const a = require('./lib/brands').audit(); return { names: a.names, groups: a.groups.slice(0, 300), wrong: a.wrong.slice(0, 500), nWrong: a.wrong.length }; },
+  'POST /api/brands/decide': (b, _, ctx) => { const r = require('./lib/brands').decide(b || {}, ctx.user ? ctx.user.name : ''); require('./lib/fixes').invalidate(); return r; },
+  'GET /api/product/evidence': (q) => require('./lib/evidence').forProduct(q.site, q.id),
+  'GET /api/product/colours': (q) => require('./lib/families').colourMatrix(q.site, q.id),
+  'GET /api/catalog/trust': () => { const d = store.read('catalog-trust', null); return d || { measured: false }; },
+  'POST /api/catalog/trust': () => { const v = require('./lib/evidence').catalogView(); store.write('catalog-trust', Object.assign({ measured: true }, v)); return Object.assign({ measured: true }, v); },
+  // (30/11) the phone's link: its state, and «Έλεγχος / επανασύνδεση τώρα» (the tunnel again only if it is down)
+  'GET /api/tunnel': () => require('./lib/tunnel').view(),
+  'POST /api/tunnel/check': () => require('./lib/tunnel').check({ fix: true }),
+  'POST /api/conn-report': (b, _, ctx) => {
+    const list = (Array.isArray(b.list) ? b.list : []).slice(-40).map((x) => ({ at: String(x.at || '').slice(0, 24), kind: String(x.kind || '').slice(0, 20), status: Number(x.status) || 0, ms: Number(x.ms) || 0, why: String(x.why || '').slice(0, 80), origin: String(x.origin || '').slice(0, 80), to: String(x.to || '').slice(0, 80) }));
+    const bad = list.filter((x) => !['connected', 'manual', 'moved'].includes(x.kind));
+    if (!bad.length) return { ok: true, n: 0 };
+    const kinds = {}; for (const x of bad) kinds[x.kind] = (kinds[x.kind] || 0) + 1;
+    const conn = list.filter((x) => x.kind === 'connected').pop();
+    events.record({ severity: 'warn', service: 'connection', code: 'CONN_RETRY', message: `${ctx.user ? ctx.user.name : 'συσκευή'}: ${bad.length} αποτυχημένες προσπάθειες σύνδεσης (${Object.entries(kinds).map(([k, n]) => k + ' ×' + n).join(', ')})` + (conn ? ` · συνδέθηκε σε ${Math.round(conn.ms / 1000)}″` : ''), detail: JSON.stringify(list.slice(-12)).slice(0, 1500) });
+    return { ok: true, n: bad.length };
+  },
   'POST /api/login': (b, _, ctx) => { const r = users.login(b.user, b.password, ctx.ip, ctx.ua, b.remember === true); ctx.setCookie(r.sid); return { user: r.user, csrf: r.csrf }; },
   'POST /api/setup': (b, _, ctx) => { const r = users.setup(b, ctx.ip, ctx.ua); ctx.setCookie(r.sid); return { user: r.user, csrf: r.csrf }; },
   'POST /api/logout': async (b, _, ctx) => { if (ctx.sid) users.end(ctx.sid); ctx.setCookie(''); return { ok: true, saved: await sessionsSaved() }; },
@@ -847,7 +869,7 @@ const routes = {
 };
 // server mode: open without a session / only for administrators
 const PUBLIC_ROUTES = new Set(['GET /api/session', 'POST /api/login', 'POST /api/setup', 'POST /api/logout']);
-const ADMIN_ROUTES = new Set(['POST /api/system/check-update', 'POST /api/system/stop', 'GET /api/system/log', 'POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/when', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/analysis/pack', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
+const ADMIN_ROUTES = new Set(['POST /api/tunnel/check', 'POST /api/system/check-update', 'POST /api/system/stop', 'GET /api/system/log', 'POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/when', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/analysis/pack', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
 
 const OPEN_WHEN_LOCKED = new Set(['GET /api/lock', 'POST /api/unlock', 'POST /api/shutdown', 'GET /api/session']);
 function safeEq(a, b) { a = Buffer.from(String(a || '')); b = Buffer.from(String(b || '')); return a.length === b.length && crypto.timingSafeEqual(a, b); }
@@ -1310,7 +1332,13 @@ async function systemStatus() {
       { label: 'Επανεκκίνηση', kind: 'restart', post: '/api/system/update-now', confirm: 'Επανεκκίνηση του προγράμματος; Ξανανοίγει μόνο του σε 1–2 λεπτά (ό,τι τρέχει συνεχίζει μετά).', done: 'Επανεκκίνηση: η σελίδα ξανανοίγει μόνη της σε 1–2 λεπτά.' },
       { label: 'Τερματισμός', kind: 'stop', post: '/api/system/stop', confirm: 'Τερματισμός του προγράμματος; Για να ξανανοίξει: το εικονίδιο «SF Kentro». Οι έρευνες που τρέχουν συνεχίζουν από εκεί που έμειναν.', done: 'Το πρόγραμμα κλείνει (όλα σωσμένα).' },
       { label: 'Αρχείο καταγραφής', get: '/api/system/log' }];
-    if (lv.local && lv.phone) add('phone', 'Από το κινητό', true, 'ok', `${lv.phone} (αλλάζει σε κάθε άνοιγμα του προγράμματος)`); }
+    if (lv.local && lv.phone) {
+      const tv = require('./lib/tunnel').view();
+      const fixedTxt = tv.fixed ? 'σταθερή διεύθυνση' : 'αλλάζει σε κάθε άνοιγμα του προγράμματος — για σταθερή: docs/RUNBOOKS.md «Σταθερή διεύθυνση κινητού»';
+      if (tv.ok === null) add('phone', 'Από το κινητό', true, 'ok', `${lv.phone} (${fixedTxt}) · ο πρώτος έλεγχος της διαδρομής σε λίγο.`);
+      else add('phone', 'Από το κινητό', tv.ok, tv.ok ? 'ok' : 'warn', tv.ok ? `${lv.phone} απαντά από έξω σε ${tv.ms} ms (${fixedTxt})` + (tv.restarts ? ` · ξεκίνησε ξανά ${tv.restarts} φορές (τελευταία: ${tv.lastReason})` : '') : `${lv.phone} ΔΕΝ απαντά από έξω (${tv.kind}: ${tv.error})· ${tv.fails} αποτυχίες — ξαναξεκινά μόνο του μετά από 3 (αν υπάρχει internet).`);
+      const ph = items.find((x) => x.id === 'phone'); if (ph) ph.actions = [{ label: 'Έλεγχος / επανασύνδεση τώρα', post: '/api/tunnel/check', kind: 'check' }];
+    } }
   { const pk = updatePackCheck(); add('update', 'Ενημέρωση υπολογιστών', pk.ok, pk.ok ? 'ok' : 'error', pk.ok ? `Έτοιμη η έκδοση ${pk.rev} για κάθε υπολογιστή (${pk.files} αρχεία).` : 'Το cloud ΔΕΝ μπορεί να φτιάξει την ενημέρωση των υπολογιστών: ' + pk.error); }
   const s = settings.all();
   if (!(s.localAI && s.localAI.enabled)) add('ai', 'AI (Ollama)', false, 'disabled', 'Κλειστό (Ρυθμίσεις → AI → «Ενεργό»).');
@@ -1516,7 +1544,7 @@ async function distributedResearch(job, opts) {
 }
 
 async function handleApi(req, res, url) {
-  if (starting) return send(res, 503, { error: 'Το πρόγραμμα ξεκινάει (φέρνει τα δεδομένα)… δοκίμασε σε λίγο.', starting: true }, null, { 'Retry-After': '3' });
+  if (starting) return send(res, 503, { error: 'Το πρόγραμμα ξεκινάει (φέρνει τα δεδομένα)… δοκίμασε σε λίγο.', starting: true, stage: bootStage(), since: Math.round((Date.now() - BOOT_AT) / 1000) }, null, { 'Retry-After': '3' });
   const q = Object.fromEntries(url.searchParams);
   const key0 = req.method + ' ' + url.pathname;
   if (url.pathname.startsWith('/api/worker/')) return handleWorker(req, res, url, q, key0);
@@ -1589,8 +1617,17 @@ async function handleApi(req, res, url) {
     send(res, 400, { error: e && e.message ? e.message : String(e) }, null, ctx.cookies.length ? { 'Set-Cookie': ctx.cookies } : null);
   } finally { done(); }
 }
+/** The addresses a device should remember to find the program again: the fixed one (named tunnel), the cloud's door,
+ *  the PC's link of this start. */
+function knownAddrs() {
+  const out = {};
+  try { const la = require('./lib/localapp'); const v = la.view(); if (v.phone) out.pc = v.phone; if (la.fixedLink()) out.fixed = la.fixedLink(); } catch (_) { /* not on the PC */ }
+  const door = String(process.env.RENDER_EXTERNAL_URL || process.env.SFK_DOOR_URL || 'https://sf-kentro.onrender.com').replace(/\/+$/, '');
+  if (/^https:\/\//.test(door)) out.door = door;
+  return out;
+}
 // what never needs the products in memory (sign-in, settings, jobs, phones)
-const NO_DATA = /^\/api\/(session|login|logout|setup|state|jobs|users|me\/|connect|qr|lock|unlock|security|settings$|events|cloud)/;
+const NO_DATA = /^\/api\/(conn-report|session|login|logout|setup|state|jobs|users|me\/|connect|qr|lock|unlock|security|settings$|events|cloud)/;
 
 function serveStatic(req, res, url) {
   let p = url.pathname === '/' ? '/index.html' : url.pathname;
@@ -1605,13 +1642,35 @@ function serveStatic(req, res, url) {
       const sess = SERVER ? sessionOf(req, false) : null;
       data = Buffer.from(String(data).replace('__SFK_TOKEN__', SERVER ? (sess ? sess.csrf : '') : TOKEN).replace('__SFK_VERSION__', VERSION).replace('__SFK_MODE__', MODE));
     }
-    send(res, 200, data, MIME[ext] || 'application/octet-stream', ext === '.woff2' ? { 'Cache-Control': 'max-age=31536000' } : { 'Content-Security-Policy': "default-src 'self'; img-src * data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" });
+    send(res, 200, data, MIME[ext] || 'application/octet-stream', ext === '.woff2' ? { 'Cache-Control': 'max-age=31536000' } : { 'Content-Security-Policy': "default-src 'self'; img-src * data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://*.trycloudflare.com https://*.onrender.com https://*.specialforces.gr https://*.stratiotikaeidi.gr; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" });
   });
 }
 
 let GATEWAY = false;
+const BOOT_AT = Date.now();
+function bootStage() {
+  if (starting) return 'φέρνει τα δεδομένα από τη βάση';
+  try { const e = engine.status(); if (!e.ready) return 'ετοιμάζει τις οθόνες' + (e.step ? ' (' + e.step + ')' : ''); } catch (_) { /* not yet */ }
+  return '';
+}
+function sendHealth(req, res, pth) {
+  const h = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' };
+  if (GATEWAY) { const gw = require('./lib/gateway'); return send(res, pth === '/readyz' ? 409 : 200, Object.assign({ app: 'sf-kentro', gateway: true }, gw.status()), null, h); }
+  const stage = bootStage();
+  const ready = !stage;
+  const out = { app: 'sf-kentro', ok: true, ready, starting: !ready, stage, up: Math.round(process.uptime()), version: VERSION };
+  if (pth === '/readyz' && !ready) return send(res, 503, out, null, Object.assign({ 'Retry-After': '3' }, h));
+  return send(res, 200, out, null, h);
+}
 const server = http.createServer((req, res) => {
   const host = String(req.headers.host || '').toLowerCase();
+  // (30/11) the two small, public checks a screen on ANOTHER address may ask (CORS: no cookie, no data of the shop):
+  //   /healthz — «the program answers here» (alive; on the cloud's door: the PC's link and how fresh it is)
+  //   /readyz  — «it can take commands now» (data loaded, screens prepared) · 503 + the stage while it starts
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    const pth = String(req.url || '').split('?')[0];
+    if (pth === '/healthz' || pth === '/readyz') return sendHealth(req, res, pth);
+  }
   if (SERVER) {
     if (ALLOWED_HOSTS.length && !ALLOWED_HOSTS.includes(host.replace(/:\d+$/, '')) && !LOCAL_HOST.test(host)) return send(res, 403, 'Forbidden', 'text/plain');
     // requests from web pages of other sites are refused (protection against cross-site requests)
@@ -1625,7 +1684,11 @@ const server = http.createServer((req, res) => {
   }
   const url = new URL(req.url, 'http://127.0.0.1');
   if (GATEWAY) {
-    if (url.pathname === '/ping') return send(res, 200, { app: 'sf-kentro', gateway: true, version: VERSION });
+    if (url.pathname === '/ping') return send(res, 200, Object.assign({ app: 'sf-kentro', gateway: true, version: VERSION }, require('./lib/gateway').status()));
+    // (30/11) a screen kept on a phone asks /api/… here: data that says «I am the door, the program is at …» — never
+    // a page of HTML it would read as «waking up» for minutes; and the phone's kept copy of the program is retired
+    if (url.pathname.startsWith('/api/')) return send(res, 409, Object.assign({ gateway: true, error: 'Το πρόγραμμα τρέχει στον υπολογιστή του μαγαζιού.' }, require('./lib/gateway').status()), null, { 'Cache-Control': 'no-store' });
+    if (url.pathname === '/sw.js') return send(res, 200, require('./lib/gateway').retireWorker(), 'text/javascript; charset=utf-8', { 'Cache-Control': 'no-store' });
     return send(res, 200, require('./lib/gateway').page(), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
   }
   if (url.pathname === '/ping') { const e = engine.status(); return send(res, 200, { app: 'sf-kentro', version: VERSION, sha: build.sha.slice(0, 12), local: require('./lib/localapp').view().current, branch: build.branch, workerRev: WORKER_REV, up: Math.round(process.uptime()), starting, ready: e.ready, busy: e.busy, step: e.step || '', buildMs: e.buildMs || 0, bootMs: e.bootMs, mem: Math.round(process.memoryUsage().rss / 1048576), heap: Math.round(process.memoryUsage().heapUsed / 1048576), ext: Math.round(process.memoryUsage().external / 1048576), lag: lagMax(), store: (() => { const c = cloudsave.status(); return !c.enabled ? 'disk' : c.where === 'βάση δεδομένων' ? (c.error ? 'db-error' : c.loadedAt ? 'db' : 'db-starting') : 'github'; })() }); }
@@ -1768,6 +1831,8 @@ function afterStart() {
   try { require('./lib/localapp').start(); } catch (_) { /* never stops the program */ }
   // (the PC is the program: its phone link to the database, for the cloud's fixed door)
   try { if (require('./lib/localapp').canRestart()) require('./lib/gateway').startBeat(); } catch (_) { /* never stops the program */ }
+  // (30/11) the phone's link watched end to end (PC → Cloudflare → PC) and brought back by itself (lib/tunnel.js)
+  try { if (require('./lib/localapp').canRestart()) require('./lib/tunnel').start(port); } catch (_) { /* never stops the program */ }
   // SearXNG on the shop's PC (Windows, the program on the PC only): set up by itself once, started with the program
   engine.ready().then(() => { try { require('./lib/searxng').start(); } catch (_) { /* said in Σύστημα */ } }).catch(() => {});
   process.on('exit', () => { try { require('./lib/searxng').stop(); } catch (_) { /* nothing running */ } });

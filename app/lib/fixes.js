@@ -209,7 +209,11 @@ function witnessesFor(C, site, pid) {
 }
 /** A brand as the shop writes it: one of its known brands when the names agree («511 TACTICAL SERIES» → «5.11 TACTICAL»). */
 function brandName(raw, known) {
-  const t = U.collapse(U.decodeEntities(String(raw || '')));
+  // (30/11) the registry's canonical name for an alias / misspelling (a maker or distributor is never taken as the brand)
+  const R = require('./brands');
+  const r0 = R.resolve(raw);
+  if (r0 && ['manufacturer', 'distributor'].includes(r0.rel)) return null;
+  const t = r0 ? r0.canon : U.collapse(U.decodeEntities(String(raw || '')));
   const k = U.foldKey(t).replace(/[^A-Z0-9Α-Ω]/g, '');
   if (k.length < 2 || /^(BRAND|NOBRAND|ΧΩΡΙΣ|GENERIC|OEM|ΔΙΑΦΟΡΑ)$/.test(k)) return null;
   let best = null;
@@ -490,6 +494,8 @@ function isDirty() { return dirty || !prop; }
  * site 97–99; a sure source 90–96 (+2 for each other source that says the same); «look at it» 60–85.
  */
 function confidenceOf(c) {
+  // (30/11) a proposal that measured its own certainty (brand registry, category patterns) says it as it is
+  if (typeof c.conf0 === 'number') return Math.max(1, Math.min(99, Math.round(c.conf0 * 100)));
   const kinds = [c.source && c.source.kind].concat((c.sources || []).map((x) => x && x.kind)).filter(Boolean);
   const n = 1 + (c.sources || []).length;
   if (kinds.includes('rule') || kinds.includes('mirror')) return 98;
@@ -555,9 +561,52 @@ function buildCtx() {
     const isDefault = (id) => { const cc = idx.byId.get(id); return !cc || /^(uncategorized|default|xoris-katigoria|χωρις-κατηγορια|genika)$/i.test(String(cc.slug || '')) || /^(uncategorized|χωρις κατηγορια)$/i.test(U.stripTonos(cc.name).toLowerCase()); };
     C.sites[site] = { cat, other, oById: catalog.byId(other), map: site === 'sf' ? L.sfToSt : L.stToSf, title: checks.titleContext(site), idx, isDefault, attrBrands: !wx.usesBrandTaxonomy(site), guessCat: categoryGuesser(site, isDefault), seo: wx.seoColumns(wx.seoMode(site)) };
   }
+  // (30/11 §2) the brand FIELD that the registry / the product's own title, category and model prove wrong → a proposal
+  C.brandFix = brandFixes();
   // prices: the two sites must agree (the reference site wins)
   for (const it of (checks.raw().checks.find((c) => c.id === 'x-price') || { items: [] }).items) C.price.set(it.site + ':' + it.id, it);
   return C;
+}
+
+/**
+ * The brand fields to correct, from lib/brands.js (never from a spelling likeness alone):
+ *  • a name of a group the registry knows (or a person merged) → its canonical name (TOKISHU → TOKISU);
+ *  • a group only alike in spelling → only for the products whose OWN title writes the other spelling;
+ *  • the field contradicted by the title + ≥1 more sign (category, the same model, the registry) → the title's brand;
+ *  • the field holding the maker / distributor of the brand the title says (MSA → SORDIN).
+ * A person's earlier yes/no on the same change (from → to) counts: ≥2 approvals and no refusal → «σίγουρο» for the rest,
+ * a refusal → the rest stay «για ματιά». → Map('site:pid' → { to, why, level, conf, sources })
+ */
+function brandFixes() {
+  const out = new Map();
+  let A;
+  try { A = require('./brands').audit(); } catch (e) { console.error('brands audit:', e.message); return out; }
+  // what a person decided before on the same change
+  const said = new Map();
+  try { for (const r of require('./decisionlog').recent({ field: 'brand', n: 2000 }) || []) { if (!r.from || !r.to) continue; const k = U.foldKey(r.from) + '→' + U.foldKey(r.to); const e = said.get(k) || said.set(k, { yes: 0, no: 0, pids: new Set() }).get(k); const pk = r.site + ':' + r.pid; if (e.pids.has(pk)) continue; e.pids.add(pk); if (['approved', 'exported'].includes(r.status)) e.yes++; else if (r.status === 'rejected') e.no++; } } catch (_) { /* no history yet */ }
+  const learned = (from, to) => said.get(U.foldKey(from) + '→' + U.foldKey(to)) || { yes: 0, no: 0 };
+  const put = (k, v) => { if (!out.has(k) || out.get(k).conf < v.conf) out.set(k, v); };
+  for (const g of A.groups) {
+    if (g.status === 'distinct') continue;
+    for (const f of g.fix) for (const x of f.pids) {
+      const known = g.status === 'verified' || g.status === 'merged';
+      if (!known && !x.title) continue;
+      if (!known && g.likeness !== 'spelling') continue; // (a company name / a line: the person decides the group first)
+      const L0 = learned(f.from, f.to);
+      if (L0.no) continue;
+      const conf = known ? (x.title ? 0.97 : 0.9) : 0.75;
+      const rel = (g.rels.find((r) => r.name === f.from) || {}).rel || '';
+      put(x.k, { to: f.to, conf: L0.yes >= 2 ? Math.max(conf, 0.95) : conf, level: (known && x.title) || L0.yes >= 2 ? 'high' : 'medium', sources: g.sources || [],
+        why: `Η μάρκα γράφεται «${f.from}» σε ${f.n} προϊόντα, ενώ η σωστή γραφή είναι «${f.to}»` + (known ? ` (${g.status === 'merged' ? 'απόφασή σου' : 'μητρώο μαρκών: ' + ((require('./brands').REL[rel]) || 'ίδια μάρκα').toLowerCase()})` : ` (ομοιότητα γραφής: ${g.evidence[0] || ''})`) + (x.title ? ' · ο τίτλος του προϊόντος γράφει ' + f.to : '') + (g.note ? ' · ' + g.note : '') + (L0.yes ? ` · ενέκρινες ήδη την ίδια αλλαγή σε ${L0.yes} προϊόντα` : '') });
+    }
+  }
+  for (const w of A.wrong) {
+    const L0 = learned(w.filed, w.said);
+    if (L0.no) continue;
+    const conf = L0.yes >= 2 ? Math.max(w.conf, 0.95) : w.conf;
+    put(w.site + ':' + w.id, { to: w.said, conf, level: conf >= 0.9 && !w.fieldCat ? 'high' : 'medium', sources: [], why: (w.kind === 'maker' ? w.why + ' · ' : `Η μάρκα στο site (${w.filed}) δεν συμφωνεί με το προϊόν: `) + w.proofs.join(' · ') + (w.fieldCat ? ` · προσοχή: η κατηγορία του λέει ${w.filed}` : '') + (L0.yes ? ` · ενέκρινες ήδη την ίδια αλλαγή σε ${L0.yes} προϊόντα` : '') });
+  }
+  return out;
 }
 
 /** Every proposal for one product (no status yet). */
@@ -589,7 +638,7 @@ function manualOnSite(f, p, to) {
   if (f === 'brand') return U.foldKey(p.brand || '') === U.foldKey(to || '');
   if (f === 'sku') return U.normSku(p.sku || '') === U.normSku(to || '');
   if (f === 'gtin') return String(p.ean || '') === String(to || '');
-  if (f === 'cats') return (p.cats || []).length === 1 && p.cats[0] === (to && to.id);
+  if (f === 'cats') return to && to.add ? (p.cats || []).includes(to.id) && !(to.remove || []).some((id) => (p.cats || []).includes(id)) : (p.cats || []).length === 1 && p.cats[0] === (to && to.id);
   if (f === 'price') return Number(p.regular || 0) === Number(to.regular) && Number(p.sale || 0) === Number(to.sale || 0);
   const cur = f === 'name' ? p.name : f === 'short' ? p.short : p.desc;
   const val = f === 'desc' ? (to && to.html) || '' : to;
@@ -666,6 +715,17 @@ function proposalsFor0(site, p, C) {
         to: pl.kind === 'existing' ? { id: pl.id, path: pl.path } : { id: 0, path: pl.path, newCat: true },
         why: pl.kind === 'existing' ? `Η «${pl.parent}» έχει υποκατηγορίες ανά μάρκα· η μάρκα του είναι ${p.brand} και υπάρχει η «${pl.path}».` : `Η «${pl.parent}» είναι οργανωμένη ανά μάρκα (${pl.brandCats} υποκατηγορίες μαρκών)· ${pl.others} προϊόντα ${p.brand} είναι ακόμα στη γονική. Νέα υποκατηγορία: «${pl.path}» (τη φτιάχνει η εισαγωγή του αρχείου στο WooCommerce).`,
         source: { kind: 'rule', label: 'Δομή κατηγοριών του καταστήματος (οργάνωση ανά μάρκα)' }, level: 'medium' }));
+    }
+    // (30/11 §1) the categories the shop's OWN comparable products have (lib/catpredict.js): a second / third category,
+    // the first one for a product without, or out of another brand's category — with the rule, the count and the %
+    if (!list.some((c) => c.field === 'cats') && !ignoredIn(site + '-catadd')) {
+      let sg = null;
+      try { sg = (require('./catpredict').suggest(site, p) || [])[0] || null; } catch (e) { sg = null; }
+      if (sg) add(Object.assign({}, base, { field: 'cats', ign: [site + '-catadd'], from: (p.catNames || []).join(', ') || '—',
+        to: sg.kind === 'primary' ? { id: sg.id, path: sg.path, rule: sg.rule, kind: sg.kindKey } : { id: sg.id, path: sg.path, add: true, remove: sg.remove || [], rule: sg.rule, kind: sg.kindKey },
+        why: sg.why + (sg.examples.length ? ` Π.χ.: ${sg.examples.slice(0, 2).join(' · ')}.` : ''),
+        source: { kind: 'rule', label: `Κατηγορίες όμοιων προϊόντων του καταστήματος (${sg.n} από ${sg.N} ανεξάρτητα, ${sg.pct}%)` },
+        level: sg.conf >= 0.9 && sg.n >= 20 && sg.kind !== 'move' ? 'high' : 'medium', conf0: sg.conf, catKind: sg.kind }));
     }
     // ads site, Google Shopping only
     if (adLevel === 'google' && !ignoredIn('st-ads-google')) add(Object.assign({}, base, { field: 'gla', ign: ['st-ads-google'], from: 'Στο Google Shopping', to: 'dont-sync-and-show', why: `Το Google δεν το δέχεται (${adWhy}): μένει στο site, βγαίνει από το Google Shopping.`, source: { kind: 'rule', label: 'Κανόνες διαφημίσεων Google' }, level: 'high' }));
@@ -822,6 +882,11 @@ function proposalsFor0(site, p, C) {
         const sure = top.n >= 2 && (top.known || top.srcs.some((x) => x.kind === 'supplier'));
         add(Object.assign({}, base, { field: 'brand', from: '', to: top.name, why: 'Χωρίς μάρκα: η μάρκα μπαίνει στα φίλτρα, στο Google και συνδέει το προϊόν με τον αντιπρόσωπο.' + (top.srcs.length > 1 ? ` Συμφωνούν ${top.srcs.length} πηγές.` : '') + (top.known ? '' : ' (Νέα μάρκα για το κατάστημα: έλεγξε τη γραφή.)') + (exportable ? (attrBrands ? '' : ' (Μπαίνει στο αρχείο στη στήλη «Brands» του WooCommerce.)') : ' (Δεν μπαίνει στο αρχείο: το προϊόν έχει ήδη ιδιότητες/μεγέθη — βάλ’ τη από τη μαζική επεξεργασία.)'), source: top.srcs[0], sources: top.srcs.slice(1), level: sure ? 'high' : 'medium', exportable }));
       }
+    }
+    // (30/11 §2) a brand field proven wrong / misspelled → the right one (lib/brands.js), never from spelling alone
+    else if (p.brand && C.brandFix && C.brandFix.has(key) && !ignoredIn(site + '-brandfix')) {
+      const bf = C.brandFix.get(key);
+      if (U.foldKey(bf.to) !== U.foldKey(p.brand)) add(Object.assign({}, base, { field: 'brand', ign: [site + '-brandfix'], from: p.brand, to: bf.to, why: bf.why, source: { kind: 'rule', label: 'Μητρώο μαρκών + στοιχεία του ίδιου του προϊόντος', url: (bf.sources || [])[0] || '' }, sources: (bf.sources || []).slice(1, 4).map((u) => ({ kind: 'web', label: 'πηγή: ' + (U.siteOf(String(u).replace(/^https?:\/\//, '').split('/')[0]) || 'σύνδεσμος'), url: u })), level: bf.level, conf0: bf.conf, exportable: !attrBrands || (p.type === 'simple' && !(p.attrs || []).length) }));
     }
     const copy = copiedFrom(C, site, p);
     const junk = junkSku(p.sku) || copy;
@@ -1357,6 +1422,8 @@ function editedValue(c, v) {
     const id = Number(v && typeof v === 'object' ? v.id : v);
     const idx = require('./catalog').categoryIndex(c.site);
     if (!idx.cats.some((x) => x.id === id)) throw new Error('Διάλεξε μια κατηγορία του site.');
+    // (a proposal that ADDS a category stays one that adds: the person chose another category to add)
+    if (c.to && c.to.add) return { id, path: idx.pathOf(id).join(' › '), add: true, remove: c.to.remove || [], rule: '' };
     return { id, path: idx.pathOf(id).join(' › ') };
   }
   if (c.field === 'price') {
@@ -1502,7 +1569,19 @@ function exportFile(site, by) {
     else if (c.field === 'desc') { set(r, 'Description', c.to.html); if (seo && c.to.meta) set(r, seo.desc, c.to.meta); }
     else if (c.field === 'short') set(r, 'Short description', c.to);
     else if (c.field === 'images') set(r, 'Images', wx.imgs(c.to));
-    else if (c.field === 'cats') { const idx = catalog.categoryIndex(site); set(r, 'Categories', wx.cats([c.to.newCat ? String(c.to.path).split(' › ') : idx.pathOf(c.to.id)])); }
+    else if (c.field === 'cats') {
+      const idx = catalog.categoryIndex(site);
+      // (30/11 §1) ADD a category: the column carries every category the product keeps (WooCommerce replaces the list),
+      // without the parents of its other categories and without the ones proven wrong (another brand's)
+      if (c.to.add) {
+        const rm = new Set(c.to.remove || []);
+        const ids = (p.cats || []).filter((id) => idx.byId.has(id) && !rm.has(id)).concat(c.to.newCat ? [] : [c.to.id]);
+        const anc = new Set(); for (const id of ids) for (const a of idx.ancestors(id).slice(1)) anc.add(a.id);
+        const paths = [...new Set(ids)].filter((id) => !anc.has(id)).map((id) => idx.pathOf(id));
+        if (c.to.newCat) paths.push(String(c.to.path).split(' › '));
+        set(r, 'Categories', wx.cats(paths));
+      } else set(r, 'Categories', wx.cats([c.to.newCat ? String(c.to.path).split(' › ') : idx.pathOf(c.to.id)]));
+    }
     else if (c.field === 'published') set(r, 'Published', -1);
     else if (c.field === 'gla') set(r, wx.GLA, 'dont-sync-and-show');
     else if (c.field === 'gtin') set(r, 'GTIN, UPC, EAN, or ISBN', c.to);

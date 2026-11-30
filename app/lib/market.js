@@ -118,11 +118,14 @@ function tokensOf(name) {
 const GENERIC_BRAND = new Set(['TACTICAL', 'GEAR', 'OUTDOOR', 'OUTDOORS', 'ARMS', 'INC', 'CO', 'GMBH', 'LTD', 'USA', 'INTERNATIONAL', 'GROUP', 'THE', 'EQUIPMENT', 'APPAREL', 'TEX', 'DEFENSE', 'DEFENCE', 'INDUSTRIES', 'KNIVES', 'OPTICS']);
 // one brand, written in several ways by the shops (letters and digits only; the maker and its trade names)
 const BRAND_SAME = { STURM: 'MILTEC', STURMMILTEC: 'MILTEC', MORA: 'MORAKNIV', '511TACTICAL': '511', HELIKONTEX: 'HELIKON', MECHANIXWEAR: 'MECHANIX', NITECOREUSA: 'NITECORE', CONDOROUTDOOR: 'CONDOR' };
-function brandCore(k) { const c = U.foldKey(k || '').replace(/[^A-Z0-9Α-Ω]/g, ''); return BRAND_SAME[c] || c; }
+// (30/11) the brand registry first (lib/brands.js: aliases, abbreviations, misspellings, the maker of the brand)
+function brandCore(k) { const c = U.foldKey(k || '').replace(/[^A-Z0-9Α-Ω]/g, ''); const r = c && require('./brands').resolve(k); if (r && r.rel !== 'distributor') return r.key; return BRAND_SAME[c] || c; }
 /** MIL-TEC = Mil Tec = Miltec = Sturm Mil-Tec · MORAKNIV = Mora · 5.11 = 5.11 Tactical */
 function sameBrand(a, b) {
   const x = brandCore(a), y = brandCore(b);
   if (!x || !y) return false;
+  // verified different companies (AMOMAX / EARMOR) are never «the same brand», whatever the spelling
+  if (x !== y && require('./brands').distinct(a, b)) return false;
   if (x === y) return true;
   // one written inside the other (STURMMILTEC / MILTEC), long enough not to be a chance
   return Math.min(x.length, y.length) >= 4 && (x.includes(y) || y.includes(x));

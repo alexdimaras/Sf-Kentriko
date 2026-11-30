@@ -14,18 +14,9 @@
   try {
     if (App.MODE === 'server') {
       // shared program: the sign-in is checked first (the very first time: create the administrator).
-      // The program may be waking up (free cloud plan) or restarting: it is asked again for up to ~3 minutes.
-      const session = (async () => {
-        for (let i = 0; i < 45; i++) {
-          const s = await fetch('/api/session', { credentials: 'same-origin', headers: { 'X-Client': 'boot' } }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-          if (s) return s;
-          App.waking.n++;
-          App.waking.show(started ? 'Το πρόγραμμα ξυπνάει… βλέπεις ό,τι είχε την τελευταία φορά, τα νέα έρχονται μόνα τους.' : 'Το πρόγραμμα ξυπνάει ή ξεκινάει (μπορεί να θέλει 1-2 λεπτά)… περίμενε, ανοίγει μόνο του.');
-          await new Promise((r) => setTimeout(r, 4000));
-          App.waking.n--;
-        }
-        return null;
-      })();
+      // (30/11) public/js/conn.js: every answer read for what it is — starting / the cloud waking / the cloud's door /
+      // the cloud suspended / an old link of the PC / no internet — the other known addresses tried, never «given up»
+      const session = window.Conn ? Conn.connect() : fetch('/api/session', { credentials: 'same-origin', headers: { 'X-Client': 'boot' } }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
       // every request waits for this check: it brings the token they need
       let release;
       App.setGate(new Promise((r) => { release = r; }));
@@ -37,6 +28,7 @@
       App.waking.hide();
       if (!s) { release(); throw new Error('Το πρόγραμμα δεν απαντά. Ξαναδοκίμασε σε λίγο.'); }
       App.setToken(s.csrf);
+      if (window.Conn) Conn.learn(s.addrs);
       if (!s.user) {
         // not signed in (any more): nothing of the shop stays on the screen or on the device
         App.kept.wipe();
@@ -60,6 +52,8 @@
   await start(); // (already open when this device had the last screens kept: their fresh data is on its way)
   App.refreshBadges();
   App.live.start();
+  // the failures of the connection kept on this device (cause, time) → Συμβάντα, once connected
+  if (window.Conn && App.MODE === 'server') Conn.report((list) => App.POST('/api/conn-report', { list }));
   // keep the sidebar times fresh
   setInterval(() => { App.refreshState().catch(() => {}); }, 60000);
 })();
