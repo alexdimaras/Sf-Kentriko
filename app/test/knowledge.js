@@ -52,9 +52,13 @@ const products = [
   P('ΘΗΚΗ TASMANIAN TIGER TAC POUCH 3', [1200], { brand: 'TASMANIAN TIGER', type: 'variable', attrs: [{ name: 'Χρώμα', variation: true, terms: ['Λαδί', 'Μαύρο'] }] }),
   P('ΣΑΚΙΔΙΟ MIL-TEC ASSAULT BLACK', [1200], { attrs: [{ name: 'Χρώμα', variation: false, terms: ['Μαύρο'] }] }),
   P('PENTAGON HYDRA RAIN SHELL', [1000]), P('PENTAGON ATLAS RAIN SHELL', [1000]), P('PENTAGON ORION RAIN SHELL', [1000]),
+  // (30/11, real titles) the same kind under two names: ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ = ΔΙΟΠΤΡΑ (owner) — one with Latin letters inside
+  P('ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HS407K X2', [1300], { brand: 'HOLOSUN' }), P('ΟΠΤΙΚO ΒΟHΘΗΜΑ HOLOSUN HE507COMP-GR', [1300], { brand: 'HOLOSUN' }),
+  P('ΔΙΟΠΤΡΑ VORTEX VENOM 1-6X24 SFP', [1300], { brand: 'VORTEX' }), P('ΣΚΟΠΕΥΤΙΚΗ ΔΙΟΠΤΡΑ STEINER M5XI 5-25X56', [1300]),
+  P('ΣΤΟΧΑΣΤΡΟ ΟΠΤΙΚΗΣ ΙΝΑΣ HI-VIZ MPB SNAP-ON', [1300]),
 ];
 const cat = (cid, name) => ({ id: cid, name, slug: 'c' + cid, parent: 0, count: 1, url: '' });
-W('catalog-sf', { syncedAt: now, source: 'api', products, categories: [cat(3461, '5.11 TACTICAL'), cat(3398, 'ΕΞΟΠΛΙΣΜΟΣ - ΘΗΚΕΣ - ΑΞΕΣΟΥΑΡ'), cat(500, 'ΓΙΛΕΚΑ'), cat(600, 'ΜΑΧΑΙΡΙΑ'), cat(700, 'ΡΑΦΤΑ ΣΗΜΑΤΑ'), cat(800, 'ΘΕΡΜΙΚΗ ΑΠΕΙΚΟΝΙΣΗ'), cat(900, 'ΟΠΛΑ'), cat(1000, 'ΜΠΟΥΦΑΝ'), cat(1100, 'POWER BANKS')], info: {}, lastFullAt: now, engine: 2, mode: 'full' });
+W('catalog-sf', { syncedAt: now, source: 'api', products, categories: [cat(3461, '5.11 TACTICAL'), cat(3398, 'ΕΞΟΠΛΙΣΜΟΣ - ΘΗΚΕΣ - ΑΞΕΣΟΥΑΡ'), cat(500, 'ΓΙΛΕΚΑ'), cat(600, 'ΜΑΧΑΙΡΙΑ'), cat(700, 'ΡΑΦΤΑ ΣΗΜΑΤΑ'), cat(800, 'ΘΕΡΜΙΚΗ ΑΠΕΙΚΟΝΙΣΗ'), cat(900, 'ΟΠΛΑ'), cat(1000, 'ΜΠΟΥΦΑΝ'), cat(1100, 'POWER BANKS'), cat(1300, 'ΔΙΟΠΤΡΕΣ')], info: {}, lastFullAt: now, engine: 2, mode: 'full' });
 W('catalog-st', { syncedAt: now, source: 'api', products: [], categories: [] });
 W('settings', { firstRunDone: true });
 
@@ -117,6 +121,38 @@ W('settings', { firstRunDone: true });
   ok(K.examplesFor([1000], 3)[0] === 'ΑΔΙΑΒΡΟΧΟ ΜΠΟΥΦΑΝ PENTAGON ORION RAIN SHELL' && K.learned().counts.examples === 1, 'a title you changed and approved is an example for the same category (the AI gets it)');
   const ai = require(APP + '/lib/airesearch');
   ok(/ΑΔΙΑΒΡΟΧΟ ΜΠΟΥΦΑΝ PENTAGON ORION/.test(ai.suggestPrompt ? ai.suggestPrompt(Object.assign({}, hy, { catNames: [] }), '-') : ''), 'the AI\'s question carries the approved examples of the category and the shop\'s words');
+
+  section('Ίδιο είδος, δύο ονόματα: ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ = ΔΙΟΠΤΡΑ (ένα κοινό όνομα)');
+  const o1 = ck.titleFix(byName('ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HS407K X2'), ck.titleContext('sf'));
+  ok(o1.fix === 'ΔΙΟΠΤΡΑ HOLOSUN HS407K X2' && o1.steps.some((x) => x.kind === 'term' && /κοινό όνομα/.test(x.why) && x.level === 'medium'), '«ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HS407K X2» → «ΔΙΟΠΤΡΑ HOLOSUN HS407K X2» (a proposal for a look, named the owner\'s rule)', JSON.stringify(o1));
+  const o2 = ck.titleFix(byName('ΟΠΤΙΚO ΒΟHΘΗΜΑ HOLOSUN HE507COMP-GR'), ck.titleContext('sf'));
+  ok(o2.fix === 'ΔΙΟΠΤΡΑ HOLOSUN HE507COMP-GR', 'with Latin O / H inside the Greek words: mended first, then the common name', o2.fix);
+  ok(!/^ΔΙΟΠΤΡΑ/.test(ck.titleFix(byName('ΣΤΟΧΑΣΤΡΟ ΟΠΤΙΚΗΣ ΙΝΑΣ HI-VIZ MPB SNAP-ON'), ck.titleContext('sf')).fix) && ck.titleFix(byName('ΣΚΟΠΕΥΤΙΚΗ ΔΙΟΠΤΡΑ STEINER M5XI 5-25X56'), ck.titleContext('sf')).fix.startsWith('ΣΚΟΠΕΥΤΙΚΗ ΔΙΟΠΤΡΑ'), '«ΟΠΤΙΚΗΣ ΙΝΑΣ» (fibre optic) and «ΣΚΟΠΕΥΤΙΚΗ ΔΙΟΠΤΡΑ» are untouched');
+  const fl = K.flip('o-dioptra', 'alex');
+  const o3 = ck.titleFix(byName('ΔΙΟΠΤΡΑ VORTEX VENOM 1-6X24 SFP'), ck.titleContext('sf'));
+  ok(fl.flipped && o3.fix === 'ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ VORTEX VENOM 1-6X24 SFP' && !/^ΔΙΟΠΤΡΑ/.test(ck.titleFix(byName('ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HS407K X2'), ck.titleContext('sf')).fix), 'the other way round, one button: «ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ» is the common name (both rules, singular and plural, turn)', JSON.stringify(o3));
+  K.flip('o-dioptra', 'alex');
+  ok(ck.titleFix(byName('ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HS407K X2'), ck.titleContext('sf')).fix.startsWith('ΔΙΟΠΤΡΑ'), '…and back');
+  const mk = require(APP + '/lib/market');
+  const cmp = (ours, theirs) => { const c = { n: theirs, b: 'HOLOSUN', p: 300 }; return mk.compare(mk.features({ name: ours, brand: 'HOLOSUN', sku: '', price: 300 }), c, mk.candFeatures(c)); };
+  const c1 = cmp('ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HS407K X2', 'ΔΙΟΠΤΡΑ HOLOSUN HS407K X2');
+  ok(c1.match === 'exact' && cmp('ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HS407K X2', 'ΘΗΚΗ HOLOSUN HS407K X2').match !== 'exact', 'price research: «ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ X» = «ΔΙΟΠΤΡΑ X» (one kind); a pouch for it is not', JSON.stringify(c1));
+
+  section('Μαθαίνει από τις αλλαγές τίτλων με το χέρι → κανόνας');
+  ok(JSON.stringify(K.substitution('ΘΗΚΗ ΠΙΣΤΟΛΙΟΥ ΑΡΙΣΤΕΡΗ X', 'ΘΗΚΗ ΟΠΛΟΥ ΑΡΙΣΤΕΡΗ X')) === JSON.stringify({ from: 'ΠΙΣΤΟΛΙΟΥ', to: 'ΟΠΛΟΥ', lead: false }) && K.substitution('A B', 'Γ Δ Ε Ζ') === null && K.substitution('ΣΑΚΙΔΙΟ X 20L', 'ΣΑΚΙΔΙΟ X 25L') === null, 'the words a title replaced (never a whole new title, never a number)');
+  const fx = require(APP + '/lib/fixes');
+  const ph = byName('ΣΗΜΑ ΡΑΦΤΟ ΠΥΡΟΣΒΕΣΤΙΚΗΣ 3');
+  fx.setManual('sf', ph.id, 'name', 'ΕΜΒΛΗΜΑ ΡΑΦΤΟ ΠΥΡΟΣΒΕΣΤΙΚΗΣ 3', 'alex');
+  let pt = K.patterns().find((x) => x.from === 'ΣΗΜΑ' && x.to === 'ΕΜΒΛΗΜΑ');
+  ok(pt && pt.times === 1 && pt.lead && pt.affected >= 9 && !pt.covered, 'a title written by hand: «ΣΗΜΑ → ΕΜΒΛΗΜΑ» seen, with how many other titles start «ΣΗΜΑ»', JSON.stringify(pt));
+  fx.setManual('sf', byName('ΣΗΜΑ ΡΑΦΤΟ ΠΥΡΟΣΒΕΣΤΙΚΗΣ 4').id, 'name', 'ΕΜΒΛΗΜΑ ΡΑΦΤΟ ΠΥΡΟΣΒΕΣΤΙΚΗΣ 4', 'alex');
+  pt = K.patterns().find((x) => x.from === 'ΣΗΜΑ' && x.to === 'ΕΜΒΛΗΜΑ');
+  ok(pt.times === 2 && pt.proposed, 'the same change twice: proposed as a rule');
+  const ad = K.adopt('ΣΗΜΑ', 'ΕΜΒΛΗΜΑ', 'alex');
+  ok(ad && /2 φορές/.test(ad.source) && K.patterns().find((x) => x.from === 'ΣΗΜΑ' && x.to === 'ΕΜΒΛΗΜΑ').covered, 'one button: a rule (a person\'s, taken back like any other)', JSON.stringify(ad));
+  ck.invalidate && ck.invalidate();
+  ok(ck.titleFix(byName('ΣΗΜΑ ΡΑΦΤΟ ΠΥΡΟΣΒΕΣΤΙΚΗΣ 7'), ck.titleContext('sf')).fix.startsWith('ΕΜΒΛΗΜΑ'), '…and then proposed by itself for the other titles (for approval)');
+  K.removeRule(ad.id, 'alex');
 
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }

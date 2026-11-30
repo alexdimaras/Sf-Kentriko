@@ -469,6 +469,8 @@ const routes = {
         const ws = coordReady ? (await coord.workersView()).filter((w) => w.online && (w.caps.types || []).includes('codes.web') && workerActive(w)) : [];
         // (a computer with the quick lane: the research of this one product does not wait behind the long batches)
         const type = ws.some((w) => (w.caps.types || []).includes('codes.one') && coord.handler('codes.one').canTake(w)) ? 'codes.one' : 'codes.web';
+        // (30/11) the same products waiting in a group of the continuous research: taken out — searched once, here
+        if (ws.length) await coord.takeOutWaiting('codes.web', items.map((x) => x.k)).catch(() => 0);
         if (ws.length) { const j = await coord.enqueue(type, webPayload(items, { origin: 'manual', kind: mode ? 'full' : 'button', by: ctx && ctx.user ? ctx.user.name : '', reason: 'πάτησες «' + (mode ? 'Πλήρης έρευνα Internet' : 'Έρευνα') + '»' }), { priority: 40, label, by: 'person' }); return coord.job(j.id); }
         return jobs.start('codes', label, (job) => webCodes(job, { items, run: { id: U.uid('r'), at: new Date().toISOString(), origin: 'manual', kind: mode ? 'full' : 'button', by: ctx && ctx.user ? ctx.user.name : '', reason: 'πάτησες «' + (mode ? 'Πλήρης έρευνα Internet' : 'Έρευνα') + '»' } }));
       })();
@@ -495,6 +497,10 @@ const routes = {
   'POST /api/knowledge/remove': (b, _, ctx) => { const ok = require('./lib/knowledge').removeRule(String(b.id || ''), ctx.user ? ctx.user.name : ''); checks.invalidate(); fixes.invalidate(); return { ok }; },
   // what the program learned from the decisions on titles (approved examples, refused kind words) — taken back by id
   'GET /api/knowledge/learned': () => require('./lib/knowledge').learned(50),
+  // (30/11) what you keep changing by hand in titles → a proposed rule · the owner's «one common name» the other way round
+  'GET /api/knowledge/patterns': () => require('./lib/knowledge').patterns().slice(0, 40),
+  'POST /api/knowledge/adopt': (b, _, ctx) => { const r = require('./lib/knowledge').adopt(String(b.from || ''), String(b.to || ''), ctx.user ? ctx.user.name : ''); checks.invalidate(); fixes.invalidate(); return r; },
+  'POST /api/knowledge/flip': (b, _, ctx) => { const r = require('./lib/knowledge').flip(String(b.id || ''), ctx.user ? ctx.user.name : ''); checks.invalidate(); fixes.invalidate(); return r; },
   'POST /api/knowledge/forget': (b, _, ctx) => { const ok = require('./lib/knowledge').forget(String(b.id || ''), ctx.user ? ctx.user.name : ''); checks.invalidate(); return { ok }; },
   'GET /api/codes': () => { const cf = require('./lib/codefind'); return Object.assign(cf.status(), { shops: cf.suggestedShops(3) }); },
   // families: the same model sold as separate products, one per colour — proposals, a yes, then the files of the change
@@ -531,6 +537,7 @@ const routes = {
         // (on the quick lane when a computer has it: opening a product and seeing what it lacks is a person waiting)
         const ws = (await coord.workersView()).filter((w) => w.online && workerActive(w) && (w.caps.types || []).includes('codes.one') && coord.handler('codes.one').canTake(w));
         const type = ws.length ? 'codes.one' : 'codes.web';
+        if (items.length && type === 'codes.one') await coord.takeOutWaiting('codes.web', items.map((x) => x.k)).catch(() => 0);
         if (items.length) { await coord.enqueue(type, webPayload(items, { origin: 'automatic', kind: 'gap-fill', reason: 'άνοιξες το προϊόν· λείπει: ' + (r.missing || []).join(', ') }), { dedupKey: type + ':open:' + site + ':' + r.id, priority: 30, auto: true, label: 'Έρευνα στο internet: ' + String(r.name).slice(0, 60) }); r.statuses.research.autoQueued = true; }
       } catch (e) { r.statuses.research.autoError = e.message; }
     }
@@ -802,6 +809,7 @@ const routes = {
   },
   // «Έλεγχος για ενημέρωση»: asked now, answered plainly (the newest, or which one is newer)
   'POST /api/system/check-update': async () => require('./lib/localapp').checkUpdate(),
+  'POST /api/system/auto-update': () => { const on = settings.all().localAutoUpdate === false; settings.save({ localAutoUpdate: on }); return { on }; },
   'GET /api/system/log': (q) => ({ text: q && q.which === 'searxng' ? require('./lib/searxng').logTail(null, 300) : require('./lib/localapp').logTail(400) }),
   'POST /api/system/repair': (b, _q, ctx) => require('./lib/repair').run(String(b.id || ''), repairDeps(), { force: true, by: ctx.user ? 'διαχειριστή' : '' }),
   // the program's log of what went wrong (lib/events.js) and the «πακέτο διάγνωσης για AI» (lib/diagnostics.js)
@@ -838,6 +846,12 @@ const routes = {
   'GET /api/catalog/trust': () => { const d = store.read('catalog-trust', null); return d || { measured: false }; },
   'POST /api/catalog/trust': () => { const v = require('./lib/evidence').catalogView(); store.write('catalog-trust', Object.assign({ measured: true }, v)); return Object.assign({ measured: true }, v); },
   // (30/11) the phone's link: its state, and «Έλεγχος / επανασύνδεση τώρα» (the tunnel again only if it is down)
+  // (30/11) «τι κάνει / τι βρίσκει το AI»: now (each computer's AI, the pages being judged, the AI lane) + its findings
+  'GET /api/ai/activity': async () => {
+    const jobs = coordReady ? (await coord.snapshot(80)).live || [] : [];
+    const workers = coordReady ? await coord.workersView() : [];
+    return require('./lib/aiactivity').view({ jobs, loads: workerLoad, workers });
+  },
   'GET /api/tunnel': () => require('./lib/tunnel').view(),
   'POST /api/tunnel/check': () => require('./lib/tunnel').check({ fix: true }),
   'POST /api/conn-report': (b, _, ctx) => {
@@ -869,7 +883,7 @@ const routes = {
 };
 // server mode: open without a session / only for administrators
 const PUBLIC_ROUTES = new Set(['GET /api/session', 'POST /api/login', 'POST /api/setup', 'POST /api/logout']);
-const ADMIN_ROUTES = new Set(['POST /api/tunnel/check', 'POST /api/system/check-update', 'POST /api/system/stop', 'GET /api/system/log', 'POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/when', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/analysis/pack', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
+const ADMIN_ROUTES = new Set(['POST /api/tunnel/check', 'POST /api/system/check-update', 'POST /api/system/auto-update', 'POST /api/system/stop', 'GET /api/system/log', 'POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/when', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/analysis/pack', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
 
 const OPEN_WHEN_LOCKED = new Set(['GET /api/lock', 'POST /api/unlock', 'POST /api/shutdown', 'GET /api/session']);
 function safeEq(a, b) { a = Buffer.from(String(a || '')); b = Buffer.from(String(b || '')); return a.length === b.length && crypto.timingSafeEqual(a, b); }
@@ -998,7 +1012,7 @@ function serveReport(req, res, url) {
 let coordReady = false;
 const pairTries = new Map(); // ip -> { n, at }
 const AUDITED = {
-  'POST /api/fixes/decide': 'απόφαση για διορθώσεις', 'POST /api/fixes/keep-prior': 'κράτησε την παλιά απόφαση (αντίφαση)', 'POST /api/fixes/ack': 'κράτησε τη δική του τιμή (νέο εύρημα)', 'POST /api/fixes/reason': 'λόγος απόρριψης', 'POST /api/catalog-health/measure': 'μέτρηση υγείας καταλόγου', 'POST /api/fixes/take-new': 'δέχτηκε το νέο εύρημα', 'POST /api/fixes/recheck': 'έλεγχος ξανά εγκεκριμένων', 'POST /api/product/restore': 'επαναφορά τιμής από το ιστορικό', 'POST /api/fixes/manual': 'αλλαγή με το χέρι στο προϊόν', 'POST /api/fixes/ai-desc': 'περιγραφή με AI για προϊόν', 'POST /api/learn/check': 'έλεγχος αντιστοιχίας (ίδιο / όχι)', 'POST /api/learn/ai': 'έλεγχος αντιστοιχιών από το AI', 'POST /api/learn/undo': 'αναίρεση ελέγχου αντιστοιχίας', 'POST /api/learn/photo': 'έλεγχος φωτογραφίας', 'POST /api/learn/photo-undo': 'αναίρεση ελέγχου φωτογραφίας', 'POST /api/fixes/approve-sure': 'έγκριση όλων των σίγουρων', 'POST /api/fixes/export': 'αρχείο διορθώσεων',
+  'POST /api/fixes/decide': 'απόφαση για διορθώσεις', 'POST /api/knowledge/adopt': 'κανόνας από τις αλλαγές του', 'POST /api/knowledge/flip': 'κοινό όνομα είδους (φορά)', 'POST /api/fixes/keep-prior': 'κράτησε την παλιά απόφαση (αντίφαση)', 'POST /api/fixes/ack': 'κράτησε τη δική του τιμή (νέο εύρημα)', 'POST /api/fixes/reason': 'λόγος απόρριψης', 'POST /api/catalog-health/measure': 'μέτρηση υγείας καταλόγου', 'POST /api/fixes/take-new': 'δέχτηκε το νέο εύρημα', 'POST /api/fixes/recheck': 'έλεγχος ξανά εγκεκριμένων', 'POST /api/product/restore': 'επαναφορά τιμής από το ιστορικό', 'POST /api/fixes/manual': 'αλλαγή με το χέρι στο προϊόν', 'POST /api/fixes/ai-desc': 'περιγραφή με AI για προϊόν', 'POST /api/learn/check': 'έλεγχος αντιστοιχίας (ίδιο / όχι)', 'POST /api/learn/ai': 'έλεγχος αντιστοιχιών από το AI', 'POST /api/learn/undo': 'αναίρεση ελέγχου αντιστοιχίας', 'POST /api/learn/photo': 'έλεγχος φωτογραφίας', 'POST /api/learn/photo-undo': 'αναίρεση ελέγχου φωτογραφίας', 'POST /api/fixes/approve-sure': 'έγκριση όλων των σίγουρων', 'POST /api/fixes/export': 'αρχείο διορθώσεων',
   'POST /api/codes/find': 'αναζήτηση κωδικών στο internet', 'POST /api/codes/shop': 'έγκριση / απόρριψη καταστήματος του internet', 'POST /api/families/decide': 'οικογένεια προϊόντων (έγκριση)', 'POST /api/families/export': 'αρχεία οικογένειας προϊόντων', 'POST /api/search-keys': 'κλειδιά αναζήτησης', 'POST /api/market/export': 'αρχείο νέων τιμών', 'POST /api/market/decide': 'ίδιο / όχι ίδιο προϊόν', 'POST /api/drafts/export': 'αρχείο νέων προϊόντων',
   'POST /api/knowledge/rule': 'κανόνας λέξεων του καταστήματος', 'POST /api/knowledge/remove': 'αναίρεση κανόνα λέξεων', 'POST /api/knowledge/forget': 'αναίρεση όσων έμαθε το πρόγραμμα',
   'POST /api/settings': 'ρυθμίσεις', 'POST /api/users': 'χρήστης (νέος / αλλαγή)', 'POST /api/users/delete': 'διαγραφή χρήστη', 'POST /api/users/session-end': 'αποσύνδεση συσκευής',
@@ -1150,7 +1164,7 @@ async function handleWorker(req, res, url, q, key0) {
     // (attempt: which try of the job this computer is doing — an older try that wakes up late changes nothing; older
     // workers send none and are taken as before)
     if (key0 === 'POST /api/worker/heartbeat') return send(res, 200, await coord.heartbeat(w.id, String(b.id || ''), b.progress, b.log, b.partial, b.attempt));
-    if (key0 === 'POST /api/worker/complete') { const done = bg.request(); try { return send(res, 200, await coord.complete(w.id, String(b.id || ''), String(b.idem || ''), b.result, b.attempt)); } finally { done(); } }
+    if (key0 === 'POST /api/worker/complete') { const done = bg.request(); try { const r = await coord.complete(w.id, String(b.id || ''), String(b.idem || ''), b.result, b.attempt); feedSoon(); return send(res, 200, r); } finally { done(); } }
     if (key0 === 'POST /api/worker/fail') return send(res, 200, await coord.fail(w.id, String(b.id || ''), b.error, b.retryable !== false, b.attempt));
     // the computer has to stop a job it holds (it updates itself, it was switched off, it closes): back to the queue at
     // once, without using up a try — not 90 seconds later as «stopped answering»
@@ -1348,7 +1362,11 @@ async function systemStatus() {
       { label: 'Έλεγχος για ενημέρωση', post: '/api/system/check-update', kind: 'check' },
       { label: 'Επανεκκίνηση', kind: 'restart', post: '/api/system/update-now', confirm: 'Επανεκκίνηση του προγράμματος; Ξανανοίγει μόνο του σε 1–2 λεπτά (ό,τι τρέχει συνεχίζει μετά).', done: 'Επανεκκίνηση: η σελίδα ξανανοίγει μόνη της σε 1–2 λεπτά.' },
       { label: 'Τερματισμός', kind: 'stop', post: '/api/system/stop', confirm: 'Τερματισμός του προγράμματος; Για να ξανανοίξει: το εικονίδιο «SF Kentro». Οι έρευνες που τρέχουν συνεχίζουν από εκεί που έμειναν.', done: 'Το πρόγραμμα κλείνει (όλα σωσμένα).' },
-      { label: 'Αρχείο καταγραφής', get: '/api/system/log' }];
+      { label: 'Αρχείο καταγραφής', get: '/api/system/log' },
+      settings.all().localAutoUpdate !== false
+        ? { label: 'Κλείσε την αυτόματη ενημέρωση', post: '/api/system/auto-update', confirm: 'Να μην ενημερώνεται μόνο του σε ήσυχη ώρα; Θα χρειάζεται «Ενημέρωση τώρα» με το χέρι.', done: 'Η αυτόματη ενημέρωση έκλεισε.' }
+        : { label: 'Άνοιξε την αυτόματη ενημέρωση', post: '/api/system/auto-update', done: 'Ενημερώνεται μόνο του σε ήσυχη ώρα (κανείς στην οθόνη 20′, ή νύχτα).' }];
+    if (pl && lv.canRestart) pl.text += settings.all().localAutoUpdate !== false ? ` · αυτόματη ενημέρωση σε ήσυχη ώρα: ναι${lv.newer && lv.auto ? ' (' + lv.auto + ')' : ''}` : ' · αυτόματη ενημέρωση: κλειστή';
     if (lv.local && lv.phone) {
       const tv = require('./lib/tunnel').view();
       const fixedTxt = tv.fixed ? 'σταθερή διεύθυνση' : 'αλλάζει σε κάθε άνοιγμα του προγράμματος — για σταθερή: docs/RUNBOOKS.md «Σταθερή διεύθυνση κινητού»';
@@ -1498,6 +1516,9 @@ async function askComputerAI(pathName, body, timeout, meta) {
 }
 if (SERVER) localai.setRemote({ call: askComputerAI, models: aiWorkers, why: aiWhy });
 
+// (30/11) a group ended: the next ones go in at once (2″ to gather a few endings), not at the next 30″ round
+let feedT = null;
+function feedSoon() { if (feedT || !SERVER) return; feedT = setTimeout(() => { feedT = null; feedWebResearch().catch((e) => console.error('internet research:', e.message)); }, 2000); feedT.unref && feedT.unref(); }
 async function feedWebResearch() {
   if (!coordReady) return;
   const live = await coord.liveOf('codes.web');
@@ -1506,15 +1527,35 @@ async function feedWebResearch() {
   if (settings.all().webResearchAuto === false) return;
   const ws = (await coord.workersView()).filter((w) => w.online && w.caps && (w.caps.types || []).includes('codes.web') && !w.caps.battery && workerActive(w));
   if (!ws.length) return;
-  // every runner of every computer busy, and two groups more waiting for each computer
-  const want = ws.reduce((n, w) => n + (Number(w.caps.slots) || 1) + 2, 0) - live.length;
+  // every runner of every computer busy, and two groups more waiting for each computer — the runners that work NOW (its
+  // profile's slots, from its load report), not the most it could have
+  const slotsOf = (w) => { const l = workerLoad.get(w.id); return l && Date.now() - l.at < 30000 && l.perf && l.perf.slots ? l.perf.slots : Number(w.caps.slots) || 1; };
+  const slots = ws.reduce((n, w) => n + slotsOf(w), 0);
+  const queuedJobs = live.filter((j) => j.status === 'queued').length;
+  const runningJobs = live.length - queuedJobs;
+  const want = slots + ws.length * 2 - live.length;
   if (want <= 0) return;
   const busy = new Set();
   for (const j of live) for (const it of (j.payload && j.payload.items) || []) busy.add(it.k);
   const cf = require('./lib/codefind');
-  const items = cf.candidates(400).filter((x) => !busy.has(x.k)).slice(0, want * 20);
+  // (30/11) first: the approved changes that stand on ONE independent shop — a second shop is looked for (once a day each)
+  let weak = [];
+  try {
+    const seen = store.read('weak-research', {}) || {};
+    const day = Date.now() - 864e5;
+    const keys = [...new Set(require('./lib/fixes').weakList().map((x) => x.site + ':' + x.pid))].filter((k) => !busy.has(k) && !(seen[k] > day)).slice(0, 40);
+    if (keys.length) { weak = cf.itemsFor(keys, 'full').map((it) => Object.assign(it, { reason: 'δεύτερη πηγή για εγκεκριμένη αλλαγή' })); for (const k of keys) seen[k] = Date.now(); store.write('weak-research', seen); }
+  } catch (e) { console.error('weak research:', e.message); }
+  for (const it of weak) busy.add(it.k);
+  const items = weak.concat(cf.candidates(400).filter((x) => !busy.has(x.k))).slice(0, want * 20);
   if (!items.length) return;
-  for (let i = 0; i < items.length; i += 20) await coord.enqueue('codes.web', webPayload(items.slice(i, i + 20), { origin: 'automatic', kind: 'auto', reason: 'συνεχής έρευνα όσων μένουν' }), { dedupKey: 'codes.web:' + items[i].k + ':' + Date.now(), auto: true, priority: 0 });
+  // (30/11 «όταν τελειώνει μια σειρά περιμένουν· κάποιες φορές μένει σε έναν») a group of 20 is worked by ONE runner, one
+  // product after the other: few products left → one group → one runner busy, eleven idle. The size of a group now
+  // follows the free runners: enough groups for every free runner (1–20 products each); the next group goes in as soon as
+  // one ends (not 30″ later)
+  const free = Math.max(1, slots - runningJobs + Math.max(0, ws.length * 2 - queuedJobs));
+  const per = Math.max(1, Math.min(20, Math.ceil(items.length / free)));
+  for (let i = 0; i < items.length; i += per) await coord.enqueue('codes.web', webPayload(items.slice(i, i + per), { origin: 'automatic', kind: 'auto', reason: 'συνεχής έρευνα όσων μένουν' }), { dedupKey: 'codes.web:' + items[i].k + ':' + Date.now(), auto: true, priority: 0 });
 }
 async function useWorkers() { return SERVER && coordReady && (await coord.workersView()).length > 0; }
 /**
@@ -1619,6 +1660,7 @@ async function handleApi(req, res, url) {
   }
   const fn = routes[key0];
   if (!fn) return send(res, 404, { error: 'Άγνωστη λειτουργία.' });
+  try { require('./lib/localapp').touch(req.method); } catch (_) { /* a clock only */ }
   let done = () => {};
   const rid = crypto.randomBytes(4).toString('hex'); // the request's id: an error on the screen and in the log share it
   const cpu0 = process.cpuUsage();
@@ -1856,7 +1898,10 @@ function afterStart() {
   engine.start().then(() => console.log(`Ready: the screens' data prepared in ${Math.round((Date.now() - t0) / 1000)} s.`));
   // the photos of the photo proposals, fingerprinted in the background (the same picture under another name: lib/photohash.js)
   if (process.env.SFK_PHOTO_HASH !== '0') engine.ready().then(() => require('./lib/photohash').start()).catch(() => {});
-  try { require('./lib/localapp').start(); } catch (_) { /* never stops the program */ }
+  try {
+    require('./lib/localapp').start({ enabled: () => settings.all().localAutoUpdate !== false,
+      update: (why) => { events.record({ severity: 'info', service: 'server', code: 'LOCAL_AUTO_UPDATE', message: 'Αυτόματη ενημέρωση του προγράμματος: ' + why }); routes['POST /api/system/update-now']().catch((e) => console.error('auto update:', e.message)); } });
+  } catch (_) { /* never stops the program */ }
   // (the PC is the program: its phone link to the database, for the cloud's fixed door)
   try { if (require('./lib/localapp').canRestart()) require('./lib/gateway').startBeat(); } catch (_) { /* never stops the program */ }
   // (30/11) the phone's link watched end to end (PC → Cloudflare → PC) and brought back by itself (lib/tunnel.js)

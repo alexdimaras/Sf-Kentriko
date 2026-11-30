@@ -36,7 +36,7 @@ function sourcesOf(site, p, ctx) {
     if (o.ignored) continue;
     const h = host(o.url) || String(o.shop || '').toLowerCase();
     const why = (o.ev || []).slice(0, 4);
-    out.push({ origin: o.web ? 'web' : o.manual ? 'manual' : 'catalog', shop: o.shop || h, host: h, site: U.siteOf(h), url: o.url || '', title: o.name || '', brand: o.brand || '', maker: o.maker || '',
+    out.push({ origin: o.web ? 'web' : o.manual ? 'manual' : 'catalog', shop: o.shop || h, host: h, site: U.shopOf(h), url: o.url || '', title: o.name || '', brand: o.brand || '', maker: o.maker || '',
       sku: o.sku || '', mpn: o.mpn || '', ean: gtin(o.ean), colour: colours(o.name).join(' '), price: Number(o.price) || 0, avail: o.avail || (o.inStock === false ? 'out' : o.inStock ? 'in' : 'unknown'),
       images: o.img ? 1 : 0, img: o.img || '', at: o.at || (mk && mk.at) || null, match: o.confirmed ? 'exact' : o.match || 'none', how: o.confirmed ? 'person' : o.how || (o.manual ? 'manual' : ''), why: o.confirmed ? ['το επιβεβαίωσες εσύ'] : why, agg: aggregator(h) });
   }
@@ -44,14 +44,14 @@ function sourcesOf(site, p, ctx) {
   const wr = web || (() => { try { return require('./codefind').hitsFor ? { hits: require('./codefind').hitsFor(key), family: [] } : null; } catch (_) { return null; } })();
   for (const hh of (wr && wr.hits) || []) {
     if (out.some((x) => x.url && x.url === hh.url)) continue;
-    out.push({ origin: 'web', shop: hh.host, host: hh.host, site: U.siteOf(hh.host), url: hh.url, title: hh.name || '', brand: hh.brand || '', maker: '', sku: hh.sku || '', mpn: hh.mpn || '', ean: gtin(hh.ean), colour: colours(hh.name).join(' '),
+    out.push({ origin: 'web', shop: hh.host, host: hh.host, site: U.shopOf(hh.host), url: hh.url, title: hh.name || '', brand: hh.brand || '', maker: '', sku: hh.sku || '', mpn: hh.mpn || '', ean: gtin(hh.ean), colour: colours(hh.name).join(' '),
       price: Number(hh.price) || 0, avail: hh.avail || 'unknown', images: (hh.images || []).length || (hh.img ? 1 : 0), img: hh.img || '', at: hh.at || null, match: 'exact', how: hh.how || hh.match || '',
       why: [hh.how === 'ean' ? 'ίδιο EAN' : hh.how === 'code' || hh.match === 'code' ? 'ίδιος κωδικός' : hh.how === 'exact' ? 'ίδια μάρκα, μοντέλο, χρώμα' : String(hh.how || '')].filter(Boolean), cls: hh.cls || '', agg: aggregator(hh.host) || (hh.cls === 'compare' || hh.cls === 'marketplace' ? hh.cls : '') });
   }
   for (const f of (wr && wr.family) || []) {
     if (out.some((x) => x.url && x.url === f.url)) continue;
     const h = host(f.url);
-    out.push({ origin: 'web', shop: h, host: h, site: U.siteOf(h), url: f.url, title: f.name || f.title || '', brand: f.brand || '', sku: f.sku || f.code || '', mpn: '', ean: gtin(f.ean), colour: f.colour || colours(f.name || f.title).join(' '),
+    out.push({ origin: 'web', shop: h, host: h, site: U.shopOf(h), url: f.url, title: f.name || f.title || '', brand: f.brand || '', sku: f.sku || f.code || '', mpn: '', ean: gtin(f.ean), colour: f.colour || colours(f.name || f.title).join(' '),
       price: Number(f.price) || 0, avail: f.avail || 'unknown', images: f.img ? 1 : 0, img: f.img || '', at: f.at || null, match: 'family', how: 'family', why: ['ίδιο μοντέλο, άλλο χρώμα / μέγεθος'], agg: aggregator(h) });
   }
   return out;
@@ -95,8 +95,47 @@ function forProduct(site, pid, ctx) {
   const state = stateOf(site, full, srcs, checks, ctx);
   const sum = { exact: srcs.filter((s) => s.match === 'exact').length, family: srcs.filter((s) => s.match === 'family').length, similar: srcs.filter((s) => s.match === 'similar').length,
     independent: new Set(srcs.filter((s) => s.match === 'exact' && !s.agg).map((s) => s.site)).size };
-  return { site, id: p.id, name: p.name, ours: { brand: p.brand || '', sku: p.sku || '', ean: p.ean || '', price: p.price || 0, images: (p.images || []).length, cats: p.catNames || [] },
+  const solutions = solutionsOf(site, p, checks, srcs);
+  return { solutions, site, id: p.id, name: p.name, ours: { brand: p.brand || '', sku: p.sku || '', ean: p.ean || '', price: p.price || 0, images: (p.images || []).length, cats: p.catNames || [] },
     sources: srcs.map((s) => Object.assign({ matchLabel: MATCH[s.match] || s.match }, s)), checks, state, sum, labels: { state: STATE, level: LEVEL, match: MATCH } };
+}
+
+/**
+ * (30/11 «θέλω κάτι πρακτικό: αφού κάνει τις έρευνες να προτείνει λύσεις») What the research PROPOSES for this product,
+ * field by field, with what the person can do right here:
+ *   - a ready proposal in Διορθώσεις → its id (approve / reject here, it is the same proposal)
+ *   - ≥2 independent shops agree and our value is missing / different → «use it» (a manual change, approved by the person)
+ *   - one shop only → an uncertain finding: shown, «use it» only as the person's own confirmation
+ *   - the shops disagree → nothing to use; the values side by side
+ * Nothing changes here: every action goes through the usual approval (fixes.setManual / fixes.decide).
+ */
+const FIELD_OF = { brand: 'brand', sku: 'sku', ean: 'gtin' };
+const LABEL_OF = { brand: 'Μάρκα', sku: 'Κωδικός (SKU)', ean: 'EAN' };
+function solutionsOf(site, p, checks, srcs) {
+  let mine = [];
+  try { mine = require('./fixes').compute().items.filter((c) => c.site === site && c.pid === p.id && (c.status === 'pending' || c.status === 'approved')); } catch (_) { mine = []; }
+  const out = [];
+  for (const f of ['brand', 'sku', 'ean']) {
+    const c = checks[f];
+    const fx = mine.find((x) => x.field === FIELD_OF[f] || (f === 'sku' && x.field === 'varsku'));
+    if (fx) {
+      out.push({ field: f, edit: FIELD_OF[f], label: LABEL_OF[f], from: c.ours, to: typeof fx.to === 'string' ? fx.to : c.value, kind: fx.status === 'approved' ? 'approved' : 'proposal', fixId: fx.id, confidence: fx.confidence || 0, indep: fx.indep || null,
+        why: String(fx.why || '').slice(0, 240), hosts: c.agree });
+      continue;
+    }
+    if (!c.value || c.oursAgrees) continue;
+    if (f === 'brand' && c.ours) continue; // a different brand: the brands' own audit decides (one brand registry), not one product
+    if (c.level === 'conflict') { out.push({ field: f, edit: FIELD_OF[f], label: LABEL_OF[f], from: c.ours, to: '', kind: 'conflict', hosts: [], why: 'Οι πηγές διαφωνούν: ' + [{ value: c.value, hosts: c.agree }].concat(c.disagree).map((d) => `${d.value} (${d.hosts.join(', ')})`).join(' · ') }); continue; }
+    const sure = c.level === 'strong' || c.level === 'extensive';
+    out.push({ field: f, edit: FIELD_OF[f], label: LABEL_OF[f], from: c.ours, to: c.value, kind: sure ? 'sure' : 'single', hosts: c.agree,
+      why: sure ? `Το ίδιο ${LABEL_OF[f]} σε ${c.agree.length} ανεξάρτητα καταστήματα: ${c.agree.join(', ')}.` : `Μόνο ένα κατάστημα (${c.agree.join(', ')}): αβέβαιο — χρησιμοποίησέ το μόνο αν το επιβεβαιώσεις (κατασκευαστής / προμηθευτής / συσκευασία).` });
+  }
+  // photos / price / the rest: the ready proposals of Διορθώσεις for this product
+  for (const fx of mine) {
+    if (['brand', 'sku', 'varsku', 'gtin'].includes(fx.field)) continue;
+    out.push({ field: fx.field, label: fx.label || fx.field, from: typeof fx.from === 'string' ? fx.from : '', to: typeof fx.to === 'string' ? fx.to : fx.field === 'images' ? `${(fx.to || []).length || ''} φωτογραφίες` : '', kind: fx.status === 'approved' ? 'approved' : 'proposal', fixId: fx.id, confidence: fx.confidence || 0, why: String(fx.why || '').slice(0, 240), hosts: [] });
+  }
+  return out;
 }
 
 /**
@@ -192,4 +231,4 @@ function catalogView(opts) {
   return out;
 }
 
-module.exports = { sourcesOf, crossCheck, forProduct, stateOf, catalogView, STATE, LEVEL, MATCH };
+module.exports = { solutionsOf, sourcesOf, crossCheck, forProduct, stateOf, catalogView, STATE, LEVEL, MATCH };

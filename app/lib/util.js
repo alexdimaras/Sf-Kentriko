@@ -428,6 +428,13 @@ function siteOf(h) {
   const two = parts.slice(-2).join('.');
   return parts.length > 2 && /^(com|co|org|net|gov|edu|ac)\.[a-z]{2}$/.test(two) ? parts.slice(-3).join('.') : two;
 }
+/** (30/11) ONE shop, whatever its domain or label: «allaboutarmy», «allaboutarmy.gr», «www.allaboutarmy.com» → «allaboutarmy».
+ *  Independence of sources is counted with this (the same shop under two names is one witness). */
+function shopOf(h) {
+  const site = siteOf(h);
+  const base = site.includes('.') ? site.split('.')[0] : site.split('(')[0];
+  return foldKey(base).toLowerCase().replace(/[^a-z0-9α-ω]/g, '');
+}
 function normUrl(u) {
   u = String(u || '').trim();
   if (!u) return '';
@@ -438,7 +445,7 @@ function normSku(s) { return String(s || '').toUpperCase().replace(/[\s\-_./]+/g
 function nowIso() { return new Date().toISOString(); }
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
-module.exports = {
+module.exports = { shopOf,
   greekShare, stripTonos, collapse, greekUpper, foldKey, capsTitle, hasLowercase, spellSuggest, titleCase, learnAccents, accentMapFrom, greeklish, slugify, fixMixedScript, toGreekLetters,
   decodeEntities, repairEntities, untexturize, escapeHtml, stripTags, parseNumber, r2, money, roundPrice, roundDown, median,
   toCSV, parseCSV, decodeText, uid, hostOf, siteOf, junkSku, normUrl, normSku, nowIso, sleep, GREEK_ONLY, LATIN_ONLY,

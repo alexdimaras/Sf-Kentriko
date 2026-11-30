@@ -497,7 +497,8 @@ function confidenceOf(c) {
   // (30/11) a proposal that measured its own certainty (brand registry, category patterns) says it as it is
   if (typeof c.conf0 === 'number') return Math.max(1, Math.min(99, Math.round(c.conf0 * 100)));
   const kinds = [c.source && c.source.kind].concat((c.sources || []).map((x) => x && x.kind)).filter(Boolean);
-  const n = 1 + (c.sources || []).length;
+  // (30/11) independent shops, not pages: a shop's catalog and its page on the internet are one
+  const n = c.indep != null ? c.indep : 1 + (c.sources || []).length;
   if (kinds.includes('rule') || kinds.includes('mirror')) return 98;
   if (kinds.includes('twin')) return 97;
   if (c.level === 'high') return Math.min(96, 90 + 2 * (n - 1) + (kinds.includes('supplier') ? 2 : 0));
@@ -518,7 +519,43 @@ function originOf(c) {
   if (k === 'rule' || k === 'mirror') return c.field === 'varsku' || c.field === 'sku' ? 'site' : 'rules';
   return k ? 'sources' : 'rules';
 }
-const finish = (c) => { c.id = `${c.site}:${c.pid}:${c.field}`; c.group = GROUP[c.field]; c.label = FIELD[c.field]; c.hash = hashOf(c.to); c.confidence = confidenceOf(c); c.origin = originOf(c); calibrate(c); return c; };
+/**
+ * (30/11, «allaboutarmy + allaboutarmy.gr = 2 πηγές, 91%») The shop a source belongs to: its catalog of the price research
+ * and its page found on the internet are ONE witness. Key: the site of its address without the ending (allaboutarmy.gr →
+ * allaboutarmy), or its shop name; our own site / the supplier / a rule / a person count by themselves.
+ */
+const STRONG_KIND = new Set(['twin', 'supplier', 'rule', 'manual', 'mirror']);
+function srcKey(x) {
+  if (!x) return '';
+  if (STRONG_KIND.has(x.kind)) return x.kind + ':' + String(x.label || '');
+  let host = '';
+  try { host = x.url && /^https?:/i.test(x.url) ? new URL(x.url).hostname : ''; } catch (_) { host = ''; }
+  if (!host) { const m = String(x.label || '').match(/([a-z0-9-]+\.)+[a-z]{2,}/i); host = m ? m[0] : ''; }
+  return 'shop:' + U.shopOf(host || String(x.label || '').split(/[ (]/)[0]); // (one shop under any of its names: util.shopOf)
+}
+/** How many INDEPENDENT witnesses a proposal has, and the sources merged per shop. */
+function independence(c) {
+  const all = [c.source].concat(c.sources || []).filter(Boolean);
+  const byKey = new Map();
+  for (const x of all) { const k = srcKey(x); if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(x); }
+  const strong = all.some((x) => STRONG_KIND.has(x.kind));
+  const same = [...byKey.values()].filter((l) => l.length > 1).map((l) => l.map((x) => String(x.label || '').split(' (')[0]).join(' + '));
+  return { n: byKey.size, strong, same };
+}
+// fields whose proposal stands on what OTHER shops show (a code, an EAN, a brand, photos, a price): their certainty is
+// the number of independent shops — never the number of pages
+const EVIDENCE_FIELDS = new Set(['sku', 'varsku', 'gtin', 'brand', 'images']);
+const finish = (c) => {
+  c.id = `${c.site}:${c.pid}:${c.field}`; c.group = GROUP[c.field]; c.label = FIELD[c.field]; c.hash = hashOf(c.to);
+  if (EVIDENCE_FIELDS.has(c.field)) {
+    const ind = independence(c);
+    c.indep = ind.n;
+    if (ind.same.length) c.sameShop = ind.same;
+    // «sure» only with ≥2 independent shops (or our other site / the supplier / a rule / a person)
+    if (c.level === 'high' && !ind.strong && ind.n < 2) { c.level = 'medium'; c.why = String(c.why || '') + ` (Μία ανεξάρτητη πηγή: ${ind.same.length ? ind.same.join(', ') + ' είναι το ίδιο κατάστημα' : 'ένα κατάστημα'} — όχι «σίγουρο».)`; }
+  }
+  c.confidence = confidenceOf(c); c.origin = originOf(c); calibrate(c); return c;
+};
 /**
  * The certainty said, corrected by what really happened (lib/accuracy.js): proposals of this kind given as this sure
  * were approved less often → the measured certainty; under 90% no longer «sure». Silent, by measurement only, and
@@ -659,6 +696,10 @@ function setManual(site, pid, field, value, by) {
     const from = field === 'cats' ? { id: (p0.cats || [])[0], path: (p0.catNames || []).join(', ') } : field === 'price' ? { regular: p0.regular, sale: p0.sale || 0 } : field === 'gtin' ? p0.ean || '' : field === 'desc' ? '' : field === 'name' ? p0.name : field === 'short' ? p0.short : p0[field];
     require('./decisionlog').append([{ id, site, pid, field, label: FIELD[field] || field, name: p0.name, status: 'approved', from, to, source: { kind: 'manual', label: 'Από ' + (by || 'εσένα') }, origin: 'manual', confidence: 100, by, manual: true }]);
   } catch (e) { console.error('decision log:', e.message); }
+  // (30/11) a title written by hand teaches: the words it replaced become a proposed rule (lib/knowledge.js patterns)
+  if (field === 'name' && typeof to === 'string' && to !== p0.name) {
+    try { if (require('./knowledge').learn({ site, pid: Number(pid), cats: p0.cats || [], from: p0.name, to, edited: to, manual: true, status: 'approved', by })) require('./checks').invalidate(); } catch (_) { /* learning never stops a change */ }
+  }
   refreshProduct(site, Number(pid));
   return { id, to };
 }
@@ -1107,6 +1148,12 @@ function compute() {
         // codes approved before the rules of codes of 19/11 (no code made of ours; a size / colour has a real code or the
         // product's): never put in a file by that old approval — looked at again («παλιός κανόνας», asked 25/11)
         if ((c.field === 'sku' || c.field === 'varsku') && d.status === 'approved' && String(d.at || '') < CODE_RULES_FROM) { c.status = 'pending'; c.oldRule = d.at; }
+        // (30/11 «αναθεώρησε όσα έχω εγκρίνει») approved on ONE independent shop (counted twice before: its catalog + its
+        // internet page): the approval stays the person's, but it waits for a second shop (the research looks for it
+        // first) or for the person to keep it again — it does not go into a file until then
+        if (EVIDENCE_FIELDS.has(c.field) && d.edited === undefined && ['approved', 'exported'].includes(d.status) && c.indep != null && c.indep < 2 && !(c.source && STRONG_KIND.has(c.source.kind)) && !([].concat(c.sources || []).some((x) => x && STRONG_KIND.has(x.kind))) && d.ack !== c.hash) {
+          c.weakProof = { indep: c.indep, same: c.sameShop || [], at: d.at };
+        }
       }
       out.push(c);
       if (c.twin != null && c.status !== 'rejected') { lead.push(c); leadKey.add(c.twin + ':' + c.field); }
@@ -1202,11 +1249,13 @@ function setReason(id, reason, by) {
 /** «Κράτα τη δική μου» on a newer finding: the person's value stays; this finding is not shown again (until it changes). */
 function ackReview(id) {
   const c = compute().items.find((x) => x.id === id);
-  if (!c || !c.review) throw new Error('Δεν υπάρχει νέο εύρημα εδώ.');
+  if (!c || !(c.review || c.weakProof)) throw new Error('Δεν υπάρχει νέο εύρημα εδώ.');
   store.update(KEY, {}, (d) => { if (d[id]) d[id].ack = c.hash; return d; });
   invalidate();
   return { ok: true };
 }
+/** (30/11) The approved changes that stand on one independent shop: the research looks for a second one first. */
+function weakList() { return compute().items.filter((c) => c.weakProof && c.status === 'approved').map((c) => ({ site: c.site, pid: c.pid, field: c.field, id: c.id })); }
 /** «Δέξου το νέο»: the program's newer value instead of the person's (a decision of its own, in the history). */
 function takeNew(id, by) {
   const c = compute().items.find((x) => x.id === id);
@@ -1501,6 +1550,7 @@ function exportGate(site, list) {
     const p = byId.get(c.pid);
     if (!p) { put('blocked', c, 'Το προϊόν δεν υπάρχει πια στο site (διαβάστηκε ξανά).'); continue; }
     if (c.review) { put('held', c, 'Νεότερο εύρημα διαφέρει από την εγκεκριμένη τιμή: δες το πρώτα («Κράτα τη δική μου» / «Δέξου το νέο»).'); continue; }
+    if (c.weakProof) { put('held', c, `Εγκρίθηκε με μία μόνο ανεξάρτητη πηγή${c.weakProof.same.length ? ' (' + c.weakProof.same.join(', ') + ' = ίδιο κατάστημα)' : ''}: ψάχνει δεύτερη πηγή — ή «Κράτα την έγκριση».`); continue; }
     const others = (owners, key) => [...(owners.get(key) || [])].filter((id) => id !== c.pid);
     let why = '', note = '';
     if (c.field === 'gtin') {
@@ -1830,4 +1880,4 @@ function summary() {
   } catch (e) { return { pending: 0, sure: 0, approved: 0, exported: 0, products: 0, error: e.message }; }
 }
 
-module.exports = { exportGate, descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };
+module.exports = { weakList, srcKey, independence, exportGate, descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };

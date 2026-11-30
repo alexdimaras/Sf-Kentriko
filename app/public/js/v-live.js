@@ -50,11 +50,15 @@
           r.w && r.o !== 'same' ? h('span', { class: 'faint' }, ' ' + r.w.replace(/^ίδιο μοντέλο, άλλη παραλλαγή:\s*/, '').replace(/^παρόμοιο, όχι ίδιο:\s*/, '')) : r.w ? h('span', { class: 'faint' }, ' · ' + r.w.replace(/^ίδιο (EAN|προϊόν)|^ίδιος κωδικός/, '').replace(/^ · /, '')) : null),
         h('span', { class: 'lv-st-at faint' }, time(r.at)));
     };
-    const first = rows.slice(0, 6), more = rows.slice(6);
+    // (30/11 «δεν χρειάζεται να βλέπω τόση πληροφορία· μόνο αν το πατήσω — αλλά ΤΙ ΚΑΝΕΙ ΤΟ AI ναι») one line: searches ·
+    // pages · found the same; the AI's steps always; every search / page only when opened
+    const qs = rows.filter((r) => r.k === 'q'), pg = rows.filter((r) => r.k === 'page'), same = pg.filter((r) => r.o === 'same').length, ais = rows.filter((r) => r.k === 'ai');
+    const lastQ = qs[0];
     return h('div', { class: 'lv-now' },
       h('div', { class: 'lv-now-h' }, h('span', { class: 'lv-dot', 'aria-hidden': 'true' }), h('b', null, 'Τώρα'), prod ? h('span', null, '· ' + prod) : null),
-      h('ul', { class: 'lv-steps' }, first.map(line)),
-      more.length ? h('details', { class: 'lv-more', 'data-k': 'now-' + j.id }, h('summary', null, `και ${more.length} πιο πριν`), h('ul', { class: 'lv-steps' }, more.map(line))) : null);
+      h('div', { class: 'faint', style: { margin: '2px 0 4px' } }, `🔎 ${fmt.plural(qs.length, 'αναζήτηση', 'αναζητήσεις')} · 📄 ${fmt.plural(pg.length, 'σελίδα', 'σελίδες')}` + (same ? ` · ✓ ίδιο προϊόν σε ${same}` : '') + (lastQ ? ` · τελευταία: «${String(lastQ.t).slice(0, 60)}»` : '')),
+      ais.length ? h('ul', { class: 'lv-steps' }, ais.slice(0, 3).map(line)) : null,
+      h('details', { class: 'lv-more', 'data-k': 'now-' + j.id }, h('summary', null, `Αναζητήσεις και σελίδες (${rows.length})`), h('ul', { class: 'lv-steps' }, rows.map(line))));
   }
 
   function jobRow(j) {
@@ -227,5 +231,34 @@
     for (const d of box.querySelectorAll('details[data-k]')) { const k = d.getAttribute('data-k'); if (was.has(k)) d.open = was.get(k); }
   }
 
-  App.sysLive = { keepOpen, jobRow, stepsOf, nowFeed, computerCard, queueBlock, serviceLines, time, load: () => GET('/api/workers/live') };
+  // ---------- (30/11) «τι κάνει / τι βρίσκει το AI» ----------
+  const VCAT = { right: 'σωστή', other_colour: 'άλλο χρώμα', other_version: 'άλλη έκδοση', accessory: 'αξεσουάρ', packaging: 'συσκευασία', generic: 'γενική', duplicate: 'διπλή', bad: 'κακή', maybe: 'αβέβαιη' };
+  function aiBlock(a) {
+    const box = h('div', { class: 'panel' }, h('h2', { style: { margin: '0 0 6px' } }, 'Τι κάνει / τι βρίσκει το AI'));
+    if (!a) { box.appendChild(h('p', { class: 'faint' }, 'Φόρτωση…')); return box; }
+    const c = a.counts || {};
+    box.appendChild(h('div', { class: 'kpis wk-kpis four' },
+      h('div', { class: 'kpi' }, h('b', null, nz(c.judged)), h('span', null, 'σελίδες που έκρινε (24 ώρες)')),
+      h('div', { class: 'kpi' }, h('b', null, nz(c.same)), h('span', null, `ίδιο προϊόν · ${nz(c.other)} άλλο · ${nz(c.unsure)} αβέβαιο`)),
+      h('div', { class: 'kpi' }, h('b', null, nz(c.vision)), h('span', null, `φωτογραφίες που κοίταξε${c.visionFailed ? ` · ${nz(c.visionFailed)} δεν διαβάστηκαν` : ''}`)),
+      h('div', { class: 'kpi' }, h('b', null, nz(a.hardOpen)), h('span', null, 'δύσκολες περιπτώσεις για σένα'))));
+    // now
+    const nowL = h('ul', { class: 'lv-steps' });
+    for (const pc of a.now.computers) nowL.appendChild(h('li', { class: 'lv-st ai' }, h('span', { class: 'lv-st-i', 'aria-hidden': 'true' }, '🤖'), h('span', { class: 'lv-st-t' }, h('b', null, pc.name + ': '), pc.busy ? `σκέφτεται (${pc.model || 'μοντέλο'})` : 'ελεύθερο', pc.waiting ? ` · ${pc.waiting} ερωτήσεις περιμένουν` : '', pc.gpu ? ` · GPU ${pc.gpu.util}% · VRAM ${Math.round(pc.gpu.vramUsedMB / 102.4) / 10} GB` : '', pc.away ? ` · ${nz(pc.away)} φορές σε αναμονή (δούλευες στο PC)` : '')));
+    for (const x of a.now.judging) nowL.appendChild(h('li', { class: 'lv-st ai' }, h('span', { class: 'lv-st-i', 'aria-hidden': 'true' }, '⚖'), h('span', { class: 'lv-st-t' }, 'Κρίνει αν ', h('b', null, x.title || shortUrl(x.url)), ' είναι το ', h('b', null, x.product || 'προϊόν'), h('span', { class: 'faint' }, ' · ' + time(x.at)))));
+    for (const x of a.now.calls) nowL.appendChild(h('li', { class: 'lv-st ai' }, h('span', { class: 'lv-st-i', 'aria-hidden': 'true' }, '💬'), h('span', { class: 'lv-st-t' }, h('b', null, x.label), x.msg ? ' · ' + x.msg : '', ' · ', x.status === 'queued' ? 'περιμένει' : 'τρέχει')));
+    if (!nowL.childNodes.length) nowL.appendChild(h('li', { class: 'faint' }, 'Αυτή τη στιγμή κανένα AI δεν δουλεύει.'));
+    box.appendChild(h('h4', { class: 'needs-h' }, 'Τώρα')); box.appendChild(nowL);
+    // found
+    const rec = h('ul', { class: 'lv-steps' });
+    for (const x of a.recent.slice(0, 12)) rec.appendChild(h('li', { class: 'lv-st ai' }, h('span', { class: 'pill sm ' + (/^(same|yes)$/.test(x.verdict) ? 'ok' : /unsure|maybe/.test(x.verdict) ? 'warn' : '') }, x.verdictLabel || x.verdict), ' ',
+      h('span', { class: 'lv-st-t' }, h('b', null, String(x.product).slice(0, 60)), ' ↔ ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(x.url); } }, x.host || shortUrl(x.url)), x.why ? h('span', { class: 'faint' }, ' · ' + x.why) : null, x.hard ? h('span', { class: 'pill sm warn' }, 'διαφώνησαν τα μοντέλα') : null, h('span', { class: 'faint' }, ` · ${x.model || ''} · ${time(new Date(x.at).getTime())}`))));
+    for (const x of a.vision.slice(0, 6)) rec.appendChild(h('li', { class: 'lv-st ai' }, h('span', { class: 'pill sm ' + (x.error ? 'warn' : x.category === 'right' ? 'ok' : '') }, x.error ? 'δεν διαβάστηκε' : '👁 ' + (VCAT[x.category] || x.category || 'φωτογραφία')), ' ',
+      h('span', { class: 'lv-st-t' }, h('b', null, String(x.product).slice(0, 60)), x.why ? h('span', { class: 'faint' }, ' · ' + x.why) : null, h('span', { class: 'faint' }, ` · ${x.model || ''}`))));
+    if (!rec.childNodes.length) rec.appendChild(h('li', { class: 'faint' }, 'Δεν έχει καταγραφεί ακόμα εύρημα του AI.'));
+    box.appendChild(h('details', { class: 'lv-more', 'data-k': 'ai-found', open: true }, h('summary', null, 'Τι βρήκε πρόσφατα'), rec));
+    if (a.images) box.appendChild(h('p', { class: 'faint', style: { margin: '6px 0 0' } }, `Εικόνες για το AI: ${nz(a.images.prepared)} έτοιμες (${nz(a.images.converted)} μετατράπηκαν σε JPEG, ${nz(a.images.passed)} όπως ήταν, ${nz(a.images.cached)} από τη μνήμη) · ${nz(a.images.failed)} δεν διαβάστηκαν`));
+    return box;
+  }
+  App.sysLive = { aiBlock, keepOpen, jobRow, stepsOf, nowFeed, computerCard, queueBlock, serviceLines, time, load: () => GET('/api/workers/live') };
 })();

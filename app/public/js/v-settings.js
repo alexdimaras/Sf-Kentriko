@@ -177,6 +177,7 @@
           for (const r of rules) list.appendChild(h('div', { class: 'panel', style: { padding: '10px 12px' } },
             h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } },
               h('div', null, h('b', null, r.to), ' ', h('span', { class: 'faint' }, r.kind === 'kind' ? '' : '← ' + (r.from || []).join(', ')), ' ', h('span', { class: 'pill' }, KIND[r.kind] || r.kind)),
+              r.owner && r.flippable && !r.pair ? btn(`Κοινό όνομα: ${(r.from || [])[0]}`, { cls: 'sm ghost', title: 'Ποιο από τα δύο ονόματα είναι το κοινό: οι τίτλοι έρχονται ως προτάσεις για έγκριση' }, () => POST('/api/knowledge/flip', { id: r.id }).then(() => { toast('Άλλαξε. Οι προτάσεις τίτλων υπολογίζονται ξανά.'); draw(); }).catch(fail)) : null,
               r.owner ? h('span', { class: 'pill', title: 'Απόφαση του ιδιοκτήτη: δεν αναιρείται από εδώ' }, 'σταθερός') : btn('Αναίρεση', { cls: 'sm ghost' }, () => POST('/api/knowledge/remove', { id: r.id }).then(() => { toast('Αναιρέθηκε. Οι προτάσεις υπολογίζονται ξανά.'); draw(); }).catch(fail))),
             h('div', { class: 'faint', style: { fontSize: '12px' } }, r.source || '', r.at ? ' · ' + fmt.ago(r.at) : '')));
         };
@@ -200,6 +201,19 @@
           for (const x of L.examples.slice(0, 10)) lb.appendChild(h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } }, h('span', null, x.title, h('span', { class: 'faint' }, ' · ' + (x.how === 'edited' ? 'δική σου αλλαγή' : 'έγκριση') + ' · ' + fmt.ago(x.at))), btn('Αναίρεση', { cls: 'sm ghost' }, () => POST('/api/knowledge/forget', { id: x.id }).then(drawL).catch(fail))));
         };
         await drawL();
+        // (30/11) what you change by hand in titles, again and again → «make it a rule?» (with how many titles it touches)
+        const pb = h('div', { class: 'stack s' });
+        box.appendChild(h('div', { class: 'panel' }, h('h3', { style: { margin: 0 } }, 'Τι αλλάζεις συχνά στους τίτλους'), h('p', { class: 'hint', style: { margin: '4px 0 8px' } }, 'Κάθε τίτλος που γράφεις με το χέρι: ποιες λέξεις αντικατέστησες. Μια αλλαγή στην αρχή του τίτλου (το είδος) γίνεται κανόνας με ένα κουμπί — μετά προτείνεται μόνη της και στα υπόλοιπα προϊόντα, πάντα για έγκριση.'), pb));
+        const drawP = async () => {
+          const P = await GET('/api/knowledge/patterns');
+          clear(pb);
+          if (!P.length) { pb.appendChild(h('p', { class: 'faint', style: { margin: 0 } }, 'Καμία αλλαγή λέξεων ακόμα (γράψε έναν τίτλο με το χέρι στο προϊόν ή στις Διορθώσεις).')); return; }
+          for (const x of P) pb.appendChild(h('div', { class: 'fx-mini' },
+            h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } }, h('span', null, h('span', { class: 'strike' }, x.from), ' → ', h('b', null, x.to)), h('span', { class: 'pill sm ' + (x.covered ? 'ok' : x.proposed ? 'warn' : '') }, x.covered ? 'είναι ήδη κανόνας' : x.lead ? 'στην αρχή (είδος)' : 'μέσα στον τίτλο')),
+            h('div', { class: 'faint', style: { overflowWrap: 'anywhere' } }, `${fmt.plural(x.times, 'φορά', 'φορές')} · άλλοι τίτλοι με «${x.from}»: ${fmt.num(x.affected)}` + (x.sample.length ? ' — π.χ. ' + x.sample.slice(0, 2).join(' · ') : '')),
+            !x.covered && x.lead ? h('div', { class: 'row tight', style: { marginTop: '6px' } }, btn('Κάνε το κανόνα', { cls: 'sm' + (x.proposed ? ' primary' : ''), icon: 'check', title: `«${x.to}» αντί για «${x.from}» στην αρχή κάθε τίτλου (προτάσεις για έγκριση)` }, () => POST('/api/knowledge/adopt', { from: x.from, to: x.to }).then(() => { toast('Έγινε κανόνας. Οι προτάσεις τίτλων υπολογίζονται ξανά (για έγκριση).'); draw(); drawP(); }).catch(fail))) : null));
+        };
+        await drawP();
       }
 
       if (tab === 'ai') {
@@ -330,7 +344,8 @@
         const pcs = h('div', { class: 'stack lv' });
         const queueBox = h('div');
         const researchBox = h('div');
-        box.appendChild(pcHead); box.appendChild(pcs); box.appendChild(queueBox); box.appendChild(researchBox);
+        const aiBox = h('div');
+        box.appendChild(pcHead); box.appendChild(pcs); box.appendChild(aiBox); box.appendChild(queueBox); box.appendChild(researchBox);
         const drawResearch = (d) => {
           clear(researchBox);
           const rs = d.research || { looked: 0, found: 0, waiting: 0, perHour: 0, hoursLeft: null };
@@ -376,6 +391,8 @@
             if (!d.computers.length) pcs.appendChild(h('div', { class: 'panel empty' }, h('h3', null, 'Κανένας υπολογιστής ακόμα'), h('p', null, 'Η δουλειά γίνεται αργά από το πρόγραμμα μόνο του. Πρόσθεσε το PC του μαγαζιού (πιο κάτω) για να δουλεύει στο τέρμα.')));
           });
           L.keepOpen(queueBox, () => { clear(queueBox); if (!d.starting) queueBox.appendChild(L.queueBlock(d)); });
+          // (30/11) what the AI does / finds — its own section, every 20″
+          if (!aiBox.lastAt || Date.now() - aiBox.lastAt > 20000) { aiBox.lastAt = Date.now(); GET('/api/ai/activity').then((a) => L.keepOpen(aiBox, () => { clear(aiBox); aiBox.appendChild(L.aiBlock(a)); })).catch(() => {}); }
           if (ws) drawResearch(ws);
         };
 

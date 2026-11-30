@@ -559,6 +559,26 @@ async function cloudTick(opts) {
     return true;
   } finally { cloudBusy = false; }
 }
+/**
+ * (30/11 «τι γίνεται αν δύο έρευνες ξεκινήσουν μαζί») Products a person now asks for on their own: taken out of the groups
+ * that only WAIT in line (a group that runs keeps them — its results merge, nothing is lost); an emptied group leaves.
+ * → how many were taken out.
+ */
+async function takeOutWaiting(type, keys) {
+  const ks = new Set(keys || []);
+  if (!ks.size) return 0;
+  let n = 0;
+  for (const j of await backend.live()) {
+    if (j.type !== type || j.status !== 'queued') continue;
+    const items = (j.payload && j.payload.items) || [];
+    const keep = items.filter((x) => !ks.has(x.k));
+    if (keep.length === items.length) continue;
+    n += items.length - keep.length;
+    if (!keep.length) await finish(j, 'cancelled');
+    else { j.payload = Object.assign({}, j.payload, { items: keep }); await backend.save(j); changed(); }
+  }
+  return n;
+}
 /** The cloud gives its job to a computer: back in line for the computers only (10′), the try not counted, said in Συμβάντα. */
 async function handOver(j, w) {
   j.attempts = Math.max(0, (j.attempts || 1) - 1);
@@ -627,4 +647,4 @@ async function stats() {
   return { queued: l.filter((j) => j.status === 'queued').length, running: l.filter((j) => j.status !== 'queued').length, workers: ws.length, online: ws.filter((w) => w.online).length };
 }
 
-module.exports = { someoneNow, leftMs, handOver, HANDOVER_MIN_LEFT_MS, snapshot, _setStartedAt: (t) => { startedAt = t; }, heldBy, release, setAliveCheck, healthOf, someoneFor, setActiveCheck, recoverCloud, takePartial, setMode, setPerf, setWhen, cloudRamMB, liveOf, rawJob, use, register, handler, enqueue, claim, heartbeat, complete, fail, cancel, sweep, newPairing, pair, workerByToken, hello, revoke, cloudTick, job, live, recent, workersView, stats, onChange, LEASE_MS, OFFLINE_MS, sha };
+module.exports = { takeOutWaiting, someoneNow, leftMs, handOver, HANDOVER_MIN_LEFT_MS, snapshot, _setStartedAt: (t) => { startedAt = t; }, heldBy, release, setAliveCheck, healthOf, someoneFor, setActiveCheck, recoverCloud, takePartial, setMode, setPerf, setWhen, cloudRamMB, liveOf, rawJob, use, register, handler, enqueue, claim, heartbeat, complete, fail, cancel, sweep, newPairing, pair, workerByToken, hello, revoke, cloudTick, job, live, recent, workersView, stats, onChange, LEASE_MS, OFFLINE_MS, sha };

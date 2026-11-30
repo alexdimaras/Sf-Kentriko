@@ -202,9 +202,27 @@ const ANCHORS = ['bing', 'searxng', 'yahoo', 'ddg'];
 const ANCHOR_SOON_MS = { bing: 1800, searxng: 3000, yahoo: 1800, ddg: 2000, other: 2000 };
 // (an engine that answers but brings nothing — 20 answers in a row without a result on this process — is not trusted
 //  as the anchor of a search for 30 minutes: its searches would come back empty; it still joins others as before)
+// (30/11, πακέτο διάγνωσης 18:10: SearXNG 20.424 απαντήσεις → 13.747 αποτελέσματα = 0,7 ανά αναζήτηση, Bing ~9,8) an
+// engine is the ANCHOR of a search only if its answers bring results: average ≥ 3 over its last answers (measured on
+// this computer, from the 10th answer on). A poor one still joins searches as before — it only never replaces a good one.
 const health = {};
-function learnHealth(id, gotResults) { const h = health[id] || (health[id] = { empty: 0, until: 0 }); if (gotResults) { h.empty = 0; h.until = 0; } else if (++h.empty >= 20) { h.until = Date.now() + 30 * 60000; h.empty = 0; } }
-function healthy(id) { const h = health[id]; return !h || !(h.until > Date.now()); }
+const ANCHOR_MIN_AVG = Number(process.env.SFK_ANCHOR_MIN_AVG) || 3;
+function learnHealth(id, n) {
+  const h = health[id] || (health[id] = { empty: 0, until: 0, avg: null, seen: 0 });
+  const k = Number(n) || 0;
+  h.seen++; h.avg = h.avg == null ? k : h.avg * 0.9 + k * 0.1;
+  if (k > 0) { h.empty = 0; h.until = 0; } else if (++h.empty >= 20) { h.until = Date.now() + 30 * 60000; h.empty = 0; }
+}
+// (relative to the best engine of this computer: when every engine brings little, the best of them still leads)
+function healthy(id) {
+  const h = health[id];
+  if (!h) return true;
+  if (h.until > Date.now()) return false;
+  if (h.seen < 10) return true;
+  const best = Math.max(0, ...Object.values(health).filter((x) => x.seen >= 10 && x.avg != null).map((x) => x.avg));
+  return h.avg >= Math.min(ANCHOR_MIN_AVG, 0.3 * best);
+}
+function healthView() { return Object.fromEntries(Object.entries(health).map(([k, h]) => [k, { avg: h.avg == null ? null : Math.round(h.avg * 10) / 10, seen: h.seen, anchor: healthy(k) }])); }
 const OPTIONAL_WAIT_MS = Number(process.env.SFK_OPTIONAL_WAIT_MS) || 1500, COMPARE_WAIT_MS = 4000;
 const SX_MIN = 30, SX_DEAD = 0.9, SX_PROBE_MS = 3600e3, SX_USEFUL = 0.03;
 const sx = { stat: {}, since: Date.now(), probeAt: 0, probing: false };
@@ -400,10 +418,10 @@ async function searchWide0(q, state, o) {
         if (consentPage(r.url, r.text, eng)) throw Object.assign(new Blocked(eng.name), { consent: true });
         // (a page the reader cannot take apart is told apart from a network error: «parser»)
         try { res = eng.parse(r.text, r.url); } catch (pe) { if (pe instanceof Blocked) throw pe; throw Object.assign(new Error('η σελίδα αποτελεσμάτων δεν διαβάστηκε: ' + pe.message), { parser: true }); }
-        if (!res.length && eng.known && !eng.known.test(String(r.text || ''))) { engines.push({ id: eng.id, state: 'unrecognized', error: `απάντηση ${r.status} χωρίς σελίδα αποτελεσμάτων (${String(r.text || '').length} bytes)` }); return; }
+        if (!res.length && eng.known && !eng.known.test(String(r.text || ''))) { learnHealth(eng.id, 0); engines.push({ id: eng.id, state: 'unrecognized', error: `απάντηση ${r.status} χωρίς σελίδα αποτελεσμάτων (${String(r.text || '').length} bytes)` }); return; }
       }
       any = true;
-      learnHealth(eng.id, res.length > 0);
+      learnHealth(eng.id, res.length);
       state.used.add(eng.name);
       res.forEach((x, i) => { x.rank = i; x.engine = eng.id; });
       out.push(...res);
@@ -411,6 +429,8 @@ async function searchWide0(q, state, o) {
       serverErrs[eng.id] = 0;
     } catch (e) {
       if (e && e.skipped) { engines.push({ id: eng.id, state: 'skipped' }); return; }
+      // (an answer that failed brings nothing: it counts as an empty one for the choice of the anchor)
+      if (!(e instanceof Blocked)) learnHealth(eng.id, 0);
       // an engine that answers «server error» (5xx) again and again does not work for us (seen 28/11: Yahoo, 2.895
       // times in a day): after 3 in a row it rests an hour — on this machine and, through the supervisor, on all its runners
       // (also a network that does not connect again and again — seen 29/11: DuckDuckGo 1.850 «δίκτυο» in a day; an
@@ -686,4 +706,4 @@ function dismiss(key, undo) {
   return { ok: true };
 }
 
-module.exports = { COMPARE, parseCompare, sxView, sxLearn, sxEnginesParam, sxReset: () => { sx.stat = {}; sx.probeAt = 0; sx.probing = false; }, resetEngineErrors: () => { for (const o of [serverErrs, downUntil, downDay]) for (const k of Object.keys(o)) delete o[k]; }, qget, qreset, QCACHE_MS, downUntil, consentPage, REFUSED, askPermit, apiEngines, MARKETPLACE, parseYahoo, count, targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor, search, searchWide, NEVER, Blocked };
+module.exports = { healthView, COMPARE, parseCompare, sxView, sxLearn, sxEnginesParam, sxReset: () => { sx.stat = {}; sx.probeAt = 0; sx.probing = false; }, resetEngineErrors: () => { for (const o of [serverErrs, downUntil, downDay, health]) for (const k of Object.keys(o)) delete o[k]; }, qget, qreset, QCACHE_MS, downUntil, consentPage, REFUSED, askPermit, apiEngines, MARKETPLACE, parseYahoo, count, targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor, search, searchWide, NEVER, Blocked };

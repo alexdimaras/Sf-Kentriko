@@ -158,5 +158,45 @@ section('Διασταύρωση: ανεξάρτητες πηγές, όχι σε�
   const c5 = E.crossCheck('ean', '', [S('a.gr', '4046872130007', { match: 'family' }), S('b.gr', '4046872130007', { match: 'similar' })]);
   ok(c5.level === 'none', 'άλλη παραλλαγή / παρόμοιο προϊόν δεν δίνουν ποτέ EAN');
 }
+section('Σιγουριά: ανεξάρτητα καταστήματα, όχι σελίδες (allaboutarmy + allaboutarmy.gr = μία πηγή)');
+{
+  const F = require(APP + '/lib/fixes');
+  const c = { source: { kind: 'competitor', label: 'allaboutarmy (ίδια μάρκα και μοντέλο)', url: 'https://allaboutarmy.gr/product/x' }, sources: [{ kind: 'web', label: 'allaboutarmy.gr (ίδιο προϊόν στο internet)', url: 'https://www.allaboutarmy.gr/x?y=1' }] };
+  const ind = F.independence(c);
+  ok(ind.n === 1 && !ind.strong && ind.same.length === 1, 'κατάλογος + σελίδα internet του ίδιου καταστήματος = 1 ανεξάρτητη πηγή', JSON.stringify(ind));
+  const c2 = { source: { kind: 'competitor', label: 'allaboutarmy (ίδιο EAN)', url: '' }, sources: [{ kind: 'web', label: 'allaboutarmy.gr (ίδιο προϊόν στο internet)', url: 'https://allaboutarmy.gr/a' }, { kind: 'web', label: 'military1st.co.uk (ίδιο προϊόν στο internet)', url: 'https://www.military1st.co.uk/b' }] };
+  ok(F.independence(c2).n === 2, 'χωρίς διεύθυνση: το όνομα του καταστήματος ταιριάζει με το domain του (allaboutarmy = allaboutarmy.gr) · άλλο κατάστημα = 2η πηγή');
+  ok(F.independence({ source: { kind: 'supplier', label: 'Τιμοκατάλογος X' } }).strong, 'αντιπρόσωπος / δικό μας site / κανόνας μετρούν μόνα τους');
+}
+section('Πρόγραμμα του PC: ενημερώνεται μόνο του σε ήσυχη ώρα (όχι πάνω στη δουλειά κάποιου)');
+{
+  const LA = require(APP + '/lib/localapp');
+  const e0 = { l: process.env.SFK_LOCAL, s: process.env.SFK_LOCAL_SHA };
+  process.env.SFK_LOCAL = '1'; process.env.SFK_LOCAL_SHA = 'a'.repeat(40);
+  const T = Date.parse('2026-11-30T10:00:00Z'); // 12:00 Athens
+  LA.state.latest = 'b'.repeat(40); LA.state.newerSince = 0; LA.state.usedAt = T; LA.state.postAt = T;
+  ok(!LA.autoPlan(T).due, 'νέα έκδοση μόλις βρέθηκε: περιμένει 10′');
+  ok(!LA.autoPlan(T + 15 * 60000).due, 'κάποιος δούλευε πριν από 15′: δεν κλείνει πάνω του');
+  ok(LA.autoPlan(T + 25 * 60000).due, 'κανείς στην οθόνη 20′: ενημερώνεται');
+  LA.state.newerSince = 0; const N = Date.parse('2026-12-01T01:30:00Z'); LA.state.usedAt = N - 60000; LA.state.postAt = N - 40 * 60000;
+  LA.autoPlan(N - 11 * 60000);
+  ok(LA.autoPlan(N).due, 'νύχτα (03:30) με την οθόνη ανοιχτή αλλά καμία ενέργεια 30′: ενημερώνεται');
+  LA.state.latest = 'a'.repeat(40);
+  ok(!LA.autoPlan(N).due, 'ίδια έκδοση: τίποτα');
+  process.env.SFK_LOCAL = e0.l || ''; process.env.SFK_LOCAL_SHA = e0.s || ''; if (!e0.l) delete process.env.SFK_LOCAL; if (!e0.s) delete process.env.SFK_LOCAL_SHA;
+}
+section('Λύσεις από την έρευνα, όχι μόνο πηγές (καρτέλα προϊόντος)');
+{
+  const U = require(APP + '/lib/util'), E = require(APP + '/lib/evidence');
+  ok(U.shopOf('allaboutarmy') === U.shopOf('www.allaboutarmy.gr') && U.shopOf('ALL ABOUT ARMY') === 'allaboutarmy' && U.shopOf('shop.example.co.uk') === 'example', 'ένα κατάστημα με όλα του τα ονόματα (κατάλογος, domain, .com/.gr)');
+  const S = (host, sku) => ({ host, site: U.shopOf(host), sku, match: 'exact', agg: '' });
+  const one = E.crossCheck('sku', '', [S('allaboutarmy', 'MT-1'), S('allaboutarmy.gr', 'MT-1')]);
+  ok(one.level === 'single', 'allaboutarmy (κατάλογος) + allaboutarmy.gr (internet) = μία πηγή, όχι «σίγουρο»', JSON.stringify(one));
+  const two = E.crossCheck('sku', '', [S('allaboutarmy.gr', 'MT-1'), S('military1st.co.uk', 'MT-1')]);
+  const sol = E.solutionsOf('sf', { id: 999999 }, { brand: E.crossCheck('brand', 'X', []), sku: two, ean: one.level ? E.crossCheck('ean', '', []) : null }, []);
+  ok(sol.length === 1 && sol[0].kind === 'sure' && sol[0].to === 'MT-1' && sol[0].edit === 'sku', 'δύο ανεξάρτητα καταστήματα, κενός κωδικός → λύση «Χρήση MT-1» (με έγκριση του ανθρώπου)', JSON.stringify(sol));
+  const sol1 = E.solutionsOf('sf', { id: 999999 }, { brand: E.crossCheck('brand', 'X', []), sku: one, ean: E.crossCheck('ean', '', []) }, []);
+  ok(sol1[0].kind === 'single' && /αβέβαιο/.test(sol1[0].why), 'μία πηγή → «αβέβαιο», μόνο αν το επιβεβαιώσει ο άνθρωπος');
+}
 console.log(`\n${passes} ok, ${fails} failed`);
 process.exit(fails ? 1 : 0);

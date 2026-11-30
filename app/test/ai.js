@@ -11,6 +11,11 @@ const path = require('path');
 const http = require('http');
 
 const APP = path.join(__dirname, '..');
+// (30/11) real pictures for the AI's eyes (lib/imageprep.js reads what it gets — a header alone is a broken picture now)
+const IMGC = require(path.join(APP, 'vendor', 'image-codecs'));
+const solidImg = (w, h, rgba) => { const d = new Uint8ClampedArray(w * h * 4); for (let i = 0; i < w * h; i++) d.set(rgba, i * 4); return { width: w, height: h, data: d }; };
+const REAL_JPG = IMGC.jpegEncode(solidImg(40, 30, [20, 20, 20, 255]), 90), REAL_PNG = IMGC.pngEncode(solidImg(40, 30, [40, 120, 40, 255]));
+const REAL_WEBP = require('fs').readFileSync(path.join(__dirname, 'fixtures', 'img', 'blue.webp'));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sfk-ai-'));
 process.env.SFK_DATA = path.join(tmp, 'data');
 process.env.APPDATA = path.join(tmp, 'cfg');
@@ -173,7 +178,7 @@ function fakeOllama(state) {
     try { await PC.visionCompare('http://127.0.0.1/a.jpg', 'http://127.0.0.1/b.jpg', { name: 'X' }); } catch (e) { novis = e; }
     ok(novis && novis.code === 'no_vision' && /qwen2\.5:7b διαβάζει μόνο κείμενο/.test(novis.message), 'only a text model (qwen2.5:7b): no picture is «looked at» — said why, nothing guessed');
     // two pictures served here (a JPEG and a PNG header), and a vision model installed
-    const img = http.createServer((q, r) => { const jpg = /a\.jpg/.test(q.url); r.writeHead(200, { 'content-type': jpg ? 'image/jpeg' : 'image/png' }); r.end(Buffer.concat([jpg ? Buffer.from([0xff, 0xd8, 0xff, 0xe0]) : Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(200, 1)])); });
+    const img = http.createServer((q, r) => { const jpg = /a\.jpg/.test(q.url); r.writeHead(200, { 'content-type': jpg ? 'image/jpeg' : 'image/png' }); r.end(jpg ? REAL_JPG : REAL_PNG); });
     await new Promise((r) => img.listen(0, '127.0.0.1', r));
     const base = 'http://127.0.0.1:' + img.address().port;
     state.models = ['qwen2.5:7b', 'qwen2.5vl:3b'];
@@ -190,10 +195,12 @@ function fakeOllama(state) {
     const row2 = PC.withVision({ u: 'x', category: 'maybe', why: 'λέξεις' }, Object.assign({}, v, { same_colour: 'yes', category: 'right' }));
     ok(row.category === 'maybe' && /το AI είδε/.test(row.why) && row2.category === 'maybe', 'the AI can only add doubt: «right» → «confirm it» when it sees another colour; it never makes a photo «right» by itself');
     let fmtErr = null;
-    const gif = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'image/webp' }); r.end(Buffer.from('RIFF....WEBP')); });
+    const gif = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'image/webp' }); r.end(/c\.webp/.test(q.url) ? REAL_WEBP.subarray(0, 40) : REAL_WEBP); });
     await new Promise((r) => gif.listen(0, '127.0.0.1', r));
     try { await PC.visionCompare(base + '/a.jpg', 'http://127.0.0.1:' + gif.address().port + '/c.webp', { name: 'X' }); } catch (e) { fmtErr = e; }
-    ok(fmtErr && /δεν είναι JPEG\/PNG/.test(fmtErr.message), 'a picture the model cannot read (WebP): said, not sent');
+    ok(fmtErr && fmtErr.code === 'image_corrupt', 'a broken picture (a WebP cut short): said, not sent', fmtErr && fmtErr.message);
+    const okWebp = await PC.visionCompare(base + '/a.jpg', 'http://127.0.0.1:' + gif.address().port + '/d.webp', { name: 'X' }).catch((e) => e);
+    ok(okWebp && !(okWebp instanceof Error), '(30/11) a WebP photo (the new photos of specialforces.gr) reaches the model as JPEG', okWebp && okWebp.message);
     img.close(); gif.close();
     state.models = ['qwen2.5:7b', 'nomic-embed-text:latest'];
   }
@@ -379,7 +386,7 @@ function fakeOllama(state) {
     ok(/model_missing/.test(err) && /llava:7b/.test(err), 'a person\'s choice for a role that is not installed: an error that says it (never swapped silently)', err);
     settings.save({ localAI: { models: { vision: '' } } }); localai.resetRoles();
     // the AI's eyes on one photo (pictures fetched where the AI runs: only JPEG / PNG)
-    const img = http.createServer((req, res) => { if (/\.webp/.test(req.url)) { res.writeHead(200, { 'Content-Type': 'image/webp' }); return res.end(Buffer.from('RIFF0000WEBPVP8 ')); } res.writeHead(200, { 'Content-Type': 'image/jpeg' }); res.end(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4])); });
+    const img = http.createServer((req, res) => { if (/\.webp/.test(req.url)) { res.writeHead(200, { 'Content-Type': 'image/webp' }); return res.end(Buffer.from('RIFF0000WEBPVP8 ')); } res.writeHead(200, { 'Content-Type': 'image/jpeg' }); res.end(REAL_JPG); });
     await new Promise((r) => img.listen(0, '127.0.0.1', r));
     const IU = 'http://127.0.0.1:' + img.address().port;
     const pc = require(APP + '/lib/photocheck');
@@ -393,7 +400,7 @@ function fakeOllama(state) {
     const keepCompute = fixes.compute;
     fixes.compute = () => ({ items: [{ field: 'images', status: 'pending', site: 'sf', pid: 5, name: 'ΣΑΚΙΔΙΟ ΜΑΥΡΟ', from: [IU + '/ours.jpg'], photos: [{ u: IU + '/a.jpg', category: 'right' }, { u: IU + '/b.webp', category: 'right' }, { u: IU + '/c.jpg', category: 'other_colour' }] }] });
     const rr = await pc.visionRound(10, {});
-    ok(rr.looked === 1 && rr.skipped === 1 && rr.doubt === 1 && rr.model === 'gemma3:4b', 'a round: the photo looked at, the WebP written as «not readable» (not asked again), the photo the rules already keep out not asked', JSON.stringify(rr));
+    ok(rr.looked === 1 && rr.skipped === 1 && rr.doubt === 1 && rr.model === 'gemma3:4b', 'a round: the photo looked at, a broken WebP written as «not readable» (not asked again), the photo the rules already keep out not asked', JSON.stringify(rr));
     const again = await pc.visionRound(10, {});
     ok(again.looked === 0 && again.skipped === 0, 'each photo once per model (the next round asks nothing again)', JSON.stringify(again));
     ok(pc.visionFor('sf:5')[IU + '/a.jpg'].category === 'other_colour' && pc.visionAll()['sf:5'], 'the answer kept per product and photo (Διορθώσεις shows it)');

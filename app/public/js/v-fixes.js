@@ -498,6 +498,10 @@
               status !== 'exported' && (['name', 'desc', 'short'].includes(c.field) || (App.EDIT_FIELDS[c.field] && !(c.field === 'price' && c.type === 'variable'))) ? btn('Αλλαγή', { cls: 'sm ghost', icon: 'edit' }, () => edit(c)) : null),
             c.prior && c.prior.status !== 'rejected' ? priorBox(c) : c.prior ? h('div', { class: 'faint', style: { fontSize: '12.5px' } }, `Είχες απορρίψει παλιότερη πρόταση για αυτό${c.prior.tv ? ' («' + c.prior.tv + '»)' : ''} στις ${fmt.date ? fmt.date(c.prior.at) : String(c.prior.at).slice(0, 10)}· αυτή είναι νέα.`) : null,
             c.review ? reviewBox(c) : null,
+            // (30/11) approved on ONE independent shop (its catalog and its internet page were counted as two)
+            c.weakProof ? h('div', { class: 'fx-prior' }, h('div', null, h('b', null, '⚠ Μία μόνο ανεξάρτητη πηγή'), c.weakProof.same.length ? ` (${c.weakProof.same.join(', ')} είναι το ίδιο κατάστημα)` : ''),
+              h('div', { class: 'faint' }, 'Η έγκρισή σου μένει, αλλά δεν μπαίνει στο αρχείο μέχρι να βρεθεί δεύτερο κατάστημα (η έρευνα το ψάχνει πρώτα) ή να την κρατήσεις.'),
+              h('div', { class: 'row tight' }, btn('Κράτα την έγκριση', { cls: 'sm' }, () => POST('/api/fixes/ack', { id: c.id }).then(() => { toast('Κρατήθηκε: μπαίνει στο αρχείο.'); load(); }).catch(fail)))) : null,
             status === 'rejected' ? reasonRow(c) : null,
             changeBody(c, status),
             h('p', { class: 'fx-why' }, h('b', null, 'Γιατί: '), c.why),

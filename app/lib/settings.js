@@ -31,6 +31,8 @@ const DEFAULTS = {
   // Competitor research: every day automatically, the first time the program is open that day
   // (marketHour: not before this hour; 0 = as soon as it opens).
   marketAuto: true,
+  // (30/11) the program on the shop's PC updates itself at a quiet moment (lib/localapp.js autoPlan)
+  localAutoUpdate: true,
   supplierFindAuto: true,
   marketHour: 0,
   // What may be advertised on the ads site: null = the built-in rules from the Google/Meta policies (adrules.js).

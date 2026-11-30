@@ -294,7 +294,7 @@ function itemsFor(keys, mode) {
 
 // the kind of product in English: the shops abroad (and many Greek ones) write it so
 const KIND_EN = [[/^ΣΑΚΙΔ/, 'backpack'], [/^ΠΑΝΤΕΛ/, 'pants'], [/^ΜΠΟΥΦΑΝ/, 'jacket'], [/^ΑΡΒΥΛ|^ΜΠΟΤ/, 'boots'], [/^ΠΑΠΟΥΤΣ/, 'shoes'], [/^ΓΑΝΤ/, 'gloves'], [/^ΦΑΚΟΣ|^ΦΑΚΟΙ|^ΦΑΚΟ$/, 'flashlight'],
-  [/^ΜΑΧΑΙΡ|^ΣΟΥΓΙ/, 'knife'], [/^ΘΗΚ/, 'pouch'], [/^ΖΩΝ/, 'belt'], [/^ΚΑΠΕΛ|^ΤΖΟΚΕ/, 'cap'], [/^ΣΚΟΥΦ/, 'beanie'], [/^ΓΥΑΛΙ/, 'glasses'], [/^ΚΙΑΛ/, 'binoculars'], [/^ΔΙΟΠΤΡ/, 'scope'],
+  [/^ΜΑΧΑΙΡ|^ΣΟΥΓΙ/, 'knife'], [/^ΘΗΚ/, 'pouch'], [/^ΖΩΝ/, 'belt'], [/^ΚΑΠΕΛ|^ΤΖΟΚΕ/, 'cap'], [/^ΣΚΟΥΦ/, 'beanie'], [/^ΓΥΑΛΙ/, 'glasses'], [/^ΚΙΑΛ/, 'binoculars'], [/^ΔΙΟΠΤΡ|^ΟΠΤΙΚ[ΟΑ]$/, 'scope'],
   [/^ΦΥΣΙΓΓ/, 'shells'], [/^ΒΟΛΙΔ|^ΣΚΑΓΙ/, 'pellets'], [/^ΜΠΛΟΥΖ|^ΦΑΝΕΛ/, 't-shirt'], [/^ΠΟΥΚΑΜ|^ΧΙΤΩΝ/, 'shirt'], [/^ΓΙΛΕΚ/, 'vest'], [/^ΚΑΛΤΣ/, 'socks'], [/^ΣΚΗΝ/, 'tent'],
   [/^ΥΠΝΟΣΑΚ/, 'sleeping bag'], [/^ΜΠΑΤΑΡ/, 'battery'], [/^ΦΟΡΤΙΣΤ/, 'charger'], [/^ΡΟΛΟΙ/, 'watch'], [/^ΣΗΜΑ/, 'patch'], [/^ΖΑΚΕΤ|^FLEECE/, 'fleece'], [/^ΦΟΥΤΕΡ/, 'hoodie'],
   [/^ΤΣΑΝΤ|^ΣΑΚΟΣ/, 'bag'], [/^ΒΕΡΜΟΥΔ|^ΣΟΡΤΣ/, 'shorts'], [/^ΓΕΜΙΣΤΗΡ/, 'magazine'], [/^ΑΕΡΟΒΟΛ/, 'air rifle'], [/^ΚΑΡΑΜΠΙΝ/, 'shotgun'], [/^ΜΑΣΚ/, 'mask'], [/^ΚΡΑΝ/, 'helmet'],
@@ -942,6 +942,8 @@ function save(results) {
   // the detail of each research, in shards (one small file is opened at a time, never all of them)
   const byShard = {};
   for (const [k, t] of Object.entries(traces)) (byShard[shardOf(k)] = byShard[shardOf(k)] || {})[k] = t;
+  // (30/11) every page the AI judged → «Τι βρίσκει το AI» (the last 300)
+  try { require('./aiactivity').fromTraces(traces); } catch (_) { /* the screen never stops the saving */ }
   for (const [shard, items] of Object.entries(byShard)) {
     store.update(shard, {}, (t) => {
       t.items = t.items || {}; t.order = (t.order || []).filter((k) => !items[k]);

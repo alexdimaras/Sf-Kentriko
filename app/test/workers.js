@@ -212,10 +212,12 @@ function web() {
     ok(end && end.status === 'done' && end.result && end.result.distributed && end.result.complete, 'the research ends, the day is marked done', JSON.stringify(end && [end.status, end.result, end.error]));
     const mk = await get('/api/market?site=sf');
     // (the glove pouch is sold by no competitor: it is listed «Χωρίς στοιχεία», for the search on the internet)
-    const offers = mk.rows.flatMap((r) => r.competitors);
-    ok(mk.rows.filter((r) => r.competitors.length).length === 5 && mk.rows.length === 6 && offers.length === 5 && offers.every((o) => o.shop === 'shop-a' && o.match === 'exact'), 'every product has the competitor\'s offer, written by the cloud from the computer\'s result', JSON.stringify([mk.rows.length, offers.length]));
-    const qj = (await get('/api/jobs')).find((x) => x.distributed);
-    ok(qj && qj.worker === os.hostname() && qj.status === 'completed', 'the job of the competitor was done by the computer (not by the cloud)', JSON.stringify(qj && [qj.worker, qj.status]));
+    // (30/11: the internet research is fed at once after a finished job — the glove pouch may already have web offers)
+    const offers = mk.rows.flatMap((r) => r.competitors).filter((o) => o.shop === 'shop-a');
+    const others = mk.rows.flatMap((r) => r.competitors.filter((o) => o.shop !== 'shop-a').map(() => r.name));
+    ok(mk.rows.filter((r) => r.competitors.some((o) => o.shop === 'shop-a')).length === 5 && mk.rows.length === 6 && offers.length === 5 && offers.every((o) => o.match === 'exact') && others.every((n) => /GLOVE POUCH/.test(n)), 'every product has the competitor\'s offer, written by the cloud from the computer\'s result', JSON.stringify([mk.rows.length, offers.length, others]));
+    const qj = (await get('/api/jobs')).find((x) => x.distributed && !/internet|codes/i.test(String(x.type || '') + ' ' + String(x.label || '')));
+    ok(qj && qj.worker === os.hostname() && qj.status === 'completed', 'the job of the competitor was done by the computer (not by the cloud)', JSON.stringify(qj && [qj.worker, qj.status, qj.type, qj.label]));
     ok(/εργασία .* παραδόθηκε/.test(r1.out()), 'the computer reports that it handed in the result');
 
     section('Έρευνα στο internet από τον υπολογιστή (κωδικός, EAN, φωτογραφίες)');

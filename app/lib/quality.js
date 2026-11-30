@@ -132,12 +132,15 @@ function report(site, id) {
       const c = String(h.mpn || h.code || '').trim();
       if (!c || !/\d/.test(c) || U.junkSku(c) || market.gtinOf(c)) continue;
       const e = by.get(U.normSku(c)) || { code: c, sites: new Map() };
-      if (!e.sites.has(U.siteOf(h.host))) e.sites.set(U.siteOf(h.host), h.url);
+      if (![...e.sites.keys()].some((k) => U.shopOf(k) === U.shopOf(h.host))) e.sites.set(U.siteOf(h.host), h.url); // (one shop under any of its names counts once)
       by.set(U.normSku(c), e);
     }
     for (const e of [...by.values()].sort((a, b) => b.sites.size - a.sites.size).slice(0, 3)) {
       const src = [...e.sites].map(([site, url]) => site + ' (' + url + ')').join(' · ');
-      add('SKU / EAN', 'warn', e.sites.size >= 2 ? `Ο κωδικός ${e.code} βρέθηκε σε ${e.sites.size} ανεξάρτητα καταστήματα: ${src}.` : `Αβέβαιο εύρημα: ο κωδικός ${e.code} βρέθηκε σε ένα μόνο κατάστημα — ${src}.`, e.sites.size >= 2 ? 'Η πρόταση είναι στις Διορθώσεις για έγκριση.' : 'Χρειάζεται χειροκίνητη επιβεβαίωση (κατασκευαστής / προμηθευτής ή δεύτερο κατάστημα) — δεν προτείνεται αλλαγή.', 'sku');
+      // (30/11) the solution itself, not «it is in Διορθώσεις»: a ready proposal is shown above; otherwise a button here
+      if (pending.some((c) => c.field === 'sku' && U.normSku(typeof c.to === 'string' ? c.to : '') === U.normSku(e.code))) continue;
+      add('SKU / EAN', 'warn', e.sites.size >= 2 ? `Ο κωδικός ${e.code} βρέθηκε σε ${e.sites.size} ανεξάρτητα καταστήματα: ${src}.` : `Αβέβαιο εύρημα: ο κωδικός ${e.code} βρέθηκε σε ένα μόνο κατάστημα — ${src}.`, e.sites.size >= 2 ? 'Πάτα «Χρήση» για να μπει ως κωδικός (εγκρίνεται από εσένα).' : 'Χρειάζεται χειροκίνητη επιβεβαίωση (κατασκευαστής / προμηθευτής / συσκευασία ή δεύτερο κατάστημα) — αν το επιβεβαιώσεις, «Το επιβεβαίωσα — χρήση».', 'sku');
+      areas[areas.length - 1].act = { field: 'sku', value: e.code, sure: e.sites.size >= 2 };
     }
   }
   const ean = String(p.ean || '').replace(/\D/g, '');

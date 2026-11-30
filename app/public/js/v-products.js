@@ -423,7 +423,11 @@
       for (const lv of ['crit', 'warn', 'info']) {
         const list = areas.filter((a) => a.level === lv);
         if (!list.length) continue;
-        const ul = h('ul', { class: 'todo-list' }, list.map((a) => h('li', { class: lv === 'crit' ? 'crit' : lv === 'warn' ? 'warn' : '' }, h('b', null, a.area + ': '), a.text, a.fix ? h('div', { class: 'faint' }, a.fix) : null)));
+        const ul = h('ul', { class: 'todo-list' }, list.map((a) => h('li', { class: lv === 'crit' ? 'crit' : lv === 'warn' ? 'warn' : '' }, h('b', null, a.area + ': '), a.text, a.fix ? h('div', { class: 'faint' }, a.fix) : null,
+          a.act ? h('div', { class: 'row tight', style: { marginTop: '4px' } }, btn(a.act.sure ? 'Χρήση: ' + a.act.value : 'Το επιβεβαίωσα — χρήση', { cls: 'sm' + (a.act.sure ? ' primary' : ''), icon: 'check' }, async () => {
+            if (!a.act.sure && !(await App.confirmBox('Μία μόνο πηγή', 'Το επιβεβαίωσες από κατασκευαστή / προμηθευτή / συσκευασία;', 'Ναι, χρήση'))) return;
+            POST('/api/fixes/manual', { site, id, field: a.act.field, value: a.act.value }).then(() => { toast('Εγκρίθηκε: μπαίνει στο αρχείο των Διορθώσεων.'); refresh(); }).catch(fail);
+          })) : null)));
         box.appendChild(lv === 'info' ? h('details', { open: list.length <= 3 }, h('summary', null, `${LV[lv]} (${list.length})`), ul) : h('div', null, h('h3', { class: 'needs-h' }, `${LV[lv]} (${list.length})`), ul));
       }
       if (done) box.classList.add('done');
@@ -438,12 +442,16 @@
     const lvlCls = { strong: 'ok', extensive: 'ok', single: 'warn', conflict: 'crit', site: '', none: '' };
     const showProof = () => { clear(out).appendChild(h('span', { class: 'muted' }, 'Φόρτωση…')); GET('/api/product/evidence', { site, id }).then((r) => {
       clear(out);
+      out.appendChild(solutionsBox(r));
       out.appendChild(h('p', null, h('span', { class: 'pill ' + (r.state.state === 'documented' ? 'ok' : r.state.state === 'contradictory' || r.state.state === 'needs_human' ? 'crit' : 'warn') }, r.state.label),
         ` · ${r.sum.exact} ίδιο · ${r.sum.family} άλλη παραλλαγή · ${r.sum.similar} παρόμοια · ${r.sum.independent} ανεξάρτητες πηγές`));
       if (r.state.missing.length) out.appendChild(h('p', { class: 'faint' }, 'Λείπει: ' + r.state.missing.join(', ')));
       if (r.state.tried) out.appendChild(h('p', { class: 'faint' }, `Έρευνα: ${r.state.tried.statusLabel || r.state.tried.status} · ${r.state.tried.queries} αναζητήσεις · ${r.state.tried.read} σελίδες · ${r.state.tried.rounds} γύροι` + (r.state.tried.stopLabel ? ` · σταμάτησε: ${r.state.tried.stopLabel}` : '')));
       for (const c of r.state.check) out.appendChild(h('div', { class: 'note warn' }, c));
       // the cross-check per field: which independent sources say what
+      const more = h('details', { class: 'lv-more' }, h('summary', null, `Διασταύρωση και πηγές (${r.sources.length})`));
+      out.appendChild(more);
+      { const out = more; // (the tables only when opened)
       out.appendChild(h('h4', null, 'Διασταύρωση'));
       out.appendChild(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['Πεδίο', 'Το site', 'Οι πηγές', 'Ποιες', 'Επίπεδο'].map((x) => h('th', null, x)))),
         h('tbody', null, Object.values(r.checks).map((c) => h('tr', null, h('td', null, { brand: 'Μάρκα', sku: 'Κωδικός', ean: 'EAN', price: 'Τιμή' }[c.field]), h('td', null, cell(c.ours)), h('td', null, cell(c.value), c.disagree.length ? h('div', { class: 'faint' }, 'αλλιώς: ' + c.disagree.map((d) => `${d.value} (${d.hosts.join(', ')})`).join(' · ')) : null), h('td', null, cell(c.agree.join(', '))), h('td', null, h('span', { class: 'pill ' + (lvlCls[c.level] || '') }, c.levelLabel))))))));
@@ -451,7 +459,36 @@
       if (!r.sources.length) out.appendChild(h('p', { class: 'faint' }, 'Καμία πηγή ακόμα: η έρευνα δεν έχει βρει το προϊόν (ή δεν έχει τρέξει).'));
       else out.appendChild(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['Κατάστημα', 'Τίτλος', 'Μάρκα', 'SKU / MPN', 'EAN', 'Χρώμα', 'Τιμή', 'Διαθ.', 'Φωτο', 'Διαβάστηκε', 'Ταίριασμα', 'Γιατί'].map((x) => h('th', null, x)))),
         h('tbody', null, r.sources.map((x) => h('tr', null, h('td', null, x.url ? h('a', { href: x.url, target: '_blank', rel: 'noopener' }, x.host) : x.host, x.agg ? h('div', { class: 'faint' }, 'σύγκριση τιμών: όχι ανεξάρτητη') : null), h('td', null, cell(x.title)), h('td', null, cell(x.brand)), h('td', null, cell([x.sku, x.mpn].filter(Boolean).join(' / '))), h('td', null, cell(x.ean)), h('td', null, cell(x.colour)), h('td', null, x.price ? fmt.money(x.price) : cell('')), h('td', null, { in: 'ναι', out: 'όχι', unknown: '?' }[x.avail] || cell(x.avail)), h('td', null, x.img ? thumb(x.img) : cell('')), h('td', null, x.at ? fmt.ago(x.at) : cell('')), h('td', null, h('span', { class: 'pill ' + (x.match === 'exact' ? 'ok' : x.match === 'family' ? 'warn' : '') }, x.matchLabel)), h('td', null, cell((x.why || []).join(' · ')))))))));
+      }
     }).catch((e) => { clear(out).appendChild(h('div', { class: 'note crit' }, e.message)); }); };
+    // (30/11) what the research PROPOSES, with the action right here (the same proposals as in Διορθώσεις)
+    const KIND = { proposal: ['Πρόταση', 'warn'], approved: ['Εγκρίθηκε', 'ok'], sure: ['≥2 ανεξάρτητα καταστήματα', 'ok'], single: ['Μία πηγή — αβέβαιο', 'warn'], conflict: ['Οι πηγές διαφωνούν', 'crit'] };
+    function solutionsBox(r) {
+      const box = h('div', { class: 'stack s', style: { marginBottom: '10px' } }, h('h4', { style: { margin: '0' } }, 'Τι προτείνει η έρευνα'));
+      if (!(r.solutions || []).length) { box.appendChild(h('p', { class: 'faint', style: { margin: '0' } }, r.sources.length ? 'Οι πηγές συμφωνούν με το site — καμία αλλαγή.' : 'Τίποτα ακόμα: η έρευνα δεν έχει βρει το προϊόν σε άλλο κατάστημα.')); return box; }
+      for (const x of r.solutions) {
+        const k = KIND[x.kind] || [x.kind, ''];
+        const card = h('div', { class: 'fx-mini' },
+          h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } }, h('b', null, x.label), h('span', { class: 'pill sm ' + k[1] }, k[0] + (x.confidence ? ` · ${x.confidence}%` : ''))),
+          x.to || x.from ? h('div', { class: 'ba' }, h('div', null, h('span', { class: 'faint' }, 'Τώρα: '), x.from ? h('span', { class: x.to ? 'strike' : '' }, x.from) : h('span', { class: 'faint' }, 'κενό')), x.to ? h('div', null, h('span', { class: 'faint' }, 'Πρόταση: '), h('b', { style: { overflowWrap: 'anywhere' } }, x.to)) : null) : null,
+          x.why ? h('div', { class: 'faint', style: { overflowWrap: 'anywhere' } }, x.why) : null);
+        const row = h('div', { class: 'row tight', style: { marginTop: '6px', flexWrap: 'wrap' } });
+        const after = (msg) => () => { toast(msg); showProof(); };
+        if (x.kind === 'proposal') {
+          row.appendChild(btn('Έγκριση', { cls: 'sm primary', icon: 'check' }, () => POST('/api/fixes/decide', { ids: [x.fixId], status: 'approved' }).then(after('Εγκρίθηκε: μπαίνει στο αρχείο των Διορθώσεων.')).catch(fail)));
+          row.appendChild(btn('Όχι', { cls: 'sm ghost' }, () => POST('/api/fixes/decide', { ids: [x.fixId], status: 'rejected' }).then(after('Απορρίφθηκε.')).catch(fail)));
+        } else if ((x.kind === 'sure' || x.kind === 'single') && x.edit) {
+          row.appendChild(btn(x.kind === 'sure' ? 'Χρήση' : 'Το επιβεβαίωσα — χρήση', { cls: 'sm ' + (x.kind === 'sure' ? 'primary' : ''), icon: 'check' }, async () => {
+            if (x.kind === 'single' && !(await App.confirmBox('Μία μόνο πηγή', `Μόνο το ${x.hosts.join(', ')} το λέει. Το επιβεβαίωσες από κατασκευαστή / προμηθευτή / συσκευασία;`, 'Ναι, χρήση'))) return;
+            POST('/api/fixes/manual', { site, id, field: x.edit, value: x.to }).then(after('Εγκρίθηκε: μπαίνει στο αρχείο των Διορθώσεων.')).catch(fail);
+          }));
+        }
+        if (row.childNodes.length) card.appendChild(row);
+        box.appendChild(card);
+      }
+      return box;
+    }
+    setTimeout(showProof, 0); // the proposals are what the person wants to see first (from stored data: nothing is searched)
     const showColours = () => { clear(out).appendChild(h('span', { class: 'muted' }, 'Φόρτωση…')); GET('/api/product/colours', { site, id }).then((r) => {
       clear(out);
       out.appendChild(h('p', null, h('b', null, r.title), r.brand ? ' · ' + r.brand : '', r.missingHere.length ? h('span', { class: 'pill warn', style: { marginLeft: '6px' } }, 'Χρώματα μόνο στο internet: ' + r.missingHere.join(', ')) : null));

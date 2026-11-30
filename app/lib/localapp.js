@@ -13,7 +13,7 @@ const ROOT = path.join(__dirname, '..');           // …\SF-Kentro-Topiko\app
 const HOME = path.dirname(ROOT);                   // …\SF-Kentro-Topiko
 const REPO = process.env.SFK_REPO || 'alexdimaras/Sf-Kentriko';
 const BRANCH = process.env.SFK_BRANCH || 'claude/friendly-sagan-bfjrkj';
-const state = { checkedAt: null, latest: '', error: '', launcher: '', shortcut: '' };
+const state = { checkedAt: null, latest: '', error: '', launcher: '', shortcut: '', newerSince: 0, usedAt: 0, postAt: 0, auto: '' };
 
 /** Started by the launcher that can update and start again (exit code 4). */
 const canRestart = () => process.env.SFK_LOCAL === '1';
@@ -99,20 +99,47 @@ async function checkUpdate(opts) {
   state.checkedAt = new Date().toISOString();
   return view();
 }
+/**
+ * (30/11, the diagnostic pack: the PC ran a version of the morning all day — the fix for its daily copy was on GitHub
+ * since 14:21 and «Ενημέρωση τώρα» was never pressed, so «ΚΡΙΣΙΜΟ: κανένα αντίγραφο» stayed) the program updates
+ * ITSELF at a quiet moment: a newer version known for 10′ and nobody using the screens for 20′ — or at night
+ * (02:00–05:30 Athens) with no action for 30′. Never in the middle of someone's work; it can be turned off (Ρυθμίσεις →
+ * Σύστημα); the launcher does what «Ενημέρωση τώρα» does (download, check, start again — the queue goes on after it).
+ */
+function touch(method) { const t = Date.now(); state.usedAt = t; if (method === 'POST') state.postAt = t; }
+function autoPlan(now) {
+  const t = now || Date.now();
+  const cur = current();
+  if (!canRestart() || !cur || !state.latest || state.latest === cur) return { due: false, why: 'καμία νέα έκδοση' };
+  if (!state.newerSince) state.newerSince = t;
+  if (t - state.newerSince < 10 * 60000) return { due: false, why: 'νέα έκδοση μόλις βρέθηκε' };
+  const h = Number(new Date(t).toLocaleString('en-GB', { timeZone: 'Europe/Athens', hour: '2-digit', hour12: false }).slice(0, 2)) + new Date(t).getUTCMinutes() / 60;
+  const night = h >= 2 && h < 5.5;
+  if (t - state.usedAt >= 20 * 60000) return { due: true, why: 'κανείς δεν χρησιμοποιεί το πρόγραμμα 20′' };
+  if (night && t - state.postAt >= 30 * 60000) return { due: true, why: 'νύχτα, καμία ενέργεια 30′' };
+  return { due: false, why: 'κάποιος χρησιμοποιεί το πρόγραμμα: περιμένει ήσυχη στιγμή' };
+}
 /** → { local, canRestart, current, latest, newer, checkedAt, error, launcher, shortcut } */
 function view() {
   const cur = current();
-  return { phone: isLocal() ? phoneLink() : '', local: isLocal(), canRestart: canRestart(), current: cur ? cur.slice(0, 7) : '', latest: state.latest ? state.latest.slice(0, 7) : '', newer: !!(state.latest && cur && state.latest !== cur), checkedAt: state.checkedAt, error: state.error, launcher: state.launcher, shortcut: state.shortcut };
+  return { phone: isLocal() ? phoneLink() : '', local: isLocal(), canRestart: canRestart(), current: cur ? cur.slice(0, 7) : '', latest: state.latest ? state.latest.slice(0, 7) : '', newer: !!(state.latest && cur && state.latest !== cur), checkedAt: state.checkedAt, error: state.error, launcher: state.launcher, shortcut: state.shortcut, auto: state.auto };
 }
 let timer = null;
-function start() {
+function start(opts) {
+  const o = opts || {};
   if (!isLocal() || timer) return;
   try { ensureLauncher(); } catch (_) { /* never stops the program */ }
   if (!canRestart()) return;
-  const tick = () => { checkUpdate().catch(() => {}); };
+  state.usedAt = state.postAt = Date.now(); // (a fresh start: somebody may be about to use it)
+  const tick = () => { checkUpdate().then(() => {
+    if (!o.update || (o.enabled && !o.enabled())) { state.auto = o.update ? 'κλειστή (Ρυθμίσεις)' : ''; return; }
+    const pl = autoPlan();
+    state.auto = pl.why;
+    if (pl.due) o.update(pl.why);
+  }).catch(() => {}); };
   // (soon after the start and every 10′: «is there a newer one?» is answered, not left for half an hour — 28/11)
   setTimeout(tick, 5000).unref();
-  timer = setInterval(tick, 10 * 60000); timer.unref();
+  timer = setInterval(tick, 5 * 60000); timer.unref();
 }
 
-module.exports = { HOME, phoneLink, quickLink, fixedLink, tunnelToken, logTail, isLocal, canRestart, ensureLauncher, launcherText, checkUpdate, view, start, state, REPO, BRANCH };
+module.exports = { touch, autoPlan, HOME, phoneLink, quickLink, fixedLink, tunnelToken, logTail, isLocal, canRestart, ensureLauncher, launcherText, checkUpdate, view, start, state, REPO, BRANCH };

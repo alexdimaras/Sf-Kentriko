@@ -200,7 +200,7 @@ const TYPE_GROUPS = [
   ['ΜΠΟΥΦΑΝ', 'JACKET', 'PARKA', 'ΑΝΤΙΑΝΕΜ', 'SOFTSHELL'], ['ΖΑΚΕΤ', 'FLEECE', 'ΦΟΥΤΕΡ', 'HOODIE', 'SWEATSHIRT'], ['ΓΙΛΕΚ', 'ΑΜΑΝΙΚ', 'ΦΟΡΕΑ', 'VEST', 'CARRIER', 'RIG'],
   ['ΑΡΒΥΛ', 'ΜΠΟΤ', 'BOOT', 'BOOTS', 'ΠΑΠΟΥΤΣ', 'SHOES', 'SHOE'], ['ΚΑΠΕΛ', 'CAP', 'HAT', 'ΤΖΟΚΕ', 'ΜΠΕΡΕ', 'BERET', 'ΣΚΟΥΦ', 'BEANIE'],
   ['ΓΑΝΤ', 'GLOVES', 'GLOVE'], ['ΘΗΚ', 'POUCH', 'HOLSTER', 'CASE'], ['ΖΩΝ', 'BELT'], ['ΣΑΚΙΔ', 'BACKPACK', 'RUCKSACK'], ['ΤΣΑΝΤ', 'BAG', 'ΣΑΚΟΣ'],
-  ['ΦΑΚΟ', 'FLASHLIGHT', 'TORCH', 'HEADLAMP'], ['ΜΑΧΑΙΡ', 'KNIFE', 'ΣΟΥΓΙΑ'], ['ΚΑΛΤΣ', 'SOCKS'], ['ΔΙΟΠΤΡ', 'SCOPE', 'RIFLESCOPE'], ['ΚΙΑΛ', 'BINOCULAR', 'BINOCULARS'],
+  ['ΦΑΚΟ', 'FLASHLIGHT', 'TORCH', 'HEADLAMP'], ['ΜΑΧΑΙΡ', 'KNIFE', 'ΣΟΥΓΙΑ'], ['ΚΑΛΤΣ', 'SOCKS'], ['ΔΙΟΠΤΡ', 'ΟΠΤΙΚΟ', 'ΟΠΤΙΚΑ', 'SCOPE', 'RIFLESCOPE'] /* (30/11 owner: ΔΙΟΠΤΡΑ = ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ) */, ['ΚΙΑΛ', 'BINOCULAR', 'BINOCULARS'],
   ['ΓΥΑΛ', 'SUNGLASSES', 'GLASSES', 'GOGGLES'], ['ΡΟΛΟ', 'WATCH'], ['ΣΗΜΑ', 'PATCH'],
   ['ΠΙΣΤΟΛ', 'ΠΕΡΙΣΤΡΟΦ', 'PISTOL', 'HANDGUN', 'REVOLVER'], ['ΚΑΡΑΜΠΙΝ', 'SHOTGUN'], ['ΤΥΦΕΚ', 'ΤΟΥΦΕΚ', 'RIFLE'], ['ΓΕΜΙΣΤΗΡ', 'MAGAZINE'],
   ['ΦΥΣΙΓΓ', 'AMMO', 'AMMUNITION', 'CARTRIDGES', 'SHELLS'], ['ΒΛΗΜΑΤ', 'ΒΟΛΙΔ', 'ΣΚΑΓΙ', 'PELLETS', 'BBS'], ['ΣΚΟΠΕΥΤ', 'SIGHT', 'REDDOT'],

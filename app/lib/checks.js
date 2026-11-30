@@ -438,8 +438,19 @@ function titleFix(p, ctx) {
     if (sug.fix) { t = U.capsTitle(sug.fix); steps.push({ kind: 'typefirst', why: sug.why + ' (πρότυπο ΕΙΔΟΣ ΜΑΡΚΑ ΜΟΝΤΕΛΟ)', level: sug.how === 'compound' || sug.how === 'title' ? 'high' : 'medium', how: sug.how }); }
   }
   // the shop's own word for the kind (lib/knowledge.js — owner 24/11: «ΔΙΑΚΡΙΤΙΚΟ», never «ΣΗΜΑ»; ΣΗΜΑΙΑ is another word)
+  // (30/11) a kind of two words (ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ → ΔΙΟΠΤΡΑ, the owner: «one common name for all»)
+  const KN = require('./knowledge');
+  let phr = null;
+  for (const [from, v] of KN.terms().phrases) {
+    const n = from.split(' ').length, head = t.split(' ').slice(0, n);
+    if (head.length === n && KN.phrase(head.join(' ')) === from) { phr = { from: head.join(' '), v }; break; }
+  }
+  if (phr) {
+    t = phr.v.to + t.slice(phr.from.length);
+    steps.push({ kind: 'term', why: `Ένα κοινό όνομα για το ίδιο είδος: «${phr.v.to}», όχι «${phr.from}» (${phr.v.source})`, level: 'medium' });
+  }
   const first = t.split(' ')[0] || '';
-  const pref = require('./knowledge').terms().preferred.get(kinds.words(first)[0] || '');
+  const pref = phr ? null : KN.terms().preferred.get(kinds.words(first)[0] || '');
   if (pref) {
     t = pref.to + t.slice(first.length);
     // (a kind just put first by these rules: sure; an existing title renamed: for a look — 89 titles start «ΣΗΜΑ» today)

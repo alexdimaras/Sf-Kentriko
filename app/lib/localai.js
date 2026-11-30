@@ -124,25 +124,37 @@ async function call(path, body, timeout, meta) {
   return ollamaFetch(resolveUrl(cfg().url), path, body && body.imageUrls ? await withImages(body) : body, { timeout });
 }
 /**
- * The pictures of a question, fetched where the AI runs (only public addresses, JPEG / PNG — what the vision models
- * read — at most 4, 4 MB each) and given to Ollama as it wants them (base64 in «images»).
+ * The pictures of a question, fetched where the AI runs and made readable by the vision models (lib/imageprep.js: WebP /
+ * AVIF / GIF → JPEG, upright, ≤ 1344 px — JPEG / PNG as they are when they already fit), at most 4. (30/11: before, a
+ * WebP was refused here and never reached the model.) A text-only model is never given pictures: said, not «answered».
  */
 async function withImages(body) {
-  const http = require('./http');
+  const prep = require('./imageprep');
   const out = Object.assign({}, body);
   delete out.imageUrls;
+  if (body.model) {
+    const cap = await capsOf(body.model).catch(() => null);
+    if (cap && !cap.includes('vision')) throw aiError('not_vision', `Το μοντέλο «${body.model}» δεν βλέπει εικόνες (Ollama: χωρίς «vision»). Ρυθμίσεις → AI → ρόλος «Όραση» (π.χ. gemma3:4b ή qwen2.5vl:3b).`);
+  }
   const imgs = [];
   for (const u of [].concat(body.imageUrls || []).slice(0, 4)) {
-    const r = await http.get(String(u), { raw: true, retries: 1, timeout: 20000 });
-    const type = String(r.headers.get('content-type') || '');
-    const b = r.buf || Buffer.alloc(0);
-    const jpg = b[0] === 0xff && b[1] === 0xd8, png = b[0] === 0x89 && b[1] === 0x50;
-    if (!(jpg || png)) throw aiError('image_format', `Η εικόνα ${String(u).slice(0, 80)} δεν είναι JPEG/PNG (${type || 'άγνωστο'}): το μοντέλο δεν τη διαβάζει.`);
-    if (b.length > 4 * 1048576) throw aiError('image_size', 'Πολύ μεγάλη εικόνα (πάνω από 4 MB).');
-    imgs.push(b.toString('base64'));
+    try { imgs.push((await prep.prepare(String(u))).b64); } catch (e) {
+      const code = e && e.code ? e.code : 'image_download';
+      throw aiError(code, `Εικόνα ${String(u).slice(0, 90)}: ${e && e.message ? e.message : e}`);
+    }
   }
   out.images = imgs;
   return out;
+}
+// what a model can do, as Ollama says (/api/show «capabilities»), kept 10 minutes
+const capsMemo = new Map();
+async function capsOf(model) {
+  const hit = capsMemo.get(model);
+  if (hit && Date.now() - hit.at < 600000) return hit.v;
+  const sh = await ollamaFetch(resolveUrl(cfg().url), '/api/show', { model }, { timeout: 15000 });
+  const v = Array.isArray(sh && sh.capabilities) ? sh.capabilities : null;
+  capsMemo.set(model, { at: Date.now(), v });
+  return v;
 }
 /**
  * Which installed models SEE pictures. Never assumed from the name alone when Ollama can say: its /api/show gives the

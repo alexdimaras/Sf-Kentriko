@@ -368,6 +368,16 @@ async function makeBackend() {
     delete process.env.SFK_HANDOVER_EVERY;
   }
 
+  section('Δύο έρευνες μαζί: το προϊόν που ζητά άνθρωπος βγαίνει από τις ομάδες που περιμένουν (30/11)');
+  {
+    coord.register('test.web', { label: 'Ομάδα', cloudOk: false, apply: (jj, r) => r });
+    const g1 = await coord.enqueue('test.web', { items: [{ k: 'sf:1' }, { k: 'sf:2' }, { k: 'sf:3' }] }, {});
+    const g2 = await coord.enqueue('test.web', { items: [{ k: 'sf:2' }] }, {});
+    const n = await coord.takeOutWaiting('test.web', ['sf:2']);
+    const a1 = await coord.rawJob(g1.id), a2 = await coord.rawJob(g2.id);
+    ok(n === 2 && a1.payload.items.map((x) => x.k).join() === 'sf:1,sf:3' && a2.status === 'cancelled', 'βγαίνει από κάθε ομάδα σε αναμονή· η άδεια ομάδα φεύγει· οι άλλες συνεχίζουν', JSON.stringify([n, a1.payload.items, a2.status]));
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   if (backend.close) await backend.close();
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }

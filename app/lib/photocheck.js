@@ -276,7 +276,7 @@ async function visionRound(n, opts) {
       if (withVision({ category: 'right', why: '' }, v).category !== 'right') out.doubt++;
     } catch (e) {
       // a photo the model cannot read (WebP, too big): written once, not asked again; anything else: tried next round
-      if (e && (e.code === 'image_format' || e.code === 'image_size')) { write(x.id, { model, at: U.nowIso(), error: e.code, why: String(e.message).slice(0, 160) }); out.skipped++; continue; }
+      if (e && e.code && (/^image_/.test(e.code) || e.code === 'not_vision')) { write(x.id, { model, at: U.nowIso(), error: e.code, why: String(e.message).slice(0, 160) }); out.skipped++; continue; }
       out.errors++; errorsInRow++;
       if (e && (e.code === 'no_vision' || e.code === 'no_worker' || e.code === 'disabled' || errorsInRow >= 3)) { out.error = e.message; break; }
     }
