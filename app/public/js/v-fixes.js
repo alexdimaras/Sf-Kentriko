@@ -51,7 +51,7 @@
       case 'short': return h('div', { class: 'fx-cmp' }, preview('Πριν', from, 'Χωρίς σύντομη περιγραφή'), preview('Μετά', to));
       case 'images': return photoPicker(c, st);
       case 'price': return beforeAfter(h('del', null, fmt.money(from.price)), [h('ins', null, fmt.money(to.sale > 0 ? to.sale : to.regular)), to.sale > 0 ? h('span', { class: 'faint' }, ` (προσφορά· κανονική ${fmt.money(to.regular)})`) : null]);
-      case 'cats': return beforeAfter(from && from !== '—' ? h('del', null, from) : none('Χωρίς κατηγορία'), h('ins', null, to.path));
+      case 'cats': return beforeAfter(from && from !== '—' ? h('del', null, from) : none('Χωρίς κατηγορία'), [h('ins', null, to.path), to.newCat ? [' ', h('span', { class: 'pill warn', title: 'Δεν υπάρχει ακόμα: τη φτιάχνει η εισαγωγή του αρχείου στο WooCommerce' }, 'νέα κατηγορία')] : null]);
       case 'published': return beforeAfter(h('del', null, 'Δημοσιευμένο'), h('ins', null, 'Πρόχειρο (δεν φαίνεται στο site)'));
       case 'gla': return beforeAfter(h('del', null, 'Στο site και στο Google Shopping'), h('ins', null, 'Μόνο στο site'));
       case 'brand': return beforeAfter(from ? h('del', null, from) : none('Χωρίς μάρκα'), h('ins', null, to));

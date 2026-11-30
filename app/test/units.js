@@ -570,6 +570,41 @@ const section = (t) => console.log('\n' + t);
     ok(VA.labelOf({ varLabel: 'Χρώμα: Coyote Brown, Μέγεθος: XL' }).colour === 'COYOTE BROWN' && VA.labelOf({ varLabel: 'Μέγεθος: 42' }).size === '42' && VA.gtinOk('4006381333931') && !VA.gtinOk('4006381333932'), 'the colour and size of a variation; the EAN check digit');
   }
 
+  section('Κατηγορίες: η δομή του καταστήματος (CZ, BREDA, νέα υποκατηγορία, ασυνέπειες) — 29/11 master §6');
+  {
+    const CS = require(APP + '/lib/catstructure');
+    const cats = [
+      { id: 1, name: 'ΟΠΛΑ', slug: 'opla', parent: 0 }, { id: 2, name: 'ΠΙΣΤΟΛΙΑ - ΠΕΡΙΣΤΡΟΦΑ', slug: 'pistolia', parent: 1 },
+      { id: 3, name: 'CZ', slug: 'cz', parent: 2 }, { id: 4, name: 'GLOCK', slug: 'glock', parent: 2 }, { id: 5, name: 'BERETTA', slug: 'beretta', parent: 2 },
+      { id: 6, name: 'ΚΑΡΑΜΠΙΝΕΣ', slug: 'karabines', parent: 1 }, { id: 7, name: 'ΗΜΙΑΥΤΟΜΑΤΕΣ ΚΑΡΑΜΠΙΝΕΣ BREDA', slug: 'breda', parent: 6 }, { id: 8, name: 'ΗΜΙΑΥΤΟΜΑΤΕΣ ΚΑΡΑΜΠΙΝΕΣ BENELLI', slug: 'benelli', parent: 6 },
+      { id: 9, name: 'Uncategorized', slug: 'uncategorized', parent: 0 }, { id: 10, name: 'CZ', slug: 'cz-2', parent: 2 },
+    ];
+    const byId = new Map(cats.map((c) => [c.id, c]));
+    const pathOf = (id) => { const a = []; let c = byId.get(id); while (c) { a.unshift(c.name); c = byId.get(c.parent); } return a; };
+    const ancestors = (id) => { const a = []; let c = byId.get(id); while (c) { a.push(c); c = byId.get(c.parent); } return a; };
+    const idx = { cats, byId, pathOf, ancestors };
+    const P = [
+      { id: 1, name: 'ΠΙΣΤΟΛΙ CZ P-10 SC (OR/SR) 9x19 mm', brand: 'CZ', cats: [2] },
+      { id: 2, name: 'ΠΙΣΤΟΛΙ GLOCK 17', brand: 'GLOCK', cats: [4] }, { id: 3, name: 'ΠΙΣΤΟΛΙ GLOCK 19', brand: 'GLOCK', cats: [4] },
+      { id: 4, name: 'ΠΙΣΤΟΛΙ BERETTA 92', brand: 'BERETTA', cats: [5] },
+      { id: 5, name: 'ΠΙΣΤΟΛΙ WALTHER PDP', brand: 'WALTHER', cats: [2] }, { id: 6, name: 'ΠΙΣΤΟΛΙ WALTHER PPQ', brand: 'WALTHER', cats: [2] },
+      { id: 7, name: 'ΠΙΣΤΟΛΙ SIG P320', brand: 'SIG SAUER', cats: [2] },
+      { id: 8, name: 'ΗΜΙΑΥΤΟΜΑΤΗ ΚΑΡΑΜΠΙΝΑ BREDA ECHO', brand: 'BREDA', cats: [6] },
+      { id: 9, name: 'ΠΙΣΤΟΛΙ GLOCK 26', brand: 'GLOCK', cats: [3] },
+      { id: 10, name: 'ΘΗΚΗ ΠΙΣΤΟΛΙΟΥ', brand: '', cats: [9] }, { id: 11, name: 'ΚΑΤΙ', brand: '', cats: [] },
+    ];
+    const brands = new Map([['CZ', 'CZ'], ['GLOCK', 'GLOCK'], ['BERETTA', 'BERETTA'], ['WALTHER', 'WALTHER'], ['SIG SAUER', 'SIG SAUER'], ['BREDA', 'BREDA'], ['BENELLI', 'BENELLI']]);
+    const S = CS.structure('sf', { idx, products: P, brands });
+    const cz = CS.brandPlace(S, P[0]), walther = CS.brandPlace(S, P[4]), sig = CS.brandPlace(S, P[6]), breda = CS.brandPlace(S, P[7]);
+    ok(cz && cz.kind === 'existing' && cz.path === 'ΟΠΛΑ › ΠΙΣΤΟΛΙΑ - ΠΕΡΙΣΤΡΟΦΑ › CZ', 'CZ P-10 SC in «ΟΠΛΑ › ΠΙΣΤΟΛΙΑ - ΠΕΡΙΣΤΡΟΦΑ» → its brand\'s subcategory «… › CZ», not the general one', JSON.stringify(cz));
+    ok(breda && breda.kind === 'existing' && /ΗΜΙΑΥΤΟΜΑΤΕΣ ΚΑΡΑΜΠΙΝΕΣ BREDA$/.test(breda.path), 'BREDA in ΚΑΡΑΜΠΙΝΕΣ → «ΗΜΙΑΥΤΟΜΑΤΕΣ ΚΑΡΑΜΠΙΝΕΣ BREDA» (a category that carries the brand in its name)', JSON.stringify(breda));
+    ok(walther && walther.kind === 'new' && walther.path === 'ΟΠΛΑ › ΠΙΣΤΟΛΙΑ - ΠΕΡΙΣΤΡΟΦΑ › WALTHER' && walther.others === 2, 'two WALTHER in a parent organised by brand → a NEW subcategory «… › WALTHER» (proposed, never made by itself)', JSON.stringify(walther));
+    ok(!sig, 'one SIG SAUER alone → no new category made up for one product');
+    const A = CS.audit('sf', { idx, products: P, brands });
+    ok(A.counts.general === 1 && A.counts.none === 1 && A.items['wrong-brand'].some((x) => x.id === 9) && A.counts['parent-only'] >= 3 && A.items['dup-cat'].some((x) => x.ids.join() === '3,10') && A.brandOrganised.some((x) => /ΠΙΣΤΟΛΙΑ/.test(x.path)),
+      'the whole catalog: no category · only the general one · only a parent with subcategories · a GLOCK in the CZ category · the same category twice', JSON.stringify(A.counts));
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);

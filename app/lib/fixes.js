@@ -646,6 +646,17 @@ function proposalsFor0(site, p, C) {
       const sug = type ? guessCat(type, p.brand) : null;
       if (sug && sug.score >= 6) add(Object.assign({}, base, { field: 'cats', ign: [site + '-nocat'], from: (p.catNames || []).join(', ') || '—', to: { id: sug.id, path: sug.path }, why: `Είναι μόνο στη γενική κατηγορία. Προϊόντα «${type}» είναι στην «${sug.path}».`, source: { kind: 'rule', label: 'Από παρόμοια προϊόντα του καταστήματος' }, level: 'medium' }));
     }
+    // (29/11 master §6) a category organised by brand (ΠΙΣΤΟΛΙΑ › CZ / GLOCK…): the product of a brand left in the parent
+    // → its brand's subcategory, or a NEW one when the parent is clearly organised by brand and ≥2 of the brand wait in it
+    else if (p.brand && !ignoredIn(site + '-brandcat')) {
+      const CS = require('./catstructure');
+      const SS = S.cs || (S.cs = CS.structure(site));
+      const pl = CS.brandPlace(SS, p);
+      if (pl) add(Object.assign({}, base, { field: 'cats', ign: [site + '-brandcat'], from: (p.catNames || []).join(', ') || '—',
+        to: pl.kind === 'existing' ? { id: pl.id, path: pl.path } : { id: 0, path: pl.path, newCat: true },
+        why: pl.kind === 'existing' ? `Η «${pl.parent}» έχει υποκατηγορίες ανά μάρκα· η μάρκα του είναι ${p.brand} και υπάρχει η «${pl.path}».` : `Η «${pl.parent}» είναι οργανωμένη ανά μάρκα (${pl.brandCats} υποκατηγορίες μαρκών)· ${pl.others} προϊόντα ${p.brand} είναι ακόμα στη γονική. Νέα υποκατηγορία: «${pl.path}» (τη φτιάχνει η εισαγωγή του αρχείου στο WooCommerce).`,
+        source: { kind: 'rule', label: 'Δομή κατηγοριών του καταστήματος (οργάνωση ανά μάρκα)' }, level: 'medium' }));
+    }
     // ads site, Google Shopping only
     if (adLevel === 'google' && !ignoredIn('st-ads-google')) add(Object.assign({}, base, { field: 'gla', ign: ['st-ads-google'], from: 'Στο Google Shopping', to: 'dont-sync-and-show', why: `Το Google δεν το δέχεται (${adWhy}): μένει στο site, βγαίνει από το Google Shopping.`, source: { kind: 'rule', label: 'Κανόνες διαφημίσεων Google' }, level: 'high' }));
     // content: description, short description, photos, brand, EAN — only from a real source
@@ -1395,7 +1406,7 @@ function exportFile(site, by) {
     else if (c.field === 'desc') { set(r, 'Description', c.to.html); if (seo && c.to.meta) set(r, seo.desc, c.to.meta); }
     else if (c.field === 'short') set(r, 'Short description', c.to);
     else if (c.field === 'images') set(r, 'Images', wx.imgs(c.to));
-    else if (c.field === 'cats') { const idx = catalog.categoryIndex(site); set(r, 'Categories', wx.cats([idx.pathOf(c.to.id)])); }
+    else if (c.field === 'cats') { const idx = catalog.categoryIndex(site); set(r, 'Categories', wx.cats([c.to.newCat ? String(c.to.path).split(' › ') : idx.pathOf(c.to.id)])); }
     else if (c.field === 'published') set(r, 'Published', -1);
     else if (c.field === 'gla') set(r, wx.GLA, 'dont-sync-and-show');
     else if (c.field === 'gtin') set(r, 'GTIN, UPC, EAN, or ISBN', c.to);
