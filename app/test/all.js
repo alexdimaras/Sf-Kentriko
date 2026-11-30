@@ -7,14 +7,17 @@
 const { spawnSync } = require('child_process');
 const path = require('path');
 
-const FILES = ['run', 'rules', 'knowledge', 'units', 'jobs', 'integrity', 'coord', 'workers', 'ai', 'research', 'variants', 'catalog', 'db'];
+const FILES = ['run', 'rules', 'knowledge', 'units', 'jobs', 'integrity', 'coord', 'workers', 'ai', 'research', 'variants', 'db'];
 const only = process.argv.slice(2);
 const list = only.length ? FILES.filter((f) => only.includes(f)) : FILES;
 const rows = [];
 let bad = 0;
+// (a test file nobody runs, or a name here without its file, is said — never skipped in silence)
+const fs = require('fs');
+const extra = fs.readdirSync(__dirname).filter((n) => /\.js$/.test(n) && n !== 'all.js' && !FILES.includes(n.replace(/\.js$/, '')));
 for (const f of list) {
   const file = path.join(__dirname, f + '.js');
-  if (!require('fs').existsSync(file)) continue;
+  if (!fs.existsSync(file)) { bad++; rows.push({ f, ok: false, line: 'το αρχείο λείπει', s: 0, fails: [] }); continue; }
   const t0 = Date.now();
   const r = spawnSync(process.execPath, [file], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', env: process.env, maxBuffer: 64 * 1048576 });
   const out = (r.stdout || '') + (r.stderr || '');
@@ -27,5 +30,6 @@ for (const f of list) {
 }
 console.log('\n══ Σύνοψη τεστ ══');
 for (const x of rows) console.log(`${x.ok ? '✓' : '✗'} ${x.f.padEnd(10)} ${x.line.padEnd(20)} ${x.s}″` + (x.fails.length ? '\n    ' + x.fails.slice(0, 8).map((l) => l.trim()).join('\n    ') : ''));
+if (extra.length && !only.length) { bad++; console.log(`✗ αρχεία τεστ που δεν τρέχουν: ${extra.join(', ')} (πρόσθεσέ τα στο FILES του test/all.js)`); }
 console.log(bad ? `\n${bad} αρχεία με αποτυχίες` : '\nΌλα πράσινα');
 process.exit(bad ? 1 : 0);

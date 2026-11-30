@@ -306,7 +306,9 @@ function page(o) {
     const rs = cf.restudy(true).counts;
     ok(rs.oldRules >= 1 && typeof rs.never === 'number' && typeof rs.notNeeded === 'number', 'counted with its reason (never / older rules / failed / over 60 days / in turn / not needed)', JSON.stringify(rs));
     // the same by today's rules → its normal turn (10 days)
-    W('web-codes', { products: { 'sf:2': { status: 'partial', at: at5, runAt: at5, hits: [], needsLeft: ['sku'], rounds: 1, rv: cf.RESEARCH_VERSION } } }); store.forget('web-codes');
+    // (5 days ago, whatever today is: a fixed date stopped meaning «recent» on 30/11 — the test, not the program)
+    const ago5 = new Date(Date.now() - 5 * 864e5).toISOString();
+    W('web-codes', { products: { 'sf:2': { status: 'partial', at: ago5, runAt: ago5, hits: [], needsLeft: ['sku'], rounds: 1, rv: cf.RESEARCH_VERSION } } }); store.forget('web-codes');
     ok(!cf.candidates().some((x) => x.k === 'sf:2') && cf.restudy(true).counts.open >= 1, 'researched by today\'s rules → waits for its turn (nothing run twice)');
     cf.save({ 'sf:2': { status: 'partial', hits: [], needsLeft: ['sku'], rv: cf.RESEARCH_VERSION, trace: { at: new Date().toISOString(), queries: [], pages: [] } } });
     ok(store.read('web-codes').products['sf:2'].rv === cf.RESEARCH_VERSION, 'the rules\' version is kept with the result');

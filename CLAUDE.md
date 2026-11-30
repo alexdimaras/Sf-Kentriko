@@ -33,7 +33,7 @@ Back office (Node 22, vanilla JS, χωρίς framework) για δύο WooCommerc
 - Ασφάλεια δικτύου: `http.assertPublic` (κανένα ιδιωτικό IP, σε κάθε redirect). Τεστ με τοπικούς mock servers: `SFK_ALLOW_PRIVATE=1`.
 
 ## Τεστ
-`cd app && npm test` → run (98) · rules (159) · knowledge (23, πραγματικές περιπτώσεις: ΔΙΑΚΡΙΤΙΚΟ, XQ35, 223REM) · units (129: DNS rebinding, AI σε ελεύθερο PC (userpresence), σταθερή πόρτα κινητού (gateway), αξιοπιστία πηγών (sources), SearXNG (searxng), εκκίνηση χωρίς CMD, εκκινητής SF-Kentro.cmd (localapp), ίδια φωτογραφία (photohash), Cloudflare, ζωντανή εικόνα PC, ακρίβεια ανά τομέα, κίνηση Render, διαφημίσεις, PIN, αντιπρόσωποι, ιστορικό, ακρίβεια/εκμάθηση) · jobs (36) · integrity (46) · coord (79) · workers (52) · ai (58) · research (121) · variants (73, πραγματικά δεδομένα στο `test/fixtures`) · db (13, με `COORD_PG`).
+`cd app && npm test` (= `test/all.js`: ΟΛΑ τα αρχεία, σύνοψη στο τέλος) → run (98) · rules (178) · knowledge (23, πραγματικές περιπτώσεις: ΔΙΑΚΡΙΤΙΚΟ, XQ35, 223REM) · units (151: DNS rebinding, παραλλαγές/διπλότυπα (variantaudit), κατηγορίες CZ/BREDA (catstructure), μάρκα στον τίτλο, τιμοκατάλογοι, αντίγραφα που ανοίγουν (verifyBackup), AI σε ελεύθερο PC (userpresence), σταθερή πόρτα κινητού (gateway), αξιοπιστία πηγών (sources), SearXNG (searxng), εκκίνηση χωρίς CMD, εκκινητής SF-Kentro.cmd (localapp), ίδια φωτογραφία (photohash), Cloudflare, ζωντανή εικόνα PC, ακρίβεια ανά τομέα, κίνηση Render, διαφημίσεις, PIN, αντιπρόσωποι, ιστορικό, ακρίβεια/εκμάθηση) · jobs (36) · integrity (46) · coord (79) · workers (52) · ai (58) · research (121) · variants (73, πραγματικά δεδομένα στο `test/fixtures`) · db (13, με `COORD_PG`).
 Μετρήσεις: `node test/bench/recall-bench.js` (υποψήφιοι έρευνας τιμών, πραγματικοί κατάλογοι) · `node app/worker.js measure 30` (πραγματική έρευνα internet, στο PC) · `node test/bench/research-bench.js` (παλιά vs νέα, συνθετικό) · `node test/bench/live-research.js` (ζωντανά σε πραγματικά καταστήματα).
 Τοπική PG: `service postgresql start`, `COORD_PG=postgres://sfk:sfk-test-pass@127.0.0.1:5432/sfk`. CI: `.github/workflows/test.yml`.
 Αληθινά δεδομένα για μετρήσεις (αν υπάρχουν στο scratchpad): κατάλογοι ~9.900 sf + 7.400 st προϊόντα.
@@ -51,6 +51,15 @@ Back office (Node 22, vanilla JS, χωρίς framework) για δύο WooCommerc
 - **Ακρίβεια & εκμάθηση** `lib/accuracy.js` + `v-learn.js` (10 τομείς χωριστά, `domains()` / `actions()`): τυχαίο δείγμα ελέγχου (αντικειμενικό %), AI δεύτερη γνώμη (σιωπηλά, μετράει μόνο αν αποδειχθεί), αυτόματη διόρθωση Σιγουριάς % (`fixes.calibrate`), καταστήματα με λάθη (`doubtShops`). Μόνο προς το πιο προσεκτικό.
 - **Ιστορικό εγκρίσεων** `lib/decisionlog.js` (κάθε απόφαση μία γραμμή, αλυσίδα sha256 — Σύστημα «Ιστορικό εγκρίσεων»· ιστορικό προϊόντος + «Επαναφορά» ως νέα αλλαγή)· **κωδικοί / τιμές ποτέ μαζικά** (`fixes.ONE_BY_ONE`)· **σίγουρα EAN / μάρκες / τίτλοι: «Έγκριση ανά είδος»** με προεπισκόπηση (D-29a, `fixes.sureOf`, κατηγορίες EAN `eanProof`)· Διορθώσεις → **«Πρόσφατα»** (`decisionlog.recent/annotate`: αναίρεση, μαζική ομάδα)· Σύστημα → **«Τώρα»** (βήματα έρευνας `io.act` → `coord.actsOf`)· **«Δεδομένα για ανάλυση»** `lib/analysis.js`· **αλλαγές με το χέρι** παντού (`fixes.editedValue`, `App.fieldEditor`)· **αξιοπιστία πηγών ανά πεδίο** `lib/sources.js` (Ακρίβεια → Πηγές).
 - **Υγεία συστήματος** `lib/health.js`: 4 επίπεδα ΟΚ/ΠΡΟΣΟΧΗ/ΚΡΙΣΙΜΟ/ΑΓΝΩΣΤΟ από πραγματικούς ελέγχους (βάση, αποθήκευση, αντίγραφο, ουρά), κάθε 15′ και με «Έλεγχος όλων».
+
+## Master prompt 29/11 (υλοποιήθηκε, δες docs/AI_IMPLEMENTATION_PROGRESS.md)
+- **Αποφάσεις** (`fixes.compute`): ισχύει / αντίφαση (`c.prior`) / χειροκίνητη με νεότερο εύρημα (`c.review`) · «Έλεγχος ξανά» (`recheckPlan`, `/api/fixes/recheck`) · λόγος απόρριψης (`setReason`).
+- **Τελικός έλεγχος πριν το CSV** `fixes.exportGate` (απαγορεύεται / έλεγχος / παρατηρήσεις — ό,τι δεν περνά δεν μπαίνει).
+- **Κατηγορίες** `lib/catstructure.js` (οργάνωση ανά μάρκα, νέα υποκατηγορία μόνο με ≥2 προϊόντα) · **παραλλαγές/διπλότυπα** `lib/variantaudit.js` · **Υγεία καταλόγου** `lib/cataloghealth.js` + `v-health.js`.
+- **Φωτογραφίες**: ένα κατάστημα μόνο με κωδικό/EAN + δεμένη παραλλαγή · αναξιόπιστη πηγή για φωτογραφίες δεν δίνει (`C.photoTrust`).
+- **Τίτλοι**: καταχωρημένη μάρκα μετά το είδος (`checks.brandToAdd`) · επικεφαλίδα περιγραφής = τίτλος (`fixes.descHeading`).
+- **Τιμοκατάλογοι**: ταυτότητα γραμμής κωδικός+χρώμα+μέγεθος · παραλλαγές αντιπροσώπων · έλεγχος ΦΠΑ · **νέα προϊόντα** «υπάρχει ήδη» (EAN, παραλλαγή, ίδιο προϊόν, οικογένεια).
+- **Αντίγραφα**: OK μόνο με αντίγραφο που ανοίγει (`store.verifyBackup`).
 
 ## Δουλειά που εκκρεμεί
 Δες **docs/BACKLOG.md** (λίστα του χρήστη με προτεραιότητα, διάγνωση και κατάσταση). Ενημέρωνέ το όταν κλείνει κάτι.
