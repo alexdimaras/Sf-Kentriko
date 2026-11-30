@@ -640,6 +640,41 @@ const section = (t) => console.log('\n' + t);
     ok(PL.vatCheck([], { priceKind: 'retail', vatIncluded: true }).warn === '', 'the VAT setting is checked only with enough products to compare (never a guess)');
   }
 
+  section('Αντίγραφα: η ένδειξη OK μόνο με αντίγραφο που ανοίγει πραγματικά (29/11 master §15)');
+  {
+    const store = require(APP + '/lib/store');
+    const H = require(APP + '/lib/health');
+    const keepLocal = process.env.SFK_LOCAL; process.env.SFK_LOCAL = '1';
+    store.write('backup-verify', null);
+    store.write('backup-meta', null);
+    // none at all → «κρίσιμο»
+    const root = require('path').join(store.dir(), 'backups');
+    require('fs').rmSync(root, { recursive: true, force: true });
+    H.probeBackup(false);
+    ok(H.view().backup.level === 'crit', 'no daily copy on the PC → ΚΡΙΣΙΜΟ (not «δεν χρειάζεται»)', H.view().backup.text);
+    store.write('fixes', store.read('fixes', {}) || {});
+    await store.backupAsync(14);
+    H.probeBackup(false);
+    ok(H.view().backup.level === 'warn' && /δεν έχει ελεγχθεί/.test(H.view().backup.text), 'a copy made but not yet opened → ΠΡΟΣΟΧΗ', H.view().backup.text);
+    const v = await store.verifyBackup();
+    store.write('backup-verify', v);
+    store.write('backup-meta', { at: new Date().toISOString() });
+    H.probeBackup(false);
+    ok(v.ok && v.files >= 1 && H.view().backup.level === 'ok' && /ανοίγει και διαβάζεται/.test(H.view().backup.text), 'opened and read whole, and a recent copy outside the PC → OK', H.view().backup.text);
+    // a broken file in the copy → ΚΡΙΣΙΜΟ
+    const day = store.listBackups()[0];
+    require('fs').writeFileSync(require('path').join(root, day, 'broken.json.gz'), 'not gzip');
+    const v2 = await store.verifyBackup(day);
+    store.write('backup-verify', v2);
+    H.probeBackup(false);
+    ok(!v2.ok && v2.bad.includes('broken') && H.view().backup.level === 'crit', 'a file of the copy that does not open → ΚΡΙΣΙΜΟ, said which', H.view().backup.text);
+    store.write('backup-meta', { at: new Date(Date.now() - 10 * 864e5).toISOString() });
+    store.write('backup-verify', v);
+    H.probeBackup(false);
+    ok(H.view().backup.level === 'warn' && /εκτός PC/.test(H.view().backup.text), 'the copy outside the PC is 10 days old (the cloud is closed) → ΠΡΟΣΟΧΗ, said plainly');
+    if (keepLocal == null) delete process.env.SFK_LOCAL; else process.env.SFK_LOCAL = keepLocal;
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);

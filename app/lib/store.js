@@ -504,6 +504,29 @@ function unbundle(buf, opts) {
   return { files: names.length, at: data.at || null };
 }
 
+/**
+ * (29/11 master §15) Can a daily copy really be brought back? Every file of it opened (gunzip) and read (JSON), one at
+ * a time, without changing anything — a light «restore drill». → { day, ok, files, bytes, bad: [names], at }
+ */
+async function verifyBackup(day) {
+  const d = day || listBackups()[0];
+  if (!d) return { day: '', ok: false, files: 0, bytes: 0, bad: [], at: new Date().toISOString(), none: true };
+  const bdir = path.join(dir(), 'backups', d);
+  const out = { day: d, ok: true, files: 0, bytes: 0, bad: [], at: new Date().toISOString() };
+  const { promisify } = require('util');
+  const gunzip = promisify(zlib.gunzip);
+  for (const f of fs.readdirSync(bdir)) {
+    if (!f.endsWith('.json.gz')) continue;
+    try {
+      const raw = await gunzip(await fs.promises.readFile(path.join(bdir, f)));
+      JSON.parse(raw.toString('utf8'));
+      out.files++; out.bytes += raw.length;
+    } catch (e) { out.ok = false; if (out.bad.length < 10) out.bad.push(f.replace(/\.json\.gz$/, '')); }
+    await new Promise((x) => setImmediate(x)); // (one file at a time: the program keeps answering)
+  }
+  if (!out.files) out.ok = false;
+  return out;
+}
 function listBackups() {
   const b = path.join(dir(), 'backups');
   if (!fs.existsSync(b)) return [];
@@ -526,4 +549,4 @@ function restoreBackup(day) {
   forgetAll();
 }
 
-module.exports = { ver, stamp, loaded, dataFiles, kept, forgetAll, writeAsync, readAsync, pack, unpack, restoreFile, isPack, bundle, bundleAsync, unbundle, exists, onWrite, forget, init, dir, setDataDir, read, write, update, exportPath, backup, backupAsync, listBackups, restoreBackup, appConfigDir };
+module.exports = { verifyBackup, ver, stamp, loaded, dataFiles, kept, forgetAll, writeAsync, readAsync, pack, unpack, restoreFile, isPack, bundle, bundleAsync, unbundle, exists, onWrite, forget, init, dir, setDataDir, read, write, update, exportPath, backup, backupAsync, listBackups, restoreBackup, appConfigDir };

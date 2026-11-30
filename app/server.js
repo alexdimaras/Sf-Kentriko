@@ -1749,7 +1749,9 @@ function afterStart() {
   }
   // the daily copy of the data — not on a free cloud host: its disk is erased at every restart, the copy that counts
   // is the one in the private GitHub repository (and compressing 60 MB there would take all the processor for a minute)
-  const dailyCopy = () => { if (!cloudsave.status().enabled) store.backupAsync(14).catch((e) => console.error('backup:', e.message)); };
+  // (29/11 master §15) after the daily copy: is it really readable? Opened and read whole once (a light restore drill)
+  const verifyCopy = () => { const days = store.listBackups(); const v = store.read('backup-verify', null); if (!days[0] || (v && v.day === days[0])) return null; return store.verifyBackup(days[0]).then((r) => { store.write('backup-verify', r); if (!r.ok) events.record({ severity: 'error', service: 'backup', code: 'BACKUP_UNREADABLE', message: `Το αντίγραφο ${r.day} δεν διαβάζεται ολόκληρο: ${r.bad.join(', ')}` }); }); };
+  const dailyCopy = () => { if (!cloudsave.status().enabled) store.backupAsync(14).then(verifyCopy).catch((e) => console.error('backup:', e.message)); };
   engine.ready().then(dailyCopy);
   if (!SERVER) { heartbeat(); setInterval(heartbeat, 60 * 1000).unref(); process.on('exit', () => { try { fs.unlinkSync(instanceFile()); } catch (_) { /* gone */ } }); }
   setInterval(dailyCopy, 3600 * 1000).unref();

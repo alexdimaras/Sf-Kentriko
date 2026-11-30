@@ -64,8 +64,22 @@ function probeSave(saveStatus) {
 
 /** The daily copy on GitHub: how old the last good one is (kept in the data, so it survives a restart). */
 function probeBackup(ghEnabled) {
-  // (the program on the shop's PC — SF-Kentro.cmd — keeps everything in the database; the daily GitHub copy is the cloud's job)
-  if (!ghEnabled && process.env.SFK_LOCAL === '1') return set('backup', 'ok', 'Στον υπολογιστή δεν χρειάζεται: όλα τα δεδομένα είναι στη βάση (Supabase). Το ημερήσιο αντίγραφο στο GitHub το κάνει το cloud (Render) όταν λειτουργεί.');
+  // (29/11 master §15: «μην αρκεστείς στην ένδειξη OK») the program on the shop's PC: the truth is said — its own daily
+  // copy (on this PC: when it was made, and whether it really opens), and the copy OUTSIDE the PC (GitHub, made by the
+  // cloud) with its age. «OK» only when a copy of the last ~day exists AND was opened and read whole.
+  if (!ghEnabled && process.env.SFK_LOCAL === '1') {
+    const days = store.listBackups ? store.listBackups() : [];
+    const v = store.read('backup-verify', null);
+    const gh = store.read('backup-meta', null);
+    const ghH = gh && gh.at ? (Date.now() - new Date(gh.at).getTime()) / 36e5 : null;
+    const ghText = ghH == null ? 'αντίγραφο εκτός PC (GitHub): κανένα καταγεγραμμένο' : `αντίγραφο εκτός PC (GitHub): πριν από ${Math.round(ghH / 24) >= 1 ? Math.round(ghH / 24) + ' μέρες' : Math.round(ghH) + ' ώρες'} (το κάνει το cloud όταν λειτουργεί)`;
+    if (!days.length) return set('backup', 'crit', 'Δεν υπάρχει κανένα ημερήσιο αντίγραφο στον υπολογιστή · ' + ghText + '. Τα δεδομένα είναι μόνο στη βάση (Supabase).');
+    const lastH = (Date.now() - new Date(days[0] + 'T23:59:59Z').getTime()) / 36e5;
+    const verified = v && v.day === days[0];
+    const level = !verified ? 'warn' : !v.ok ? 'crit' : lastH > 48 ? 'warn' : ghH == null || ghH > 7 * 24 ? 'warn' : 'ok';
+    const vText = !verified ? 'δεν έχει ελεγχθεί ακόμα ότι ανοίγει' : v.ok ? `ελέγχθηκε: ανοίγει και διαβάζεται (${v.files} αρχεία)` : `ΔΕΝ διαβάζεται ολόκληρο (${v.bad.join(', ')})`;
+    return set('backup', level, `Τοπικό ημερήσιο αντίγραφο ${days[0]} (${days.length} μέρες κρατιούνται) · ${vText} · ${ghText}${level === 'warn' && (ghH == null || ghH > 7 * 24) && verified && v.ok ? ' — εκτός PC δεν υπάρχει πρόσφατο αντίγραφο: αν χαλάσει ο δίσκος του PC, μένει μόνο η βάση' : ''}.`, { local: days[0], verified: !!verified, ok: !!(v && v.ok), githubHours: ghH == null ? null : Math.round(ghH) });
+  }
   if (!ghEnabled) return set('backup', 'warn', 'Δεν υπάρχει ημερήσιο αντίγραφο στο GitHub (δεν έχει ρυθμιστεί).');
   const m = store.read('backup-meta', null);
   if (!m || !m.at) return set('backup', 'unknown', 'Δεν έχει καταγραφεί ακόμα επιτυχημένο ημερήσιο αντίγραφο (γίνεται 10′ μετά την εκκίνηση και μετά μία φορά τη μέρα).');
