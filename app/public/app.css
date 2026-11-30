@@ -1195,3 +1195,17 @@ html.lb-open, html.lb-open body { overflow: hidden; }
 .fx-contra-note .chip { margin-left: 6px; }
 .fx-recheck { margin: 4px 0; }
 .gate-list { margin: 4px 0 10px; padding-left: 18px; font-size: 13px; display: grid; gap: 3px; overflow-wrap: anywhere; }
+
+/* Υγεία καταλόγου (29/11 master §12) */
+.hl-area { margin: 0 0 8px; font-size: 15px; }
+.hl-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+.hl-tile { display: grid; gap: 3px; text-align: left; border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: var(--surface); cursor: pointer; font: inherit; color: inherit; min-width: 0; }
+.hl-tile:hover, .hl-tile.on { border-color: var(--ranger); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ranger) 25%, transparent); }
+.hl-tile.zero { opacity: .65; }
+.hl-n { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.hl-n small { font-size: 13px; font-weight: 500; color: var(--ink-3); }
+.hl-l { font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.hl-t { font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.hl-t.ok { color: var(--ok); } .hl-t.crit { color: var(--signal); } .hl-t.warn { color: var(--amber); }
+.hl-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.hl-list li { border-bottom: 1px solid var(--line); padding: 4px 0 6px; overflow-wrap: anywhere; font-size: 13.5px; }

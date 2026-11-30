@@ -851,7 +851,7 @@ function startSync(sites, full) {
 
 // ---------- router & shell ----------
 const NAV = [
-  ['today', 'Σήμερα', 'today'], ['flow', 'Ροή εργασίας', 'bolt'], ['fixes', 'Διορθώσεις', 'fixes'], ['products', 'Προϊόντα', 'products'], ['checks', 'Έλεγχοι καταλόγου', 'checks'], ['new', 'Νέα προϊόντα', 'new'],
+  ['today', 'Σήμερα', 'today'], ['flow', 'Ροή εργασίας', 'bolt'], ['fixes', 'Διορθώσεις', 'fixes'], ['products', 'Προϊόντα', 'products'], ['checks', 'Έλεγχοι καταλόγου', 'checks'], ['health', 'Υγεία καταλόγου', 'checks'], ['new', 'Νέα προϊόντα', 'new'],
   ['suppliers', 'Αντιπρόσωποι', 'suppliers'], ['market', 'Τιμές αγοράς', 'market'], ['learn', 'Ακρίβεια & εκμάθηση', 'check'], ['settings', 'Ρυθμίσεις', 'settings'],
 ];
 function parseHash() {
@@ -870,7 +870,7 @@ const SHORT = { today: 'Σήμερα', flow: 'Ροή', fixes: 'Διορθώσε�
 // the menu in four parts, by the kind of work (audit 23/11, phase 4) — every screen is still there
 const GROUPS = [
   ['Σήμερα', ['today']],
-  ['Εργασίες & Προϊόντα', ['flow', 'fixes', 'products', 'checks', 'new']],
+  ['Εργασίες & Προϊόντα', ['flow', 'fixes', 'products', 'checks', 'health', 'new']],
   ['Αγορά', ['market', 'learn', 'suppliers']],
   ['Σύστημα', ['system', 'settings']],
 ];

@@ -539,6 +539,20 @@ function shop() {
               ok(g2.blocked.length === 1 && /άλλο χρώμα/.test(g2.blocked[0].why), 'a photo the person marked «another colour» never goes to the site, even if approved');
               void P7;
             }
+            // (29/11 master §12) «Υγεία καταλόγου»: counts with their total, the products behind, compared with the one before
+            {
+              const CH = require(APP + '/lib/cataloghealth');
+              const v1 = CH.run();
+              const P15 = catalog.byId('sf').get(15); const keepB = P15.brand; P15.brand = '';
+              const v2 = CH.run();
+              const nb = v2.metrics.find((m) => m.id === 'no-brand');
+              const items = CH.items('no-brand', 'sf');
+              ok(v1.measured && v2.total > 0 && nb.n === v1.metrics.find((m) => m.id === 'no-brand').n + 1 && nb.trend === 'worse' && nb.before === nb.n - 1 && items.items.some((x) => x.id === 15),
+                'two measurements: «χωρίς μάρκα» one more → «επιδείνωση (ήταν …)», and the product is in its list', JSON.stringify(nb));
+              P15.brand = keepB;
+              const v3 = CH.run();
+              ok(v3.metrics.find((m) => m.id === 'no-brand').trend === 'better' && v3.metrics.every((m) => ['better', 'worse', 'same', 'none', 'unknown'].includes(m.trend)) && v3.metrics.length >= 18, 'brand back → «βελτίωση»; every figure has its trend');
+            }
             // why it was refused (29/11 master §11): kept on the decision, counted per source and field
             {
               const r2 = fixes.compute().items.find((c) => c.id === n2.id);

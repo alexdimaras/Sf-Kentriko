@@ -1,0 +1,128 @@
+'use strict';
+// SF Κέντρο — «Υγεία καταλόγου» (29/11 master §12–13): the real state of the whole catalog, in numbers and lists.
+//
+// One measurement = every product of both sites looked at, from what the program already knows (nothing searched,
+// nothing changed): brands, categories (lib/catstructure.js), variations and duplicates (lib/variantaudit.js), the
+// two sites side by side, the photos, the descriptions, the decisions to be looked at again, what the last check
+// would keep out of the file (fixes.exportGate). Each figure is a COUNT with its total — and the products behind it.
+// Kept: the last 60 measurements; each new one is compared with the one before: better · worse · the same · not
+// comparable (the figure did not exist then, or the catalog was not read).
+const store = require('./store');
+const U = require('./util');
+
+const KEY = 'catalog-health';
+const KEEP = 60;
+// what each figure means, and whether more is worse (all of them: these are problems)
+const METRICS = [
+  ['no-brand', 'Χωρίς μάρκα', 'brands'],
+  ['cat-none', 'Χωρίς κατηγορία', 'cats'], ['cat-general', 'Μόνο στη γενική κατηγορία', 'cats'], ['cat-parent', 'Χωρίς υποκατηγορία (μόνο σε γονική)', 'cats'],
+  ['cat-wrong-brand', 'Σε κατηγορία άλλης μάρκας', 'cats'], ['cat-brand-sub', 'Υπάρχει υποκατηγορία της μάρκας τους', 'cats'], ['cat-unlike', 'Κατηγορία διαφορετική από τα παρόμοια', 'cats'], ['cat-dup', 'Διπλές κατηγορίες', 'cats'],
+  ['dup', 'Πιθανά διπλότυπα (ίδιος τίτλος / κωδικός / EAN)', 'identity'], ['bad-ean', 'EAN με λάθος ψηφίο ελέγχου', 'identity'], ['title-fix', 'Τίτλοι προς διόρθωση', 'identity'],
+  ['var-crit', 'Λάθη σε παραλλαγές (διπλές, χωρίς τιμή, ίδια φωτο σε άλλα χρώματα)', 'variants'], ['var-info', 'Ελλείψεις σε παραλλαγές (φωτογραφίες, κωδικοί, EAN)', 'variants'],
+  ['no-photo', 'Χωρίς φωτογραφία', 'photos'], ['one-photo', 'Μόνο μία φωτογραφία', 'photos'], ['photo-pending', 'Φωτογραφίες που περιμένουν έλεγχο', 'photos'],
+  ['desc-weak', 'Χωρίς ή με πολύ σύντομη περιγραφή', 'content'],
+  ['twin-diff', 'Ίδιο προϊόν στα δύο sites με διαφορές (μάρκα / κωδικός / EAN / τίτλος)', 'sites'],
+  ['recheck', 'Εγκρίσεις που θέλουν νέα ματιά (αντίφαση / νεότερο εύρημα / παλιός κανόνας)', 'decisions'],
+  ['not-ready', 'Εγκεκριμένα που δεν περνούν τον τελικό έλεγχο', 'export'],
+];
+const LABEL = Object.fromEntries(METRICS.map(([id, l]) => [id, l]));
+const AREA = { brands: 'Μάρκες', cats: 'Κατηγορίες', identity: 'Ταυτότητα', variants: 'Παραλλαγές', photos: 'Φωτογραφίες', content: 'Περιεχόμενο', sites: 'Δύο sites', decisions: 'Εγκρίσεις', export: 'Εξαγωγή' };
+
+/** One measurement → { at, total, read: { sf, st }, metrics: { id: { n, items: [{ site, id, name, text }] } } } */
+function measure() {
+  const catalog = require('./catalog');
+  const fixes = require('./fixes');
+  const CS = require('./catstructure');
+  const VA = require('./variantaudit');
+  const m = Object.fromEntries(METRICS.map(([id]) => [id, { n: 0, items: [] }]));
+  const put = (id, site, p, text) => { const x = m[id]; x.n++; if (x.items.length < 400) x.items.push({ site, id: p.id, name: p.name || ('#' + p.id), text: text || '' }); };
+  let total = 0;
+  const read = {};
+  for (const site of catalog.SITES) {
+    const cat = catalog.load(site);
+    read[site] = cat.syncedAt || null;
+    if (!cat.syncedAt) continue;
+    const prods = cat.products.filter((p) => p.type !== 'variation');
+    total += prods.length;
+    for (const p of prods) {
+      if (!p.brand) put('no-brand', site, p);
+      const imgs = (p.images || []).length;
+      if (!imgs) put('no-photo', site, p); else if (imgs === 1) put('one-photo', site, p);
+      const dt = U.collapse(String(p.desc || '').replace(/<[^>]+>/g, ' '));
+      if (dt.length < 80) put('desc-weak', site, p, dt ? `${dt.length} χαρακτήρες` : 'χωρίς περιγραφή');
+    }
+    // categories
+    try {
+      const A = CS.audit(site);
+      const map = { none: 'cat-none', general: 'cat-general', 'parent-only': 'cat-parent', 'wrong-brand': 'cat-wrong-brand', 'brand-sub': 'cat-brand-sub', 'brand-new': 'cat-brand-sub', unlike: 'cat-unlike', 'dup-cat': 'cat-dup' };
+      for (const [k, list] of Object.entries(A.items)) for (const x of list) put(map[k], site, x, x.text);
+    } catch (e) { m['cat-none'].error = e.message; }
+    // variations and duplicates
+    try {
+      const V = VA.audit(site);
+      for (const x of V.issues) {
+        const id = ['dup-sku', 'dup-ean', 'dup-title'].includes(x.kind) ? 'dup' : x.kind === 'bad-ean' ? 'bad-ean' : x.level === 'crit' ? 'var-crit' : 'var-info';
+        put(id, site, x, x.text);
+      }
+    } catch (e) { m.dup.error = e.message; }
+  }
+  // the two sites side by side (the same product linked on both)
+  try {
+    const L = catalog.links();
+    const sf = catalog.byId('sf'), st = catalog.byId('st');
+    for (const [a, b] of L.sfToSt) {
+      const p = sf.get(a), q = st.get(b);
+      if (!p || !q) continue;
+      const d = [];
+      if (U.foldKey(p.brand || '') !== U.foldKey(q.brand || '') && p.brand && q.brand) d.push(`μάρκα ${p.brand} / ${q.brand}`);
+      if (p.sku && q.sku && U.normSku(p.sku) !== U.normSku(q.sku)) d.push(`κωδικός ${p.sku} / ${q.sku}`);
+      if (p.ean && q.ean && String(p.ean) !== String(q.ean)) d.push(`EAN ${p.ean} / ${q.ean}`);
+      if (U.foldKey(p.name) !== U.foldKey(q.name)) d.push('τίτλος');
+      if (d.length) put('twin-diff', 'sf', p, d.join(' · '));
+    }
+  } catch (e) { m['twin-diff'].error = e.message; }
+  // the proposals and decisions
+  try {
+    for (const c of fixes.compute().items) {
+      const p = { id: c.pid, name: c.name };
+      if (c.status === 'pending' && c.field === 'name') put('title-fix', c.site, p, String(c.to));
+      if (c.status === 'pending' && c.field === 'images') put('photo-pending', c.site, p);
+      if ((c.status === 'pending' && (c.prior && c.prior.status !== 'rejected' || c.oldRule)) || ((c.status === 'approved' || c.status === 'exported') && c.review)) put('recheck', c.site, p, c.label + (c.review ? ': νεότερο εύρημα' : c.oldRule ? ': παλιός κανόνας' : ': αντίφαση'));
+    }
+    for (const site of catalog.SITES) { const g = fixes.exportGate(site); for (const x of g.blocked.concat(g.held)) put('not-ready', site, { id: x.pid, name: x.name }, `${x.label}: ${x.why}`); }
+  } catch (e) { m.recheck.error = e.message; }
+  return { at: U.nowIso(), total, read, metrics: m };
+}
+
+/** A measurement, kept (numbers only in the history; the lists of the last one only). */
+function run() {
+  const r = measure();
+  const nums = Object.fromEntries(Object.entries(r.metrics).map(([id, x]) => [id, x.error ? null : x.n]));
+  store.update(KEY, { history: [] }, (d) => { d.history = (d.history || []).concat([{ at: r.at, total: r.total, read: r.read, nums }]).slice(-KEEP); d.last = r; return d; });
+  return view();
+}
+/** The last measurement compared with the one before → what the page shows. */
+function view() {
+  const d = store.read(KEY, null) || { history: [] };
+  const h = d.history || [];
+  const cur = h[h.length - 1], prev = h[h.length - 2];
+  if (!cur) return { measured: false, metrics: [], areas: AREA, history: [] };
+  const metrics = METRICS.map(([id, label, area]) => {
+    const n = cur.nums[id];
+    const before = prev ? prev.nums[id] : undefined;
+    const pct = cur.total ? Math.round((1000 * (n || 0)) / cur.total) / 10 : 0;
+    // (comparable only when both were measured and the catalogs were read both times)
+    const trend = n == null ? 'unknown' : before == null || !prev ? 'none' : n < before ? 'better' : n > before ? 'worse' : 'same';
+    return { id, label, area, n, pct, before: before == null ? null : before, trend, error: d.last && d.last.metrics[id] && d.last.metrics[id].error ? d.last.metrics[id].error : '' };
+  });
+  return { measured: true, at: cur.at, prevAt: prev ? prev.at : null, total: cur.total, read: cur.read, metrics, areas: AREA, history: h.slice(-20).map((x) => ({ at: x.at, total: x.total, nums: x.nums })) };
+}
+/** The products behind a figure (of the last measurement). */
+function items(id, site) {
+  const d = store.read(KEY, null) || {};
+  const x = d.last && d.last.metrics[id];
+  if (!x) return { id, label: LABEL[id] || id, n: 0, items: [] };
+  return { id, label: LABEL[id] || id, n: x.n, items: x.items.filter((i) => !site || i.site === site), shown: x.items.length };
+}
+
+module.exports = { measure, run, view, items, METRICS, KEY };
