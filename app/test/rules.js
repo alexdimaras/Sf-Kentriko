@@ -507,6 +507,21 @@ function shop() {
               ok(dh && dh.headingOnly && /^<h2>Φυσιγγια Winchester Super-X 27 Βολα<\/h2><p>Κειμενο που μενει ιδιο/i.test(U.stripTonos(dh.to.html)) && /ακολουθεί τον τίτλο/.test(dh.why), 'the title changes → the heading of the description follows it (Title Case); the text after it stays', dh && dh.to.html);
               P2b.desc = keepD; fixes.refreshProduct('sf', 2);
             }
+            // (29/11 master §9.3) a new product that is already there: by a variation's code, the same product under
+            // another title, the same model in another colour (a family: said, not held)
+            {
+              const D = require(APP + '/lib/drafts');
+              const p15 = catalog.byId('sf').get(15);
+              const dv = D.duplicates({ title: 'ΚΑΤΙ ΑΛΛΟ', code: '', variations: [{ sku: p15.sku }], fields: { brand: '' } });
+              const words = p15.name.split(' ');
+              const dx = D.duplicates({ title: words.slice(1).concat(words[0]).join(' '), code: '', variations: [], fields: { brand: p15.brand } });
+              const df = D.duplicates({ title: p15.name.replace(/ΜΑΥΡΟ|BLACK/, 'COYOTE'), code: '', variations: [], fields: { brand: p15.brand } });
+              const dol = D.duplicates({ title: p15.name.replace(/ΜΑΥΡΟ|BLACK/, 'ΛΑΔΙ'), code: '', variations: [], fields: { brand: p15.brand } });
+              ok(dol.some((x) => x.id === 16 && x.strong), 'ΛΑΔΙ = the OLIVE product already on the site (the same colour in another language): already there', JSON.stringify(dol));
+              ok(dv.some((x) => x.site === 'sf' && x.id === 15 && x.strong && /παραλλαγής/.test(x.how)), 'a new product whose variation has our code: «already there» (the export is held)', JSON.stringify(dv));
+              ok(dx.some((x) => x.id === 15 && x.strong && /άλλος τίτλος/.test(x.how)), 'the same product under another title (brand + model + colour): already there', JSON.stringify(dx) + ' ' + p15.name);
+              ok(df.some((x) => x.id === 15 && x.family && !x.strong), 'the same model in another colour: said as a family (maybe a variation of it), not held', JSON.stringify(df));
+            }
             // why it was refused (29/11 master §11): kept on the decision, counted per source and field
             {
               const r2 = fixes.compute().items.find((c) => c.id === n2.id);

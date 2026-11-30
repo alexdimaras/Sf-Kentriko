@@ -176,7 +176,7 @@ function fromWooVariation(v) {
   return { parent: v.parent, o: U.collapse(U.decodeEntities(String(v.variation || ''))).slice(0, 60), s: U.decodeEntities(v.sku || '').trim(), g: gtinOf(v.global_unique_id || ''), p: f(pr.price), r: f(pr.regular_price) > f(pr.price) ? f(pr.regular_price) : 0, st: v.is_in_stock !== false };
 }
 /** Group variations by product: kept only for products whose variations differ in COLOUR (sizes alone: one product). */
-function attachVariants(items, variations) {
+function attachVariants(items, variations, all) {
   const mk = require('./market');
   const by = new Map();
   for (const v of variations) { if (!v || !v.parent) continue; if (!by.has(v.parent)) by.set(v.parent, []); by.get(v.parent).push(v); }
@@ -185,8 +185,10 @@ function attachVariants(items, variations) {
     const vs = by.get(p.id);
     if (!vs || vs.length < 2) continue;
     const cols = new Set(vs.map((v) => [...mk.coloursOf(v.o)].sort().join('+')).filter(Boolean));
-    if (cols.size < 2) continue;
-    p.v = vs.slice(0, 40).map((v) => ({ o: v.o, s: v.s, g: v.g, p: v.p, r: v.r, st: v.st }));
+    // (a SUPPLIER's catalog keeps every variation, sizes too: its codes, EANs and prices per variation are the price
+    //  list — 29/11 master §9.2; a competitor's keeps only colours, to spare the memory)
+    if (cols.size < 2 && !all) continue;
+    p.v = vs.slice(0, all ? 120 : 40).map((v) => ({ o: v.o, s: v.s, g: v.g, p: v.p, r: v.r, st: v.st }));
     n++;
   }
   return n;
@@ -202,7 +204,7 @@ async function wooColourVariants(c, items, gap, H, opts) {
   const rest = [];
   for (let pg = 2; pg <= pages; pg++) rest.push(pg);
   await http.pool(rest, 2, async (pg) => { const r = await http.getJson(url(pg), { gap, timeout: 60000, retries: 2, headers: H, signal: opts.signal }); for (const v of (Array.isArray(r.json) ? r.json : [])) all.push(fromWooVariation(v)); }, opts.cancelled);
-  return attachVariants(items, all);
+  return attachVariants(items, all, String(c.id || '').startsWith('sup-'));
 }
 
 async function syncShopify(c, prev, opts) {

@@ -619,6 +619,27 @@ const section = (t) => console.log('\n' + t);
       'the heading of a description (<h2> or <p><strong>) is found and replaced alone — the rest stays as it is');
   }
 
+  section('Τιμοκατάλογοι: ίδιος κωδικός σε πολλές γραμμές, χρώματα, μεγέθη, ΦΠΑ, ό,τι λείπει από νέο αρχείο (29/11 master §9)');
+  {
+    const PL = require(APP + '/lib/pricelist');
+    const SUP = require(APP + '/lib/suppliers');
+    const sv = SUP.save({ name: 'Δοκιμαστικός αντιπρόσωπος', brands: ['PENTAGON'] });
+    const sid = sv.id || (SUP.list ? SUP.list().find((x) => x.name === 'Δοκιμαστικός αντιπρόσωπος').id : '');
+    const csv = (rows) => ({ base64: Buffer.from(['Κωδικός;Περιγραφή;Χρώμα;Μέγεθος;Τιμή'].concat(rows).join('\n'), 'utf8').toString('base64'), fileName: 'list.csv' });
+    await PL.preview(sid, csv(['K16110;ΣΑΚΙΔΙΟ KYLER;Μαύρο;;80', 'K16110;ΣΑΚΙΔΙΟ KYLER;Λαδί;;82', 'K16110;ΣΑΚΙΔΙΟ KYLER;Coyote;;82', 'K05007;ΠΑΝΤΕΛΟΝΙ RANGER;Μαύρο;M;45', 'K05007;ΠΑΝΤΕΛΟΝΙ RANGER;Μαύρο;L;47', 'K05007;ΠΑΝΤΕΛΟΝΙ RANGER;Μαύρο;L;47', 'H100;ΚΑΠΕΛΟ;;;12']));
+    const map = { code: 'Κωδικός', name: 'Περιγραφή', color: 'Χρώμα', size: 'Μέγεθος', price: 'Τιμή' };
+    const r1 = PL.importList(sid, { mapping: map, priceKind: 'retail', vatIncluded: true });
+    const items = PL.rawItems(sid);
+    ok(r1.items === 6 && r1.dupRows === 1 && items.filter((x) => x.code === 'K16110').length === 3 && items.filter((x) => x.code === 'K05007').map((x) => x.size + ':' + x.price).sort().join() === 'L:47,M:45' && items.find((x) => x.code === 'H100').key === 'c:H100',
+      'the same code on 3 lines (3 colours) and on 2 sizes: every line kept with its colour / size / price (they used to be one); the exact same line twice counted once; a code on one line keeps its old key', JSON.stringify(r1));
+    await PL.preview(sid, csv(['K16110;ΣΑΚΙΔΙΟ KYLER;Μαύρο;;81', 'K16110;ΣΑΚΙΔΙΟ KYLER;Λαδί;;82', 'H100;ΚΑΠΕΛΟ;;;12']));
+    const r2 = PL.importList(sid, { mapping: map, priceKind: 'retail', vatIncluded: true });
+    const saved = require(APP + '/lib/store').read('pricelist-' + sid, {});
+    ok(r2.diff.price === 1 && r2.diff.gone === 3 && saved.gone.some((x) => x.code === 'K05007') && PL.rawItems(sid).length === 3, 'a new file: the black one\'s price changed (80 → 81) · what is not in it is kept apart as «gone», never deleted', JSON.stringify(r2.diff));
+    ok(PL.splitOption('Χρώμα: Μαύρο, Μέγεθος: XL').color === 'Μαύρο' && PL.splitOption('Coyote / 42').size === '42', 'a variation of a supplier\'s catalog: its colour and size');
+    ok(PL.vatCheck([], { priceKind: 'retail', vatIncluded: true }).warn === '', 'the VAT setting is checked only with enough products to compare (never a guess)');
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);

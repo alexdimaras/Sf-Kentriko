@@ -187,18 +187,38 @@ function checksFor(d) {
   return out;
 }
 
+// (29/11 master §9.3) before a new product is made: is it already there — with this code, a code / EAN of one of its
+// variations, the same EAN, the same product under another title (the matching of the research: brand + model +
+// colour), or the same model in another colour / size (a family: then it may be a variation of that product)?
+// strong = the export is held (the same product would be made twice); family = said, for a person to decide.
 function duplicates(d) {
   const catalog = require('./catalog');
+  const market = require('./market');
   const out = [];
   const code = U.normSku(d.code || d.sku || '');
   const tk = U.foldKey(d.title);
+  const vcodes = new Set((d.variations || []).map((v) => U.normSku(v.sku || '')).filter((x) => x.length >= 4));
+  const eans = new Set([d.ean].concat((d.variations || []).map((v) => v.ean)).map((x) => String(x || '').replace(/\D/g, '')).filter((x) => x.length >= 8));
+  const brand = (d.fields && d.fields.brand) || '';
+  const our = { name: d.title || '', brand, sku: d.code || '', price: Number(d.price) || 0, ean: d.ean || '' };
+  let keys = [];
+  try { keys = market.features({ name: d.title || '', brand }).keys.filter((k) => k.length >= 3); } catch (_) { keys = []; }
   for (const site of ['sf', 'st']) {
+    let found = null, family = null;
     for (const p of catalog.load(site).products) {
       let how = '';
+      const pid = p.type === 'variation' ? p.parent : p.id;
       if (code.length >= 4 && p.sku && U.normSku(p.sku) === code) how = 'ίδιος κωδικός';
+      else if (p.sku && vcodes.has(U.normSku(p.sku))) how = 'ίδιος κωδικός παραλλαγής';
+      else if (p.ean && eans.has(String(p.ean).replace(/\D/g, ''))) how = 'ίδιο EAN';
       else if (p.type !== 'variation' && tk && U.foldKey(p.name) === tk) how = 'ίδιος τίτλος';
-      if (how) { out.push({ site, id: p.type === 'variation' ? p.parent : p.id, name: p.name, how }); break; }
+      else if (p.type !== 'variation' && keys.length && keys.some((k) => U.foldKey(p.name).includes(k))) {
+        // (the same matching as the research: «exact» = the same product under another title; «family» = another colour)
+        try { const m = market.score(our, { name: p.name, sku: p.sku || '', brand: p.brand || '', price: p.price || 0, ean: p.ean || '' }).match; if (m === 'exact') how = 'ίδιο προϊόν, άλλος τίτλος'; else if (m === 'family' && !family) family = { site, id: pid, name: p.name, how: 'ίδιο μοντέλο, άλλο χρώμα / μέγεθος (μήπως παραλλαγή του;)', family: true }; } catch (_) { /* fine */ }
+      }
+      if (how) { found = { site, id: pid, name: p.name, how, strong: how !== 'ίδιος τίτλος' }; break; }
     }
+    if (found) out.push(found); else if (family) out.push(family);
   }
   return out;
 }
@@ -428,8 +448,8 @@ function exportDrafts(ids, site) {
   for (const d of all.filter((x) => ids.includes(x.id))) {
     if (!d.sites[site]) { skipped.push({ name: d.title, why: 'Δεν είναι επιλεγμένο για αυτό το site.' }); continue; }
     if (site === 'st' && d.ads === 'banned') { skipped.push({ name: d.title, why: 'Δεν επιτρέπεται στις διαφημίσεις (' + (d.adsWhy || 'όπλα/φυσίγγια') + ').' }); continue; }
-    const dup = duplicates(d).find((x) => x.site === site && x.how === 'ίδιος κωδικός');
-    if (dup) { skipped.push({ name: d.title, why: 'Υπάρχει ήδη με τον ίδιο κωδικό: ' + dup.name }); continue; }
+    const dup = duplicates(d).find((x) => x.site === site && x.strong);
+    if (dup) { skipped.push({ name: d.title, why: `Υπάρχει ήδη (${dup.how}): ${dup.name}` }); continue; }
     pick.push(d);
   }
   if (!pick.length) throw new Error(skipped.length ? 'Κανένα προϊόν για αυτό το site: ' + skipped.map((x) => x.name + ' — ' + x.why).join(' · ') : 'Δεν υπάρχουν προϊόντα για αυτό το site.');
@@ -440,4 +460,4 @@ function exportDrafts(ids, site) {
   return { csv: res.csv, count: pick.length, skipped };
 }
 
-module.exports = { list, get, create, update, remove, fromExtract, fromPricelist, fromPricelistRich, suggestCategories, typeSuggestions, exportDrafts, derive, refreshAll, guessType, translateColor, buildTitle };
+module.exports = { duplicates, list, get, create, update, remove, fromExtract, fromPricelist, fromPricelistRich, suggestCategories, typeSuggestions, exportDrafts, derive, refreshAll, guessType, translateColor, buildTitle };

@@ -234,15 +234,22 @@ function importList(supplierId, opts) {
   const TEXT = new Set(['name', 'brand', 'code', 'category', 'color', 'size']);
   const get = (r, f) => { const v = mapping[f] ? String(r[mapping[f]] == null ? '' : r[mapping[f]]).trim() : ''; return v && TEXT.has(f) && v.indexOf('&') >= 0 ? U.untexturize(U.decodeEntities(v)).trim() : v; };
   const items = [];
-  const seen = new Set();
+  const seen = new Map();
+  let dupRows = 0, conflicts = 0;
+  // (29/11 master §9.2) the identity of a line: its code — and, when the same code is on several lines (one model in
+  // colours / sizes), its colour and size too: no line of another colour or size is lost any more. A code that is
+  // on one line only keeps the key it always had (the versions compare as before).
+  const codeCount = new Map();
+  for (const r of parsed.rows) { const c0 = U.normSku(get(r, 'code')); if (c0) codeCount.set(c0, (codeCount.get(c0) || 0) + 1); }
   for (const r of parsed.rows) {
     const code = get(r, 'code');
     const name = U.collapse(get(r, 'name'));
     const price = U.parseNumber(get(r, 'price'));
     if (!code && !name) continue;
-    const k = code ? 'c:' + U.normSku(code) : 'n:' + U.foldKey(name) + '|' + get(r, 'size') + '|' + get(r, 'color');
-    if (seen.has(k)) continue;
-    seen.add(k);
+    const vk = U.foldKey(get(r, 'color')) + '|' + U.foldKey(get(r, 'size'));
+    const k = code ? 'c:' + U.normSku(code) + (codeCount.get(U.normSku(code)) > 1 ? '|' + vk : '') : 'n:' + U.foldKey(name) + '|' + get(r, 'size') + '|' + get(r, 'color');
+    if (seen.has(k)) { dupRows++; if (Math.abs((seen.get(k) || 0) - U.r2(price)) > 0.009) conflicts++; continue; }
+    seen.set(k, U.r2(price));
     items.push({
       key: k, code, ean: get(r, 'ean').replace(/\D/g, ''), name, brand: get(r, 'brand'), price: U.r2(price),
       category: get(r, 'category'), desc: get(r, 'desc'), images: get(r, 'images').split(/[,|;\s]+/).filter((x) => /^https?:\/\//i.test(x)).slice(0, 12),
@@ -250,7 +257,7 @@ function importList(supplierId, opts) {
       prevPrice: prevPrices[k] != null ? prevPrices[k] : null,
     });
   }
-  const data = { importedAt: U.nowIso(), fileName: parsed.fileName, source: opts.url ? { url: opts.url } : { file: parsed.fileName }, mapping, priceKind: opts.priceKind === 'cost' ? 'cost' : 'retail', vatIncluded: !!opts.vatIncluded, items };
+  const data = { importedAt: U.nowIso(), fileName: parsed.fileName, source: opts.url ? { url: opts.url } : { file: parsed.fileName }, mapping, priceKind: opts.priceKind === 'cost' ? 'cost' : 'retail', vatIncluded: !!opts.vatIncluded, items, dupRows, conflicts, vatCheck: vatCheck(items, opts) };
   const diff = saveVersion(supplierId, data);
   pending.delete(supplierId);
   // remember feed link on the supplier for one-click refresh
@@ -260,7 +267,30 @@ function importList(supplierId, opts) {
     if (s && s.feedUrl !== opts.url) sup.save(Object.assign({}, s, { feedUrl: opts.url }));
   }
   const changed = items.filter((i) => i.prevPrice != null && Math.abs(i.prevPrice - i.price) > 0.009).length;
-  return { items: items.length, changed, diff: diff.counts, version: data.version };
+  return { items: items.length, changed, diff: diff.counts, version: data.version, dupRows, conflicts, vatCheck: data.vatCheck };
+}
+/**
+ * (29/11 master §9.4) Does the VAT setting of the list look right? Compared with OUR retail prices of the same codes:
+ * a list said «with VAT» whose prices are about our price ÷ 1.24, or «without VAT» whose prices are about ours, is
+ * probably set the wrong way — said, never changed by itself. → { checked, ratio, warn }
+ */
+function vatCheck(items, opts) {
+  try {
+    const catalog = require('./catalog');
+    const ours = new Map();
+    for (const site of catalog.SITES) for (const p of catalog.load(site).products) if (p.sku && Number(p.price) > 0) ours.set(U.normSku(p.sku), Number(p.price));
+    const rs = [];
+    for (const it of items) { const o = ours.get(U.normSku(it.code || '')); if (o && it.price > 0) rs.push(it.price / o); }
+    if (rs.length < 5) return { checked: rs.length, ratio: null, warn: '' };
+    rs.sort((a, b) => a - b);
+    const med = rs[Math.floor(rs.length / 2)];
+    const retail = opts.priceKind !== 'cost';
+    let warn = '';
+    if (retail && opts.vatIncluded && med > 0.76 && med < 0.84) warn = `Οι τιμές της λίστας είναι περίπου οι δικές μας ÷ 1,24 (διάμεσος ${med.toFixed(2)}): μάλλον είναι ΧΩΡΙΣ ΦΠΑ, ενώ δηλώθηκε «με ΦΠΑ».`;
+    else if (retail && !opts.vatIncluded && med > 0.95 && med < 1.06) warn = `Οι τιμές της λίστας είναι περίπου ίσες με τις δικές μας λιανικές (διάμεσος ${med.toFixed(2)}): μάλλον είναι ΜΕ ΦΠΑ, ενώ δηλώθηκε «χωρίς ΦΠΑ».`;
+    else if (!retail && med > 1.05) warn = `Το «κόστος» της λίστας είναι πάνω από τις δικές μας τιμές πώλησης (διάμεσος ${med.toFixed(2)}): μάλλον είναι λιανική, όχι κόστος.`;
+    return { checked: rs.length, ratio: Math.round(med * 100) / 100, warn };
+  } catch (_) { return { checked: 0, ratio: null, warn: '' }; }
 }
 
 // ---------- Automatic sources: feed link, the supplier's own catalog (public or B2B login) ----------
@@ -313,6 +343,18 @@ async function fromCatalog(supplierId, job) {
   const items = [];
   const seen = new Set();
   for (const c of cat.products) {
+    // (29/11 master §9.2) a product with variations: ONE line per variation, with its own code, EAN, colour / size,
+    // price and stock — the model's code kept as the group (they used to be one line: the variations were lost)
+    if (Array.isArray(c.v) && c.v.length) {
+      for (const v of c.v) {
+        const cs = splitOption(v.o);
+        const k = v.s ? 'c:' + U.normSku(v.s) : 'v:' + (c.s ? U.normSku(c.s) : U.foldKey(c.n)) + '|' + U.foldKey(v.o);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        items.push({ key: k, code: v.s || '', ean: v.g || '', name: c.n, brand: c.b || '', price: U.r2(v.p || c.p), category: '', desc: '', images: c.i ? [c.i] : [], url: c.u, color: cs.color, size: cs.size, variant: v.o || '', group: c.s || '', stock: v.st === false ? 'όχι' : 'ναι', prevPrice: prevPrices[k] != null ? prevPrices[k] : null });
+      }
+      continue;
+    }
     const k = c.s ? 'c:' + U.normSku(c.s) : 'n:' + U.foldKey(c.n);
     if (seen.has(k)) continue;
     seen.add(k);
@@ -327,6 +369,22 @@ async function fromCatalog(supplierId, job) {
   return { items: items.length, changed, b2b, diff: diff.counts, version: (store.read('pricelist-' + supplierId, {}) || {}).version };
 }
 
+/** «Χρώμα: Μαύρο, Μέγεθος: XL» / «Black / XL» → { color, size } (what each part is: by its name, else by what it says). */
+function splitOption(o) {
+  const out = { color: '', size: '' };
+  const s = String(o || '');
+  const named = s.split(/,\s*(?=[^,:]+:)/).map((x) => x.split(/:\s*/)).filter((x) => x.length >= 2);
+  if (named.length) {
+    for (const [n, v] of named) { if (!out.color && /χρ[ωώ]μα|colou?r|farbe/i.test(n)) out.color = v.trim(); else if (!out.size && /μ[εέ]γεθ|size|νούμερο|grö|taille/i.test(n)) out.size = v.trim(); }
+    return out;
+  }
+  for (const part of s.split(/\s*\/\s*/)) {
+    if (!part) continue;
+    if (!out.color && require('./market').coloursOf(part).size) out.color = part.trim();
+    else if (!out.size && /^(XXS|XS|S|M|L|XL|XXL|XXXL|[2-6]XL|\d{1,3}([.,]\d)?|\d{1,3}\s?(CM|MM|L|LT))$/i.test(part.trim())) out.size = part.trim();
+  }
+  return out;
+}
 /** Everything automatic for one supplier (used by the daily run). */
 async function refresh(supplierId, job) {
   const sup = require('./suppliers').get(supplierId);
@@ -490,4 +548,4 @@ function info(supplierId) {
 }
 function rawItems(supplierId) { const l = store.read('pricelist-' + supplierId, null); return l ? l.items : []; }
 
-module.exports = { versions, diffVersions, saveVersion, GONE_DAYS, refreshFeed, fromCatalog, refresh, refreshCosts, autoSources, smartMatch, preview, importList, compare, storeCosts, info, rawItems, FIELD_LABELS, retailFor, rowsFromBuffer, guessMapping };
+module.exports = { splitOption, vatCheck, versions, diffVersions, saveVersion, GONE_DAYS, refreshFeed, fromCatalog, refresh, refreshCosts, autoSources, smartMatch, preview, importList, compare, storeCosts, info, rawItems, FIELD_LABELS, retailFor, rowsFromBuffer, guessMapping };

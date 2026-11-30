@@ -399,6 +399,9 @@
         try {
           const r = await POST('/api/pricelist/import', { supplierId: s.id, mapping: m, priceKind: kind.split('-')[0], vatIncluded: kind.endsWith('-vat'), url });
           toast(r.diff && r.version > 1 ? `Έκδοση ${r.version}: ${fmt.num(r.items)} κωδικοί · +${fmt.num(r.diff.added)} νέα · ${fmt.num(r.diff.price)} αλλαγές τιμής · ${fmt.num(r.diff.stock)} διαθεσιμότητα · ${fmt.num(r.diff.gone)} δεν εμφανίζονται (κρατιούνται).` : `Φορτώθηκαν ${fmt.num(r.items)} κωδικοί${r.changed ? `, ${r.changed} με αλλαγή τιμής από την προηγούμενη φορά` : ''}.`);
+          // (29/11 master §9) what the import found worth a look: a VAT setting that looks wrong, the same line twice
+          if (r.vatCheck && r.vatCheck.warn) toast('Έλεγχος ΦΠΑ: ' + r.vatCheck.warn + ' Έλεγξε τη ρύθμιση και φόρτωσε ξανά.', { err: true, ms: 15000 });
+          if (r.dupRows) toast(`${fmt.plural(r.dupRows, 'γραμμή υπήρχε', 'γραμμές υπήρχαν')} δύο φορές (ίδιος κωδικός, χρώμα, μέγεθος)` + (r.conflicts ? ` · ${r.conflicts} με διαφορετική τιμή: κρατήθηκε η πρώτη` : '') + '.', { ms: 10000 });
           openSupplier(s.id, 'pricelist');
         } catch (e) { fail(e); }
       })));
