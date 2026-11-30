@@ -499,6 +499,14 @@ function shop() {
             P2.name = keepName; fixes.refreshProduct('sf', 2);
             fixes.decide([n2.id], 'pending', 'alex');
             ok(fixes.compute().items.find((c) => c.id === n2.id).status === 'pending' && fixes.compute().items.find((c) => c.id === n2.id).to === n2.to, 'back as it was (undo)');
+            // (29/11 master §7.2) the description's heading follows the title; the rest stays
+            {
+              const P2b = catalog.byId('sf').get(2); const keepD = P2b.desc;
+              P2b.desc = '<h2>Winchester Super-X 27 Βολα</h2><p>Κείμενο που μένει ίδιο, με τα χαρακτηριστικά του.</p>'; fixes.refreshProduct('sf', 2);
+              const dh = fixes.compute().items.find((c) => c.site === 'sf' && c.pid === 2 && c.field === 'desc');
+              ok(dh && dh.headingOnly && /^<h2>Φυσιγγια Winchester Super-X 27 Βολα<\/h2><p>Κειμενο που μενει ιδιο/i.test(U.stripTonos(dh.to.html)) && /ακολουθεί τον τίτλο/.test(dh.why), 'the title changes → the heading of the description follows it (Title Case); the text after it stays', dh && dh.to.html);
+              P2b.desc = keepD; fixes.refreshProduct('sf', 2);
+            }
             // why it was refused (29/11 master §11): kept on the decision, counted per source and field
             {
               const r2 = fixes.compute().items.find((c) => c.id === n2.id);

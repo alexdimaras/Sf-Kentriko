@@ -445,7 +445,33 @@ function titleFix(p, ctx) {
     // (a kind just put first by these rules: sure; an existing title renamed: for a look — 89 titles start «ΣΗΜΑ» today)
     steps.push({ kind: 'term', why: `Λέξη του καταστήματος: «${pref.to}», όχι «${first}» (${pref.source})`, level: steps.some((x) => x.kind === 'typefirst') ? 'high' : 'medium' });
   }
+  // (29/11 master §7) the brand in the title, when it is the product's filed brand (the site's brand field) and the title
+  // does not write it: after the kind (ΠΑΝΤΕΛΟΝΙ RANGER 2.0 → ΠΑΝΤΕΛΟΝΙ PENTAGON RANGER 2.0). Never a brand guessed, never
+  // twice (MIL-TEC = MILTEC), never a Greek «brand» (the shop's own words), never a brand that is a word of the kind
+  const bt = brandToAdd(t, p);
+  if (bt) { t = bt.title; steps.push({ kind: 'brand', why: `Η μάρκα στον τίτλο (${bt.brand}, η μάρκα του προϊόντος στο site), όπως σε όλα τα προϊόντα: ΕΙΔΟΣ ΜΑΡΚΑ ΜΟΝΤΕΛΟ`, level: bt.sure ? 'high' : 'medium' }); }
   return { fix: U.collapse(t), steps };
+}
+function brandToAdd(t, p) {
+  const brand = U.collapse(String(p.brand || '')).toUpperCase();
+  // (only a brand FILED on the site — its brand field / brand attribute: «γνωστή και επιβεβαιωμένη»)
+  if (!brand || /[\u0370-\u03ff]/.test(brand) || !p.brandSource || !/^(brands|attr)/.test(p.brandSource)) return null;
+  const sq = (s) => U.foldKey(s).replace(/[^A-Z0-9Α-Ω]/g, '');
+  const b = sq(brand);
+  if (b.length < 2) return null;
+  const words = t.split(/\s+/);
+  const tsq = sq(t);
+  // already there: the whole brand, or its first word (5.11 of «5.11 TACTICAL», HELIKON of «HELIKON-TEX»)
+  const first = sq(brand.split(/[\s-]+/)[0] || '');
+  if (tsq.includes(b) || (first.length >= 3 && words.some((w) => sq(w) === first || sq(w).startsWith(first)))) return null;
+  // after the kind: the Greek words the title starts with
+  let k = 0;
+  while (k < words.length && /^[\u0370-\u03ff]+$/.test(U.greekUpper(words[k]).replace(/[^\u0370-\u03ffA-Z]/g, '') || 'x') && /[\u0370-\u03ff]/.test(words[k])) k++;
+  if (!k) return null; // (no kind first: the kind rule comes first — a title of Latin words only is left as it is)
+  if (k === words.length) k = 1; // (only Greek words: after the kind, before the colour — ΣΑΚΙΔΙΟ X ΜΑΥΡΟ)
+  if (words.slice(0, k).some((w) => sq(w) === b)) return null;
+  // (sure when the brand is the site's brand field and a model in Latin letters follows the kind; else for a look)
+  return { title: U.collapse(words.slice(0, k).concat([brand], words.slice(k)).join(' ')), brand, sure: p.brandSource === 'brands' && k < words.length };
 }
 
 // ---------- results: the heavy raw list, and the "ignore" marks laid over it ----------
@@ -557,4 +583,4 @@ function ignoredItems(checkId) {
   return keys.map((k) => { const [site, id] = k.split(':'); const p = catalog.load(site).products.find((x) => x.id === Number(id)); return p ? { site, id: p.id, name: p.name, sku: p.sku } : { site, id: Number(id), name: '(δεν υπάρχει πια)' }; });
 }
 
-module.exports = { codesInTitle, catalogCodes, warmWords, setWords, wordsForSave, run, raw, rebuild, setRaw, setLazy, isDirty, cached, invalidate, fixFile, get, setIgnored, ignoredItems, wordStats, titleContext, titleFix, typeSuggester, ignored };
+module.exports = { brandToAdd, codesInTitle, catalogCodes, warmWords, setWords, wordsForSave, run, raw, rebuild, setRaw, setLazy, isDirty, cached, invalidate, fixFile, get, setIgnored, ignoredItems, wordStats, titleContext, titleFix, typeSuggester, ignored };

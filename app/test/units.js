@@ -605,6 +605,20 @@ const section = (t) => console.log('\n' + t);
       'the whole catalog: no category · only the general one · only a parent with subcategories · a GLOCK in the CZ category · the same category twice', JSON.stringify(A.counts));
   }
 
+  section('Τίτλοι: η μάρκα στον τίτλο · η επικεφαλίδα της περιγραφής (29/11 master §7)');
+  {
+    const ch = require(APP + '/lib/checks'), fx = require(APP + '/lib/fixes');
+    const B = (t, brand, src) => ch.brandToAdd(t, { brand, brandSource: src });
+    ok(B('ΠΑΝΤΕΛΟΝΙ RANGER 2.0', 'Pentagon', 'brands').title === 'ΠΑΝΤΕΛΟΝΙ PENTAGON RANGER 2.0' && B('ΠΑΝΤΕΛΟΝΙ RANGER 2.0', 'Pentagon', 'brands').sure && B('ΗΜΙΑΥΤΟΜΑΤΗ ΚΑΡΑΜΠΙΝΑ M4 S90', 'BENELLI', 'attr:Μάρκα').title === 'ΗΜΙΑΥΤΟΜΑΤΗ ΚΑΡΑΜΠΙΝΑ BENELLI M4 S90',
+      'the filed brand goes after the kind (ΠΑΝΤΕΛΟΝΙ PENTAGON RANGER 2.0 · ΗΜΙΑΥΤΟΜΑΤΗ ΚΑΡΑΜΠΙΝΑ BENELLI M4 S90)');
+    ok(!B('ΠΑΝΤΕΛΟΝΙ PENTAGON RANGER', 'PENTAGON', 'brands') && !B('ΣΑΚΙΔΙΟ MILTEC ASSAULT', 'MIL-TEC', 'brands') && !B('ΜΠΟΥΦΑΝ 5.11 SABRE', '5.11 TACTICAL', 'brands') && !B('ΦΑΚΟΣ MH40', 'NITECORE', '') && !B('ΣΑΚΙΔΙΟ ΣΤΡΑΤΟΥ', 'ΕΛΛΗΝΙΚΟΣ', 'brands') && !B('NITECORE MH40', 'NITECORE', 'brands'),
+      'never twice (MIL-TEC = MILTEC, 5.11), never a brand not filed on the site, never a Greek «brand», never without a kind first');
+    ok(B('ΣΑΚΙΔΙΟ ΜΑΥΡΟ', 'ACME', 'brands').title === 'ΣΑΚΙΔΙΟ ACME ΜΑΥΡΟ', 'only Greek words: after the kind, before the colour');
+    const hd = fx.descHeading('<h2>Φακός Nitecore Mh40</h2><p>Κείμενο που μένει.</p>');
+    ok(hd && hd.text === 'Φακός Nitecore Mh40' && hd.before + 'X' + hd.after === '<h2>X</h2><p>Κείμενο που μένει.</p>' && fx.descHeading('<p><strong>Παντελόνι Ranger</strong></p><ul><li>a</li></ul>').text === 'Παντελόνι Ranger' && !fx.descHeading('<p>Κείμενο</p>'),
+      'the heading of a description (<h2> or <p><strong>) is found and replaced alone — the rest stays as it is');
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);

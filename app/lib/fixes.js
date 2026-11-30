@@ -149,6 +149,16 @@ function buildDesc(p, data, own, fixedName) {
   if (s.newProduct.footer && !have.includes(U.foldKey(s.newProduct.footer).slice(0, 30))) html += `<p>${U.escapeHtml(s.newProduct.footer)}</p>`;
   return html;
 }
+/** The heading the description starts with (<h1-6> or <p><strong>) → { text, before, after } (the html around its text), or null. */
+function descHeading(html0) {
+  const html = String(html0 || '');
+  const m = html.match(/^(\s*<(h[1-6])\b[^>]*>\s*)([^<]{2,200}?)(\s*<\/\2>)/i) || html.match(/^(\s*<p\b[^>]*>\s*<strong>\s*)([^<]{2,200}?)(\s*<\/strong>\s*<\/p>)/i);
+  if (!m) return null;
+  const parts = m.length === 5 ? [m[1], m[3], m[4]] : [m[1], m[2], m[3]];
+  const text = U.collapse(U.decodeEntities(parts[1]));
+  if (!text) return null;
+  return { text, before: parts[0], after: parts[2] + html.slice(m[0].length) };
+}
 /** Short description: the 3–6 facts a customer looks for next to the price. */
 function buildShort(p, data, sizes) {
   const facts = [];
@@ -679,6 +689,18 @@ function proposalsFor0(site, p, C) {
       const html = buildDesc(p, Object.assign({}, found.data, found.data.descHtmlEl ? { descHtml: found.data.descHtmlEl } : {}), need.hasOwn, fixedName);
       const englishSrc = !found.data.descHtmlEl && greekShare(stripText(found.data.descHtml)) < 0.3;
       add(Object.assign({}, base, { field: 'desc', lazyFrom: true, to: { html, meta: seo ? metaOf(html) : '' }, why: need.descWhy + '.' + (englishSrc ? ' Το κείμενο του αντιπροσώπου είναι στα αγγλικά: μετάφρασέ το (AI) ή κράτα το.' : '') + (found.data.descHtmlEl ? ' Μετάφραση με AI: διάβασέ τη πριν την έγκριση.' : ''), source: found.src, level: found.src.level === 'high' && !englishSrc && !found.data.descHtmlEl ? 'high' : 'medium', english: englishSrc }));
+    }
+    // (29/11 master §7.2) the heading at the start of the description says the title (in Title Case): when the title
+    // changes — or the heading says something else — the heading follows it; the rest of the description stays as it is
+    if (!list.some((c) => c.field === 'desc')) {
+      const hd = descHeading(p.desc);
+      const target = U.titleCase(fixedName || p.name, require('./catalog').accents());
+      if (hd && U.foldKey(hd.text) !== U.foldKey(target) && hd.text.length < 200) {
+        const html = hd.before + U.escapeHtml(target) + hd.after;
+        add(Object.assign({}, base, { field: 'desc', lazyFrom: true, to: { html, meta: seo ? metaOf(html) : '' }, headingOnly: true,
+          why: `Η επικεφαλίδα της περιγραφής λέει «${hd.text}»· ακολουθεί τον τίτλο${fixedName ? ' (που διορθώνεται)' : ''}: «${target}». Το υπόλοιπο κείμενο μένει ίδιο.`,
+          source: { kind: 'rule', label: 'Κανόνας: η επικεφαλίδα της περιγραφής = ο τίτλος' }, level: U.foldKey(hd.text) === U.foldKey(p.name) || U.foldKey(hd.text) === U.foldKey(fixedName || '') ? 'high' : 'medium' }));
+      }
     }
     if (need.short && found && found.data) {
       const sh = buildShort(p, found.data, sizesOf(site, p));
@@ -1655,4 +1677,4 @@ function summary() {
   } catch (e) { return { pending: 0, sure: 0, approved: 0, exported: 0, products: 0, error: e.message }; }
 }
 
-module.exports = { REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };
+module.exports = { descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };
