@@ -548,6 +548,28 @@ const section = (t) => console.log('\n' + t);
     ok(busy.used === 'normal' && /δουλεύεις στο PC/.test(busy.reason) && free.used === 'boost' && free.slots > busy.slots, '«Ενίσχυση» while someone works on the PC → «Κανονική»; free again (or night) → «Ενίσχυση»', JSON.stringify([busy.slots, free.slots]));
   }
 
+  section('Οικογένειες που είναι ήδη μεταβλητές · διπλότυπα (29/11 master §4)');
+  {
+    const VA = require(APP + '/lib/variantaudit');
+    const P = [
+      { id: 1, type: 'variable', name: 'ΣΑΚΙΔΙΟ PENTAGON KYLER 36L', sku: 'K16110' },
+      { id: 11, type: 'variation', parent: 1, varLabel: 'Χρώμα: Μαύρο', sku: 'K16110-01', ean: '5205550001117', price: 80, inStock: true, image: 'https://s.gr/k-black.jpg' },
+      { id: 12, type: 'variation', parent: 1, varLabel: 'Χρώμα: Λαδί', sku: 'K16110-06', ean: '5205550001118', price: 80, inStock: true, image: 'https://s.gr/k-black-300x300.jpg' },
+      { id: 13, type: 'variation', parent: 1, varLabel: 'Χρώμα: Λαδί', sku: 'K16110-01', price: 0, inStock: true, image: '' },
+      { id: 2, type: 'variable', name: 'ΜΠΛΟΥΖΑ X', sku: '' },
+      { id: 3, type: 'simple', name: 'ΣΑΚΙΔΙΟ PENTAGON KYLER 36L', sku: 'K16110-06' },
+      { id: 4, type: 'simple', name: 'ΦΑΚΟΣ NITECORE MH40', sku: 'MH40', ean: '6952506400000' },
+    ];
+    const a = VA.audit('sf', P);
+    const k = (id, kind) => (a.products.get(id) || []).some((x) => x.kind === kind);
+    ok(k(1, 'dup-variation') && k(1, 'no-price') && k(1, 'colour-same-photo') && k(1, 'bad-ean') && k(2, 'no-variations'),
+      'a variable product: the same colour twice, a variation in stock without price, two colours with the same photo (another size of it), a wrong EAN check digit; one without variations', JSON.stringify(a.counts));
+    ok(a.issues.some((x) => x.kind === 'dup-sku' && x.code === 'K1611001') && a.issues.some((x) => x.kind === 'dup-sku' && x.code === 'K1611006') && k(4, 'bad-ean'),
+      'one code on two variations · a variation\'s code that is another product\'s · a wrong EAN of a simple product');
+    ok(a.issues.some((x) => x.kind === 'dup-title' && x.ids.join() === '1,3') && a.checked === 4 && a.variable === 2, 'the same title twice → a probable duplicate (said, never merged by itself)');
+    ok(VA.labelOf({ varLabel: 'Χρώμα: Coyote Brown, Μέγεθος: XL' }).colour === 'COYOTE BROWN' && VA.labelOf({ varLabel: 'Μέγεθος: 42' }).size === '42' && VA.gtinOk('4006381333931') && !VA.gtinOk('4006381333932'), 'the colour and size of a variation; the EAN check digit');
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);

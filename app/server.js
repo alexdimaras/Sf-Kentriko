@@ -243,6 +243,8 @@ const routes = {
   'GET /api/products': (q) => catalog.productsView(q),
   // a product's history (every decision, never written over) and «Επαναφορά» of an earlier value (a change of its own)
   'GET /api/sources/reliability': () => require('./lib/sources').view(),
+  // (29/11 master §4) the variable products and the duplicates of a site, from what was read (nothing searched or written)
+  'GET /api/variants/audit': (q) => { const r = require('./lib/variantaudit').audit(q.site === 'st' ? 'st' : 'sf'); const kind = q.kind ? String(q.kind) : ''; const list = r.issues.filter((x) => !kind || x.kind === kind); return { site: r.site, checked: r.checked, variable: r.variable, counts: r.counts, kinds: require('./lib/variantaudit').KINDS, total: list.length, issues: list.slice(0, Math.min(500, Number(q.n) || 200)) }; },
   'GET /api/product/history': (q) => ({ rows: require('./lib/decisionlog').forProductNow(q.site === 'st' ? 'st' : 'sf', Number(q.id)).slice(0, 200) }),
   'GET /api/decisions/recent': (q) => ({ rows: require('./lib/decisionlog').recent({ field: q.field ? String(q.field).slice(0, 20) : '', site: q.site === 'st' || q.site === 'sf' ? q.site : '', by: q.by ? String(q.by).slice(0, 60) : '', q: q.q ? String(q.q).slice(0, 80) : '', open: q.open === '1', n: Number(q.n) || 150 }), fields: fixes.FIELDS }),
   'POST /api/product/restore': (b, _, ctx) => {
