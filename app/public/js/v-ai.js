@@ -88,4 +88,5 @@
   }
 
   App.aiPanels = async (box) => { await rolesPanel(box); await hardPanel(box); };
+  App.aiHard = hardPanel;
 })();
