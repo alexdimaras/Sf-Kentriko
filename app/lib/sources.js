@@ -35,6 +35,8 @@ function view() {
     if (!c) continue;
     c.n++;
     if (d.status !== 'rejected' && d.edited === undefined) c.yes++; // (changed by hand = the source was not right as it was)
+    // (why it was refused, when the person said: wrong colour / product / variant / source — 29/11 master §11)
+    if (d.status === 'rejected' && d.why) { c.why = c.why || {}; c.why[d.why] = (c.why[d.why] || 0) + 1; }
   }
   // «is it the same product?» checked by a person
   for (const x of Object.values((store.read('match-checks', null) || {}).items || {})) {

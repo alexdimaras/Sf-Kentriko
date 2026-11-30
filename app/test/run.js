@@ -226,8 +226,10 @@ function supplierSite() {
   // photos: no supplier has the hat → a careful search; the page of ANOTHER product is refused; the source is shown
   const rr = await fixes.findSources(null, { maxPages: 5, maxResearch: 5 });
   const hatImgs = fixes.compute().items.find((c) => c.site === 'sf' && c.pid === 150 && c.field === 'images');
-  ok(rr.researched >= 1 && hatImgs && hatImgs.source.kind === 'web' && /\/p\/maui$/.test(hatImgs.source.url) && hatImgs.level === 'medium', 'photos from a researched page of the same product (the research on the internet), with the source and "medium" level', JSON.stringify([rr, hatImgs && hatImgs.source]));
-  ok(hatImgs && hatImgs.to.every((u) => /maui/.test(u)), 'photos of another product on a result page are never taken');
+  // (29/11 master §5.5) the hat's page is ONE shop, the same product by its words only (no code, no EAN on it): its
+  // photos are no longer proposed — of such proposals only ~16% were approved; better no photo than a wrong one
+  ok(rr.researched >= 1 && !hatImgs, 'one researched page, the same product by words only: no photo proposed (it waits for a second shop or a code)', JSON.stringify([rr, hatImgs && hatImgs.source]));
+  ok(!fixes.compute().items.some((c) => c.field === 'images' && (c.to || []).some((u) => /other/.test(u))), 'photos of another product on a result page are never taken');
 
   section('Λειτουργία διακομιστή: χρήστες και ασφάλεια');
   const port = 18000 + Math.floor(Math.random() * 1000);

@@ -367,6 +367,16 @@ function shop() {
         const offer3 = (host, file) => off(host, { how: 'ean', ev: ['ίδιο EAN 5205550001117'], name: 'Pentagon Rush 8 Black', img: `https://${host}.example/img/${file}` });
         const setOffers = (list) => { store.write('market', { 'sf:15': entry(15, list) }); fixes.invalidate(); };
         const pick15 = () => fixes.compute().items.find((c) => c.pid === 15 && c.field === 'images');
+        // (29/11 master §5.5) ONE shop, the same product by words only: no photo proposed (better none than a wrong one)
+        setOffers([off('hw', { how: 'words', match: 'exact', ev: ['ίδια μάρκα και μοντέλο'], name: 'Pentagon Rush 8 Black', img: 'https://hw.example/img/rush8-words.jpg' })]);
+        ok(!pick15() || !pick15().to.some((u) => /rush8-words/.test(u)), 'one shop that is the same product by words only: its photo is not proposed', JSON.stringify(pick15() && pick15().to));
+        // …a shop measured as unreliable for photos (the person refused its photos again and again) gives none
+        { const keepF = store.read('fixes', {}); const many = {}; for (let i = 0; i < 12; i++) many['sf:' + (900 + i) + ':images'] = { status: 'rejected', hash: 'x', at: new Date().toISOString(), fd: 'images', src: 'h9.example' };
+          store.write('fixes', Object.assign({}, keepF, many));
+          setOffers([offer3('h9', 'rush8-black-z.jpg'), offer3('h8', 'rush8-black-z.jpg')]);
+          const z = pick15();
+          ok(!z || !z.sources.some((x) => /h9/.test(x.label)) && !/h9/.test(z.source.label), 'a shop whose photos were refused 12 out of 12 times: its photos are not used (it still counts for codes and prices)', JSON.stringify(z && [z.source, z.sources]));
+          store.write('fixes', keepF); }
         setOffers([offer3('h1', 'rush8-black-a.jpg'), offer3('h2', 'rush8-black-a.jpg')]);
         const a = pick15();
         fixes.decide([a.id], 'rejected', 'alex');
@@ -489,6 +499,16 @@ function shop() {
             P2.name = keepName; fixes.refreshProduct('sf', 2);
             fixes.decide([n2.id], 'pending', 'alex');
             ok(fixes.compute().items.find((c) => c.id === n2.id).status === 'pending' && fixes.compute().items.find((c) => c.id === n2.id).to === n2.to, 'back as it was (undo)');
+            // why it was refused (29/11 master §11): kept on the decision, counted per source and field
+            {
+              const r2 = fixes.compute().items.find((c) => c.id === n2.id);
+              fixes.decide([r2.id], 'rejected', 'alex');
+              let e1 = ''; try { fixes.setReason(r2.id, 'nonsense', 'alex'); } catch (e) { e1 = e.message; }
+              fixes.setReason(r2.id, 'wrong_colour', 'alex');
+              const rr = fixes.compute().items.find((c) => c.id === n2.id);
+              ok(/Άγνωστος/.test(e1) && rr.status === 'rejected' && rr.why0 === 'wrong_colour' && store.read('fixes', {})[n2.id].why === 'wrong_colour', 'why a change was refused (wrong colour…) is kept with the decision; an unknown reason is not');
+              fixes.decide([r2.id], 'pending', 'alex');
+            }
             // «Έλεγχος ξανά»: only what the internet can confirm, per product; the rules are checked anyway
             const plan = fixes.recheckPlan({ keys: ['sf:15'] });
             ok(plan.keys.join() === 'sf:15' && plan.needs['sf:15'].includes('ean') && plan.needs['sf:15'].includes('price') && plan.rules >= 1, '«Έλεγχος ξανά» of a product: research for EAN / price (approved), the category by the rules', JSON.stringify(plan));

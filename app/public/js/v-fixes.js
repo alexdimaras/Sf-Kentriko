@@ -364,6 +364,13 @@
             btn('Κράτα τη δική μου', { cls: 'sm' }, () => POST('/api/fixes/ack', { id: c.id }).then(() => { toast('Μένει η δική σου τιμή.'); load(); }).catch(fail)),
             btn('Δέξου το νέο', { cls: 'sm ghost' }, async () => { if (!(await App.confirmBox('Δέξου το νέο;', `Η δική σου τιμή αντικαθίσταται από «${val(r.to)}». Γράφεται στο ιστορικό· αναιρείται από τα «Πρόσφατα».`, 'Δέξου το νέο'))) return; POST('/api/fixes/take-new', { id: c.id }).then(() => { toast('Πέρασε το νέο εύρημα.'); load(); }).catch(fail); })));
       };
+      // (29/11 master §11) why it was refused: what the learning and the measure of the sources use
+      const REASONS = [['wrong_product', 'Λάθος προϊόν'], ['wrong_colour', 'Λάθος χρώμα'], ['wrong_variant', 'Λάθος παραλλαγή'], ['bad_source', 'Κακή πηγή'], ['bad_quality', 'Κακή ποιότητα'], ['other', 'Άλλο']];
+      const reasonRow = (c) => {
+        const row = h('div', { class: 'row tight fx-reason' }, h('span', { class: 'faint', style: { fontSize: '12.5px' } }, 'Γιατί απορρίφθηκε;'));
+        for (const [k, l] of REASONS) row.appendChild(h('button', { type: 'button', class: 'chip' + (c.why0 === k ? ' on' : ''), onclick: (e) => POST('/api/fixes/reason', { id: c.id, reason: k }).then(() => { c.why0 = k; for (const b of row.querySelectorAll('.chip')) b.classList.remove('on'); e.target.classList.add('on'); toast('Κρατήθηκε: το πρόγραμμα μαθαίνει από αυτό.'); }).catch(fail) }, l));
+        return row;
+      };
       const recheck = (o, full) => POST('/api/fixes/recheck', Object.assign({ full }, o)).then((r) => {
         toast(r.text || `Έλεγχος ξανά: ${fmt.plural(r.queued, 'προϊόν', 'προϊόντα')} στην έρευνα${r.skipped ? ` · ${r.skipped} ερευνήθηκαν ήδη μετά την έγκριση (παραλείπονται)` : ''}${r.computers === 0 ? ' · χωρίς υπολογιστή: γίνεται εδώ, πιο αργά' : ''}. Αν βρεθεί κάτι διαφορετικό, θα φανεί ως «αντίφαση» στις «Περιμένουν».`, { ms: 12000 });
       }).catch(fail);
@@ -480,6 +487,7 @@
               status !== 'exported' && (['name', 'desc', 'short'].includes(c.field) || (App.EDIT_FIELDS[c.field] && !(c.field === 'price' && c.type === 'variable'))) ? btn('Αλλαγή', { cls: 'sm ghost', icon: 'edit' }, () => edit(c)) : null),
             c.prior && c.prior.status !== 'rejected' ? priorBox(c) : c.prior ? h('div', { class: 'faint', style: { fontSize: '12.5px' } }, `Είχες απορρίψει παλιότερη πρόταση για αυτό${c.prior.tv ? ' («' + c.prior.tv + '»)' : ''} στις ${fmt.date ? fmt.date(c.prior.at) : String(c.prior.at).slice(0, 10)}· αυτή είναι νέα.`) : null,
             c.review ? reviewBox(c) : null,
+            status === 'rejected' ? reasonRow(c) : null,
             changeBody(c, status),
             h('p', { class: 'fx-why' }, h('b', null, 'Γιατί: '), c.why),
             h('div', { class: 'fx-src' }, h('b', null, 'Πηγή: '), c.source && c.source.url ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(c.source.url); } }, c.source.label) : (c.source ? c.source.label : '—'),

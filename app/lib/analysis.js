@@ -57,6 +57,7 @@ function decisions(nameOf) {
     const c = byConf[b] || (byConf[b] = { approved: 0, changedByHand: 0, rejected: 0 });
     c[k]++;
     if (x.sk) { const s = bySource[x.sk] || (bySource[x.sk] = { approved: 0, changedByHand: 0, rejected: 0 }); s[k]++; }
+    if (x.status === 'rejected' && x.why) { f.why = f.why || {}; f.why[x.why] = (f.why[x.why] || 0) + 1; }
   }
   const log = require('./decisionlog');
   const rows = log.recent({ n: 600 }).map((r) => ({ at: r.at, site: r.site, pid: r.pid, name: r.name, field: r.field, status: r.status, from: r.from, to: r.to, src: r.src, mech: r.mech, cf: r.cf, hand: r.hand, by: nameOf(r.by), batch: r.batch }));

@@ -526,6 +526,16 @@ function buildCtx() {
   const L = catalog.links();
   const C = { dec: store.read(KEY, null) || {}, photoChecks: (() => { const o = {}; for (const x of Object.values((store.read('photo-checks', null) || {}).items || {})) (o[x.k] = o[x.k] || {})[x.url] = x; return o; })(), aiDesc: store.read(AIDESC, null) || {}, manual: store.read(MANUAL, null) || {}, s: settings.all(), L, ec: cache(), ign: checks.ignored(), banned: catalog.bannedOnAds(), sites: {}, price: new Map(), tw: new Map(), market: store.read('market', null) || {}, brands: catalog.knownBrands(), skus: { sf: new Set(), st: new Set() } };
   C.skuOwner = { sf: new Map(), st: new Map() }; // code → the product (not a variation) that has it
+  // (29/11 master §5.3) how each shop has done FOR PHOTOS (the person's decisions on its photo proposals + the photo
+  // checks): an unreliable one gives no photos (it still counts for codes, prices…); a limited one never alone
+  C.photoTrust = new Map();
+  try {
+    for (const s0 of require('./sources').view().sources) {
+      const lv = [s0.fields.images, s0.fields.photo].filter(Boolean).map((x) => x.level);
+      const t = s0.level === 'blocked' || lv.includes('unreliable') ? 'unreliable' : lv.includes('limited') ? 'limited' : lv.includes('reliable') ? 'reliable' : '';
+      if (t) C.photoTrust.set(s0.host, t);
+    }
+  } catch (_) { /* nothing measured yet */ }
   for (const st of catalog.SITES) for (const x of catalog.load(st).products) if (x.sku) { C.skus[st].add(U.normSku(x.sku)); if (x.type !== 'variation') C.skuOwner[st].set(U.normSku(x.sku), x); }
   for (const site of catalog.SITES) {
     const cat = catalog.load(site);
@@ -698,12 +708,14 @@ function proposalsFor0(site, p, C) {
       else if ((p.images || []).length < ((s.webResearch || {}).minImages || 3)) {
         // only the photo of a shop that has the SAME product (code / EAN, or brand + model + colour), never of a look-alike
         const byKey = new Map();
-        for (const w of wit) { const safe = photoWitness(p, w); if (!safe) continue; const u = fullImage(w.img); if ((p.images || []).some((x) => sameImage(x, u))) continue; const k = imageKey(u); if (!u || !k) continue; const e = byKey.get(k) || { u, shops: [] }; if (!e.shops.some((x) => x.shop === w.shop)) e.shops.push(w); if (safe === 'maybe' || w.byWords) e.weak = true; byKey.set(k, e); if (!pctx.has(u)) pctx.set(u, { title: w.name || '', proof: /EAN/.test(w.proof || '') ? 'ean' : w.exact ? 'sku' : 'words', exact: !!w.exact, src: w.shop }); }
+        const trustOf = (url) => C.photoTrust.get(U.hostOf(url || '').replace(/^www\./, '')) || '';
+        for (const w of wit) { const safe = photoWitness(p, w); if (!safe) continue; if (trustOf(w.url) === 'unreliable') continue; const u = fullImage(w.img); if ((p.images || []).some((x) => sameImage(x, u))) continue; const k = imageKey(u); if (!u || !k) continue; const e = byKey.get(k) || { u, shops: [] }; if (!e.shops.some((x) => x.shop === w.shop)) e.shops.push(w); if (safe === 'maybe' || w.byWords) e.weak = true; byKey.set(k, e); if (!pctx.has(u)) pctx.set(u, { title: w.name || '', proof: /EAN/.test(w.proof || '') ? 'ean' : w.exact ? 'sku' : 'words', exact: !!w.exact, src: w.shop }); }
         // …and the shops of the internet with the same product (each photo of their page; the same file at two shops = the maker's)
         for (const hh of webHits(C, site, p)) {
           // only photos the research tied to OUR variant (its own photos, a one-colour page in our colour, or the file
           // name says our colour): an older result without that knowledge gives none (it is researched again)
           if (!hh.imgHow || hh.imgHow === 'none' || hh.match === 'code') continue;
+          if (trustOf(hh.url || 'https://' + hh.host) === 'unreliable') continue;
           const w = { shop: hh.host, url: hh.url, name: hh.name, web: true, exact: hh.how === 'code' || hh.how === 'ean', proof: hh.how === 'ean' ? 'ίδιο EAN, internet' : hh.how === 'code' ? 'ίδιος κωδικός, internet' : 'ίδιο προϊόν, internet' };
           const safe = safeWitness(p, w);
           if (!safe) continue;
@@ -714,11 +726,21 @@ function proposalsFor0(site, p, C) {
             const e = byKey.get(k) || { u, shops: [] };
             if (!e.shops.some((x) => x.shop === w.shop)) e.shops.push(w);
             if (safe === 'maybe') e.weak = true;
+            // (a photo the page itself ties to OUR variant, or a page of one colour — ours: as sure as a photo of one shop gets)
+            if (w.exact && (hh.imgHow === 'variant' || hh.imgHow === 'page')) e.tied = true;
             byKey.set(k, e);
             if (!pctx.has(u)) pctx.set(u, { title: hh.name || '', proof: hh.how === 'ean' ? 'ean' : hh.how === 'code' ? 'sku' : 'words', exact: !!w.exact, src: hh.host });
           }
         }
-        const best = [...byKey.values()].sort((a1, b1) => b1.shops.length - a1.shops.length)[0];
+        let best = [...byKey.values()].sort((a1, b1) => b1.shops.length - a1.shops.length)[0];
+        // (29/11 master §5.5 — of the photo proposals of medium certainty only ~16% were approved) ONE shop only: proposed
+        // only when its page is the same product by code / EAN AND the photo is tied to our variant; a shop measured as
+        // «limited» for photos is never enough alone. Else no photo at all (better none than a wrong one)
+        if (best && best.shops.length < 2) {
+          const w0 = best.shops[0];
+          const strong = !best.weak && !!w0.exact && (best.tied || !w0.web) && trustOf(w0.url) !== 'limited';
+          if (!strong) best = null;
+        }
         if (best) {
           // the best photo, and the other views of the same product (as surely sourced as the best one)
           cand = [best.u].concat([...byKey.values()].filter((e) => e !== best && e.shops.length >= Math.min(2, best.shops.length) && !(e.weak && !best.weak)).sort((a1, b1) => b1.shops.length - a1.shops.length).map((e) => e.u)).slice(0, 5);
@@ -976,6 +998,7 @@ function compute() {
       }
       if (d && (d.hash === c.hash || d.edited !== undefined)) {
         c.status = d.status; c.at = d.at; c.by = d.by || '';
+        if (d.why) c.why0 = d.why;
         if (d.edited !== undefined) { c.edited = true; c.to = d.edited; }
         // in the file, but the site read AFTER it still has the old value: the import did not happen (or did not take) —
         // back to «waiting», said so (seen 24/11: old changes stood as done while nothing changed on the site)
@@ -1065,6 +1088,15 @@ function keepPrior(id, by) {
   if (raw === undefined) { const r = (withPriors([{ changes: [c] }])[0].changes[0].prior || {}); raw = r.raw; }
   if (raw === undefined || raw === null || raw === '') throw new Error('Η παλιά τιμή αυτού του πεδίου δεν κρατήθηκε ολόκληρη: πάτα «Όχι» στη νέα πρόταση και γράψε την τιμή με το χέρι.');
   return decide([id], 'approved', by, c.field === 'cats' && raw && raw.id ? raw.id : raw);
+}
+// (29/11 master §11) why a proposal was refused, said by the person: what the learning and the sources' measure use
+const REJECT_REASONS = { wrong_product: 'Λάθος προϊόν', wrong_colour: 'Λάθος χρώμα', wrong_variant: 'Λάθος παραλλαγή / έκδοση', bad_source: 'Κακή πηγή', bad_quality: 'Κακή ποιότητα', other: 'Άλλο' };
+function setReason(id, reason, by) {
+  if (!REJECT_REASONS[reason]) throw new Error('Άγνωστος λόγος.');
+  let ok = false;
+  store.update(KEY, {}, (d) => { if (d[id] && d[id].status === 'rejected') { d[id].why = reason; d[id].whyBy = by || ''; ok = true; } return d; });
+  if (!ok) throw new Error('Ο λόγος γράφεται μόνο σε απορριμμένη αλλαγή.');
+  return { ok: true };
 }
 /** «Κράτα τη δική μου» on a newer finding: the person's value stays; this finding is not shown again (until it changes). */
 function ackReview(id) {
@@ -1612,4 +1644,4 @@ function summary() {
   } catch (e) { return { pending: 0, sure: 0, approved: 0, exported: 0, products: 0, error: e.message }; }
 }
 
-module.exports = { withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };
+module.exports = { REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };
