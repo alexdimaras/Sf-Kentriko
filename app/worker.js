@@ -372,6 +372,7 @@ async function supervise() {
   const { fork } = require('child_process');
   const runners = new Map(); // index → { p, rss, job }
   const counts = []; // [time, kind]
+  const rateFrom = Date.now(); // (the rate is measured over the time it really ran, up to 10 minutes)
   // the pace of the searches adapts: a little faster while the engines answer, twice slower after a refusal
   // the pace that worked without refusals (1,5″ per engine ≈ 1.300 products an hour): from the start, not after an
   // hour; a refusal halves the pace of that engine, and every 3 minutes without one it comes back 15% (never below 1,2″)
@@ -513,7 +514,12 @@ async function supervise() {
     lastCpu = Math.round(lastCpu * 0.7 + cpu * 0.3); // smoothed: a moment's peak is no reason to step down
     const cut = Date.now() - 10 * 60000;
     while (counts.length && counts[0][0] < cut) counts.shift();
-    const per = (k) => Math.round(counts.filter((c) => c[1] === k).length * 6); // in 10 minutes → per hour
+    // (30/11: «κάνει ώρα να πιάσει ταχύτητα» — the count of the last 10 minutes was always multiplied by 6, so for the
+    //  first 10 minutes after a start the rate LOOKED low and climbing even at full speed: now over the real time it ran)
+    const span = Math.max(60000, Math.min(10 * 60000, Date.now() - rateFrom));
+    const per = (k) => Math.round((counts.filter((c) => c[1] === k).length * 3600000) / span);
+    const byEngine = {}; for (const c of counts) if (String(c[1]).startsWith('search:')) { const e = String(c[1]).slice(7); byEngine[e] = (byEngine[e] || 0) + 1; }
+    for (const e of Object.keys(byEngine)) byEngine[e] = Math.round((byEngine[e] * 3600000) / span);
     const load = {
       cpu, ram: Math.round(100 * (1 - os.freemem() / os.totalmem())), ramTotalMB: Math.round(os.totalmem() / 1048576),
       procMB: Math.round(([...runners.values()].reduce((a, r) => a + r.rss, 0) + process.memoryUsage().rss) / 1048576),
@@ -524,7 +530,7 @@ async function supervise() {
       runnerList: [...runners.entries()].map(([i, r]) => ({ i, lane: r.lane || '', job: r.job ? r.job.id : '', paused: !!r.paused, rssMB: Math.round((r.rss || 0) / 1048576) })),
       ai: { busy: aiBusy, waiting: aiQueue.length, away: aiAway, model: aiLoaded, swaps: aiSwaps, given: aiGiven },
       presence: presence.view(),
-      perHour: { products: per('product'), pages: per('page'), searches: per('search'), jobs: per('job') },
+      perHour: { products: per('product'), pages: per('page'), searches: per('search'), jobs: per('job'), byEngine, spanMin: Math.round(span / 60000) },
       // (the three of always, and every other engine this computer asked: SearXNG, Brave, Google — 28/11)
       engines: Object.fromEntries(['ddg', 'bing', 'yahoo', 'skroutz', 'bestprice'].concat([...engSeen].filter((e) => !['ddg', 'bing', 'yahoo'].includes(e))).map((e) => [e, (pausedUntil[e] || 0) > Date.now() ? 'paused' : 'ok'])),
       gaps: Object.assign({}, gapBy),

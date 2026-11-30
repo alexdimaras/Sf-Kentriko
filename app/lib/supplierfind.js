@@ -197,7 +197,14 @@ function underQuota(id, perDay) {
 // every search waited for them in vain. An inner engine that failed ≥90% of at least 30 searches is left out (the
 // `engines=` of SearXNG's own API) for an hour; then one search asks all of them again and the count starts anew.
 // Nothing is decided for good: an engine that comes back is used again.
-const ANCHORS = ['bing', 'searxng', 'ddg', 'yahoo'];
+const ANCHORS = ['bing', 'searxng', 'yahoo', 'ddg'];
+// how soon an engine's turn must come for it to take a search as its anchor (≈ its own pace: a free slot, not a queue)
+const ANCHOR_SOON_MS = { bing: 1800, searxng: 3000, yahoo: 1800, ddg: 2000, other: 2000 };
+// (an engine that answers but brings nothing — 20 answers in a row without a result on this process — is not trusted
+//  as the anchor of a search for 30 minutes: its searches would come back empty; it still joins others as before)
+const health = {};
+function learnHealth(id, gotResults) { const h = health[id] || (health[id] = { empty: 0, until: 0 }); if (gotResults) { h.empty = 0; h.until = 0; } else if (++h.empty >= 20) { h.until = Date.now() + 30 * 60000; h.empty = 0; } }
+function healthy(id) { const h = health[id]; return !h || !(h.until > Date.now()); }
 const OPTIONAL_WAIT_MS = Number(process.env.SFK_OPTIONAL_WAIT_MS) || 1500, COMPARE_WAIT_MS = 4000;
 const SX_MIN = 30, SX_DEAD = 0.9, SX_PROBE_MS = 3600e3, SX_USEFUL = 0.03;
 const sx = { stat: {}, since: Date.now(), probeAt: 0, probing: false };
@@ -290,7 +297,7 @@ async function paced(eng, state, maxWait) {
     // refused: that engine is resting (it turned someone away a little while ago) — not a new refusal
     if (!r) throw Object.assign(new Blocked(eng.name), { paused: true });
     if (state.signal && state.signal.aborted) throw new Error('Σταμάτησε.');
-    count('search');
+    count('search'); count('search:' + eng.id);
     return;
   }
   const wait = (lastBy[eng.id] || 0) + gapMs() - Date.now();
@@ -362,8 +369,22 @@ async function searchWide0(q, state, o) {
   const all = ENGINES.filter((e) => !e.compare || (o && o.compare && (process.env.SFK_COMPARE !== '0' || process.env['SFK_SEARCH_' + e.id.toUpperCase()]))).concat(state.apiEngines || (state.apis ? (state.apiEngines = apiEngines(state.apis)) : []));
   // (29/11) ONE engine is waited for — the first that works of Bing → SearXNG → DuckDuckGo → Yahoo; every other one only
   // if its turn comes within a moment: a slow engine never holds every search back (DuckDuckGo is asked every 8″)
-  const usable = (id) => all.some((e) => e.id === id) && !state.blocked.has(id) && !((downUntil[id] || 0) > Date.now());
-  const anchor = ANCHORS.find(usable) || '';
+  const usable = (id) => all.some((e) => e.id === id) && !state.blocked.has(id) && !((downUntil[id] || 0) > Date.now()) && healthy(id);
+  // (30/11, «12 εργάτες αλλά 390 προϊόντα/ώρα»: EVERY search waited for Bing, so the whole computer searched at Bing's
+  //  pace alone ~2.400–3.000 an hour, whatever the number of runners.) Now the anchor of a search is the first engine of
+  //  the list WHOSE TURN COMES SOON: Bing when free, else SearXNG / Yahoo / DuckDuckGo — each at its own unchanged pace
+  //  and pauses, but all of them serving DIFFERENT searches at the same time. Nobody is asked faster; the engines add up.
+  //  None free soon → wait for the first one, as before. A permit asked «only if soon» and refused costs nothing.
+  const cands = ANCHORS.filter(usable);
+  let anchor = '', granted = '';
+  if (cands.length > 1 && process.env.SFK_ANCHOR_SPREAD !== '0') {
+    for (const id of cands) {
+      const eng = all.find((e) => e.id === id);
+      if (!eng || eng.api) continue;
+      try { await paced(eng, state, ANCHOR_SOON_MS[id] || ANCHOR_SOON_MS.other); anchor = id; granted = id; break; } catch (e) { if (e && e.skipped) continue; if (e instanceof Blocked) continue; throw e; }
+    }
+  }
+  if (!anchor) anchor = cands[0] || ANCHORS.find((id) => all.some((e) => e.id === id) && !state.blocked.has(id) && !((downUntil[id] || 0) > Date.now())) || '';
   await Promise.all(all.map(async (eng) => {
     if (state.blocked.has(eng.id) || (downUntil[eng.id] || 0) > Date.now()) { engines.push({ id: eng.id, state: 'paused' }); return; }
     const maxWait = eng.id === anchor ? null : eng.compare ? COMPARE_WAIT_MS : OPTIONAL_WAIT_MS;
@@ -371,7 +392,7 @@ async function searchWide0(q, state, o) {
       let res;
       if (eng.api) res = await apiSearch(eng, q, state, maxWait);
       else {
-        await paced(eng, state, maxWait);
+        if (eng.id !== granted) await paced(eng, state, maxWait);
         const r = await http.get(eng.url(q), { retries: 0, timeout: 20000, signal: state.signal });
         if (r.status === 202) throw new Blocked(eng.name);
         // a page that asks for consent to cookies (Yahoo in Europe sends every visitor to consent.yahoo.com /
@@ -382,6 +403,7 @@ async function searchWide0(q, state, o) {
         if (!res.length && eng.known && !eng.known.test(String(r.text || ''))) { engines.push({ id: eng.id, state: 'unrecognized', error: `απάντηση ${r.status} χωρίς σελίδα αποτελεσμάτων (${String(r.text || '').length} bytes)` }); return; }
       }
       any = true;
+      learnHealth(eng.id, res.length > 0);
       state.used.add(eng.name);
       res.forEach((x, i) => { x.rank = i; x.engine = eng.id; });
       out.push(...res);

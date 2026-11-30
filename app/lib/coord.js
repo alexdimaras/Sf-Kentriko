@@ -488,6 +488,22 @@ async function someoneFor(j) {
   return false;
 }
 /**
+ * (30/11 «πότε μεταβαίνει από το cloud στον υπολογιστή — στόχος ο χρόνος») A computer that can take this job is here NOW
+ * (seen in the last minute, active by its mode)? The cloud (0,1 CPU, a light plan) then hands its running job over.
+ */
+const HANDOVER_SEEN_MS = 60000, HANDOVER_MIN_LEFT_MS = Number(process.env.SFK_HANDOVER_MIN_LEFT_MS) || 60000;
+async function someoneNow(j) {
+  const t = now();
+  for (const w of await backend.workers()) if (!w.revoked && fits(w, j) && (!activeCheck || activeCheck(w)) && t - new Date(w.lastSeen || 0).getTime() < HANDOVER_SEEN_MS) return w;
+  return null;
+}
+/** How long the cloud still needs for a job, from its own pace (null: it cannot tell yet). */
+function leftMs(j) {
+  const p = j.progress || {}, t0 = j.startedAt ? new Date(j.startedAt).getTime() : 0;
+  if (!t0 || !(p.total > 0) || !(p.done > 0)) return null;
+  return ((now() - t0) / p.done) * Math.max(0, p.total - p.done);
+}
+/**
  * Called every few seconds: when a job has waited and no computer can take it, the cloud does it itself, in this
  * process, one at a time (a small machine). The handler's run() is the same code a worker runs.
  */
@@ -496,7 +512,7 @@ async function cloudTick(opts) {
   const o = opts || {};
   // never beside other heavy work of this machine (one big job at a time on a small cloud machine)
   if (o.canRun && !o.canRun()) return false;
-  const waiting = (await backend.live()).filter((j) => j.status === 'queued' && (!j.notBefore || j.notBefore <= now()) && fits({ id: 'cloud' }, j));
+  const waiting = (await backend.live()).filter((j) => j.status === 'queued' && (!j.notBefore || j.notBefore <= now()) && fits({ id: 'cloud' }, j) && !(j.pcOnlyUntil > now()));
   let pick = null;
   for (const j of waiting.sort(order)) {
     if (o.always || !(await someoneFor(j))) { pick = j; break; }
@@ -518,17 +534,41 @@ async function cloudTick(opts) {
       log: (l) => { j.log = (j.log || []).concat([String(l).slice(0, 300)]).slice(-100); },
       act: (e) => { const a = ((j.progress || {}).act || []).concat([Object.assign({ at: now() }, e)]); j.progress = Object.assign({}, j.progress, { act: actsOf(a) }); },
     };
-    const stopWatch = setInterval(async () => { const cur = await backend.job(j.id); if (cur && cur.cancel) { j.cancel = true; ctl.abort(); } }, 1000);
+    let checks = 0, handTo = null;
+    const stopWatch = setInterval(async () => {
+      const cur = await backend.job(j.id); if (cur && cur.cancel) { j.cancel = true; ctl.abort(); return; }
+      // every 15″: a computer came back and the job needs more than a minute here → hand it over (its partial results are
+      // already kept; the computer goes on from them — nothing is lost, no try is used up)
+      if (++checks % (Number(process.env.SFK_HANDOVER_EVERY) || 15) || handTo || o.always) return;
+      const left = leftMs(j);
+      const started = j.startedAt ? now() - new Date(j.startedAt).getTime() : 0;
+      if (left != null ? left < HANDOVER_MIN_LEFT_MS : started < 30000) return;
+      const w = await someoneNow(j).catch(() => null);
+      if (w) { handTo = w; ctl.abort(); }
+    }, 1000);
     try {
       const result = await h.run(payload, api);
+      if (handTo && !j.cancel) { await handOver(j, handTo); return true; }
       if (j.cancel) await finish(j, 'cancelled');
       else await complete(w.id, j.id, 'cloud-' + j.id + '-' + j.attempts, result);
     } catch (e) {
+      if (handTo && !j.cancel) { await handOver(j, handTo); return true; }
       if (j.cancel || (e && e.cancelled)) await finish(j, 'cancelled');
       else await fail(w.id, j.id, e.message, !(e && e.fatal));
     } finally { clearInterval(stopWatch); }
     return true;
   } finally { cloudBusy = false; }
+}
+/** The cloud gives its job to a computer: back in line for the computers only (10′), the try not counted, said in Συμβάντα. */
+async function handOver(j, w) {
+  j.attempts = Math.max(0, (j.attempts || 1) - 1);
+  j.pcOnlyUntil = now() + 10 * 60000;
+  j.error = '';
+  j.log = (j.log || []).concat([`Παραδόθηκε από το cloud στον υπολογιστή ${w.name || w.id} (γρηγορότερος)· ό,τι βρέθηκε μένει.`]).slice(-100);
+  try { require('./events').record({ severity: 'info', service: 'queue', code: 'HANDOVER_TO_PC', message: `${j.label || j.type}: από το cloud στον υπολογιστή ${w.name || w.id}` }); } catch (_) { /* never stops the queue */ }
+  await requeue(j, 0);
+  j.progress = { done: 0, total: 0, msg: 'Πάει στον υπολογιστή ' + (w.name || w.id) };
+  await backend.save(j);
 }
 function order(a, b) { return (b.priority - a.priority) || ((a.auto ? 1 : 0) - (b.auto ? 1 : 0)) || a.createdAt.localeCompare(b.createdAt); }
 
@@ -587,4 +627,4 @@ async function stats() {
   return { queued: l.filter((j) => j.status === 'queued').length, running: l.filter((j) => j.status !== 'queued').length, workers: ws.length, online: ws.filter((w) => w.online).length };
 }
 
-module.exports = { snapshot, _setStartedAt: (t) => { startedAt = t; }, heldBy, release, setAliveCheck, healthOf, someoneFor, setActiveCheck, recoverCloud, takePartial, setMode, setPerf, setWhen, cloudRamMB, liveOf, rawJob, use, register, handler, enqueue, claim, heartbeat, complete, fail, cancel, sweep, newPairing, pair, workerByToken, hello, revoke, cloudTick, job, live, recent, workersView, stats, onChange, LEASE_MS, OFFLINE_MS, sha };
+module.exports = { someoneNow, leftMs, handOver, HANDOVER_MIN_LEFT_MS, snapshot, _setStartedAt: (t) => { startedAt = t; }, heldBy, release, setAliveCheck, healthOf, someoneFor, setActiveCheck, recoverCloud, takePartial, setMode, setPerf, setWhen, cloudRamMB, liveOf, rawJob, use, register, handler, enqueue, claim, heartbeat, complete, fail, cancel, sweep, newPairing, pair, workerByToken, hello, revoke, cloudTick, job, live, recent, workersView, stats, onChange, LEASE_MS, OFFLINE_MS, sha };

@@ -813,13 +813,18 @@ function renderJobs() {
     const pct = job.total ? Math.min(100, Math.round(job.done / job.total * 100)) : 0;
     const stopping = job.cancelling || w.stopping;
     const queued = job.status === 'queued';
+    // (30/11 «πότε θα τελειώσει ένα task, έγκυρα») the time left from the job's OWN pace since it started — shown only
+    // after a minute and 2% done (before that a guess would only mislead), as a clock time too
+    const ran = job.startedAt ? Date.now() - Number(job.startedAt) : 0;
+    const left = !queued && job.total > job.done && job.done > 0 && ran > 60000 && job.done / job.total >= 0.02 ? (ran / job.done) * (job.total - job.done) : null;
+    const etaTxt = left == null ? '' : ` · ~${left < 3600000 ? Math.max(1, Math.round(left / 60000)) + '′' : (Math.round(left / 360000) / 10).toString().replace('.', ',') + ' ώρ.'} ακόμα (${new Date(Date.now() + left).toLocaleTimeString('el-GR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })})`;
     // stopping shows at once, before the program answers: the button never looks dead
     const stop = () => { if (w.stopping) return; w.stopping = true; renderJobs(); POST('/api/jobs/cancel', { id: job.id }).then((j) => { if (j && watching.has(job.id)) { watching.get(job.id).job = j; renderJobs(); } }).catch(() => { w.stopping = false; renderJobs(); }); };
     box.appendChild(h('div', { class: 'jobcard' + (stopping ? ' stopping' : '') + (queued ? ' queued' : '') },
       h('div', { class: 'row', style: { justifyContent: 'space-between' } }, h('b', null, job.label || 'Εργασία'),
         stopping ? h('span', { class: 'jobstate' }, 'σταματάει…') : h('button', { class: 'x', style: { color: 'inherit', padding: '2px' }, title: queued ? 'Να μη γίνει' : 'Διακοπή', 'aria-label': 'Διακοπή: ' + job.label, onclick: stop }, icon('x'))),
       queued ? null : h('div', { class: 'progress' + (job.total && !stopping ? '' : ' indet') }, h('i', { style: { width: pct + '%' } })),
-      h('div', { class: 'msg', title: job.msg || '' }, stopping ? 'Σταματάει: ό,τι διαβάστηκε ως τώρα μένει.' : job.total ? `${fmt.num(job.done || 0)}/${fmt.num(job.total)}` + (job.msg ? ' · ' + job.msg : '') : job.msg || (queued ? 'Περιμένει σειρά…' : 'Ξεκινάει…'))));
+      h('div', { class: 'msg', title: job.msg || '' }, stopping ? 'Σταματάει: ό,τι διαβάστηκε ως τώρα μένει.' : job.total ? `${fmt.num(job.done || 0)}/${fmt.num(job.total)}` + etaTxt + (job.msg ? ' · ' + job.msg : '') : job.msg || (queued ? 'Περιμένει σειρά…' : 'Ξεκινάει…'))));
   }
 }
 

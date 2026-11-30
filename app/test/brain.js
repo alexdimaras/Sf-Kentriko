@@ -137,7 +137,7 @@ section('Προφίλ έρευνας: το PC δεν παίρνει ποτέ τ�
 {
   const cf = require(APP + '/lib/codefind');
   const L = cf.profileLimits('local-full'), Cl = cf.profileLimits('cloud-light'), M = cf.profileLimits('manual');
-  ok(L.shopsPerBrand === 8 && L.maxQueries >= 20 && L.maxPages >= 100 && L.minShops >= 6 && !L.light, 'LOCAL FULL: 8 καταστήματα μάρκας (όχι 3), ≥20 αναζητήσεις, ≥100 σελίδες, δεν σταματά στα 2', JSON.stringify(L));
+  ok(L.shopsPerBrand === 8 && L.maxQueries >= 20 && L.maxPages >= 100 && !L.light && L.minQueries === 4 && L.stale === 3, 'LOCAL FULL: 8 καταστήματα μάρκας (όχι 3), ταβάνι ≥20 αναζητήσεις / ≥100 σελίδες, ΧΩΡΙΣ αναγκαστικές αναζητήσεις (σταματά όταν δεν φέρνουν νέο)', JSON.stringify(L));
   ok(Cl.light && Cl.maxQueries <= 5 && Cl.profile === 'cloud-light', 'CLOUD LIGHT μόνο για το cloud');
   ok(M.maxQueries === M.fullQueries && M.maxPages === M.fullPages, 'MANUAL PRIORITY: όλο το πλάνο');
   ok(cf.profileLimits('local-full', { maxQueries: 40 }).maxQueries === 40, 'μεγαλύτερο όριο του ανθρώπου μένει (ποτέ μικρότερο από το προφίλ)');

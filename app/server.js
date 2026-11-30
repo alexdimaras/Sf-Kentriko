@@ -753,7 +753,7 @@ const routes = {
   'GET /api/workers': async () => {
     const ws = (await coord.workersView()).map((w) => { const l = workerLoad.get(w.id); return Object.assign({}, w, { active: workerActive(w), load: l && Date.now() - l.at < 20000 ? l : null }); });
     const lq = await coord.liveOf('codes.web');
-    return { workers: ws, stats: await coord.stats(), queue: { waiting: lq.filter((j) => j.status === 'queued').length, running: lq.filter((j) => j.status !== 'queued').length }, workerRev: WORKER_REV, download: workerZip(), research: researchView(ws.filter((w) => w.load).map((w) => w.load)), store: storeName() };
+    return { workers: ws, stats: await coord.stats(), queue: { waiting: lq.filter((j) => j.status === 'queued').length, running: lq.filter((j) => j.status !== 'queued').length }, workerRev: WORKER_REV, download: workerZip(), research: researchView(ws.filter((w) => w.load).map((w) => w.load), lq), store: storeName() };
   },
   'POST /api/workers/pair': (b, _q, ctx) => coord.newPairing(ctx.user ? ctx.user.name : ''),
   // the one-click installer of a computer: a .cmd with this program's address and a one-time code (valid 24 hours)
@@ -1041,7 +1041,12 @@ function cleanLoad(l) {
     ...(l.ai && typeof l.ai === 'object' ? { ai: { busy: !!l.ai.busy, waiting: lnum(l.ai.waiting, 1000), away: lnum(l.ai.away, 1e7), model: String(l.ai.model || '').slice(0, 80), swaps: lnum(l.ai.swaps, 1e9), given: lnum(l.ai.given, 1e9) } } : {}),
     // is someone working on that computer (lib/userpresence.js): the AI of the research waits for a free PC or the night
     ...(l.presence && typeof l.presence === 'object' ? { presence: { known: !!l.presence.known, idleSec: l.presence.idleSec == null ? null : lnum(l.presence.idleSec, 1e8), night: !!l.presence.night, active: !!l.presence.active, aiAllowed: l.presence.aiAllowed !== false, when: l.presence.when && typeof l.presence.when === 'object' ? require('./lib/userpresence').normWhen(l.presence.when) : null } } : {}),
-    perHour: { products: lnum(ph.products, 1e6), pages: lnum(ph.pages, 1e6), searches: lnum(ph.searches, 1e6), jobs: lnum(ph.jobs, 1e6) },
+    perHour: { products: lnum(ph.products, 1e6), pages: lnum(ph.pages, 1e6), searches: lnum(ph.searches, 1e6), jobs: lnum(ph.jobs, 1e6), spanMin: lnum(ph.spanMin, 60), byEngine: Object.fromEntries(Object.entries(ph.byEngine && typeof ph.byEngine === 'object' ? ph.byEngine : {}).slice(0, 12).map(([k, v]) => [String(k).slice(0, 20), lnum(v, 1e6)])) },
+    // (30/11) the hardware measured on the computer (GPU / VRAM / °C, disks, Ollama) and its research profile — they were
+    // sent but left out here, so they never reached the screen
+    ...(l.hw && typeof l.hw === 'object' ? { hw: { gpu: l.hw.gpu && typeof l.hw.gpu === 'object' ? { name: String(l.hw.gpu.name || '').slice(0, 60), util: lnum(l.hw.gpu.util, 100), vramUsedMB: lnum(l.hw.gpu.vramUsedMB, 1e6), vramTotalMB: lnum(l.hw.gpu.vramTotalMB, 1e6), tempC: lnum(l.hw.gpu.tempC, 150) } : null,
+      disks: (Array.isArray(l.hw.disks) ? l.hw.disks : []).slice(0, 6).map((d) => ({ disk: String((d && d.disk) || '').slice(0, 8), freeGB: lnum(d && d.freeGB, 1e6), totalGB: lnum(d && d.totalGB, 1e6) })), ollamaMs: l.hw.ollamaMs == null ? null : lnum(l.hw.ollamaMs, 1e6) } } : {}),
+    research: ['local-full', 'cloud-light', 'manual'].includes(l.research) ? l.research : '', cpus: lnum(l.cpus, 256),
     // every engine the computer asked (SearXNG, Brave, Google… — 29/11 «να φαίνονται όλες οι μηχανές»), as it is now
     engines: Object.fromEntries(['ddg', 'bing', 'yahoo'].concat(Object.keys(eng).filter((k) => /^[a-z0-9_-]{2,20}$/.test(k) && !['ddg', 'bing', 'yahoo'].includes(k)).slice(0, 10)).map((k) => [k, eng[k] === 'paused' ? 'paused' : 'ok'])), dormant: !!l.dormant,
     ...(l.perf && typeof l.perf === 'object' ? { perf: { profile: ['gentle', 'normal', 'boost'].includes(l.perf.profile) ? l.perf.profile : 'normal', used: ['gentle', 'normal', 'boost'].includes(l.perf.used) ? l.perf.used : 'normal', label: String(l.perf.label || '').slice(0, 20), slots: lnum(l.perf.slots, 64), max: lnum(l.perf.max, 64), pages: lnum(l.perf.pages, 10), domainGap: lnum(l.perf.domainGap, 60000), down: !!l.perf.down, reason: String(l.perf.reason || '').slice(0, 160) } } : {}),
@@ -1050,11 +1055,23 @@ function cleanLoad(l) {
 function storeName() { return (() => { const c = cloudsave.status(); return !c.enabled ? 'στον φάκελο του διακομιστή' : c.where === 'βάση δεδομένων' ? 'στη βάση δεδομένων (και αντίγραφο στο GitHub κάθε μέρα)' : 'στο ιδιωτικό αποθετήριο GitHub'; })(); }
 let researchMemo = { at: 0, v: null };
 /** The research on the internet as a whole: how many products are left, how fast the computers go, how long it takes. */
-function researchView(loads) {
-  if (Date.now() - researchMemo.at > 30000 || !researchMemo.v) { try { researchMemo = { at: Date.now(), v: require('./lib/codefind').status() }; } catch (_) { researchMemo = { at: Date.now(), v: { looked: 0, withCode: 0, waiting: 0 } }; } }
+function researchView(loads, live) {
+  if (Date.now() - researchMemo.at > 30000 || !researchMemo.v) { try { const cf0 = require('./lib/codefind'); researchMemo = { at: Date.now(), v: Object.assign(cf0.status(), { backlog: cf0.backlog(), eff: cf0.efficiency(24) }) }; } catch (_) { researchMemo = { at: Date.now(), v: { looked: 0, withCode: 0, waiting: 0 } }; } }
   const st = researchMemo.v;
   const perHour = loads.reduce((a, l) => a + (l.perHour.products || 0), 0);
-  return { looked: st.looked || 0, found: st.withCode || 0, waiting: st.waiting || 0, perHour, hoursLeft: perHour > 0 ? Math.round((st.waiting / perHour) * 10) / 10 : null };
+  // (30/11) the honest picture: due now (every one, not «up to 2.000»), already in the queue / running, coming in the
+  // next 24 hours and when — the time left is (due + in the queue) at the measured pace; what comes later is said apart
+  const bl = st.backlog || { dueNow: st.waiting || 0, soon24h: 0, nextAt: null, never: 0 };
+  let inFlight = 0, inJobs = 0;
+  for (const j of live || []) { const n = ((j.payload && j.payload.items) || []).length; inJobs++; inFlight += Math.max(0, n - (j.status === 'queued' ? 0 : Number((j.progress || {}).done) || 0)); }
+  const dueNow = Math.max(0, bl.dueNow - (live ? inFlight : 0));
+  const left = dueNow + inFlight;
+  const byEngine = {}; for (const l of loads) for (const [k, v] of Object.entries(l.perHour.byEngine || {})) byEngine[k] = (byEngine[k] || 0) + v;
+  const spanMin = loads.reduce((a, l) => Math.max(a, l.perHour.spanMin || 0), 0);
+  const gpu = loads.map((l) => l.hw && l.hw.gpu).filter(Boolean)[0] || null;
+  return { looked: st.looked || 0, found: st.withCode || 0, waiting: left, dueNow, inFlight, inJobs, soon24h: bl.soon24h || 0, nextAt: bl.nextAt || null, never: bl.never || 0, perHour,
+    rateSettling: spanMin > 0 && spanMin < 10, spanMin, hoursLeft: perHour > 0 ? Math.round((left / perHour) * 100) / 100 : null, endsAt: perHour > 0 && left ? Date.now() + (left / perHour) * 3600000 : null,
+    searchesPerHour: loads.reduce((a, l) => a + (l.perHour.searches || 0), 0), byEngine, gpu, eff: st.eff || null };
 }
 let updatePack = null;
 const staleSince = new Map(); // worker id → since when it reports an older revision
@@ -1528,7 +1545,18 @@ async function distributedResearch(job, opts) {
     const st = await Promise.all(ids.map((id) => coord.job(id)));
     const ended = st.filter((x) => x && END.has(x.status));
     const run = st.filter((x) => x && !END.has(x.status) && !x.queued).map((x) => `${x.label.replace(/^Τιμές: /, '')} (${x.worker || '…'})`);
-    job.progress(ended.length, ids.length, run.length ? 'Τώρα: ' + run.slice(0, 3).join(' · ') : ended.length < ids.length ? 'Περιμένουν υπολογιστή…' : 'Ολοκλήρωση…');
+    // (30/11 «δεν εμφανίζει πόσα προϊόντα μένουν») every shop compares all our products with its catalog: the products
+    // compared, summed over the shops; a shop not started yet counts as the average of the known ones; the time left
+    // from the pace measured since the first shop started (a few minutes of history before it is trusted)
+    const known = st.filter((x) => x && Number(x.total) > 0);
+    const avg = known.length ? known.reduce((a, x) => a + Number(x.total), 0) / known.length : 0;
+    const doneP = st.reduce((a, x) => a + (x ? (END.has(x.status) ? Number(x.total) || avg : Number(x.done) || 0) : 0), 0);
+    const totalP = Math.round(st.reduce((a, x) => a + (x && Number(x.total) > 0 ? Number(x.total) : avg), 0));
+    const t0 = Math.min(...st.filter((x) => x && x.startedAt).map((x) => x.startedAt), Date.now());
+    const mins = (Date.now() - t0) / 60000;
+    const eta = doneP > 0 && mins >= 2 && totalP > doneP ? Math.round(((totalP - doneP) / doneP) * mins) : null;
+    const head = `Καταστήματα ${ended.length}/${ids.length}` + (totalP ? ` · συγκρίσεις προϊόντων ${Math.round(doneP).toLocaleString('el-GR')}/${totalP.toLocaleString('el-GR')} (μένουν ${Math.max(0, totalP - Math.round(doneP)).toLocaleString('el-GR')})` : '') + (eta != null ? ` · ~${eta < 60 ? eta + ' λεπτά' : (Math.round(eta / 6) / 10).toString().replace('.', ',') + ' ώρες'} ακόμα` : mins < 2 && doneP ? ' · ο χρόνος φαίνεται σε 2′' : '');
+    job.progress(totalP ? Math.round(doneP) : ended.length, totalP || ids.length, head + ' · ' + (run.length ? 'Τώρα: ' + run.slice(0, 3).join(' · ') : ended.length < ids.length ? 'Περιμένουν υπολογιστή…' : 'Ολοκλήρωση…'));
     if (job.cancelled()) { for (const id of ids) await coord.cancel(id); const m = store.read('market-meta', {}); m.pausedUntil = new Date(Date.now() + 2 * 36e5).toISOString(); store.write('market-meta', m); return { stopped: true }; }
     if (ended.length === ids.length) {
       const bad = st.filter((x) => x && x.status === 'failed');

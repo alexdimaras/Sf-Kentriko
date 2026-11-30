@@ -69,10 +69,12 @@ function lightLimits(lim) {
 // cut-down plan on the PC by accident:
 //   cloud-light  — the free cloud (Render: 0,1 CPU / 512 MB / 5 GB outgoing a month): LIGHT above
 //   local-full   — a computer of the shop: more searches, more pages, more shops of the brand asked directly (8, not 3),
-//                  and it does not stop at the first 2 shops (minShops 6) — coverage over economy. The PACE of the
+//                  never stopped by a ceiling while searches still bring new shops — but no forced searches either. The PACE of the
 //                  engines does NOT change (one search at a time per engine, its pause after a refusal, 429 backoff).
 //   manual       — a product a person asked for («Πλήρης έρευνα Internet»): the whole plan, the most pages
-const LOCAL_FULL = { maxQueries: 20, pagesPerQuery: 10, perHost: 5, maxPages: 100, minQueries: 6, minShops: 6, fullQueries: 30, fullPages: 200, stale: 4, shopsPerBrand: 8 };
+// (30/11 β: higher CEILINGS only — the floor stays where it was: a product whose missing data was proven by enough shops,
+//  or whose last searches brought no new shop, stops as before; forcing 6 searches on every product was time wasted)
+const LOCAL_FULL = { maxQueries: 20, pagesPerQuery: 10, perHost: 5, maxPages: 100, fullQueries: 30, fullPages: 200, shopsPerBrand: 8 };
 function profileOf(where) { if (where === 'cloud') return lightMachine() ? 'cloud-light' : 'local-full'; return where === 'manual' ? 'manual' : 'local-full'; }
 const PROFILE_LABEL = { 'cloud-light': 'CLOUD LIGHT (συντονισμός, ελαφριά έρευνα)', 'local-full': 'LOCAL FULL (πλήρης έρευνα του PC)', manual: 'MANUAL PRIORITY (ζητήθηκε από άνθρωπο: όλο το πλάνο)' };
 /** The limits of a profile, over what the settings say (a person's higher numbers are kept; never lower than the profile on the PC). */
@@ -1167,6 +1169,42 @@ function stateOf(keys) {
   for (const k of keys) { const e = d.products[k]; if (e) out[k] = { at: e.at, hits: (e.hits || []).length, prices: (e.hits || []).filter((h) => h.price > 0).length, status: stateWord(e), family: (e.family || []).length }; }
   return out;
 }
+/**
+ * (30/11) What is left, honestly: due NOW (all of them — not the first 2.000), never researched, coming in the next
+ * 24 hours (their time has not come: a retry after a failure, a fresh look at a price…) and the first of them.
+ */
+function backlog() {
+  const due = candidates();
+  const d = data();
+  const now = Date.now();
+  let soon = 0, nextAt = null;
+  for (const e of Object.values(d.products)) {
+    if (!((e.needsLeft || []).length || FAILED.has(e.status))) continue;
+    const t = dueAt(e);
+    if (t > now && t <= now + 864e5) { soon++; if (!nextAt || t < nextAt) nextAt = t; }
+  }
+  return { dueNow: due.length, never: due.filter((x) => !d.products[x.k]).length, sf: due.filter((x) => x.k.startsWith('sf:')).length, st: due.filter((x) => x.k.startsWith('st:')).length, soon24h: soon, nextAt };
+}
+/**
+ * (30/11 «να δούμε αν κάνει σωστά αναζητήσεις ή αν σπαταλάει χρόνο») The researches of the last `hours`: searches per
+ * product, how many brought the same product, pages opened per product and how many were the product, why they stopped.
+ */
+function efficiency(hours) {
+  const since = Date.now() - (hours || 24) * 3600e3;
+  const out = { n: 0, searches: 0, pages: 0, exactPages: 0, found: 0, nothing: 0, failed: 0, stops: {}, cacheHits: 0, engines: {} };
+  for (const e of Object.values(data().products)) {
+    if (!e.runAt || new Date(e.runAt).getTime() < since) continue;
+    out.n++;
+    out.searches += e.queries || 0;
+    const sm = e.sum || {};
+    out.pages += sm.opened || 0; out.exactPages += sm.exact || 0;
+    if ((sm.exact || 0) > 0) out.found++; else if (FAILED.has(e.status)) out.failed++; else out.nothing++;
+    if (e.stop) out.stops[e.stop] = (out.stops[e.stop] || 0) + 1;
+    for (const [k, v] of Object.entries(sm.engines || {})) { if (k === 'cache') { out.cacheHits += v.ok || 0; continue; } const E = out.engines[k] || (out.engines[k] = { ok: 0, results: 0, failed: 0, blocked: 0 }); E.ok += v.ok || 0; E.results += v.results || 0; E.failed += v.failed || 0; E.blocked += v.blocked || 0; }
+  }
+  const r = (a, b) => (b ? Math.round((a / b) * 10) / 10 : 0);
+  return Object.assign(out, { searchesPerProduct: r(out.searches, out.n), pagesPerProduct: r(out.pages, out.n), pageHitPct: out.pages ? Math.round((100 * out.exactPages) / out.pages) : 0, foundPct: out.n ? Math.round((100 * out.found) / out.n) : 0, stopLabels: STOP_LABEL });
+}
 /** How far the search has come (failed researches are counted apart: they are not «looked up»). */
 function status() {
   const d = data();
@@ -1176,4 +1214,4 @@ function status() {
   return { looked: all.filter((e) => !FAILED.has(e.status)).length, withCode: all.filter((e) => (e.hits || []).length).length, waiting: candidates(2000).length, byStatus: by, failed: all.filter((e) => FAILED.has(e.status)).length, sites: Object.keys(d.shops).length };
 }
 
-module.exports = { LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };
+module.exports = { backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };

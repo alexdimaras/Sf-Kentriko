@@ -337,6 +337,37 @@ async function makeBackend() {
     await coord.revoke(pcA.id);
   }
 
+  section('Παράδοση από το cloud στον υπολογιστή όταν επιστρέψει (30/11, «στόχος ο χρόνος»)');
+  {
+    process.env.SFK_HANDOVER_EVERY = '1';
+    coord.register('test.slow', { label: 'Αργή', apply: (jj, r) => r, run: (pp, api) => new Promise((res, rej) => { api.progress(1, 100, 'αργά στο cloud'); const t0 = realNow(); const t = setInterval(() => { if (api.signal.aborted || realNow() - t0 > 8000) { clearInterval(t); rej(Object.assign(new Error('stopped'), { cancelled: true })); } }, 30); }) });
+    const sj = await coord.enqueue('test.slow', {}, { label: 'Αργή εργασία', priority: 100 });
+    later(11 * 60000);
+    const tick = coord.cloudTick();
+    await new Promise((r) => setTimeout(r, 300));
+    const run0 = await coord.rawJob(sj.id);
+    ok(run0.status === 'running' && run0.workerId === 'cloud', 'κανένας υπολογιστής για 10′: το cloud την ξεκινά');
+    const c9 = await coord.newPairing('alex');
+    const back = await coord.pair(c9.code, 'STUDIODESKTOP', { cpus: 12, ramMB: 16000, types: [], slots: 12 });
+    await coord.hello(back.id, { cpus: 12, ramMB: 16000, types: [], slots: 12 });
+    later(60000); // the cloud has run a minute for 1% → ~99 minutes left: worth handing over
+    await coord.hello(back.id, { cpus: 12, ramMB: 16000, types: [], slots: 12 });
+    const t0 = realNow();
+    await tick;
+    const hj = await coord.rawJob(sj.id);
+    ok(hj.status === 'queued' && hj.attempts === 0 && hj.pcOnlyUntil > Date.now(), `ο υπολογιστής φάνηκε: το cloud την παραδίδει σε ${realNow() - t0} ms, χωρίς να χαθεί προσπάθεια`, JSON.stringify([hj.status, hj.attempts]));
+    ok(!(await coord.cloudTick()), 'το cloud δεν την ξαναπαίρνει (10′ μόνο για υπολογιστή)');
+    const g2 = await coord.claim(back.id, 1);
+    ok(g2.some((x) => x.id === sj.id), 'ο υπολογιστής την παίρνει αμέσως');
+    await coord.cancel(sj.id);
+    const short = await coord.enqueue('test.light', { n: 7 }, { priority: 100 });
+    await coord.revoke(back.id);
+    later(11 * 60000);
+    let ct = false, sh = null; for (let k = 0; k < 6; k++) { ct = (await coord.cloudTick()) || ct; sh = await coord.job(short.id); if (sh.status === 'completed') break; }
+    ok(ct && sh.status === 'completed', 'μια σύντομη εργασία (<1′) το cloud την τελειώνει μόνο του', JSON.stringify([ct, sh.status, sh.worker, (await coord.rawJob(sj.id)).status]));
+    delete process.env.SFK_HANDOVER_EVERY;
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   if (backend.close) await backend.close();
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }

@@ -576,7 +576,9 @@ function page(o) {
       const by = all3.find((x) => x.ddg === 'skipped') || all3[2];
       for (const [k, v] of Object.entries({ SFK_SEARCH_DDG: keep.d, SFK_SEARCH_BING: keep.b, SFK_SEARCH_YAHOO: keep.y, SFK_SEARCH_FAST: keep.f, SFK_SEARCH_GAP_MS: keep.g })) { if (v == null) delete process.env[k]; else process.env[k] = v; }
       eg.close();
-      ok(by.bing === 'ok' && by.ddg === 'skipped' && by.yahoo === 'skipped' && all3.every((x) => x.bing === 'ok') && Date.now() - t0 < 6000, 'the next search right after: Bing waits its turn, DuckDuckGo / Yahoo are left out of this one (not waited for, not an error)', JSON.stringify(by));
+      // (30/11) the anchor of a search is the first engine free SOON (Bing when free, else another one): every search is
+      // answered by one engine at least, none waits for a slow one, and the searches do not all queue behind Bing
+      ok(all3.every((x) => Object.values(x).includes('ok')) && Object.values(by).includes('skipped') && Date.now() - t0 < 6000, 'the next searches right after: each answered by an engine free soon (Bing or another), the busy ones left out (not waited for, not an error)', JSON.stringify(all3));
     }
     // (29/11 «ανοίγει πολλές άκυρες σελίδες») a result is opened only if what the engine shows speaks of our product
     {

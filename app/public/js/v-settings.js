@@ -334,18 +334,35 @@
         const drawResearch = (d) => {
           clear(researchBox);
           const rs = d.research || { looked: 0, found: 0, waiting: 0, perHour: 0, hoursLeft: null };
-          const total = (rs.looked || 0) + (rs.waiting || 0);
+          const total = (rs.looked || 0) + (rs.dueNow || 0);
           const pct = total ? Math.round(((rs.looked || 0) / total) * 100) : 0;
+          const clock = (t) => (t ? new Date(t).toLocaleString('el-GR', { timeZone: 'Europe/Athens', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', hourCycle: 'h23' }) : '—');
+          const ENG = { bing: 'Bing', searxng: 'SearXNG', yahoo: 'Yahoo', ddg: 'DuckDuckGo', skroutz: 'Skroutz', bestprice: 'BestPrice', brave: 'Brave API', google: 'Google API' };
+          const be = Object.entries(rs.byEngine || {}).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+          const beTotal = be.reduce((a, x) => a + x[1], 0);
+          const ef = rs.eff;
+          const STOP = (ef && ef.stopLabels) || {};
           researchBox.appendChild(h('div', { class: 'panel research-live' },
             h('div', { class: 'row', style: { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' } }, h('h2', { style: { margin: 0 } }, 'Έρευνα στο internet'), h('span', { class: 'live-dot' + (rs.perHour ? ' on' : '') }, rs.perHour ? 'σε εξέλιξη' : 'σε αναμονή')),
-            h('p', { class: 'faint', style: { margin: '4px 0 0' } }, 'Κωδικοί, EAN, φωτογραφίες και μάρκα για ό,τι λείπει, από καταστήματα με το ίδιο ακριβώς προϊόν → στις Διορθώσεις, για έγκριση.'),
+            h('p', { class: 'faint', style: { margin: '4px 0 0' } }, 'Κωδικοί, EAN, φωτογραφίες και μάρκα για ό,τι λείπει, από καταστήματα με το ίδιο ακριβώς προϊόν → στις Διορθώσεις, για έγκριση. Πρώτα το SpecialForces.'),
             h('div', { class: 'kpis wk-kpis four' },
-              h('div', { class: 'kpi' }, h('b', null, nz(rs.waiting)), h('span', null, 'προϊόντα μένουν')),
-              h('div', { class: 'kpi' }, h('b', null, nz(rs.perHour)), h('span', null, 'προϊόντα / ώρα')),
-              h('div', { class: 'kpi' }, h('b', null, hours(rs.hoursLeft)), h('span', null, 'μέχρι να τελειώσουν')),
+              h('div', { class: 'kpi' }, h('b', null, nz(rs.waiting)), h('span', null, `μένουν τώρα (${nz(rs.dueNow)} περιμένουν · ${nz(rs.inFlight)} στην ουρά / τρέχουν)`)),
+              h('div', { class: 'kpi' }, h('b', null, nz(rs.perHour)), h('span', null, rs.rateSettling ? `προϊόντα / ώρα (μετριέται: ${rs.spanMin}′ από 10′)` : 'προϊόντα / ώρα (τελευταία 10′)')),
+              h('div', { class: 'kpi' }, h('b', null, hours(rs.hoursLeft)), h('span', null, rs.endsAt ? `τελειώνουν περίπου ${clock(rs.endsAt)}` : 'μέχρι να τελειώσουν')),
               h('div', { class: 'kpi' }, h('b', null, nz(rs.found)), h('span', null, 'βρέθηκαν σε άλλα καταστήματα'))),
-            h('div', { class: 'gauge ok', style: { marginTop: '12px' } }, h('div', { class: 'gauge-top' }, h('span', null, `Ελέγχθηκαν ${nz(rs.looked)} από ${nz(total)}`), h('b', null, pct + '%')), h('div', { class: 'gauge-bar' }, h('i', { style: { width: pct + '%' } }))),
-            rs.perHour ? null : h('p', { class: 'faint', style: { margin: '10px 0 0' } }, ((d.stats || {}).online || 0) ? 'Οι υπολογιστές ξεκινούν· ο ρυθμός φαίνεται μετά από λίγα λεπτά.' : 'Κανένας υπολογιστής ανοιχτός: το πρόγραμμα κάνει λίγα προϊόντα τη μέρα μόνο του. Άνοιξε έναν υπολογιστή για συνεχή, γρήγορη έρευνα.')));
+            h('p', { class: 'faint', style: { margin: '8px 0 0' } }, `Επόμενες 24 ώρες έρχονται ακόμα ${nz(rs.soon24h)} (επανέλεγχοι / ξαναδοκιμές)` + (rs.nextAt ? `, το πρώτο ${clock(rs.nextAt)}` : '') + (rs.never ? ` · ${nz(rs.never)} δεν έχουν ερευνηθεί ποτέ` : '') + '.'),
+            h('div', { class: 'gauge ok', style: { marginTop: '12px' } }, h('div', { class: 'gauge-top' }, h('span', null, `Ερευνημένα ${nz(rs.looked)} από ${nz(total)}`), h('b', null, pct + '%')), h('div', { class: 'gauge-bar' }, h('i', { style: { width: pct + '%' } }))),
+            // (30/11) where the weight of the searching falls: the engines side by side, the GPU of the computer
+            be.length ? h('div', { style: { marginTop: '10px' } }, h('div', { class: 'faint' }, `Αναζητήσεις / ώρα: ${nz(rs.searchesPerHour)} — ανά μηχανή:`),
+              h('div', { class: 'eng-share' }, be.map(([k, v]) => h('span', { style: { flex: String(v) }, title: `${ENG[k] || k}: ${nz(v)} / ώρα` }, `${ENG[k] || k} ${Math.round((100 * v) / beTotal)}%`)))) : null,
+            rs.gpu ? h('p', { class: 'faint', style: { margin: '8px 0 0' } }, `GPU ${rs.gpu.name}: ${nz(rs.gpu.util)}% · VRAM ${String(Math.round(rs.gpu.vramUsedMB / 102.4) / 10).replace('.', ',')}/${String(Math.round(rs.gpu.vramTotalMB / 102.4) / 10).replace('.', ',')} GB · ${nz(rs.gpu.tempC)}°C (η GPU δουλεύει μόνο για το AI· η έρευνα περιμένει τις μηχανές αναζήτησης, όχι τον επεξεργαστή)`) : null,
+            ef && ef.n ? h('details', { class: 'lv-more', style: { marginTop: '8px' } }, h('summary', null, `Αποδοτικότητα (24 ώρες, ${nz(ef.n)} προϊόντα): ${String(ef.searchesPerProduct).replace('.', ',')} αναζητήσεις/προϊόν · ${ef.foundPct}% βρήκαν το ίδιο προϊόν`),
+              h('ul', { class: 'hl-list' },
+                h('li', null, `Σελίδες ανά προϊόν: ${String(ef.pagesPerProduct).replace('.', ',')} — ${ef.pageHitPct}% από αυτές ήταν το ίδιο προϊόν`),
+                h('li', null, `Από τη μνήμη αναζητήσεων (χωρίς μηχανή): ${nz(ef.cacheHits)}`),
+                h('li', null, `Χωρίς εύρημα: ${nz(ef.nothing)} · τεχνική αποτυχία: ${nz(ef.failed)}`),
+                h('li', null, 'Γιατί σταμάτησαν: ' + Object.entries(ef.stops).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${STOP[k] || k} ${nz(n)}`).join(' · ')))) : null,
+            rs.perHour ? null : h('p', { class: 'faint', style: { margin: '10px 0 0' } }, ((d.stats || {}).online || 0) ? 'Οι υπολογιστές ξεκινούν· ο ρυθμός φαίνεται σε 1–2 λεπτά.' : 'Κανένας υπολογιστής ανοιχτός.')));
         };
         const drawPcs = () => {
           const d = lastLive, ws = lastW;
