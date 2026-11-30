@@ -609,11 +609,36 @@ const section = (t) => console.log('\n' + t);
   {
     const ch = require(APP + '/lib/checks'), fx = require(APP + '/lib/fixes');
     const B = (t, brand, src) => ch.brandToAdd(t, { brand, brandSource: src });
-    ok(B('ΠΑΝΤΕΛΟΝΙ RANGER 2.0', 'Pentagon', 'brands').title === 'ΠΑΝΤΕΛΟΝΙ PENTAGON RANGER 2.0' && B('ΠΑΝΤΕΛΟΝΙ RANGER 2.0', 'Pentagon', 'brands').sure && B('ΗΜΙΑΥΤΟΜΑΤΗ ΚΑΡΑΜΠΙΝΑ M4 S90', 'BENELLI', 'attr:Μάρκα').title === 'ΗΜΙΑΥΤΟΜΑΤΗ ΚΑΡΑΜΠΙΝΑ BENELLI M4 S90',
-      'the filed brand goes after the kind (ΠΑΝΤΕΛΟΝΙ PENTAGON RANGER 2.0 · ΗΜΙΑΥΤΟΜΑΤΗ ΚΑΡΑΜΠΙΝΑ BENELLI M4 S90)');
+    ok(B('ΠΑΝΤΕΛΟΝΙ RANGER 2.0', 'Pentagon', 'brands').title === 'ΠΑΝΤΕΛΟΝΙ PENTAGON RANGER 2.0' && !B('ΠΑΝΤΕΛΟΝΙ RANGER 2.0', 'Pentagon', 'brands').sure && B('ΗΜΙΑΥΤΟΜΑΤΗ ΚΑΡΑΜΠΙΝΑ M4 S90', 'BENELLI', 'attr:Μάρκα').title === 'ΗΜΙΑΥΤΟΜΑΤΗ ΚΑΡΑΜΠΙΝΑ BENELLI M4 S90',
+      'the filed brand goes after the kind (ΠΑΝΤΕΛΟΝΙ PENTAGON RANGER 2.0 · ΗΜΙΑΥΤΟΜΑΤΗ ΚΑΡΑΜΠΙΝΑ BENELLI M4 S90) — never «sure» (30/11: the site\'s brand field is often wrong)');
+    // (30/11, the owner: «ΚΙΑΛΙΑ FALX OPTICS → ΚΙΑΛΙΑ FALCON FALX OPTICS») — real titles of the sf catalog
+    {
+      const P = [];
+      const add = (name, brand) => P.push({ id: P.length + 1, name, brand, brandSource: 'brands' });
+      for (let i = 0; i < 4; i++) add('ΚΙΑΛΙΑ FALX OPTICS VIPER ' + (8 + i) + 'X42', 'FALX');
+      for (let i = 0; i < 4; i++) add('ΠΙΣΤΟΛΙ CZ P-' + (7 + i), 'CZ');
+      for (let i = 0; i < 3; i++) add('ΠΙΣΤΟΛΙ GLOCK ' + (17 + i), 'GLOCK');
+      for (let i = 0; i < 3; i++) add('ΣΚΟΠΕΥΤΙΚΟ AIMPOINT ACRO P-' + i, 'AIMPOINT');
+      add('ΓΕΜΙΣΤΗΡΑ MEG-GAR ΓΙΑ GLOCK 17', 'MEG-GAR'); add('ΣΑΚΙΔΙΟ TAC MAVEN PLUTO', 'PENTAGON'); add('ΣΟΥΓΙΑΣ CRKT M16', 'CRKT'); add('ΒΛΗΜΑΤΑ H&N SPORT BARACUDA', 'H&N SPORT');
+      const known = new Map(P.map((p) => [p.brand, p.brand]));
+      const ix = ch.brandIndex(P, known);
+      const T = (t, brand) => ch.brandToAdd(t, { brand, brandSource: 'brands' }, ix);
+      const falx = T('ΚΙΑΛΙΑ FALX OPTICS STABILIZER 15X42 IP67', 'FALCON');
+      ok(falx && !falx.title && falx.conflict === 'FALX', 'the title says FALX, the brand field FALCON → nothing added, said as a disagreement (the field is the suspect)', JSON.stringify(falx));
+      const cz = T('ΜΕΤΑΧΕΙΡΙΣΜΕΝΟ ΠΙΣΤΟΛΙ CZ 75D ΣΕ ΑΡΙΣΤΗ ΚΑΤΑΣΤΑΣΗ', 'GLOCK');
+      ok(cz && !cz.title && cz.conflict === 'CZ', 'a CZ pistol with the field GLOCK → no GLOCK in its title', JSON.stringify(cz));
+      ok(!(T('ΣΚΟΠΕΥΤΙΚΟ RED DOT AIMPOINT ACRO C-2', 'HOLOSUN') || {}).title, 'AIMPOINT in the title, HOLOSUN in the field → nothing added');
+      const mag = T('ΓΕΜΙΣΤΗΡΑ ΓΙΑ CZ 75 B 9MM ANTI-FRICTION', 'MEG-GAR');
+      ok(mag && mag.title === 'ΓΕΜΙΣΤΗΡΑ MEG-GAR ΓΙΑ CZ 75 B 9MM ANTI-FRICTION', 'a magazine «ΓΙΑ CZ 75»: CZ is the gun it fits, not a disagreement — the maker goes before «ΓΙΑ»', JSON.stringify(mag));
+      ok(!T('ΣΟΥΓΙΑΣ COLUMBIA RIVER KNIFE DRIFTER', 'CRKT') && !T('ΘΗΚΗ TT TACTICAL PHONE COVER', 'TASMANIAN TIGER') && !T('ΦΥΣΙΓΓΙΑ B&P F2 CLASSIC', 'BASCHIERI & PELLAGRI') && !T('ΒΛΗΜΑΤΑ H&N FIELD TARGET', 'H&N SPORT') && !T('ΙΣΟΘΕΡΜΙΚΕΣ ΚΑΛΤΣΕΣ LASTING MERINO 85', 'LASTINGS'), 'the brand already there in another spelling: CRKT = COLUMBIA RIVER KNIFE, TT = TASMANIAN TIGER, B&P, H&N = H&N SPORT, LASTING = LASTINGS → nothing added');
+      ok(!T('ΦΟΥΤΕΡ ΕΛΛΗΝΙΚΗ ΑΣΤΥΝΟΜΙΑ ΚΕΝΤΗΜΕΝΟ', 'SPECIALFORCES') && !T('ΒΑΛΙΤΣΑΚΙ ΑΠΟΘΗΚΕΥΣΗΣ ΜΙΚΡΟΑΝΤΙΚΕΙΜΕΝΩΝ', 'NEGRINI'), 'the shop\'s own name is never written in; a title without a model in Latin letters is left as it is');
+      const th = T('ΘΗΚΗ ΓΙΑ ΟΠΛΟ ΜΕ RED-DOT LEVEL III 6365RDS', 'SAFARILAND');
+      ok(th && th.title === 'ΘΗΚΗ SAFARILAND ΓΙΑ ΟΠΛΟ ΜΕ RED-DOT LEVEL III 6365RDS', '«ΜΕ» is a Greek word (not «ME»): the brand right after the kind', JSON.stringify(th));
+      ok(T('ΣΑΚΙΔΙΟ PLUTO 9LT', 'PENTAGON').title === 'ΣΑΚΙΔΙΟ PENTAGON PLUTO 9LT', 'a plain case still works');
+    }
     ok(!B('ΠΑΝΤΕΛΟΝΙ PENTAGON RANGER', 'PENTAGON', 'brands') && !B('ΣΑΚΙΔΙΟ MILTEC ASSAULT', 'MIL-TEC', 'brands') && !B('ΜΠΟΥΦΑΝ 5.11 SABRE', '5.11 TACTICAL', 'brands') && !B('ΦΑΚΟΣ MH40', 'NITECORE', '') && !B('ΣΑΚΙΔΙΟ ΣΤΡΑΤΟΥ', 'ΕΛΛΗΝΙΚΟΣ', 'brands') && !B('NITECORE MH40', 'NITECORE', 'brands'),
       'never twice (MIL-TEC = MILTEC, 5.11), never a brand not filed on the site, never a Greek «brand», never without a kind first');
-    ok(B('ΣΑΚΙΔΙΟ ΜΑΥΡΟ', 'ACME', 'brands').title === 'ΣΑΚΙΔΙΟ ACME ΜΑΥΡΟ', 'only Greek words: after the kind, before the colour');
+    ok(!B('ΣΑΚΙΔΙΟ ΜΑΥΡΟ', 'ACME', 'brands'), 'only Greek words (no model in Latin letters): left as it is — where the brand would go is a guess (30/11: «ΒΑΛΙΤΣΑΚΙ NEGRINI ΑΠΟΘΗΚΕΥΣΗΣ»)');
     const hd = fx.descHeading('<h2>Φακός Nitecore Mh40</h2><p>Κείμενο που μένει.</p>');
     ok(hd && hd.text === 'Φακός Nitecore Mh40' && hd.before + 'X' + hd.after === '<h2>X</h2><p>Κείμενο που μένει.</p>' && fx.descHeading('<p><strong>Παντελόνι Ranger</strong></p><ul><li>a</li></ul>').text === 'Παντελόνι Ranger' && !fx.descHeading('<p>Κείμενο</p>'),
       'the heading of a description (<h2> or <p><strong>) is found and replaced alone — the rest stays as it is');

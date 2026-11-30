@@ -15,6 +15,9 @@ const KEEP = 60;
 // what each figure means, and whether more is worse (all of them: these are problems)
 const METRICS = [
   ['no-brand', 'Χωρίς μάρκα', 'brands'],
+  // (30/11, «ΚΙΑΛΙΑ FALCON FALX OPTICS»: the site's brand field is often wrong)
+  ['brand-conflict', 'Μάρκα στο site διαφορετική από τον τίτλο (π.χ. FALCON σε FALX)', 'brands'],
+  ['brand-added-wrong', 'Μάρκα που μπήκε στον τίτλο από το πρόγραμμα και είναι λάθος (επαναφορά)', 'brands'],
   ['cat-none', 'Χωρίς κατηγορία', 'cats'], ['cat-general', 'Μόνο στη γενική κατηγορία', 'cats'], ['cat-parent', 'Χωρίς υποκατηγορία (μόνο σε γονική)', 'cats'],
   ['cat-wrong-brand', 'Σε κατηγορία άλλης μάρκας', 'cats'], ['cat-brand-sub', 'Υπάρχει υποκατηγορία της μάρκας τους', 'cats'], ['cat-unlike', 'Κατηγορία διαφορετική από τα παρόμοια', 'cats'], ['cat-dup', 'Διπλές κατηγορίες', 'cats'],
   ['dup', 'Πιθανά διπλότυπα (ίδιος τίτλος / κωδικός / EAN)', 'identity'], ['bad-ean', 'EAN με λάθος ψηφίο ελέγχου', 'identity'], ['title-fix', 'Τίτλοι προς διόρθωση', 'identity'],
@@ -66,6 +69,29 @@ function measure() {
       }
     } catch (e) { m.dup.error = e.message; }
   }
+  // the brand field against the title, and the brands the program wrote into titles that now prove wrong
+  try {
+    const checks = require('./checks');
+    const ix = checks.brandIndex();
+    for (const site of catalog.SITES) {
+      if (!read[site]) continue;
+      for (const c of checks.brandConflicts(site)) put('brand-conflict', site, c.p, `Στο site: ${c.filed} · ο τίτλος γράφει: ${c.said} — διόρθωσε τη μάρκα στο WooCommerce`);
+    }
+    const seen = new Set();
+    for (const r of require('./decisionlog').recent({ field: 'name', n: 1000 }) || []) {
+      const k = r.site + ':' + r.pid;
+      if (seen.has(k) || !['approved', 'exported'].includes(r.status) || !r.from || !r.to) continue;
+      seen.add(k);
+      const p = catalog.byId(r.site).get(Number(r.pid));
+      if (!p || !p.brand) continue;
+      const b = String(p.brand).toUpperCase();
+      // the program put the filed brand in, and the title before already said another brand → the brand added is wrong
+      if (String(r.to).toUpperCase().includes(b) && !String(r.from).toUpperCase().includes(b)) {
+        const v = checks.brandToAdd(String(r.from).toUpperCase(), Object.assign({}, p, { brandSource: p.brandSource || 'brands' }), ix);
+        if (v && v.conflict) put('brand-added-wrong', r.site, p, `Πριν: «${r.from}» · μπήκε: ${p.brand}, ενώ ο τίτλος έγραφε ${v.conflict} — Ιστορικό προϊόντος → «Επαναφορά»`);
+      }
+    }
+  } catch (e) { m['brand-conflict'].error = e.message; }
   // the two sites side by side (the same product linked on both)
   try {
     const L = catalog.links();

@@ -552,6 +552,7 @@ function shop() {
               P15.brand = keepB;
               const v3 = CH.run();
               ok(v3.metrics.find((m) => m.id === 'no-brand').trend === 'better' && v3.metrics.every((m) => ['better', 'worse', 'same', 'none', 'unknown'].includes(m.trend)) && v3.metrics.length >= 18, 'brand back → «βελτίωση»; every figure has its trend');
+              ok(['brand-conflict', 'brand-added-wrong'].every((id) => { const m = v3.metrics.find((x) => x.id === id); return m && m.n != null && !m.error; }), 'the brand field against the title, and the brands the program wrote in wrongly: measured (30/11)', JSON.stringify(v3.metrics.filter((x) => /^brand/.test(x.id))));
             }
             // why it was refused (29/11 master §11): kept on the decision, counted per source and field
             {
