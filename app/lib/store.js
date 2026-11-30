@@ -313,11 +313,35 @@ async function backupAsync(keep) {
   fs.rmSync(tmp, { recursive: true, force: true });
   fs.mkdirSync(tmp, { recursive: true });
   const { pipeline } = require('stream/promises');
+  // (30/11, the shop's PC: «κανένα ημερήσιο αντίγραφο» for days — on Windows a file being written at that moment, or the
+  // antivirus scanning a fresh file, refuses to be opened / moved (EBUSY / EPERM / EACCES), and ONE such file made the
+  // whole copy fail every hour, in silence) — a busy file is tried again, then left out and SAID; the folder is moved
+  // with a few tries, else copied
+  const LOCKED = new Set(['EBUSY', 'EPERM', 'EACCES']);
+  const skipped = [];
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   for (const f of fs.readdirSync(dir())) {
     if (!f.endsWith('.json') || NO_BACKUP.test(f)) continue;
-    try { await pipeline(fs.createReadStream(path.join(dir(), f)), zlib.createGzip({ level: 6 }), fs.createWriteStream(path.join(tmp, f + '.gz'))); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    for (let t = 0; ; t++) {
+      try { await pipeline(fs.createReadStream(path.join(dir(), f)), zlib.createGzip({ level: 6 }), fs.createWriteStream(path.join(tmp, f + '.gz'))); break; } catch (e) {
+        if (e.code === 'ENOENT') break;
+        if (LOCKED.has(e.code) && t < 2) { await wait(400 * (t + 1)); continue; }
+        if (LOCKED.has(e.code)) { skipped.push(f.replace(/\.json$/, '')); try { fs.rmSync(path.join(tmp, f + '.gz'), { force: true }); } catch (_) { /* fine */ } break; }
+        throw e;
+      }
+    }
   }
-  fs.renameSync(tmp, bdir); // whole or not at all
+  for (let t = 0; ; t++) {
+    try { fs.renameSync(tmp, bdir); break; } catch (e) { // whole or not at all
+      if (LOCKED.has(e.code) && t < 5) { await wait(500 * (t + 1)); continue; }
+      if (!LOCKED.has(e.code)) throw e;
+      fs.cpSync(tmp, bdir + '.copy', { recursive: true });
+      fs.renameSync(bdir + '.copy', bdir);
+      try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* left for the next time */ }
+      break;
+    }
+  }
+  try { write('backup-last', { day, at: new Date().toISOString(), ok: true, skipped }); } catch (_) { /* fine */ }
   return prune(root, keep, bdir);
 }
 function prune(root, keep, bdir) {

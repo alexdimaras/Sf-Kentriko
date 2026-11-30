@@ -73,7 +73,9 @@ function probeBackup(ghEnabled) {
     const gh = store.read('backup-meta', null);
     const ghH = gh && gh.at ? (Date.now() - new Date(gh.at).getTime()) / 36e5 : null;
     const ghText = ghH == null ? 'αντίγραφο εκτός PC (GitHub): κανένα καταγεγραμμένο' : `αντίγραφο εκτός PC (GitHub): πριν από ${Math.round(ghH / 24) >= 1 ? Math.round(ghH / 24) + ' μέρες' : Math.round(ghH) + ' ώρες'} (το κάνει το cloud όταν λειτουργεί)`;
-    if (!days.length) return set('backup', 'crit', 'Δεν υπάρχει κανένα ημερήσιο αντίγραφο στον υπολογιστή · ' + ghText + '. Τα δεδομένα είναι μόνο στη βάση (Supabase).');
+    const last = store.read('backup-last', null);
+    const failed = last && last.ok === false ? ` · η τελευταία προσπάθεια απέτυχε: ${last.error}` : '';
+    if (!days.length) return set('backup', 'crit', 'Δεν υπάρχει κανένα ημερήσιο αντίγραφο στον υπολογιστή' + failed + ' · ' + ghText + '. Τα δεδομένα είναι μόνο στη βάση (Supabase).');
     const lastH = (Date.now() - new Date(days[0] + 'T23:59:59Z').getTime()) / 36e5;
     const verified = v && v.day === days[0];
     const level = !verified ? 'warn' : !v.ok ? 'crit' : lastH > 48 ? 'warn' : ghH == null || ghH > 7 * 24 ? 'warn' : 'ok';

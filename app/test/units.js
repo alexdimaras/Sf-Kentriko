@@ -697,6 +697,28 @@ const section = (t) => console.log('\n' + t);
     store.write('backup-verify', v);
     H.probeBackup(false);
     ok(H.view().backup.level === 'warn' && /εκτός PC/.test(H.view().backup.text), 'the copy outside the PC is 10 days old (the cloud is closed) → ΠΡΟΣΟΧΗ, said plainly');
+    // (30/11, the shop's PC: «κανένα ημερήσιο αντίγραφο» — on Windows a busy file / the antivirus made the whole copy fail)
+    {
+      const fs2 = require('fs'), path2 = require('path');
+      fs2.rmSync(root, { recursive: true, force: true });
+      store.write('locked-thing', { a: 1 });
+      const keepRS = fs2.createReadStream, keepRen = fs2.renameSync;
+      let renTries = 0;
+      fs2.createReadStream = function (f, ...a) { if (/locked-thing\.json$/.test(String(f))) { const st = keepRS.call(fs2, __filename); process.nextTick(() => st.destroy(Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }))); return st; } return keepRS.call(fs2, f, ...a); };
+      fs2.renameSync = function (a, b) { if (/\.part$/.test(String(a)) && renTries++ < 2) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); return keepRen.call(fs2, a, b); };
+      let err = null;
+      try { await store.backupAsync(14); } catch (e) { err = e; }
+      fs2.createReadStream = keepRS; fs2.renameSync = keepRen;
+      const L = store.read('backup-last', null);
+      const days = store.listBackups();
+      ok(!err && days.length === 1 && L && L.ok && L.skipped.includes('locked-thing') && renTries >= 3 && fs2.existsSync(path2.join(root, days[0], 'fixes.json.gz')) && !fs2.existsSync(path2.join(root, days[0], 'locked-thing.json.gz')),
+        'a locked file (EBUSY) is tried again then left out and SAID; the folder move refused twice by the antivirus (EPERM) is tried again — the copy is made', JSON.stringify({ err: err && err.message, L, renTries }));
+      const src = fs2.readFileSync(path2.join(APP, 'server.js'), 'utf8');
+      ok(/^function dailyCopy\(\)/m.test(src) && /BACKUP_FAILED/.test(src) && /if \(!cloudsave\.status\(\)\.enabled\) \{ await dailyCopy\(\)/.test(src), 'a failed copy is said (Συμβάντα); the repair «Ημερήσιο αντίγραφο τώρα» makes the PC\'s own copy when GitHub is not set');
+      store.write('backup-last', { ok: false, error: 'EPERM: x' }); fs2.rmSync(root, { recursive: true, force: true });
+      H.probeBackup(false);
+      ok(H.view().backup.level === 'crit' && /απέτυχε: EPERM/.test(H.view().backup.text), 'no copy, and why the last try failed: in the health line', H.view().backup.text);
+    }
     if (keepLocal == null) delete process.env.SFK_LOCAL; else process.env.SFK_LOCAL = keepLocal;
   }
 

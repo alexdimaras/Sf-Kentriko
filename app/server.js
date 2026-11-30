@@ -1384,6 +1384,10 @@ async function healthProbe() {
   return health.view();
 }
 /** What the safe self-repairs may use (lib/repair.js): only the program's own running parts. */
+// (29/11 master §15 · 30/11) the PC's own daily copy (without GitHub): made, opened once to see it is readable, and a
+// failure said in Συμβάντα / Υγεία — used at the start, every hour, and by the repair «Ημερήσιο αντίγραφο τώρα»
+function verifyCopy() { const days = store.listBackups(); const v = store.read('backup-verify', null); if (!days[0] || (v && v.day === days[0])) return null; return store.verifyBackup(days[0]).then((r) => { store.write('backup-verify', r); if (!r.ok) events.record({ severity: 'error', service: 'backup', code: 'BACKUP_UNREADABLE', message: `Το αντίγραφο ${r.day} δεν διαβάζεται ολόκληρο: ${r.bad.join(', ')}` }); }); }
+function dailyCopy() { if (!cloudsave.status().enabled) return store.backupAsync(14).then((r) => { const L = store.read('backup-last', null); if (r && L && L.skipped && L.skipped.length) events.record({ severity: 'warn', service: 'backup', code: 'BACKUP_SKIPPED_FILES', message: `Ημερήσιο αντίγραφο: ${L.skipped.length} αρχεία ήταν κλειδωμένα και έμειναν έξω (${L.skipped.slice(0, 6).join(', ')}) — μπαίνουν στο επόμενο` }); return verifyCopy(); }).catch((e) => { console.error('backup:', e.message); try { store.write('backup-last', { at: new Date().toISOString(), ok: false, error: String((e.code ? e.code + ': ' : '') + e.message).slice(0, 240) }); } catch (_) { /* fine */ } events.record({ severity: 'error', service: 'backup', code: 'BACKUP_FAILED', message: 'Το ημερήσιο αντίγραφο στον υπολογιστή δεν έγινε: ' + String((e.code ? e.code + ': ' : '') + e.message).slice(0, 200) }); }); return Promise.resolve(); }
 function repairDeps() {
   const health = require('./lib/health');
   return {
@@ -1392,7 +1396,11 @@ function repairDeps() {
     dbReconnect: async () => { for (const wait of [5000, 15000, 30000]) { const p = cloudsave.poolNow ? await cloudsave.poolNow().catch(() => null) : null; if (p) { try { await p.query('SELECT 1'); return; } catch (_) { /* again */ } } await new Promise((r) => setTimeout(r, wait)); } throw new Error('η βάση δεν απάντησε σε 3 προσπάθειες'); },
     saveNow: async () => { const r = await cloudsave.save('αυτοεπισκευή'); if (r && r.error) throw new Error(r.error); },
     sweepQueue: async () => { if (coordReady) await coord.sweep(); },
-    backupNow: async () => { const r = cloudsave.backupNow ? await cloudsave.backupNow() : await cloudsave.save('αντίγραφο (αυτοεπισκευή)'); if (r && (r.error || r.ok === false)) throw new Error(r.error || 'δεν έγινε'); },
+    // (30/11) the PC without GitHub: its own daily copy (it said «Δεν έχει ρυθμιστεί αντίγραφο στο GitHub» and did nothing)
+    backupNow: async () => {
+      if (!cloudsave.status().enabled) { await dailyCopy(); const L = store.read('backup-last', null); if (L && L.ok === false) throw new Error(L.error || 'δεν έγινε'); return; }
+      const r = cloudsave.backupNow ? await cloudsave.backupNow() : await cloudsave.save('αντίγραφο (αυτοεπισκευή)'); if (r && (r.error || r.ok === false)) throw new Error(r.error || 'δεν έγινε');
+    },
     rebuild: async () => { engine.mark('checks'); },
     engineError: () => engine.status().error || '',
   };
@@ -1773,8 +1781,7 @@ function afterStart() {
   // the daily copy of the data — not on a free cloud host: its disk is erased at every restart, the copy that counts
   // is the one in the private GitHub repository (and compressing 60 MB there would take all the processor for a minute)
   // (29/11 master §15) after the daily copy: is it really readable? Opened and read whole once (a light restore drill)
-  const verifyCopy = () => { const days = store.listBackups(); const v = store.read('backup-verify', null); if (!days[0] || (v && v.day === days[0])) return null; return store.verifyBackup(days[0]).then((r) => { store.write('backup-verify', r); if (!r.ok) events.record({ severity: 'error', service: 'backup', code: 'BACKUP_UNREADABLE', message: `Το αντίγραφο ${r.day} δεν διαβάζεται ολόκληρο: ${r.bad.join(', ')}` }); }); };
-  const dailyCopy = () => { if (!cloudsave.status().enabled) store.backupAsync(14).then(verifyCopy).catch((e) => console.error('backup:', e.message)); };
+  // (30/11) a copy that fails is SAID (Συμβάντα + Υγεία), not only written in the log nobody reads
   engine.ready().then(dailyCopy);
   if (!SERVER) { heartbeat(); setInterval(heartbeat, 60 * 1000).unref(); process.on('exit', () => { try { fs.unlinkSync(instanceFile()); } catch (_) { /* gone */ } }); }
   setInterval(dailyCopy, 3600 * 1000).unref();
