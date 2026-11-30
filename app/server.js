@@ -290,6 +290,29 @@ const routes = {
   // Fixes waiting for approval: everything the program can correct by itself, filled in here (never on the sites)
   'GET /api/fixes': (q) => fixes.view(q),
   'POST /api/fixes/decide': (b, _, ctx) => fixes.decide(b.ids || [], b.status, ctx.user ? ctx.user.name : '', b.edited),
+  // (29/11 master §3) an earlier decision against a newer finding: keep the earlier one · keep mine · take the new one
+  'POST /api/fixes/keep-prior': (b, _, ctx) => fixes.keepPrior(String(b.id || ''), ctx.user ? ctx.user.name : ''),
+  'POST /api/fixes/ack': (b) => fixes.ackReview(String(b.id || '')),
+  'POST /api/fixes/take-new': (b, _, ctx) => fixes.takeNew(String(b.id || ''), ctx.user ? ctx.user.name : ''),
+  // «ΕΠΑΝΕΡΕΥΝΑ / ΕΛΕΓΧΟΣ ΞΑΝΑ» of approved changes: one product, chosen ones, or all (with the filters of the screen)
+  'POST /api/fixes/recheck': (b, _, ctx) => {
+    const plan = fixes.recheckPlan({ ids: Array.isArray(b.ids) ? b.ids.slice(0, 2000) : [], keys: Array.isArray(b.keys) ? b.keys.slice(0, 2000) : [], site: b.site === 'st' || b.site === 'sf' ? b.site : '', group: b.group ? String(b.group) : '', field: b.field ? String(b.field) : '', full: !!b.full });
+    fixes.invalidate(); // (the rules are checked again at once: titles, categories, descriptions)
+    if (!plan.keys.length) return { queued: 0, skipped: plan.skipped, rules: plan.rules, text: plan.skipped ? `Όλα ερευνήθηκαν ήδη μετά την έγκριση, με τα σημερινά κριτήρια και επαρκή κάλυψη (${plan.skipped}). «Πλήρης έλεγχος» για να ξαναψαχτούν.` : 'Τίποτα για έρευνα: οι κανόνες (τίτλοι, κατηγορίες, περιγραφές) ελέγχθηκαν ξανά τώρα.' };
+    const cf = require('./lib/codefind');
+    const items = cf.itemsFor(plan.keys.slice(0, 1500), b.full ? 'full' : '').map((it) => Object.assign(it, { needs: plan.needs[it.k] && plan.needs[it.k].length ? plan.needs[it.k] : it.needs }));
+    const by = ctx && ctx.user ? ctx.user.name : '';
+    return (async () => {
+      const ws = coordReady ? (await coord.workersView()).filter((w) => w.online && (w.caps.types || []).includes('codes.web')) : [];
+      const run = { origin: 'manual', kind: 'recheck', by, reason: 'έλεγχος ξανά των εγκεκριμένων' };
+      if (ws.length) {
+        for (let i = 0; i < items.length; i += 10) await coord.enqueue('codes.web', webPayload(items.slice(i, i + 10), run), { dedupKey: 'codes.web:recheck:' + items[i].k + ':' + Date.now(), priority: 25, auto: true, label: 'Έλεγχος ξανά εγκεκριμένων (' + items.slice(i, i + 10).length + ')' });
+        return { queued: items.length, skipped: plan.skipped, rules: plan.rules, computers: ws.length };
+      }
+      jobs.start('codes', `Έλεγχος ξανά εγκεκριμένων (${items.length})`, (job) => webCodes(job, { items: items.slice(0, 60), run: Object.assign({ id: U.uid('r'), at: new Date().toISOString() }, run) }));
+      return { queued: Math.min(60, items.length), skipped: plan.skipped, rules: plan.rules, computers: 0 };
+    })();
+  },
   'POST /api/fixes/approve-sure': (b, _, ctx) => {
     const site = b.site === 'st' ? 'st' : b.site === 'sf' ? 'sf' : '';
     // one kind by name (EAN / brand / title): only when the person saw the same count (nothing new slipped in meanwhile)
@@ -921,7 +944,7 @@ function serveReport(req, res, url) {
 let coordReady = false;
 const pairTries = new Map(); // ip -> { n, at }
 const AUDITED = {
-  'POST /api/fixes/decide': 'απόφαση για διορθώσεις', 'POST /api/product/restore': 'επαναφορά τιμής από το ιστορικό', 'POST /api/fixes/manual': 'αλλαγή με το χέρι στο προϊόν', 'POST /api/fixes/ai-desc': 'περιγραφή με AI για προϊόν', 'POST /api/learn/check': 'έλεγχος αντιστοιχίας (ίδιο / όχι)', 'POST /api/learn/ai': 'έλεγχος αντιστοιχιών από το AI', 'POST /api/learn/undo': 'αναίρεση ελέγχου αντιστοιχίας', 'POST /api/learn/photo': 'έλεγχος φωτογραφίας', 'POST /api/learn/photo-undo': 'αναίρεση ελέγχου φωτογραφίας', 'POST /api/fixes/approve-sure': 'έγκριση όλων των σίγουρων', 'POST /api/fixes/export': 'αρχείο διορθώσεων',
+  'POST /api/fixes/decide': 'απόφαση για διορθώσεις', 'POST /api/fixes/keep-prior': 'κράτησε την παλιά απόφαση (αντίφαση)', 'POST /api/fixes/ack': 'κράτησε τη δική του τιμή (νέο εύρημα)', 'POST /api/fixes/take-new': 'δέχτηκε το νέο εύρημα', 'POST /api/fixes/recheck': 'έλεγχος ξανά εγκεκριμένων', 'POST /api/product/restore': 'επαναφορά τιμής από το ιστορικό', 'POST /api/fixes/manual': 'αλλαγή με το χέρι στο προϊόν', 'POST /api/fixes/ai-desc': 'περιγραφή με AI για προϊόν', 'POST /api/learn/check': 'έλεγχος αντιστοιχίας (ίδιο / όχι)', 'POST /api/learn/ai': 'έλεγχος αντιστοιχιών από το AI', 'POST /api/learn/undo': 'αναίρεση ελέγχου αντιστοιχίας', 'POST /api/learn/photo': 'έλεγχος φωτογραφίας', 'POST /api/learn/photo-undo': 'αναίρεση ελέγχου φωτογραφίας', 'POST /api/fixes/approve-sure': 'έγκριση όλων των σίγουρων', 'POST /api/fixes/export': 'αρχείο διορθώσεων',
   'POST /api/codes/find': 'αναζήτηση κωδικών στο internet', 'POST /api/codes/shop': 'έγκριση / απόρριψη καταστήματος του internet', 'POST /api/families/decide': 'οικογένεια προϊόντων (έγκριση)', 'POST /api/families/export': 'αρχεία οικογένειας προϊόντων', 'POST /api/search-keys': 'κλειδιά αναζήτησης', 'POST /api/market/export': 'αρχείο νέων τιμών', 'POST /api/market/decide': 'ίδιο / όχι ίδιο προϊόν', 'POST /api/drafts/export': 'αρχείο νέων προϊόντων',
   'POST /api/knowledge/rule': 'κανόνας λέξεων του καταστήματος', 'POST /api/knowledge/remove': 'αναίρεση κανόνα λέξεων', 'POST /api/knowledge/forget': 'αναίρεση όσων έμαθε το πρόγραμμα',
   'POST /api/settings': 'ρυθμίσεις', 'POST /api/users': 'χρήστης (νέος / αλλαγή)', 'POST /api/users/delete': 'διαγραφή χρήστη', 'POST /api/users/session-end': 'αποσύνδεση συσκευής',

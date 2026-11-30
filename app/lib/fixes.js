@@ -964,6 +964,16 @@ function compute() {
       const c = Object.assign({}, c0);
       const d = dec[c.id];
       c.status = 'pending';
+      // (29/11 master §3.4) the state of a decision, told apart:
+      //   valid    — decided, and the proposal is still the same one
+      //   manual   — the person's own value: never changed by itself; a newer, different finding is SHOWN (c.review)
+      //   contra   — decided, but a newer proposal says something else: waiting again, WITH the earlier decision (c.prior)
+      if (d && d.edited !== undefined && d.hash !== c.hash && ['approved', 'exported'].includes(d.status) && d.ack !== c.hash) {
+        c.review = { at: d.at, by: d.by || '', to: c0.to, why: c0.why, source: c0.source || null, confidence: c0.confidence || 0, level: c0.level };
+      }
+      if (d && d.hash !== c.hash && d.edited === undefined && ['approved', 'exported', 'rejected'].includes(d.status)) {
+        c.prior = { status: d.status, at: d.at, by: d.by || '', tv: d.tv !== undefined ? d.tv : c.field === 'images' && Array.isArray(d.to) ? require('./decisionlog').short(d.to) : undefined, raw: d.raw !== undefined ? d.raw : c.field === 'images' && Array.isArray(d.to) ? d.to : undefined, exportedAt: d.exportedAt || null };
+      }
       if (d && (d.hash === c.hash || d.edited !== undefined)) {
         c.status = d.status; c.at = d.at; c.by = d.by || '';
         if (d.edited !== undefined) { c.edited = true; c.to = d.edited; }
@@ -1016,6 +1026,101 @@ function withFrom(c) {
   return Object.assign({}, c, { from: cur === undefined ? '' : cur });
 }
 
+/**
+ * The earlier decision of a contradiction, said in full (29/11 master §3.2): what was decided (its value — from the
+ * decision, or, for decisions older than 29/11, from the history of decisions), when, by whom, whether it is on the
+ * site, and whether the new value differs at all. Only for the cards shown.
+ */
+function withPriors(cards) {
+  const need = cards.some((cd) => cd.changes.some((c) => c.prior && c.prior.tv === undefined));
+  let last = null;
+  if (need) {
+    last = new Map();
+    try { for (const r of require('./decisionlog').recent({ n: 1000 })) if (!last.has(r.id) && (r.status === 'approved' || r.status === 'rejected')) last.set(r.id, r); } catch (_) { /* no history */ }
+  }
+  const DL = require('./decisionlog');
+  for (const cd of cards) {
+    cd.changes = cd.changes.map((c) => {
+      if (!c.prior) return c;
+      const p = Object.assign({}, c.prior);
+      if (p.tv === undefined && last && last.has(c.id)) { const r = last.get(c.id); p.tv = r.to; p.raw = r.toRaw; }
+      p.differs = p.tv !== undefined ? p.tv !== DL.short(c.to) : true;
+      p.onSite = p.status === 'exported';
+      // what the source of the NEW finding is worth for this field (lib/sources.js — measured, or «not measured yet»)
+      try { const host = c.source && c.source.url ? U.hostOf(c.source.url) : ''; const f = host ? require('./sources').forField(host, c.field) : null; if (f) p.newSource = { host, level: f.level, low: f.low, n: f.n }; } catch (_) { /* fine */ }
+      // what happens if the new one is taken
+      p.consequence = p.onSite ? `Στο επόμενο αρχείο το «${c.label}» αλλάζει στο site από «${p.tv || '—'}» σε «${DL.short(c.to)}».` : p.status === 'approved' ? `Η εγκεκριμένη τιμή «${p.tv || '—'}» (δεν έχει μπει ακόμα σε αρχείο) αντικαθίσταται από «${DL.short(c.to)}».` : 'Η παλιά πρόταση είχε απορριφθεί· αυτή είναι νέα.';
+      return Object.assign({}, c, { prior: p });
+    });
+  }
+  return cards;
+}
+
+/** «Κράτα την παλιά απόφαση» of a contradiction: on the site already → the new proposal is refused; approved, not in a file → the earlier value stays as the person's own (it is a value of a field that can be written by hand) */
+function keepPrior(id, by) {
+  const c = compute().items.find((x) => x.id === id);
+  if (!c || !c.prior) throw new Error('Δεν υπάρχει προηγούμενη απόφαση για αυτή την αλλαγή.');
+  if (c.prior.status === 'exported' || c.prior.status === 'rejected') return decide([id], 'rejected', by);
+  let raw = c.prior.raw;
+  if (raw === undefined) { const r = (withPriors([{ changes: [c] }])[0].changes[0].prior || {}); raw = r.raw; }
+  if (raw === undefined || raw === null || raw === '') throw new Error('Η παλιά τιμή αυτού του πεδίου δεν κρατήθηκε ολόκληρη: πάτα «Όχι» στη νέα πρόταση και γράψε την τιμή με το χέρι.');
+  return decide([id], 'approved', by, c.field === 'cats' && raw && raw.id ? raw.id : raw);
+}
+/** «Κράτα τη δική μου» on a newer finding: the person's value stays; this finding is not shown again (until it changes). */
+function ackReview(id) {
+  const c = compute().items.find((x) => x.id === id);
+  if (!c || !c.review) throw new Error('Δεν υπάρχει νέο εύρημα εδώ.');
+  store.update(KEY, {}, (d) => { if (d[id]) d[id].ack = c.hash; return d; });
+  invalidate();
+  return { ok: true };
+}
+/** «Δέξου το νέο»: the program's newer value instead of the person's (a decision of its own, in the history). */
+function takeNew(id, by) {
+  const c = compute().items.find((x) => x.id === id);
+  if (!c || !c.review) throw new Error('Δεν υπάρχει νέο εύρημα εδώ.');
+  store.update(KEY, {}, (d) => { if (d[id]) { delete d[id].edited; d[id].hash = ''; } return d; });
+  memo = null;
+  return decide([id], 'approved', by, null);
+}
+/**
+ * «ΕΠΑΝΕΡΕΥΝΑ / ΕΛΕΓΧΟΣ ΞΑΝΑ» (29/11 master §3.3): the products of approved (and in-file) changes → what the internet
+ * research should check again for each: only the fields that research can confirm (code, EAN, photos, brand, price)
+ * — the rules (titles, categories, descriptions) are checked again by themselves at every computation. A product
+ * researched AFTER its approvals, by today's rules and with enough coverage, is not searched again (unless full).
+ * → { keys: [site:pid], needs: { key: [needs] }, skipped, rules }
+ */
+const RECHECK_NEED = { sku: 'sku', varsku: 'sku', gtin: 'ean', images: 'images', brand: 'brand', price: 'price' };
+function recheckPlan(o) {
+  const q = o || {};
+  const cf = require('./codefind');
+  const web = store.read(cf.KEY, null) || { products: {} };
+  const want = new Set((q.ids || []).map(String));
+  const keys = new Set((q.keys || []).map(String));
+  const byKey = new Map();
+  let rules = 0;
+  for (const c of compute().items) {
+    if (c.status !== 'approved' && c.status !== 'exported') continue;
+    if (q.site && c.site !== q.site) continue;
+    if (q.group && c.group !== q.group) continue;
+    if (q.field && c.field !== q.field) continue;
+    const k = c.site + ':' + c.pid;
+    if ((want.size || keys.size) && !want.has(c.id) && !keys.has(k)) continue;
+    const need = RECHECK_NEED[c.field];
+    if (!need) { rules++; continue; }
+    const e = byKey.get(k) || byKey.set(k, { needs: new Set(), at: '' }).get(k);
+    e.needs.add(need);
+    if (!e.at || String(c.at || '') > e.at) e.at = String(c.at || '');
+  }
+  const out = { keys: [], needs: {}, skipped: 0, rules };
+  for (const [k, e] of byKey) {
+    const r = (web.products || {})[k];
+    const fresh = r && r.status && (Number(r.rv) || 1) >= cf.RESEARCH_VERSION && r.coverage === 'adequate' && String(r.runAt || r.at || '') > e.at;
+    if (fresh && !q.full) { out.skipped++; continue; }
+    out.keys.push(k); out.needs[k] = [...e.needs];
+  }
+  return out;
+}
+
 // ---------- quality score of the catalog (0–100 per product) ----------
 // "Now" comes with the proposals (one pass over the catalog); "after" adds what the waiting fixes would complete.
 function quality(site) {
@@ -1056,6 +1161,8 @@ function view(q) {
     if (site && c.site !== site) continue;
     counts.status[c.status]++;
     if (c.status === 'pending' && c.field === 'gtin') counts.ean[c.proof || 'one'] = (counts.ean[c.proof || 'one'] || 0) + 1;
+    if (c.status === 'pending' && c.prior && c.prior.status !== 'rejected') counts.contra = (counts.contra || 0) + 1;
+    if ((c.status === 'approved' || c.status === 'exported') && c.review) counts.review = (counts.review || 0) + 1;
     if (c.status !== status) continue;
     if (c.notApplied) counts.notApplied++;
     counts.origins[c.origin] = (counts.origins[c.origin] || 0) + 1;
@@ -1066,7 +1173,9 @@ function view(q) {
   }
   for (const c of all) if (c.status === 'approved') counts.sites[c.site]++;
   for (const f of BULK_FIELDS) counts.sureBy[f] = sureOf(f, site).length;
-  let list = all.filter((c) => (!site || c.site === site) && c.status === status && (!q.group || c.group === q.group) && (!origin || c.origin === origin) && (q.level !== 'high' || c.level === 'high') && (q.notApplied !== '1' || c.notApplied) && (!q.field || c.field === q.field) && (!q.proof || c.proof === q.proof));
+  let list = all.filter((c) => (!site || c.site === site) && c.status === status && (!q.group || c.group === q.group) && (!origin || c.origin === origin) && (q.level !== 'high' || c.level === 'high') && (q.notApplied !== '1' || c.notApplied) && (!q.field || c.field === q.field) && (!q.proof || c.proof === q.proof)
+    // (29/11 master §3) a contradiction of an earlier decision · a newer finding on a value the person wrote
+    && (q.state !== 'contra' || (c.prior && c.prior.status !== 'rejected')) && (q.state !== 'review' || !!c.review));
   if (q.q) { const t = U.foldKey(q.q).split(' ').filter(Boolean); list = list.filter((c) => { const h = U.foldKey(c.name + ' ' + (c.sku || '')); return t.every((x) => h.includes(x)); }); }
   // one card per product, the products with the most (and surest) changes first
   const by = new Map();
@@ -1081,7 +1190,7 @@ function view(q) {
   else cards.sort((a, b) => (lastAt(a) < lastAt(b) ? 1 : lastAt(a) > lastAt(b) ? -1 : 0));
   const per = Math.min(100, Number(q.per) || 30), page = Math.max(1, Number(q.page) || 1);
   return {
-    at: compute().at, cacheAt: compute().cacheAt, counts, total: cards.length, cards: cards.slice((page - 1) * per, page * per).map((cd) => Object.assign({}, cd, { changes: cd.changes.map(withFrom) })), groups: GROUPS, origins: ORIGINS, fields: FIELD, eanProof: EAN_PROOF,
+    at: compute().at, cacheAt: compute().cacheAt, counts, total: cards.length, cards: withPriors(cards.slice((page - 1) * per, page * per).map((cd) => Object.assign({}, cd, { changes: cd.changes.map(withFrom) }))), groups: GROUPS, origins: ORIGINS, fields: FIELD, eanProof: EAN_PROOF,
     quality: ['sf', 'st'].filter((x) => compute().P.q[x]).map((x) => quality(x)),
     ai: !!(settings.all().localAI || {}).enabled,
   };
@@ -1132,8 +1241,13 @@ function decide0(ids, status, by, edited) {
       d[id] = { status, hash: c.hash, at: U.nowIso(), by: by || '', cf: c.confidence0 || c.confidence || 0, og: c.origin || '', fd: c.field,
         // (for «where are the mistakes»: the source's site, the kind of source, the product's category, the version of the rules)
         src: c.source && c.source.url ? U.hostOf(c.source.url) : '', sk: (c.source && c.source.kind) || '', cat: catName(c), ver: FIX_VERSION };
-      if (edited !== undefined && ids.length === 1) d[id].edited = editedValue(c, edited);
-      else if (prev.edited !== undefined) d[id].edited = prev.edited;
+      if (edited !== undefined && edited !== null && ids.length === 1) d[id].edited = editedValue(c, edited);
+      else if (prev.edited !== undefined && edited !== null) d[id].edited = prev.edited;
+      // (29/11 master §3) the value decided, kept with the decision: a later proposal that says otherwise is shown as a
+      // contradiction of THIS decision (never silently «waiting» again as if nothing had been decided)
+      { const DL = require('./decisionlog'); const v = d[id].edited !== undefined ? d[id].edited : c.to; d[id].tv = DL.short(v); const raw = DL.rawOf(c.field, v); if (raw !== undefined) d[id].raw = raw; }
+      // «keep mine» on a newer finding: the finding seen (its hash) — not shown again until it changes
+      if (prev.ack && prev.ack === c.hash) d[id].ack = prev.ack;
       // photos: what was decided is kept (the proposal stays as it is until the site has them); a rejected one's new photos
       // are remembered as «no» (they do not come back with the next version of the proposal); undo forgets them
       if (c.field === 'images') {
@@ -1498,4 +1612,4 @@ function summary() {
   } catch (e) { return { pending: 0, sure: 0, approved: 0, exported: 0, products: 0, error: e.message }; }
 }
 
-module.exports = { FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };
+module.exports = { withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };

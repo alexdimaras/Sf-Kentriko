@@ -133,4 +133,4 @@ function verify() {
   return { ok: true, n, broken: null };
 }
 
-module.exports = { append, forProduct, forProductNow, annotate, recent, verify, short, RAW_FIELDS, HEAD, monthKey };
+module.exports = { rawOf, append, forProduct, forProductNow, annotate, recent, verify, short, RAW_FIELDS, HEAD, monthKey };

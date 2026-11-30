@@ -158,6 +158,7 @@
       let origin = p.origin || '';
       let notApplied = p.na === '1';
       let field = p.field || '', proof = p.proof || '';
+      let state = p.state === 'contra' || p.state === 'review' ? p.state : '';
       // «Πρόσφατα»: its own filters
       const R = { field: '', open: false, q: '' };
       let q = p.q || '';
@@ -342,6 +343,31 @@
         }
       };
 
+      // ---------- (29/11 master §3) an earlier decision against a newer finding ----------
+      const LVL = { reliable: 'αξιόπιστη', limited: 'περιορισμένη', unreliable: 'αναξιόπιστη', unconfirmed: 'ανεπιβεβαίωτη (λίγοι έλεγχοι)' };
+      const day = (t) => (t ? new Date(t).toLocaleDateString('el-GR', { timeZone: 'Europe/Athens', day: '2-digit', month: '2-digit', year: 'numeric' }) : '');
+      const priorBox = (c) => {
+        const p = c.prior;
+        return h('div', { class: 'fx-prior' },
+          h('div', null, h('b', null, '⚠ Αντίφαση με προηγούμενη απόφαση. '), `Είχες ${p.onSite ? 'εγκρίνει (και μπήκε σε αρχείο για το site)' : 'εγκρίνει'}: `, h('b', { class: 'mono' }, p.tv || '—'), ` · ${day(p.at)}${p.by ? ' · από ' + p.by : ''}`),
+          h('div', null, h('b', null, 'Νέο εύρημα: '), 'δες «Μετά» παρακάτω', c.source ? ` · πηγή: ${c.source.label}` : '', p.newSource ? ` · αξιοπιστία της πηγής για αυτό το πεδίο: ${LVL[p.newSource.level] || p.newSource.level}${p.newSource.n ? ` (${p.newSource.n} έλεγχοι)` : ''}` : ' · η πηγή δεν έχει μετρηθεί ακόμα για αυτό το πεδίο'),
+          h('div', { class: 'faint' }, h('b', null, 'Αν το δεχτείς: '), p.consequence),
+          h('div', { class: 'row tight' }, btn('Κράτα την παλιά απόφαση', { cls: 'sm', title: p.onSite ? 'Η νέα πρόταση απορρίπτεται· το site μένει όπως είναι' : 'Η παλιά τιμή μένει εγκεκριμένη (ως δική σου)' }, () => POST('/api/fixes/keep-prior', { id: c.id }).then(() => { toast('Κρατήθηκε η παλιά απόφαση.'); App.refreshBadges(); load(); }).catch(fail))));
+      };
+      const reviewBox = (c) => {
+        const r = c.review;
+        const val = (x) => (x == null ? '—' : typeof x === 'string' ? x : x.path || (Array.isArray(x) ? fmt.plural(x.length, 'φωτογραφία', 'φωτογραφίες') : x.html ? textOf(x.html).slice(0, 120) : JSON.stringify(x)));
+        return h('div', { class: 'fx-prior' },
+          h('div', null, h('b', null, 'ℹ Νεότερο εύρημα, διαφορετικό από τη δική σου τιμή: '), h('b', { class: 'mono' }, val(r.to))),
+          h('div', { class: 'faint' }, r.why ? r.why + ' · ' : '', r.source ? 'πηγή: ' + r.source.label : '', r.confidence ? ` · σιγουριά ${r.confidence}%` : ''),
+          h('div', { class: 'row tight' },
+            btn('Κράτα τη δική μου', { cls: 'sm' }, () => POST('/api/fixes/ack', { id: c.id }).then(() => { toast('Μένει η δική σου τιμή.'); load(); }).catch(fail)),
+            btn('Δέξου το νέο', { cls: 'sm ghost' }, async () => { if (!(await App.confirmBox('Δέξου το νέο;', `Η δική σου τιμή αντικαθίσταται από «${val(r.to)}». Γράφεται στο ιστορικό· αναιρείται από τα «Πρόσφατα».`, 'Δέξου το νέο'))) return; POST('/api/fixes/take-new', { id: c.id }).then(() => { toast('Πέρασε το νέο εύρημα.'); load(); }).catch(fail); })));
+      };
+      const recheck = (o, full) => POST('/api/fixes/recheck', Object.assign({ full }, o)).then((r) => {
+        toast(r.text || `Έλεγχος ξανά: ${fmt.plural(r.queued, 'προϊόν', 'προϊόντα')} στην έρευνα${r.skipped ? ` · ${r.skipped} ερευνήθηκαν ήδη μετά την έγκριση (παραλείπονται)` : ''}${r.computers === 0 ? ' · χωρίς υπολογιστή: γίνεται εδώ, πιο αργά' : ''}. Αν βρεθεί κάτι διαφορετικό, θα φανεί ως «αντίφαση» στις «Περιμένουν».`, { ms: 12000 });
+      }).catch(fail);
+
       const drawHead = (v) => {
         clear(head).appendChild(pageHead('Διορθώσεις', 'Ό,τι λείπει ή είναι λάθος, το πρόγραμμα το συμπληρώνει μόνο του — εδώ, όχι στα sites. Εσύ εγκρίνεις· ένα αρχείο τα περνάει στο WooCommerce.', [
           btn('Βρες περιγραφές και φωτογραφίες', { icon: 'search', title: 'Στους τιμοκαταλόγους και στις σελίδες των αντιπροσώπων (γίνεται και μόνο του κάθε μέρα)' }, find),
@@ -364,10 +390,10 @@
       };
 
       const load = async () => {
-        App.keep({ tab: status === 'pending' ? '' : status, site, group, level, origin, na: notApplied ? '1' : '', q, page: page > 1 ? page : '', field, proof });
+        App.keep({ tab: status === 'pending' ? '' : status, site, group, level, origin, na: notApplied ? '1' : '', q, page: page > 1 ? page : '', field, proof, state });
         let v;
         const recentTab = status === 'recent';
-        try { v = await GET('/api/fixes', { site, status: recentTab ? 'pending' : status, group, level, origin, notApplied: notApplied ? '1' : '', q, page, per: recentTab ? 1 : 30, field, proof }); } catch (e) { if (e && e.locked) return; clear(list).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
+        try { v = await GET('/api/fixes', { site, status: recentTab ? 'pending' : status, group, level, origin, notApplied: notApplied ? '1' : '', q, page, per: recentTab ? 1 : 30, field, proof, state }); } catch (e) { if (e && e.locked) return; clear(list).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
         if (!main.isConnected || waiting) return; // a newer decision is on its way: its own refresh follows
         drawHead(v);
         App.EAN_PROOF = v.eanProof || App.EAN_PROOF;
@@ -391,6 +417,14 @@
         clear(act);
         if (field) act.appendChild(h('div', { class: 'row tight' }, h('span', { class: 'chip on' }, 'Μόνο: ', h('b', null, (v.fields || {})[field] || field), proof && v.eanProof ? ' · ' + v.eanProof[proof] : ''), h('button', { type: 'button', class: 'linkish', onclick: () => { field = ''; proof = ''; page = 1; load(); } }, '✕ όλα')));
         if (status === 'pending') { const bx = bulkBox(v); if (bx) act.appendChild(bx); }
+        // (29/11 master §3) contradictions of earlier decisions / newer findings on values a person wrote: said first
+        if (status === 'pending' && (v.counts.contra || state === 'contra')) act.appendChild(h('div', { class: 'note warn fx-contra-note' }, h('b', null, `${fmt.plural(v.counts.contra || 0, 'αλλαγή αντιφάσκει', 'αλλαγές αντιφάσκουν')} με προηγούμενη έγκρισή σου. `), 'Νέα δεδομένα λένε κάτι άλλο από ό,τι είχες εγκρίνει· η έγκρισή σου δεν αλλάζει χωρίς εσένα. ',
+          h('button', { type: 'button', class: 'chip' + (state === 'contra' ? ' on' : ''), onclick: () => { state = state === 'contra' ? '' : 'contra'; page = 1; load(); } }, state === 'contra' ? '✕ όλες' : 'Δείξε μόνο αυτές')));
+        if ((status === 'approved' || status === 'exported') && (v.counts.review || state === 'review')) act.appendChild(h('div', { class: 'note warn fx-contra-note' }, h('b', null, `${fmt.plural(v.counts.review || 0, 'τιμή σου έχει', 'τιμές σου έχουν')} νεότερο, διαφορετικό εύρημα. `), 'Η δική σου τιμή μένει· δες το και διάλεξε. ',
+          h('button', { type: 'button', class: 'chip' + (state === 'review' ? ' on' : ''), onclick: () => { state = state === 'review' ? '' : 'review'; page = 1; load(); } }, state === 'review' ? '✕ όλες' : 'Δείξε μόνο αυτές')));
+        if ((status === 'approved' || status === 'exported') && v.total) act.appendChild(h('div', { class: 'row tight fx-recheck' },
+          btn(`Έλεγχος ξανά όλων όσων φαίνονται (${fmt.num(v.total)} προϊόντα)`, { cls: 'sm', icon: 'sync', title: 'Νέα έρευνα μόνο για τα πεδία που επιβεβαιώνει το internet (κωδικός, EAN, φωτογραφίες, μάρκα, τιμή)· όσα ερευνήθηκαν ήδη μετά την έγκριση με τα σημερινά κριτήρια παραλείπονται' }, () => recheck({ site, group, field }, false)),
+          btn('Πλήρης έλεγχος', { cls: 'sm ghost', title: 'Ξανά όλα, ακόμα κι όσα ερευνήθηκαν πρόσφατα' }, () => recheck({ site, group, field }, true))));
         // what these tabs mean, said plainly: «approved» is NOT on the site yet (it waits for the file)
         if (status === 'approved' && v.counts.status.approved) act.appendChild(h('div', { class: 'note' }, h('b', null, 'Εγκρίθηκαν = περιμένουν το αρχείο: ΔΕΝ είναι ακόμα στο site. '), 'Μπαίνουν στο site όταν κατεβάσεις το αρχείο (κουμπί «Αρχείο») και το ανεβάσεις στο WooCommerce. Ό,τι δεν θέλεις πια: «Αναίρεση» (πίσω στις «Περιμένουν»).'));
         if (status === 'exported') act.appendChild(h('div', { class: 'note' }, 'Στο αρχείο = μπήκαν σε αρχείο. Αν μετά την εισαγωγή το site δεν άλλαξε, γυρίζουν μόνες τους στις «Περιμένουν» με σήμα «δεν μπήκε στο site».'));
@@ -426,6 +460,7 @@
             h('div', { class: 'faint', style: { fontSize: '12.5px' } }, sitePill(cd.site), cd.sku ? ' · ' + cd.sku : '', ' · ', fmt.plural(cd.changes.length, 'αλλαγή', 'αλλαγές'))),
           h('div', { class: 'row tight' },
             status === 'pending' ? btn('Έγκριση όλων', { cls: 'sm primary', icon: 'check' }, () => approve(cd.changes.filter((c) => c.exportable !== false))) : btn('Επαναφορά', { cls: 'sm' }, () => decide(ids, 'pending')),
+            status === 'approved' || status === 'exported' ? btn('Έλεγχος ξανά', { cls: 'sm ghost', icon: 'sync', title: 'Νέα έρευνα για τα πεδία αυτού του προϊόντος' }, () => recheck({ keys: [cd.site + ':' + cd.pid] }, true)) : null,
             status === 'pending' ? btn('Όχι', { cls: 'sm ghost', icon: 'x' }, () => decide(ids, 'rejected')) : null)));
         for (const c of cd.changes) {
           const lv = LEVEL[c.level] || LEVEL.medium;
@@ -443,6 +478,8 @@
               status !== 'pending' ? h('span', { class: 'faint', style: { fontSize: '12px' } }, (status === 'approved' ? 'εγκρίθηκε ' : status === 'exported' ? 'σε αρχείο ' : 'απορρίφθηκε ') + (c.at ? fmt.ago(c.at) : '') + (c.by ? ' · ' + c.by : '')) : null,
               status !== 'pending' ? btn('Αναίρεση', { cls: 'sm ghost', title: 'Πίσω στις «σε αναμονή», σαν να μην αποφασίστηκε ποτέ' }, () => decide([c.id], 'pending')) : null,
               status !== 'exported' && (['name', 'desc', 'short'].includes(c.field) || (App.EDIT_FIELDS[c.field] && !(c.field === 'price' && c.type === 'variable'))) ? btn('Αλλαγή', { cls: 'sm ghost', icon: 'edit' }, () => edit(c)) : null),
+            c.prior && c.prior.status !== 'rejected' ? priorBox(c) : c.prior ? h('div', { class: 'faint', style: { fontSize: '12.5px' } }, `Είχες απορρίψει παλιότερη πρόταση για αυτό${c.prior.tv ? ' («' + c.prior.tv + '»)' : ''} στις ${fmt.date ? fmt.date(c.prior.at) : String(c.prior.at).slice(0, 10)}· αυτή είναι νέα.`) : null,
+            c.review ? reviewBox(c) : null,
             changeBody(c, status),
             h('p', { class: 'fx-why' }, h('b', null, 'Γιατί: '), c.why),
             h('div', { class: 'fx-src' }, h('b', null, 'Πηγή: '), c.source && c.source.url ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(c.source.url); } }, c.source.label) : (c.source ? c.source.label : '—'),

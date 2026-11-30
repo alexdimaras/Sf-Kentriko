@@ -461,6 +461,38 @@ function shop() {
           ok(!bad.ok && /άλλαξε/.test(bad.broken.why), 'a line changed afterwards breaks the chain (shown in Σύστημα as ΚΡΙΣΙΜΟ)', JSON.stringify(bad));
           store.write(mk, keep);
           ok(DL.verify().ok, 'restored → whole again');
+          // (29/11 master §3) an approval and newer data: never silently «waiting» again, never silently overwritten
+          {
+            const P2 = catalog.byId('sf').get(2); const keepName = P2.name;
+            const n2 = fixes.compute().items.find((c) => c.site === 'sf' && c.pid === 2 && c.field === 'name');
+            fixes.decide([n2.id], 'approved', 'alex');
+            P2.name = keepName + ' 25ΤΕΜ'; fixes.refreshProduct('sf', 2);
+            const n2b = fixes.compute().items.find((c) => c.id === n2.id);
+            const vw = fixes.view({ status: 'pending', state: 'contra', site: 'sf' });
+            const shown = vw.cards.flatMap((cd) => cd.changes).find((c) => c.id === n2.id);
+            ok(n2b.status === 'pending' && n2b.prior && n2b.prior.status === 'approved' && n2b.prior.tv === n2.to && vw.counts.contra >= 1 && shown && shown.prior.differs && /αντικαθίσταται/.test(shown.prior.consequence),
+              'approved, then the data changed: the new proposal waits WITH the earlier decision (what, when, who, what changes if taken)', JSON.stringify(shown && shown.prior));
+            fixes.keepPrior(n2.id, 'alex');
+            const n2c = fixes.compute().items.find((c) => c.id === n2.id);
+            ok(n2c.status === 'approved' && n2c.edited && n2c.to === n2.to && !n2c.review, '«Κράτα την παλιά απόφαση»: the earlier value stays approved (as the person\'s own)', JSON.stringify([n2c.status, n2c.to]));
+            P2.name = keepName + ' 10ΤΕΜ'; fixes.refreshProduct('sf', 2);
+            const n2d = fixes.compute().items.find((c) => c.id === n2.id);
+            ok(n2d.status === 'approved' && n2d.to === n2.to && n2d.review && n2d.review.to !== n2.to && fixes.view({ status: 'approved', state: 'review', site: 'sf' }).counts.review >= 1,
+              'a value the person wrote is never changed by itself: a newer, different finding is shown next to it', JSON.stringify(n2d.review));
+            fixes.ackReview(n2.id);
+            ok(!fixes.compute().items.find((c) => c.id === n2.id).review, '«Κράτα τη δική μου»: that finding is not shown again');
+            P2.name = keepName + ' 5ΤΕΜ'; fixes.refreshProduct('sf', 2);
+            const before = fixes.compute().items.find((c) => c.id === n2.id);
+            fixes.takeNew(n2.id, 'alex');
+            const n2e = fixes.compute().items.find((c) => c.id === n2.id);
+            ok(before.review && n2e.status === 'approved' && !n2e.edited && n2e.to === before.review.to && DL.forProduct('sf', 2)[0].status === 'approved', '«Δέξου το νέο»: the program\'s newer value, a line of the history', JSON.stringify([n2e.status, n2e.to]));
+            P2.name = keepName; fixes.refreshProduct('sf', 2);
+            fixes.decide([n2.id], 'pending', 'alex');
+            ok(fixes.compute().items.find((c) => c.id === n2.id).status === 'pending' && fixes.compute().items.find((c) => c.id === n2.id).to === n2.to, 'back as it was (undo)');
+            // «Έλεγχος ξανά»: only what the internet can confirm, per product; the rules are checked anyway
+            const plan = fixes.recheckPlan({ keys: ['sf:15'] });
+            ok(plan.keys.join() === 'sf:15' && plan.needs['sf:15'].includes('ean') && plan.needs['sf:15'].includes('price') && plan.rules >= 1, '«Έλεγχος ξανά» of a product: research for EAN / price (approved), the category by the rules', JSON.stringify(plan));
+          }
           ok(fixes.ONE_BY_ONE.has('gtin') && fixes.ONE_BY_ONE.has('sku') && fixes.ONE_BY_ONE.has('price') && !fixes.ONE_BY_ONE.has('name'), 'codes, EAN and prices are never approved in bulk («Έγκριση όλων των σίγουρων» leaves them one by one)');
           // «Πρόσφατα» (29/11): newest first, what each line is now, «Αναίρεση» while it stands
           const rec = DL.recent({ q: 'rush', n: 50 });
