@@ -316,13 +316,15 @@ const routes = {
       return { queued: Math.min(60, items.length), skipped: plan.skipped, rules: plan.rules, computers: 0 };
     })();
   },
+  // (29/11 master §10) the last check before the file, without making it
+  'GET /api/fixes/export-check': (q) => { const g = fixes.exportGate(q.site === 'st' ? 'st' : 'sf'); return { ok: g.ok.length, notes: g.notes.slice(0, 200), held: g.held.slice(0, 200), blocked: g.blocked.slice(0, 200), counts: { ok: g.ok.length, notes: g.notes.length, held: g.held.length, blocked: g.blocked.length } }; },
   'POST /api/fixes/approve-sure': (b, _, ctx) => {
     const site = b.site === 'st' ? 'st' : b.site === 'sf' ? 'sf' : '';
     // one kind by name (EAN / brand / title): only when the person saw the same count (nothing new slipped in meanwhile)
     if (b.field) { const n = fixes.sureOf(String(b.field), site).length; if (b.expect != null && Number(b.expect) !== n) { const e = new Error(`Άλλαξαν στο μεταξύ: τώρα είναι ${n}. Ξαναδές τη λίστα.`); e.status = 409; throw e; } }
     return fixes.approveSure(site, b.group || '', ctx.user ? ctx.user.name : '', b.field ? String(b.field) : '');
   },
-  'POST /api/fixes/export': (b, _, ctx) => { const site = b.site === 'st' ? 'st' : 'sf'; const r = fixes.exportFile(site, ctx.user ? ctx.user.name : ''); return Object.assign({ count: r.count, products: r.products, changes: r.changes, site, gtin: r.gtin }, saveExport(r.name, r.csv)); },
+  'POST /api/fixes/export': (b, _, ctx) => { const site = b.site === 'st' ? 'st' : 'sf'; const r = fixes.exportFile(site, ctx.user ? ctx.user.name : ''); return Object.assign({ count: r.count, products: r.products, changes: r.changes, site, gtin: r.gtin, gate: r.gate }, saveExport(r.name, r.csv)); },
   'POST /api/fixes/find': (b) => jobs.start('fixes', 'Αναζήτηση στοιχείων στους αντιπροσώπους', (job) => heldWhile(() => fixes.findSources(job, { maxPages: Math.min(1000, Number(b.maxPages) || 150) })), { heavy: true }),
   'POST /api/fixes/page': (b) => fixes.fromPage(b.site === 'st' ? 'st' : 'sf', b.id, b.url),
   'POST /api/fixes/translate': (b) => fixes.translate(b.site === 'st' ? 'st' : 'sf', b.id),

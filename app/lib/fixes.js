@@ -1402,12 +1402,83 @@ function approveSure(site, group, by, field) {
 }
 
 // ---------- the WooCommerce update file ----------
+/**
+ * (29/11 master §10) The last check before the file: every approved change of a site, as it would go to WooCommerce →
+ * { ok: [], notes: [{ id, why }], held: [{ id, why }], blocked: [{ id, why }] }:
+ *   ok        accepted as it is
+ *   notes     accepted, with something to know (a big change of price, a photo of the box, a new category…)
+ *   held      needs a person first (a newer finding differs from what was approved): stays approved, not in the file
+ *   blocked   must not go to the site until corrected (a wrong EAN check digit, a code another product has, a code
+ *             in the title, a photo a person marked as another colour / product, a price that cannot be…)
+ * A percentage of completeness is never the proof: one wrong colour is enough to hold a product.
+ */
+const BAD_PHOTO = new Set(['other_colour', 'other_version', 'wrong_product', 'generic', 'duplicate', 'poor', 'rejected']);
+function exportGate(site, list) {
+  const catalog = require('./catalog');
+  const items = list || compute().items.filter((c) => c.site === site && c.status === 'approved' && c.exportable !== false);
+  const cat = catalog.load(site);
+  const byId = new Map(cat.products.map((p) => [p.id, p]));
+  const skuOwner = new Map(), eanOwner = new Map();
+  for (const p of cat.products) {
+    const pid = p.type === 'variation' ? p.parent : p.id;
+    if (p.sku) { const k = U.normSku(p.sku); if (!skuOwner.has(k)) skuOwner.set(k, new Set()); skuOwner.get(k).add(pid); }
+    if (p.ean) { const k = String(p.ean).replace(/\D/g, ''); if (!eanOwner.has(k)) eanOwner.set(k, new Set()); eanOwner.get(k).add(pid); }
+  }
+  const checks = (store.read('photo-checks', null) || {}).items || {};
+  const out = { ok: [], notes: [], held: [], blocked: [] };
+  const put = (k, c, why) => out[k].push({ id: c.id, pid: c.pid, name: c.name, field: c.field, label: c.label, why });
+  for (const c of items) {
+    const p = byId.get(c.pid);
+    if (!p) { put('blocked', c, 'Το προϊόν δεν υπάρχει πια στο site (διαβάστηκε ξανά).'); continue; }
+    if (c.review) { put('held', c, 'Νεότερο εύρημα διαφέρει από την εγκεκριμένη τιμή: δες το πρώτα («Κράτα τη δική μου» / «Δέξου το νέο»).'); continue; }
+    const others = (owners, key) => [...(owners.get(key) || [])].filter((id) => id !== c.pid);
+    let why = '', note = '';
+    if (c.field === 'gtin') {
+      if (!validGtin(c.to)) why = `Το EAN ${c.to} δεν έχει σωστό ψηφίο ελέγχου.`;
+      else if (others(eanOwner, String(c.to).replace(/\D/g, '')).length) why = `Το EAN ${c.to} το έχει ήδη άλλο προϊόν του site (#${others(eanOwner, String(c.to).replace(/\D/g, ''))[0]}).`;
+    } else if (c.field === 'sku') {
+      const k = U.normSku(c.to);
+      if (!k || U.junkSku(c.to)) why = `«${c.to}» δεν είναι κωδικός.`;
+      else if (others(skuOwner, k).length) why = `Τον κωδικό ${c.to} τον έχει ήδη άλλο προϊόν του site (#${others(skuOwner, k)[0]}).`;
+    } else if (c.field === 'name') {
+      const t = String(c.to || '');
+      const code = U.normSku(p.sku || '');
+      if (!t.trim()) why = 'Κενός τίτλος.';
+      else if (code.length >= 5 && t.split(/\s+/).some((w) => U.normSku(w) === code)) why = `Ο τίτλος γράφει τον κωδικό ${p.sku} (κανένας κωδικός σε τίτλο).`;
+      else if (/[a-zα-ωάέήίόύώ]/.test(t)) why = 'Ο τίτλος έχει πεζά γράμματα (μόνο κεφαλαία).';
+    } else if (c.field === 'images') {
+      const k = c.site + ':' + c.pid;
+      const bad = (c.to || []).filter((u) => { const x = checks[k + '|' + u]; return x && x.verdict === 'no' && BAD_PHOTO.has(x.category) && !(p.images || []).includes(u); });
+      if (bad.length) why = `${bad.length === 1 ? 'Μία φωτογραφία' : bad.length + ' φωτογραφίες'} που σημείωσες ως λάθος (άλλο χρώμα / προϊόν / διπλή): βγάλ' τες.`;
+      else if (!(c.to || []).length) why = 'Καμία φωτογραφία.';
+      else if ((c.photos || []).some((x) => (c.to || []).includes(x.u) && ['packaging', 'accessory'].includes(x.category))) note = 'Περιέχει φωτογραφία συσκευασίας / αξεσουάρ.';
+    } else if (c.field === 'price' && c.to && p.type !== 'variable') {
+      const reg = Number(c.to.regular) || 0, sale = Number(c.to.sale) || 0;
+      if (!(reg > 0)) why = 'Χωρίς κανονική τιμή.';
+      else if (sale && sale >= reg) why = 'Η τιμή προσφοράς δεν είναι μικρότερη από την κανονική.';
+      else { const now = Number(p.price) || 0, nw = sale || reg; if (now > 0 && Math.abs(nw - now) / now > 0.3) note = `Μεγάλη αλλαγή τιμής: ${now} € → ${nw} € (${Math.round(((nw - now) / now) * 100)}%).`; }
+    } else if (c.field === 'cats') {
+      if (c.to && c.to.newCat) { if (String(c.to.path).split(' › ').some((x) => !x.trim())) why = 'Λάθος διαδρομή νέας κατηγορίας.'; else note = `Φτιάχνει νέα κατηγορία: «${c.to.path}».`; }
+    } else if (c.field === 'desc') {
+      if (stripText((c.to && c.to.html) || '').length < 20) why = 'Η περιγραφή είναι σχεδόν κενή.';
+    }
+    if (why) put('blocked', c, why);
+    else if (note) put('notes', c, note);
+    else put('ok', c, '');
+  }
+  return out;
+}
 function exportFile(site, by) {
   const catalog = require('./catalog');
   const wx = require('./wooexport');
   const s = settings.all();
-  const items = compute().items.filter((c) => c.site === site && c.status === 'approved' && c.exportable !== false);
-  if (!items.length) throw new Error('Δεν υπάρχουν εγκεκριμένες διορθώσεις για το ' + s.sites[site].name + '.');
+  const all0 = compute().items.filter((c) => c.site === site && c.status === 'approved' && c.exportable !== false);
+  if (!all0.length) throw new Error('Δεν υπάρχουν εγκεκριμένες διορθώσεις για το ' + s.sites[site].name + '.');
+  // (29/11 master §10) only what passes the last check goes into the file; the rest stays approved, said why
+  const gate = exportGate(site, all0);
+  const stop = new Set(gate.blocked.concat(gate.held).map((x) => x.id));
+  const items = all0.filter((c) => !stop.has(c.id));
+  if (!items.length) { const e = new Error('Καμία αλλαγή δεν πέρασε τον τελικό έλεγχο: ' + gate.blocked.concat(gate.held).slice(0, 5).map((x) => `${x.name} (${x.label}): ${x.why}`).join(' · ')); e.gate = gate; throw e; }
   const cat = catalog.load(site);
   const byId = new Map(cat.products.map((p) => [p.id, p]));
   const seo = wx.seoColumns(wx.seoMode(site));
@@ -1465,7 +1536,7 @@ function exportFile(site, by) {
   const csv = wx.updateFile(all, columns);
   const at = U.nowIso();
   store.update(KEY, {}, (d) => { for (const c of items) d[c.id] = Object.assign({}, d[c.id] || { hash: c.hash }, { status: 'exported', at, by: by || '', exportedAt: at }); return d; });
-  return { csv, count: all.length, products: rows.size, changes: items.length, site, name: `diorthoseis-${site}.csv`, gtin: cols.has('GTIN, UPC, EAN, or ISBN') };
+  return { csv, count: all.length, products: rows.size, changes: items.length, site, name: `diorthoseis-${site}.csv`, gtin: cols.has('GTIN, UPC, EAN, or ISBN'), gate: { ok: gate.ok.length, notes: gate.notes, held: gate.held, blocked: gate.blocked } };
 }
 
 // ---------- finding the sources (background job: supplier price lists + supplier pages) ----------
@@ -1677,4 +1748,4 @@ function summary() {
   } catch (e) { return { pending: 0, sure: 0, approved: 0, exported: 0, products: 0, error: e.message }; }
 }
 
-module.exports = { descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };
+module.exports = { exportGate, descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };

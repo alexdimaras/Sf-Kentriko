@@ -522,6 +522,23 @@ function shop() {
               ok(dx.some((x) => x.id === 15 && x.strong && /άλλος τίτλος/.test(x.how)), 'the same product under another title (brand + model + colour): already there', JSON.stringify(dx) + ' ' + p15.name);
               ok(df.some((x) => x.id === 15 && x.family && !x.strong), 'the same model in another colour: said as a family (maybe a variation of it), not held', JSON.stringify(df));
             }
+            // (29/11 master §10) the last check before the file: what must not go to the site is kept out, said why
+            {
+              const P7 = catalog.byId('sf').get(7);
+              const other = catalog.load('sf').products.find((x) => x.type !== 'variation' && x.sku && x.id !== 15 && x.id !== 7);
+              const fake = (field, to, extra) => Object.assign({ id: 'sf:15:' + field, site: 'sf', pid: 15, name: 'X', field, label: field, to, status: 'approved' }, extra || {});
+              const g = fixes.exportGate('sf', [
+                fake('gtin', '5205550001118'), fake('sku', other.sku), fake('name', 'ΣΑΚΙΔΙΟ PENTAGON RUSH 8 ' + catalog.byId('sf').get(15).sku), fake('name', 'Σακίδιο Pentagon'),
+                fake('price', { regular: 10, sale: 12 }), fake('desc', { html: '<p>x</p>' }), fake('gtin', '5205550001117'), fake('name', 'ΣΑΚΙΔΙΟ PENTAGON RUSH 8 ΜΑΥΡΟ', { review: { to: 'Y' } }),
+              ]);
+              const why = g.blocked.map((x) => x.field + ':' + x.why).join(' | ');
+              ok(g.blocked.length === 6 && /ψηφίο ελέγχου/.test(why) && /άλλο προϊόν/.test(why) && /γράφει τον κωδικό/.test(why) && /πεζά/.test(why) && /προσφοράς/.test(why) && /κενή/.test(why) && g.ok.length === 1 && g.held.length === 1,
+                'the last check: a wrong EAN check digit, a code another product has, the code in the title, lower case, a sale above the price, an empty description → kept out; a newer finding → waits for the person', why);
+              require(APP + '/lib/photocheck').check({ k: 'sf:15', url: 'https://bad.example/olive.jpg', category: 'other_colour' }, 'alex');
+              const g2 = fixes.exportGate('sf', [fake('images', ['https://bad.example/olive.jpg'])]);
+              ok(g2.blocked.length === 1 && /άλλο χρώμα/.test(g2.blocked[0].why), 'a photo the person marked «another colour» never goes to the site, even if approved');
+              void P7;
+            }
             // why it was refused (29/11 master §11): kept on the decision, counted per source and field
             {
               const r2 = fixes.compute().items.find((c) => c.id === n2.id);

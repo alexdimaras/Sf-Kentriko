@@ -180,8 +180,17 @@
         toast('Ψάχνω στους τιμοκαταλόγους και στις σελίδες των αντιπροσώπων. Μπορείς να συνεχίσεις τη δουλειά σου.');
         watchJob(job, { done: (r) => { if (r) toast(`Βρέθηκαν πηγές για ${fmt.num(r.found)} από ${fmt.num(r.needs)} προϊόντα (${fmt.num(r.pages)} σελίδες αντιπροσώπων).`, { ms: 9000 }); App.refreshBadges(); if (App.parseHash().view === 'fixes') load(); } });
       }).catch(fail);
+      // (29/11 master §10) what the last check kept out of the file, and why — inside the «file ready» box
+      const gateNode = (g) => {
+        if (!g || !(g.blocked.length || g.held.length || g.notes.length)) return null;
+        const row = (x) => h('li', null, h('b', null, x.name), ` · ${x.label}: `, x.why);
+        const part = (title, list, cls, open) => (list.length ? h('details', { class: 'gate-part ' + cls, open: open ? '' : null }, h('summary', null, `${title} (${list.length})`), h('ul', { class: 'gate-list' }, list.slice(0, 60).map(row))) : null);
+        return h('div', { class: 'note warn', style: { marginTop: '10px' } }, h('b', null, 'Τελικός έλεγχος: '), `${g.ok} αλλαγές χωρίς παρατήρηση.`,
+          part('Δεν μπήκαν — πρέπει να διορθωθούν', g.blocked, 'crit', true), part('Δεν μπήκαν — θέλουν πρώτα τη ματιά σου', g.held, 'warn', true), part('Μπήκαν, με παρατηρήσεις', g.notes, '', false),
+          g.blocked.length || g.held.length ? h('div', { class: 'faint' }, 'Όσα δεν μπήκαν μένουν στα «Εγκρίθηκαν»: διόρθωσέ τα («Αλλαγή») ή αναίρεσέ τα, και φτιάξε ξανά το αρχείο.') : null);
+      };
       const doExport = (s) => POST('/api/fixes/export', { site: s }).then((r) => {
-        fileReady(Object.assign({ site: s }, r), { title: 'Αρχείο διορθώσεων έτοιμο' });
+        fileReady(Object.assign({ site: s }, r), { title: 'Αρχείο διορθώσεων έτοιμο', extra: gateNode(r.gate) });
         if (r.gtin) toast('Το αρχείο έχει και EAN (στήλη GTIN): χρειάζεται WooCommerce 9.2 ή νεότερο — αλλιώς στην εισαγωγή άφησέ τη στήλη «Να μη γίνει εισαγωγή».', { ms: 12000 });
         load(); App.refreshBadges();
       }).catch(fail);

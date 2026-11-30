@@ -573,6 +573,7 @@ function fileReady(r, opts) {
   modal.open(h('div', null,
     dlgHead(opts.title || 'Το αρχείο είναι έτοιμο', `${fmt.plural(r.count || 0, 'γραμμή', 'γραμμές')} · για το ${siteName(site)}`),
     h('div', { class: 'note ok' }, MODE === 'server' ? ['Έτοιμο: ', h('b', null, r.name), ' — πάτα «Λήψη» για να το κατεβάσεις σε αυτόν τον υπολογιστή.'] : ['Αποθηκεύτηκε: ', h('span', { class: 'mono' }, r.file)]),
+    opts.extra || null,
     opts.report ? null : h('div', { style: { marginTop: '14px' } },
       h('h3', { style: { fontSize: '15px', marginBottom: '8px' } }, 'Ανέβασμα στο WooCommerce'),
       h('ol', { class: 'steps' },
