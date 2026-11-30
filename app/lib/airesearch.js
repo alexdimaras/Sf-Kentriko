@@ -128,7 +128,7 @@ let localBusy = Promise.resolve();
 // A runner waits for the computer's AI at most this long (28/11: 12 runners in a row behind ONE Ollama were all waiting
 // — the AI «always busy», the research slow). Not waited for = not asked: the page stays «doubtful» (never accepted).
 const AI_WAIT_MS = Math.max(5000, Number(process.env.SFK_AI_WAIT_MS) || 45000);
-function withLock(fn, maxWait) {
+function withLock(fn, maxWait, model) {
   if (process.env.SFK_RUNNER && process.send) {
     const id = ++lockSeq;
     if (!withLock.on) {
@@ -143,7 +143,7 @@ function withLock(fn, maxWait) {
       const t = setTimeout(() => { if (waiting.delete(id)) { try { process.send({ t: 'aicancel', id }); } catch (_) { /* parent gone */ } ok(SKIP); } }, maxWait || AI_WAIT_MS);
       // (skip: the computer said «not now» — someone works on it and it is not night: the page stays «doubtful»)
       waiting.set(id, (skip) => { clearTimeout(t); ok(skip ? SKIP : null); });
-      process.send({ t: 'ailock', id });
+      process.send({ t: 'ailock', id, model: model || '' });
     }).then(async (skip) => { if (skip === SKIP) return SKIP; try { return await fn(); } finally { try { process.send({ t: 'aiunlock' }); } catch (_) { /* parent gone */ } } });
   }
   const run = localBusy.then(fn, fn);
@@ -156,10 +156,13 @@ const SKIP = Symbol('ai-skipped');
  * The AI of a shop's computer for its research jobs: that computer's Ollama, asked directly (no trip to the cloud).
  * → { queries(it), judge(our, page, det) } or null when this computer has no Ollama / no model that writes.
  */
-function forWorker(api, wanted) {
+function forWorker(api, wanted, roleWant) {
   const localai = require('./localai');
-  let model = null, base = null, off = false;
-  const stats = { calls: 0, ms: 0, tokens: 0, failed: 0, skipped: 0 };
+  const aimodels = require('./aimodels');
+  // the roles on this computer (lib/aimodels.js): «strong» = the chosen model (as before), «fast» = a smaller one if
+  // installed — the first look at a page, the search phrases; «strong» only where its answer changes the result
+  let model = null, fast = null, base = null, off = false;
+  const stats = { calls: 0, ms: 0, tokens: 0, failed: 0, skipped: 0, fast: 0, strong: 0, escalated: 0, hard: 0 };
   let failsInRow = 0;
   const ready = async () => {
     if (off) return false;
@@ -167,23 +170,28 @@ function forWorker(api, wanted) {
     try {
       base = localai.resolveUrl(process.env.SFK_WORKER_OLLAMA_URL || '');
       const tags = await localai.ollamaFetch(base, '/api/tags', null, { timeout: 4000 });
+      const ms = localai.modelsOf(tags);
       // the model chosen in the settings when this computer has it, else its first model that writes
-      let p = localai.pickModel(localai.modelsOf(tags), wanted || '');
-      if (p.error && wanted) p = localai.pickModel(localai.modelsOf(tags), '');
+      let p = localai.pickModel(ms, wanted || '');
+      if (p.error && wanted) p = localai.pickModel(ms, '');
       if (p.error) { off = true; return false; }
-      model = p.model; return true;
+      model = p.model;
+      const A = aimodels.assign(ms, [], { model, models: Object.assign({}, roleWant || {}, { strong: model }) });
+      fast = A.fast && A.fast.model && !A.fast.shared && A.fast.model !== model ? A.fast.model : null;
+      return true;
     } catch (_) { off = true; return false; }
   };
-  const askJson = async (task, prompt, schema, validate, maxTokens) => {
+  const askJson = async (task, prompt, schema, validate, maxTokens, useModel) => {
     if (!(await ready())) return null;
-    const hit = cached(task, model + '|' + prompt);
+    const m = useModel || model;
+    const hit = cached(task, m + '|' + prompt);
     if (hit !== undefined) return hit;
     if (failsInRow >= 3) return null; // (the AI failed 3 times in a row in this job: not asked again here)
     const out = await withLock(async () => {
       for (const fmt of [schema, 'json']) {
         const t0 = Date.now();
         let j;
-        try { j = await localai.ollamaFetch(base, '/api/generate', { model, prompt, stream: false, keep_alive: '15m', format: fmt, options: { temperature: 0, num_ctx: localai.NUM_CTX, num_predict: maxTokens || 300 } }, { timeout: 90000, signal: api && api.signal }); } catch (e) {
+        try { j = await localai.ollamaFetch(base, '/api/generate', aimodels.bodyFor(m, { model: m, prompt, stream: false, keep_alive: '15m', format: fmt, options: { temperature: 0, num_ctx: localai.NUM_CTX, num_predict: maxTokens || 300 } }), { timeout: 90000, signal: api && api.signal }); } catch (e) {
           stats.failed++;
           if (fmt !== 'json' && /format|schema/i.test(e.message)) continue;
           failsInRow++;
@@ -191,20 +199,49 @@ function forWorker(api, wanted) {
         }
         failsInRow = 0;
         stats.calls++; stats.ms += Date.now() - t0; stats.tokens += (Number(j.eval_count) || 0) + (Number(j.prompt_eval_count) || 0);
+        if (m === fast) stats.fast++; else stats.strong++;
         let obj = null;
         try { obj = JSON.parse(localai.cleanAnswer(j.response)); } catch (_) { obj = null; }
         const v = obj ? validate(obj) : null;
-        if (v) { remember(task, model + '|' + prompt, v); return v; }
+        if (v) { remember(task, m + '|' + prompt, v); return v; }
       }
       return null;
-    });
+    }, 0, m);
     if (out === SKIP) { stats.skipped = (stats.skipped || 0) + 1; return null; }
     return out;
   };
   return {
     stats,
-    async queries(it) { const list = await askJson('queries', queryPrompt(it), QUERY_SCHEMA, (o) => cleanQueries(o, it), 200); return list && list.length ? { at: new Date().toISOString(), list, model } : null; },
-    async judge(our, page, det) { return askJson('judge', judgePrompt(our, page, det), JUDGE_SCHEMA, cleanJudge, 220); },
+    models: () => ({ strong: model, fast }),
+    async queries(it) {
+      // the fast model first; nothing usable from it → the strong one
+      if (!(await ready())) return null;
+      let list = fast ? await askJson('queries', queryPrompt(it), QUERY_SCHEMA, (o) => cleanQueries(o, it), 200, fast) : null;
+      let by = fast;
+      if (!list || !list.length) { list = await askJson('queries', queryPrompt(it), QUERY_SCHEMA, (o) => cleanQueries(o, it), 200); by = model; }
+      return list && list.length ? { at: new Date().toISOString(), list, model: by } : null;
+    },
+    /**
+     * A doubtful page. Its answer matters only when the rules said «the same» (the AI may take that away): then the fast
+     * model looks first, and only if it does NOT confirm, the strong one decides (the fast never takes a «same» away by
+     * itself). Otherwise (the page stays not-the-same whatever the answer) the fast model's view is enough — noted.
+     * Fast and strong disagree → «hard»: for a person / Claude (lib/aiescalate.js).
+     */
+    async judge(our, page, det) {
+      if (!(await ready())) return null;
+      const matters = det && det.match === 'exact';
+      const prompt = judgePrompt(our, page, det);
+      if (!fast) { const r = await askJson('judge', prompt, JUDGE_SCHEMA, cleanJudge, 220); return r ? Object.assign({ by: model }, r) : null; }
+      const f = await askJson('judge1', prompt, JUDGE_SCHEMA, cleanJudge, 220, fast);
+      if (!matters) return f ? Object.assign({ by: fast }, f) : null;
+      if (f && f.verdict === 'exact' && f.confidence >= 0.8) return Object.assign({ by: fast }, f);
+      stats.escalated++;
+      const sres = await askJson('judge', prompt, JUDGE_SCHEMA, cleanJudge, 220);
+      if (!sres) return null; // (the strong did not answer: the fast alone never takes a «same» away)
+      const hard = !!(f && f.verdict !== sres.verdict && (f.verdict === 'exact' || sres.verdict === 'exact'));
+      if (hard) stats.hard++;
+      return Object.assign({ by: model, first: f ? { verdict: f.verdict, by: fast } : null }, sres, hard ? { hard: true } : {});
+    },
   };
 }
 

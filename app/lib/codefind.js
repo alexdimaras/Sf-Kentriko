@@ -37,6 +37,11 @@ const STALE_DAYS = 60;            // a research older than this is «old»
 const FAILED = new Set(['blocked', 'search_failed', 'pages_failed', 'cancelled', 'error', 'coverage_limited']);
 const SUCCESS = new Set(['complete', 'partial', 'not_found', 'no_results', 'family_only']);
 const WEIGHT = { sku: 5, price: 4, ean: 3, images: 2, brand: 1 };
+// what the AI said about a page, kept with the page: which model, and — fast and strong disagreeing — «hard»
+// (a case for a person / Claude: lib/aiescalate.js)
+function aiNote(ai) {
+  return Object.assign({ verdict: ai.verdict, reason: String(ai.reason || '').slice(0, 160), confidence: ai.confidence || 0 }, ai.by ? { by: String(ai.by).slice(0, 60) } : {}, ai.hard ? { hard: true, first: ai.first || null } : {});
+}
 const DEFAULT_LIMITS = { maxQueries: 12, pagesPerQuery: 8, perHost: 4, maxPages: 60, minQueries: 4, minShops: 4, fullQueries: 20, fullPages: 120, minImages: 3, stale: 3 };
 // (29/11, έρευνα v2 — the speed is the pace of the engines: ~3.000 searches an hour on Bing for the whole computer; every
 //  product used almost all its 12 searches, so ~250–300 products an hour) A search that brings no new shop with the SAME
@@ -760,7 +765,7 @@ async function lookUp(it, io) {
       }
       if (!match) {
         sum.rejected++; reason(chk.match === 'similar' ? 'similar' : 'other');
-        note(pg0, chk.match === 'similar' ? 'similar' : 'other', (chk.match === 'similar' ? 'παρόμοιο, όχι ίδιο: ' + (chk.why || '') : 'άλλο προϊόν'), Object.assign({ title, facts }, ai ? { ai: { verdict: ai.verdict, reason: String(ai.reason || '').slice(0, 160), confidence: ai.confidence || 0 } } : {}));
+        note(pg0, chk.match === 'similar' ? 'similar' : 'other', (chk.match === 'similar' ? 'παρόμοιο, όχι ίδιο: ' + (chk.why || '') : 'άλλο προϊόν'), Object.assign({ title, facts }, ai ? { ai: aiNote(ai) } : {}));
         return;
       }
       // one «same» per site (a second page of the same site for the same variant: written, not counted twice)
@@ -777,8 +782,8 @@ async function lookUp(it, io) {
         colours: [...new Set((pg.variants || []).map((v) => String((v && v.color) || '').trim()).filter(Boolean))].slice(0, 12).map((c) => c.slice(0, 40)),
         variants: (pg.variants || []).slice(0, 30).filter((v) => v && (v.sku || v.ean)).map((v) => ({ colour: String(v.color || '').slice(0, 40), size: String(v.size || '').slice(0, 20), sku: String(v.sku || '').slice(0, 60), ean: gtin(v.ean) || '' })),
         proof: how === 'ean' ? 'ίδιο EAN' : how === 'code' ? 'ίδιος κωδικός' + (match === 'code' ? ' (οι τίτλοι διαφέρουν: ' + (chk.why || 'έλεγξέ το') + ')' : '') : (chk.ev || []).join(' · ') || 'ίδιο προϊόν',
-        ...(ai ? { ai: { verdict: ai.verdict, reason: String(ai.reason || '').slice(0, 160) } } : {}) });
-      note(pg0, 'same', (how === 'ean' ? 'ίδιο EAN' : how === 'code' ? 'ίδιος κωδικός' : 'ίδιο προϊόν') + (view.avail === 'in' ? ' · διαθέσιμο' : view.avail === 'out' ? ' · εξαντλημένο' : ' · διαθεσιμότητα άγνωστη') + (euro ? '' : ' · τιμή όχι σε ευρώ') + (im.images.length ? ` · φωτογραφίες: ${im.images.length} (${{ variant: 'της παραλλαγής', page: 'σελίδα ενός χρώματος', filename: 'όνομα αρχείου' }[im.how]})` : ' · καμία σίγουρη φωτογραφία'), { title, facts, imgs: im.images.length, imgHow: im.how });
+        ...(ai ? { ai: aiNote(ai) } : {}) });
+      note(pg0, 'same', (how === 'ean' ? 'ίδιο EAN' : how === 'code' ? 'ίδιος κωδικός' : 'ίδιο προϊόν') + (view.avail === 'in' ? ' · διαθέσιμο' : view.avail === 'out' ? ' · εξαντλημένο' : ' · διαθεσιμότητα άγνωστη') + (euro ? '' : ' · τιμή όχι σε ευρώ') + (im.images.length ? ` · φωτογραφίες: ${im.images.length} (${{ variant: 'της παραλλαγής', page: 'σελίδα ενός χρώματος', filename: 'όνομα αρχείου' }[im.how]})` : ' · καμία σίγουρη φωτογραφία'), Object.assign({ title, facts, imgs: im.images.length, imgHow: im.how }, ai ? { ai: aiNote(ai) } : {}));
     });
     if (!step.known && !step.shops) dry = new Set(hits.map((h) => h.host)).size > hostsBefore ? 0 : dry + 1;
   }
@@ -894,6 +899,16 @@ function save(results) {
     if (hosts.length > 3000) for (const h of hosts.sort((a, b) => (d.shops[a].products.length - d.shops[b].products.length) || ((d.shops[a].seen || 0) - (d.shops[b].seen || 0))).slice(0, hosts.length - 3000)) delete d.shops[h];
     return d;
   });
+  // (30/11) the pages where the AI's models disagreed: cases for a person / Claude (lib/aiescalate.js)
+  try {
+    const catalog = require('./catalog');
+    for (const [k, t] of Object.entries(traces)) {
+      if (!t || !(t.pages || []).some((p) => p && p.ai && p.ai.hard)) continue;
+      const [site, id] = String(k).split(':');
+      const p = catalog.byId(site).get(Number(id)) || {};
+      require('./aiescalate').fromTrace(k, { name: p.name || '', brand: p.brand || '', sku: p.sku || '', ean: p.ean || '' }, t);
+    }
+  } catch (e) { console.error('hard cases:', e.message); }
   // the detail of each research, in shards (one small file is opened at a time, never all of them)
   const byShard = {};
   for (const [k, t] of Object.entries(traces)) (byShard[shardOf(k)] = byShard[shardOf(k)] || {})[k] = t;

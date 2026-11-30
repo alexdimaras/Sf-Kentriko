@@ -129,7 +129,7 @@ function registerAI() {
       const b = payload.body || {};
       // structured output (Ollama «format»: 'json' or a JSON Schema) and a system text travel too (they used to be dropped)
       const fmt = b.format === 'json' ? 'json' : b.format && typeof b.format === 'object' && JSON.stringify(b.format).length < 8000 ? b.format : undefined;
-      const body = path === '/api/generate' ? Object.assign({ model: String(b.model || ''), prompt: String(b.prompt || '').slice(0, 60000), stream: false, keep_alive: b.keep_alive || '15m', options: b.options && typeof b.options === 'object' ? b.options : {} }, fmt ? { format: fmt } : {}, b.system ? { system: String(b.system).slice(0, 4000) } : {}) : null;
+      const body = path === '/api/generate' ? Object.assign({ model: String(b.model || ''), prompt: String(b.prompt || '').slice(0, 60000), stream: false, keep_alive: b.keep_alive || '15m', options: b.options && typeof b.options === 'object' ? b.options : {} }, fmt ? { format: fmt } : {}, b.system ? { system: String(b.system).slice(0, 4000) } : {}, b.think === false ? { think: false } : {}) : null;
       const t0 = Date.now();
       let j;
       // (a question with pictures: the computer fetches them itself — only public addresses, JPEG / PNG)
@@ -260,7 +260,7 @@ function registerCodes() {
       // (έρευνα v2) the shops that showed this brand before: asked through their own search, no search engine
       io.shopSearch = (host, q) => require('./shopsearch').find(host, q, { signal: state.signal });
       // the AI of this computer, when it has one: a few more searches, and a second look at doubtful pages (never more)
-      const aiTools = payload.ai && !api.cloud ? require('./airesearch').forWorker(api, payload.aiModel || '') : null;
+      const aiTools = payload.ai && !api.cloud ? require('./airesearch').forWorker(api, payload.aiModel || '', payload.aiModels || null) : null;
       if (aiTools) io.judge = aiTools.judge;
       const results = {};
       const items = (payload.items || []).slice(0, 40);

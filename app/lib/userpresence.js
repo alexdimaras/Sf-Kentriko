@@ -40,11 +40,27 @@ function stop() { try { if (st.child) st.child.kill(); } catch (_) { /* gone */ 
 /** Seconds since the last key / mouse movement, or null (not known: not Windows, or not answered in the last minute). */
 function idleSec() { return st.at && Date.now() - st.at < 70000 ? st.idle + Math.round((Date.now() - st.at) / 1000) : null; }
 function night(d) { const h = (d || new Date()).getHours(); return h >= NIGHT_FROM && h < NIGHT_TO; }
-function active(d) { const i = idleSec(); return i != null && i < ACTIVE_S && !night(d); }
-function aiAllowed(d) { const i = idleSec(); return i == null || i >= AI_IDLE_S || night(d); }
+// (30/11, the owner: «κουμπί για τα νυχτερινά, κουμπί για όταν είναι αδρανές, κουμπί για όλα στο φουλ ακόμα κι αν
+// χρησιμοποιώ την οθόνη») — three switches per computer, set in Ρυθμίσεις → Σύστημα → the computer's card:
+//   night: at night the AI works and the computer goes full (default on)
+//   idle:  when nobody uses it for 5′ the AI works (default on)
+//   full:  always everything, even while someone works on it (default off)
+let when = { night: true, idle: true, full: false };
+function normWhen(w) { const x = w && typeof w === 'object' ? w : {}; return { night: x.night !== false, idle: x.idle !== false, full: !!x.full }; }
+function setWhen(w) { when = normWhen(w); return when; }
+function getWhen() { return Object.assign({}, when); }
+function active(d) { if (when.full) return false; const i = idleSec(); return i != null && i < ACTIVE_S && !(when.night && night(d)); }
+function aiAllowed(d) {
+  if (when.full) return true;
+  if (when.night && night(d)) return true;
+  const i = idleSec();
+  // (not known — not Windows, or not asked yet: as before, allowed — unless «when idle» was switched off)
+  if (i == null) return when.idle;
+  return when.idle && i >= AI_IDLE_S;
+}
 /** For the load report and Σύστημα. */
-function view(d) { const i = idleSec(); return { idleSec: i, night: night(d), active: active(d), aiAllowed: aiAllowed(d), known: i != null }; }
+function view(d) { const i = idleSec(); return { idleSec: i, night: night(d), active: active(d), aiAllowed: aiAllowed(d), known: i != null, when: getWhen() }; }
 // (tests)
 function setIdleForTest(sec) { st.idle = sec; st.at = sec == null ? 0 : Date.now(); }
 
-module.exports = { start, stop, idleSec, night, active, aiAllowed, view, setIdleForTest, NIGHT_FROM, NIGHT_TO, ACTIVE_S, AI_IDLE_S };
+module.exports = { start, stop, idleSec, night, active, aiAllowed, view, setIdleForTest, setWhen, getWhen, normWhen, NIGHT_FROM, NIGHT_TO, ACTIVE_S, AI_IDLE_S };

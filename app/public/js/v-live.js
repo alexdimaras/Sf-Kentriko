@@ -132,6 +132,29 @@
     const slots = L ? L.slots || caps.slots || 1 : caps.slots || 1;
     const busy = L ? L.busy || 0 : c.jobs.length;
     const tile = (label, v, text, extra) => h('div', { class: 'lv-gauge ' + (v == null ? '' : v >= 90 ? 'hot' : v >= 65 ? 'warm' : '') }, h('span', null, label), h('b', null, text != null ? text : v == null ? '—' : v + '%'), v == null ? null : h('div', { class: 'lv-bar' }, h('i', { style: { width: Math.max(0, Math.min(100, v)) + '%' } })), extra || null);
+    // (30/11) when it works fully — three switches: night · idle · always (even while someone works on it)
+    const whenRow = (c, w, L) => {
+      const cur = Object.assign({ night: true, idle: true, full: false }, w.when || c.when || {});
+      const P = L && L.presence;
+      const set = (k) => {
+        const next = Object.assign({}, cur, { [k]: !cur[k] });
+        POST('/api/workers/when', Object.assign({ id: c.id }, next)).then(() => {
+          Object.assign(cur, next); w.when = next;
+          for (const b of row.querySelectorAll('.chip')) b.classList.toggle('on', !!cur[b.dataset.k]);
+          toast(k === 'full' ? (next.full ? 'Πάντα στο φουλ: όλοι οι πυρήνες και το AI, ακόμα κι όταν δουλεύεις στο PC (μπορεί να το νιώσεις πιο αργό). Σε 15″.' : 'Τέλος το «πάντα στο φουλ»: ξανά ήπια όταν δουλεύεις στο PC. Σε 15″.')
+            : k === 'night' ? (next.night ? 'Τη νύχτα (01:00–08:00) δουλεύουν όλα στο φουλ, και το AI.' : 'Τη νύχτα δεν κάνει τίποτα παραπάνω.')
+            : (next.idle ? 'Όταν δεν αγγίζεις το PC για 5 λεπτά, δουλεύει και το AI.' : 'Όταν το PC μένει αδρανές, το AI δεν ξεκινά μόνο του.'));
+        }).catch(fail);
+      };
+      const chip = (k, label, title) => h('button', { type: 'button', class: 'chip' + (cur[k] ? ' on' : ''), 'data-k': k, title, onclick: () => set(k) }, label);
+      const now = P && P.known ? (P.when && P.when.full ? 'τώρα: όλα στο φουλ' : P.aiAllowed ? (P.night ? 'τώρα: νύχτα — δουλεύουν όλα' : 'τώρα: αδρανές — δουλεύει και το AI') : 'τώρα: δουλεύεις στο PC — το AI περιμένει') : '';
+      const row = h('div', { class: 'row tight lv-when', style: { flexWrap: 'wrap', gap: '6px', alignItems: 'center' } }, h('span', { class: 'faint', style: { fontSize: '12.5px' } }, 'Πότε στο φουλ:'),
+        chip('night', '🌙 Νύχτα', 'Από 01:00 έως 08:00: όλοι οι πυρήνες και το AI (έλεγχοι, φωτογραφίες, κρίσεις)'),
+        chip('idle', '💤 Όταν είναι αδρανές', 'Όταν δεν αγγίζεις πληκτρολόγιο / ποντίκι για 5 λεπτά: και το AI'),
+        chip('full', '⚡ Πάντα στο φουλ', 'Όλα στο φουλ ακόμα κι όταν δουλεύεις στο PC (το πρόγραμμα δεν κάνει πια χώρο για σένα)'),
+        now ? h('span', { class: 'faint', style: { fontSize: '12px' } }, '· ' + now) : null);
+      return row;
+    };
     const aiCls = c.ai.state === 'busy' ? 'ok' : c.ai.state === 'idle' ? '' : 'warn';
     const bad = c.layers.filter((x) => !x.ok);
     const sp = spark((o.hist && o.hist.get(c.id)) || []);
@@ -145,6 +168,7 @@
       h('div', { class: 'lv-ctl' },
         App.seg([['always', 'Πάντα'], ['app', 'Με ανοιχτό πρόγραμμα'], ['off', 'Σταματημένο']], w.mode || c.mode || 'always', (v) => POST('/api/workers/mode', { id: c.id, mode: v }).then(() => toast(v === 'off' ? 'Ο υπολογιστής σταματά: κανένας πόρος (σε 15″).' : v === 'app' ? 'Θα δουλεύει μόνο όσο είναι ανοιχτό το πρόγραμμα σε κάποια οθόνη.' : 'Θα δουλεύει συνέχεια, στο παρασκήνιο.')).catch(fail)),
         App.seg([['gentle', 'Ήπια'], ['normal', 'Κανονική'], ['boost', 'Ενίσχυση']], w.perf || 'normal', (v) => POST('/api/workers/perf', { id: c.id, profile: v }).then(() => toast(v === 'gentle' ? 'Ήπια: έως 2 εργασίες — ο υπολογιστής μένει ελεύθερος για σένα (σε 15″).' : v === 'boost' ? 'Ενίσχυση: όλοι οι πυρήνες· αν γεμίσει η μνήμη κατεβαίνει μόνο του (σε 15″).' : 'Κανονική: οι μισοί πυρήνες (σε 15″).')).catch(fail))),
+      whenRow(c, w, L),
       h('div', { class: 'lv-gauges four' },
         tile('Επεξεργαστής', c.cpu, null, sp),
         tile('Μνήμη', c.ram, null, L && L.procMB ? h('small', null, `πρόγραμμα ${nz(L.procMB)} MB`) : null),

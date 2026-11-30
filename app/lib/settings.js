@@ -42,7 +42,10 @@ const DEFAULTS = {
   },
   seo: { sf: 'auto', st: 'auto' }, // auto | none | yoast | rankmath
   attributes: { sf: { brand: '', size: '', color: '' }, st: { brand: '', size: '', color: '' } },
-  localAI: { enabled: false, url: 'http://127.0.0.1:11434', model: '', research: true },
+  localAI: { enabled: false, url: 'http://127.0.0.1:11434', model: '', research: true,
+    // (30/11) a model per role (lib/aimodels.js) — empty = the program picks from what is installed; vision: the AI's
+    // eyes on the proposed photos when the computer may use its AI
+    models: { fast: '', strong: '', vision: '' }, vision: true },
   // The research on the internet (lib/codefind.js): how far it goes for one product. «auto» (by itself, for everything)
   // stops when what is missing is confirmed by `minShops` shops after at least `minQueries` searches; «full» (the
   // button «Πλήρης έρευνα Internet») runs the whole plan. Limits protect the engines, the shops, memory and processor.
@@ -80,6 +83,7 @@ function save(patch) {
   const next = merge(cur, patch || {});
   // basic validation
   next.vat = clampNum(next.vat, 0, 40, 24);
+  { const m = (next.localAI && next.localAI.models) || {}; const nm = (v) => String(v || '').trim().replace(/[^\w.:\/-]/g, '').slice(0, 80); next.localAI.models = { fast: nm(m.fast), strong: nm(m.strong), vision: nm(m.vision) }; next.localAI.vision = next.localAI.vision !== false; }
   next.percent = clampNum(next.percent, 0, 50, 3);
   next.floorMargin = clampNum(next.floorMargin, 0, 300, 25);
   next.minShops = Math.round(clampNum(next.minShops, 2, 5, 2)); // one shop alone never moves a price (only shown)

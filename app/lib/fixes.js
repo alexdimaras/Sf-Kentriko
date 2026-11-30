@@ -534,7 +534,7 @@ function buildCtx() {
   const checks = require('./checks');
   const wx = require('./wooexport');
   const L = catalog.links();
-  const C = { dec: store.read(KEY, null) || {}, photoChecks: (() => { const o = {}; for (const x of Object.values((store.read('photo-checks', null) || {}).items || {})) (o[x.k] = o[x.k] || {})[x.url] = x; return o; })(), aiDesc: store.read(AIDESC, null) || {}, manual: store.read(MANUAL, null) || {}, s: settings.all(), L, ec: cache(), ign: checks.ignored(), banned: catalog.bannedOnAds(), sites: {}, price: new Map(), tw: new Map(), market: store.read('market', null) || {}, brands: catalog.knownBrands(), skus: { sf: new Set(), st: new Set() } };
+  const C = { dec: store.read(KEY, null) || {}, photoChecks: (() => { const o = {}; for (const x of Object.values((store.read('photo-checks', null) || {}).items || {})) (o[x.k] = o[x.k] || {})[x.url] = x; return o; })(), photoVision: (() => { try { return require('./photocheck').visionAll(); } catch (_) { return {}; } })(), aiDesc: store.read(AIDESC, null) || {}, manual: store.read(MANUAL, null) || {}, s: settings.all(), L, ec: cache(), ign: checks.ignored(), banned: catalog.bannedOnAds(), sites: {}, price: new Map(), tw: new Map(), market: store.read('market', null) || {}, brands: catalog.knownBrands(), skus: { sf: new Set(), st: new Set() } };
   C.skuOwner = { sf: new Map(), st: new Map() }; // code → the product (not a variation) that has it
   // (29/11 master §5.3) how each shop has done FOR PHOTOS (the person's decisions on its photo proposals + the photo
   // checks): an unreliable one gives no photos (it still counts for codes, prices…); a limited one never alone
@@ -789,6 +789,9 @@ function proposalsFor0(site, p, C) {
       const fresh = cand.filter((u) => !(p.images || []).some((x) => sameImage(x, u)) && !onSite.has(PC.keyOf(u)) && !otherColourPhoto(p, u));
       const g = PC.gallery(p, fresh.map((u) => Object.assign({ u }, pctx.get(u) || {})), { checks: C.photoChecks[key] || {} });
       for (const r of g.take) if (!extraImgs.some((x) => sameImage(x, r.u))) extraImgs.push(r.u);
+      // the AI's eyes (role «Όραση», when installed): only more doubt — a «right» photo it saw differently → «look at it»
+      const seen = C.photoVision[key] || {};
+      g.take = g.take.map((r) => { const v = seen[r.u]; return v && !v.error && !r.person ? PC.withVision(r, { category: v.category, same_model: v.same_model, same_colour: v.same_colour, other_version: v.other_version, same_product_or_kind: v.kind, why: v.why, model: v.model }) : r; });
       photoRows = g.take; photoLeft = g.left;
       if (g.take.some((r) => r.category !== 'right')) imgLevel = 'medium';
       // the same photo file at a shop with the same product: a second witness for the supplier's photos
@@ -800,7 +803,7 @@ function proposalsFor0(site, p, C) {
       add(Object.assign({}, base, { field: 'images', from: p.images || [], to: dImg.to, photos: dImg.photos || [], why: `Απορρίφθηκε ${String(dImg.at || '').slice(0, 10)}: αυτές οι φωτογραφίες δεν ξαναπροτείνονται («Αναίρεση» για να ξαναμπούν).`, source: dImg.src0 || { kind: 'web', label: 'Όπως απορρίφθηκε' }, level: 'medium' }));
     }
     if (extraImgs.length) {
-      add(Object.assign({}, base, { photos: photoRows.slice(0, 8).map((r) => ({ u: r.u, category: r.category, label: r.label, why: r.why, src: r.src, person: !!r.person })), photosLeft: photoLeft.slice(0, 8).map((r) => ({ u: r.u, category: r.category, label: r.label, why: r.why, src: r.src, of: r.of || '' })), siteDups: siteDupsOf(p.images), field: 'images', from: p.images || [], to: (p.images || []).concat(extraImgs).slice(0, 6), why: ((p.images || []).length ? 'Μόνο μία φωτογραφία: περισσότερες όψεις = περισσότερες πωλήσεις.' : 'Δεν έχει φωτογραφία: χωρίς αυτή δεν πουλάει και το Google Shopping το απορρίπτει.') + imgWhy, source: imgSource, sources: imgAlso, level: imgLevel }));
+      add(Object.assign({}, base, { photos: photoRows.slice(0, 8).map((r) => Object.assign({ u: r.u, category: r.category, label: r.label, why: r.why, src: r.src, person: !!r.person }, r.ai ? { ai: r.ai } : {})), photosLeft: photoLeft.slice(0, 8).map((r) => ({ u: r.u, category: r.category, label: r.label, why: r.why, src: r.src, of: r.of || '' })), siteDups: siteDupsOf(p.images), field: 'images', from: p.images || [], to: (p.images || []).concat(extraImgs).slice(0, 6), why: ((p.images || []).length ? 'Μόνο μία φωτογραφία: περισσότερες όψεις = περισσότερες πωλήσεις.' : 'Δεν έχει φωτογραφία: χωρίς αυτή δεν πουλάει και το Google Shopping το απορρίπτει.') + imgWhy, source: imgSource, sources: imgAlso, level: imgLevel }));
     }
     if (need.brand) {
       // votes: the supplier (its list or page) and every shop with the same product; a brand the shop already uses wins

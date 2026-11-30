@@ -177,6 +177,7 @@ function fakeOllama(state) {
     await new Promise((r) => img.listen(0, '127.0.0.1', r));
     const base = 'http://127.0.0.1:' + img.address().port;
     state.models = ['qwen2.5:7b', 'qwen2.5vl:3b'];
+    localai.resetRoles(); // (a model pulled: the program sees it within a minute — here at once)
     state.calls.length = 0;
     state.answer = JSON.stringify({ same_model: 'yes', same_colour: 'no', same_shape: 'yes', matches_text: 'yes', same_product_or_kind: 'same_product', other_version: 'no', category: 'other_colour', why: 'ίδιο σακίδιο, αλλά λαδί' });
     const vm = await require(APP + '/lib/localai').visionModels();
@@ -286,6 +287,160 @@ function fakeOllama(state) {
     ok(ar.AI_WAIT_MS >= 5000, 'the wait has a limit (45″ by default)');
     const w = fs.readFileSync(path.join(APP, 'worker.js'), 'utf8');
     ok(/m\.t === 'aicancel'/.test(w), 'the supervisor takes a cancelled wait out of the AI line');
+  }
+
+  section('Ρόλοι μοντέλων (30/11): γρήγορο / δυνατό / όραση');
+  {
+    const AM = require(APP + '/lib/aimodels');
+    const GBy = 1073741824;
+    const M = [{ name: 'qwen2.5:7b', size: 4.7 * GBy }, { name: 'qwen2.5:3b', size: 1.9 * GBy }, { name: 'gemma3:4b', size: 3.3 * GBy }, { name: 'nomic-embed-text:latest', size: 0.3 * GBy }];
+    let A = AM.assign(M, ['gemma3:4b'], {});
+    ok(A.strong.model === 'qwen2.5:7b' && A.fast.model === 'qwen2.5:3b' && A.vision.model === 'gemma3:4b', 'installed 7B + 3B + Gemma: strong = 7B, fast = 3B, vision = Gemma (the one Ollama says sees)', JSON.stringify([A.strong, A.fast, A.vision]));
+    A = AM.assign([M[0]], [], {});
+    ok(A.strong.model === 'qwen2.5:7b' && A.fast.model === 'qwen2.5:7b' && A.fast.shared && A.vision.model === '', 'one model only: it does every text job (as before), no vision', JSON.stringify(A));
+    A = AM.assign(M, [], {});
+    ok(A.vision.model === '', 'a model is never «vision» by its name alone (Ollama did not say it sees)', JSON.stringify(A.vision));
+    A = AM.assign(M, ['gemma3:4b'], { models: { vision: 'qwen2.5:3b' } });
+    ok(A.vision.model === '' && A.notes.some((n) => /δεν βλέπει/.test(n)), 'a person chose a model that does not see for «vision»: refused, said', JSON.stringify(A));
+    A = AM.assign(M, ['gemma3:4b'], { model: 'llama3:8b' });
+    ok(A.notes.some((n) => /llama3:8b/.test(n)), 'a chosen model that is not installed: said plainly', JSON.stringify(A.notes));
+    const R = AM.recommend(AM.assign([M[0]], [], {}), { vramMB: 6144, ramMB: 16000 });
+    ok(R.map((x) => x.model).join() === 'qwen2.5:3b,gemma3:4b' && R.every((x) => /^ollama pull /.test(x.cmd)), 'for the 6 GB card: install qwen2.5:3b (fast) and gemma3:4b (vision) — with the command', JSON.stringify(R));
+    ok(AM.recommend(AM.assign(M, ['gemma3:4b'], {}), { vramMB: 6144 }).length === 0, 'everything installed: nothing to recommend');
+    ok(AM.bodyFor('qwen3:8b', { model: 'qwen3:8b' }).think === false && AM.bodyFor('qwen2.5:7b', { model: 'qwen2.5:7b' }).think === undefined, 'a «thinking» model (qwen3) is told not to think aloud; qwen2.5 unchanged');
+    const now = Date.now();
+    ok(AM.nextIndex([{ model: 'a', at: now - 1000 }, { model: 'b', at: now - 500 }], 'b', now) === 1, 'the AI queue: the model already loaded goes first (no unload/load on a 6 GB card)');
+    ok(AM.nextIndex([{ model: 'a', at: now - 20000 }, { model: 'b', at: now - 500 }], 'b', now) === 0, '…but nobody waits more than 15″ for that');
+    ok(AM.roleOf('queries') === 'fast' && AM.roleOf('judge') === 'strong' && AM.roleOf('photo') === 'vision' && AM.roleOf('whatever') === 'strong', 'each kind of question has its role (unknown → strong)');
+    const U2 = AM.usage({ items: [{ task: 'queries', model: 'qwen2.5:3b', ms: 1000 }, { task: 'queries', model: 'qwen2.5:3b', ms: 3000, ok: false }, { task: 'judge', model: 'qwen2.5:7b', ms: 5000 }] });
+    ok(U2.find((x) => x.role === 'fast').calls === 2 && U2.find((x) => x.role === 'fast').avgMs === 2000 && U2.find((x) => x.role === 'fast').failed === 1, 'the use per role and model: questions, average time, failures', JSON.stringify(U2));
+  }
+  section('Κλιμάκωση: το γρήγορο πρώτα, το δυνατό μόνο όταν αλλάζει κάτι');
+  {
+    const st = { asked: [], fast: { verdict: 'family', confidence: 0.6 }, strong: { verdict: 'exact', confidence: 0.9 } };
+    const s2 = http.createServer((req, res) => {
+      let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => {
+        const send = (j) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(j)); };
+        if (req.url === '/api/tags') return send({ models: [{ name: 'qwen2.5:7b', size: 4.7e9, details: { family: 'qwen2' } }, { name: 'qwen2.5:3b', size: 1.9e9, details: { family: 'qwen2' } }] });
+        const j = JSON.parse(b || '{}'); st.asked.push(j.model);
+        const ans = j.model === 'qwen2.5:3b' ? st.fast : st.strong;
+        send({ model: j.model, response: JSON.stringify(Object.assign({ reason: 'x' }, ans)), done: true, eval_count: 5, prompt_eval_count: 5 });
+      });
+    });
+    await new Promise((r) => s2.listen(0, '127.0.0.1', r));
+    process.env.SFK_WORKER_OLLAMA_URL = 'http://127.0.0.1:' + s2.address().port;
+    const ar = require(APP + '/lib/airesearch');
+    const our = { name: 'ΣΑΚΙΔΙΟ MIL-TEC ASSAULT 36L ΜΑΥΡΟ', brand: 'MIL-TEC' };
+    let tools = ar.forWorker(null, 'qwen2.5:7b');
+    const r1 = await tools.judge(our, { name: 'Mil-Tec Assault Pack Large Black A' }, { match: 'exact' });
+    ok(st.asked.join() === 'qwen2.5:3b,qwen2.5:7b' && r1.verdict === 'exact' && r1.hard && r1.first.verdict === 'family' && tools.stats.escalated === 1, 'rules said «same», the fast model doubts → the strong one decides; they disagree → a «hard» case (for Claude)', JSON.stringify([st.asked, r1]));
+    st.asked.length = 0; st.fast = { verdict: 'exact', confidence: 0.92 };
+    tools = ar.forWorker(null, 'qwen2.5:7b');
+    const r2 = await tools.judge(our, { name: 'Mil-Tec Assault Pack Large Black B' }, { match: 'exact' });
+    ok(st.asked.join() === 'qwen2.5:3b' && r2.verdict === 'exact' && r2.by === 'qwen2.5:3b', 'the fast model confirms «same» with certainty → the strong one is not asked (time saved)', JSON.stringify(st.asked));
+    st.asked.length = 0; st.fast = { verdict: 'different', confidence: 0.9 };
+    const r3 = await tools.judge(our, { name: 'Mil-Tec Assault Pack Small Olive C' }, { match: 'similar' });
+    ok(st.asked.join() === 'qwen2.5:3b' && r3.verdict === 'different', 'a page that stays «not the same» whatever the answer: only the fast model looks', JSON.stringify(st.asked));
+    st.asked.length = 0; st.fast = { verdict: 'family', confidence: 0.5 }; st.strong = null;
+    const s2b = s2; void s2b;
+    tools = ar.forWorker(null, 'qwen2.5:7b');
+    const r4 = await tools.judge(our, { name: 'Mil-Tec Assault Pack Large Black D' }, { match: 'exact' }).catch(() => 'threw');
+    ok(r4 === null, 'the strong model gives no usable answer → nothing (the fast alone never takes a «same» away)', JSON.stringify(r4));
+    st.strong = { verdict: 'exact', confidence: 0.9 };
+    st.asked.length = 0;
+    const q = await ar.forWorker(null, 'qwen2.5:7b').queries({ name: 'ΣΑΚΙΔΙΟ MIL-TEC ASSAULT 36L', brand: 'MIL-TEC', sku: '' });
+    ok(st.asked[0] === 'qwen2.5:3b', 'the search phrases: the fast model first', JSON.stringify(st.asked));
+    delete process.env.SFK_WORKER_OLLAMA_URL;
+    s2.close();
+    void q;
+  }
+  section('Το πρόγραμμα: ποιο μοντέλο για ποια ερώτηση (localai.modelFor)');
+  {
+    const st = { asked: [] };
+    const s3 = http.createServer((req, res) => {
+      let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => {
+        const send = (j) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(j)); };
+        if (req.url === '/api/tags') return send({ models: [{ name: 'qwen2.5:7b', size: 4.7e9, details: { family: 'qwen2' } }, { name: 'qwen2.5:3b', size: 1.9e9, details: { family: 'qwen2' } }, { name: 'gemma3:4b', size: 3.3e9, details: { family: 'gemma3' } }] });
+        if (req.url === '/api/show') { const m = JSON.parse(b).model; return send({ capabilities: /gemma3/.test(m) ? ['completion', 'vision'] : ['completion'] }); }
+        if (req.url === '/api/version') return send({ version: '0.12.6' });
+        const j = JSON.parse(b || '{}'); st.asked.push([j.model, (j.images || []).length]);
+        send({ model: j.model, response: JSON.stringify({ same_model: 'yes', same_colour: 'no', same_shape: 'yes', matches_text: 'yes', same_product_or_kind: 'same_product', other_version: 'no', category: 'other_colour', why: 'άλλο χρώμα (λαδί)' }), done: true });
+      });
+    });
+    await new Promise((r) => s3.listen(0, '127.0.0.1', r));
+    settings.save({ localAI: { enabled: true, url: 'http://127.0.0.1:' + s3.address().port, model: 'qwen2.5:7b', models: { fast: '', strong: '', vision: '' } } });
+    localai.setRemote(null); localai.resetRoles();
+    ok(await localai.modelFor('queries') === 'qwen2.5:3b' && await localai.modelFor('judge') === 'qwen2.5:7b' && await localai.modelFor('photo') === 'gemma3:4b', 'search phrases → 3B · a judgment → the chosen 7B · photos → Gemma');
+    const R = await localai.roles(true);
+    ok(R.vision.model === 'gemma3:4b' && R.models.find((m) => m.name === 'gemma3:4b').vision === true && R.recommend.length === 0, 'the roles say what was found (Gemma sees, by Ollama\'s word)', JSON.stringify(R.models));
+    settings.save({ localAI: { models: { vision: 'llava:7b' } } }); localai.resetRoles();
+    let err = '';
+    try { await localai.modelFor('photo'); } catch (e) { err = e.code + ' ' + e.message; }
+    ok(/model_missing/.test(err) && /llava:7b/.test(err), 'a person\'s choice for a role that is not installed: an error that says it (never swapped silently)', err);
+    settings.save({ localAI: { models: { vision: '' } } }); localai.resetRoles();
+    // the AI's eyes on one photo (pictures fetched where the AI runs: only JPEG / PNG)
+    const img = http.createServer((req, res) => { if (/\.webp/.test(req.url)) { res.writeHead(200, { 'Content-Type': 'image/webp' }); return res.end(Buffer.from('RIFF0000WEBPVP8 ')); } res.writeHead(200, { 'Content-Type': 'image/jpeg' }); res.end(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4])); });
+    await new Promise((r) => img.listen(0, '127.0.0.1', r));
+    const IU = 'http://127.0.0.1:' + img.address().port;
+    const pc = require(APP + '/lib/photocheck');
+    const v = await pc.visionCompare(IU + '/ours.jpg', IU + '/theirs.jpg', { name: 'ΣΑΚΙΔΙΟ ΜΑΥΡΟ' });
+    ok(v.model === 'gemma3:4b' && st.asked.slice(-1)[0][0] === 'gemma3:4b' && st.asked.slice(-1)[0][1] === 2 && v.category === 'other_colour', 'one photo next to ours: the vision role (Gemma) sees both pictures', JSON.stringify(st.asked.slice(-1)));
+    const w = pc.withVision({ category: 'right', label: 'x', why: 'όνομα αρχείου' }, v);
+    ok(w.category === 'maybe' && /AI είδε/.test(w.why) && w.label === pc.CATS.maybe, 'what the AI saw only adds doubt: «right» → «look at it», with the reason');
+    ok(pc.withVision({ category: 'packaging', why: '' }, Object.assign({}, v, { same_colour: 'yes', category: 'right', same_product_or_kind: 'same_product' })).category === 'packaging', '…and never makes a photo better than the rules said');
+    // a round over the photos waiting in Διορθώσεις (the proposals given by a stub)
+    const fixes = require(APP + '/lib/fixes');
+    const keepCompute = fixes.compute;
+    fixes.compute = () => ({ items: [{ field: 'images', status: 'pending', site: 'sf', pid: 5, name: 'ΣΑΚΙΔΙΟ ΜΑΥΡΟ', from: [IU + '/ours.jpg'], photos: [{ u: IU + '/a.jpg', category: 'right' }, { u: IU + '/b.webp', category: 'right' }, { u: IU + '/c.jpg', category: 'other_colour' }] }] });
+    const rr = await pc.visionRound(10, {});
+    ok(rr.looked === 1 && rr.skipped === 1 && rr.doubt === 1 && rr.model === 'gemma3:4b', 'a round: the photo looked at, the WebP written as «not readable» (not asked again), the photo the rules already keep out not asked', JSON.stringify(rr));
+    const again = await pc.visionRound(10, {});
+    ok(again.looked === 0 && again.skipped === 0, 'each photo once per model (the next round asks nothing again)', JSON.stringify(again));
+    ok(pc.visionFor('sf:5')[IU + '/a.jpg'].category === 'other_colour' && pc.visionAll()['sf:5'], 'the answer kept per product and photo (Διορθώσεις shows it)');
+    fixes.compute = keepCompute;
+    img.close(); s3.close();
+    settings.save({ localAI: { enabled: false } }); localai.resetRoles();
+  }
+  section('Δύσκολες περιπτώσεις → Claude (χωρίς API)');
+  {
+    const E = require(APP + '/lib/aiescalate');
+    const trace = { pages: [{ url: 'https://shop.example/p1', host: 'shop.example', outcome: 'same', title: 'Mil-Tec Assault Pack Large Black', facts: { sku: '14002202' }, ai: { verdict: 'exact', by: 'qwen2.5:7b', hard: true, first: { verdict: 'family', by: 'qwen2.5:3b' }, reason: 'ίδιο' } }, { url: 'https://shop.example/p2', host: 'shop.example', outcome: 'other', title: 'x', ai: { verdict: 'different' } }] };
+    ok(E.fromTrace('sf:9', { name: 'ΣΑΚΙΔΙΟ MIL-TEC ASSAULT 36L ΜΑΥΡΟ', brand: 'MIL-TEC' }, trace) === 1, 'only the pages where the models disagreed become cases');
+    const P = E.pack(20);
+    ok(P.n === 1 && /"verdict": "exact\|family\|similar\|different"/.test(P.text) && /shop\.example\/p1/.test(P.text) && !/password|token|@/.test(P.text), 'the text for Claude: the cases, the rules, the shape of the answer — nothing secret');
+    const id = P.ids[0];
+    const r = E.importAnswer('Ορίστε:\n```json\n[{"id":"' + id + '","verdict":"family","reason":"το Large είναι 36L αλλά άλλο χρώμα στη φωτο"},{"id":"zzz","verdict":"exact"},{"id":"' + id + '","verdict":"maybe"}]\n```', 'alex');
+    ok(r.saved === 1 && r.unknown === 1 && r.bad === 1, 'Claude\'s answer pasted back: kept for the known case, an unknown id and a wrong verdict refused', JSON.stringify(r));
+    const L = E.list({});
+    ok(L.counts.answered === 1 && L.rows[0].claude.verdict === 'family' && L.agreement.strong.n === 1 && L.agreement.strong.same === 0 && L.agreement.fast.same === 1, 'next to each other: Claude agrees with the fast model here, not with the strong — counted', JSON.stringify(L.agreement));
+    let bad = '';
+    try { E.importAnswer('δεν ξέρω', ''); } catch (e) { bad = e.message; }
+    ok(/JSON/.test(bad), 'an answer without JSON: said what to paste');
+    ok(E.fromTrace('sf:9', { name: 'x' }, trace) === 0, 'a case Claude answered is not written again');
+  }
+  section('Πότε δουλεύει ο υπολογιστής: νύχτα / αδρανές / πάντα στο φουλ');
+  {
+    const UP = require(APP + '/lib/userpresence');
+    const day = new Date(2026, 10, 30, 12, 0), nightD = new Date(2026, 10, 30, 3, 0);
+    UP.setWhen({}); UP.setIdleForTest(10);
+    ok(!UP.aiAllowed(day) && UP.active(day) && UP.aiAllowed(nightD) && !UP.active(nightD), 'default: someone works → AI waits; at night → everything');
+    UP.setWhen({ full: true });
+    ok(UP.aiAllowed(day) && !UP.active(day), '«πάντα στο φουλ»: AI and full power even while someone works on it');
+    UP.setWhen({ night: false, idle: true }); UP.setIdleForTest(10);
+    ok(!UP.aiAllowed(nightD) && UP.active(nightD), '«νύχτα» off: at night nothing more than by day');
+    UP.setIdleForTest(400);
+    ok(UP.aiAllowed(day), '«αδρανές» on: 5′ without keyboard / mouse → AI');
+    UP.setWhen({ idle: false });
+    ok(!UP.aiAllowed(day) && UP.aiAllowed(nightD), '«αδρανές» off: idle is not enough — only at night');
+    UP.setIdleForTest(null);
+    ok(!UP.aiAllowed(day), '…also when the program cannot tell (not Windows)');
+    ok(JSON.stringify(UP.normWhen({ night: 0, full: 'x' })) === '{"night":true,"idle":true,"full":true}' && UP.normWhen({ night: false }).night === false, 'the switches cleaned (only real «off» turns one off)');
+    UP.setWhen({}); UP.setIdleForTest(null);
+    const coord = require(APP + '/lib/coord');
+    ok(!/out\.vision = /.test(fs.readFileSync(path.join(APP, 'server.js'), 'utf8')), 'the roles screen: the switch «AI looks at photos» never overwrites the role «Όραση» (found on the phone check)');
+    ok(typeof coord.setWhen === 'function', 'the switches are kept per computer (coord.setWhen)');
+    const wsrc = fs.readFileSync(path.join(APP, 'worker.js'), 'utf8');
+    ok(/presence\.setWhen\(h\.when\)/.test(wsrc) && /getWhen\(\)\.full \? 'boost'/.test(wsrc), 'the computer takes them every 15″; «always full» = the strongest profile');
   }
 
   ol.srv.close();

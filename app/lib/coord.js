@@ -361,6 +361,9 @@ function cleanCaps(caps) {
     ollama: Array.isArray(c.ollama) ? c.ollama.map((x) => String(x).slice(0, 80)).slice(0, 20) : null,
     // why its Ollama can / cannot answer (shown in Ρυθμίσεις → Υπολογιστές and in the AI test)
     ollamaInfo: c.ollamaInfo && typeof c.ollamaInfo === 'object' ? { ok: !!c.ollamaInfo.ok, version: String(c.ollamaInfo.version || '').slice(0, 20), error: String(c.ollamaInfo.error || '').slice(0, 200), at: Number(c.ollamaInfo.at) || 0 } : null,
+    // (30/11) each model's size and whether Ollama says it SEES (the roles of lib/aimodels.js), and the graphics card
+    ollamaModels: Array.isArray(c.ollamaModels) ? c.ollamaModels.slice(0, 20).filter((m) => m && m.name).map((m) => ({ name: String(m.name).slice(0, 80), size: Math.max(0, Number(m.size) || 0), vision: !!m.vision })) : null,
+    gpu: c.gpu && typeof c.gpu === 'object' ? { name: String(c.gpu.name || '').slice(0, 60), vramMB: Math.max(0, Number(c.gpu.vramMB) || 0) } : null,
     rev: String(c.rev || '').slice(0, 20),
     // when its worker process started (a worker from 2026-11-29b on): a new one = the old one's jobs are gone
     boot: Math.max(0, Number(c.boot) || 0),
@@ -403,6 +406,15 @@ async function setPerf(id, profile) {
   const w = await backend.worker(id);
   if (!w || w.revoked) return false;
   w.perf = ['gentle', 'normal', 'boost'].includes(profile) ? profile : 'normal';
+  await backend.saveWorker(w);
+  changed();
+  return true;
+}
+/** When the computer works fully (30/11): { night, idle, full } — lib/userpresence.js. */
+async function setWhen(id, when) {
+  const w = await backend.worker(id);
+  if (!w || w.revoked) return false;
+  w.when = require('./userpresence').normWhen(when);
   await backend.saveWorker(w);
   changed();
   return true;
@@ -540,7 +552,7 @@ async function workersView() {
   const t = now();
   const jobsBy = new Map();
   for (const j of await backend.live()) if (j.workerId) { const a = jobsBy.get(j.workerId) || []; a.push(Object.assign(view(j), { log: undefined, result: undefined })); jobsBy.set(j.workerId, a); }
-  return (await backend.workers()).filter((w) => !w.revoked).map((w) => ({ id: w.id, name: w.name, caps: w.caps, mode: w.mode || 'off', perf: w.perf || 'normal', createdAt: w.createdAt, lastSeen: w.lastSeen, online: t - new Date(w.lastSeen || 0).getTime() < OFFLINE_MS, jobs: jobsBy.get(w.id) || [], done: w.done || 0, failed: w.failed || 0 }));
+  return (await backend.workers()).filter((w) => !w.revoked).map((w) => ({ id: w.id, name: w.name, caps: w.caps, mode: w.mode || 'off', perf: w.perf || 'normal', when: require('./userpresence').normWhen(w.when), createdAt: w.createdAt, lastSeen: w.lastSeen, online: t - new Date(w.lastSeen || 0).getTime() < OFFLINE_MS, jobs: jobsBy.get(w.id) || [], done: w.done || 0, failed: w.failed || 0 }));
 }
 /**
  * Everything the queue knows, read ONCE (one moment for every number of the screen «τι κάνει τώρα»): the live jobs as
@@ -575,4 +587,4 @@ async function stats() {
   return { queued: l.filter((j) => j.status === 'queued').length, running: l.filter((j) => j.status !== 'queued').length, workers: ws.length, online: ws.filter((w) => w.online).length };
 }
 
-module.exports = { snapshot, _setStartedAt: (t) => { startedAt = t; }, heldBy, release, setAliveCheck, healthOf, someoneFor, setActiveCheck, recoverCloud, takePartial, setMode, setPerf, cloudRamMB, liveOf, rawJob, use, register, handler, enqueue, claim, heartbeat, complete, fail, cancel, sweep, newPairing, pair, workerByToken, hello, revoke, cloudTick, job, live, recent, workersView, stats, onChange, LEASE_MS, OFFLINE_MS, sha };
+module.exports = { snapshot, _setStartedAt: (t) => { startedAt = t; }, heldBy, release, setAliveCheck, healthOf, someoneFor, setActiveCheck, recoverCloud, takePartial, setMode, setPerf, setWhen, cloudRamMB, liveOf, rawJob, use, register, handler, enqueue, claim, heartbeat, complete, fail, cancel, sweep, newPairing, pair, workerByToken, hello, revoke, cloudTick, job, live, recent, workersView, stats, onChange, LEASE_MS, OFFLINE_MS, sha };

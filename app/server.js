@@ -539,6 +539,28 @@ const routes = {
   },
   // a person's own change on the product's page (title, short text, description): counts as approved
   'POST /api/fixes/manual': (b, _, ctx) => fixes.setManual(b.site === 'st' ? 'st' : 'sf', Number(b.id), String(b.field || ''), b.value, ctx.user ? ctx.user.name : ''),
+  // (30/11) the AI's roles (fast / strong / vision), what is installed, what this computer could add, the use per role
+  'GET /api/ai/roles': async (q) => {
+    const aimodels = require('./lib/aimodels');
+    const out = { roles: aimodels.ROLES, usage: aimodels.usage(store.read('ai-log', null) || {}), enabled: !!(settings.all().localAI || {}).enabled, chosen: (settings.all().localAI || {}).models || {} };
+    try { Object.assign(out, await localai.roles(q.fresh === '1')); } catch (e) { out.error = e.message; }
+    // the queue of the computer's AI: which model is loaded, how many changes of model (each = seconds of loading)
+    out.computers = [...workerLoad.entries()].filter(([, l]) => Date.now() - l.at < 120000 && l.ai).map(([id, l]) => ({ id, model: l.ai.model || '', swaps: l.ai.swaps || 0, given: l.ai.given || 0, busy: !!l.ai.busy, waiting: l.ai.waiting || 0, aiAllowed: !(l.presence && l.presence.aiAllowed === false) }));
+    out.visionOn = (settings.all().localAI || {}).vision !== false;
+    return out;
+  },
+  'POST /api/ai/vision-round': () => jobs.start('ai-vision', 'Το AI κοιτάζει φωτογραφίες', async (job) => {
+    job.progress(0, 1, 'Το AI (όραση) κοιτάζει τις φωτογραφίες που περιμένουν…');
+    const r = await require('./lib/photocheck').visionRound(12, {});
+    if (!r.looked && r.error) throw new Error(r.error);
+    job.progress(1, 1, `Κοίταξε ${r.looked}`);
+    return r;
+  }),
+  // the hard cases, for Claude by hand (no API): the list, the text to copy, the answer pasted back
+  'GET /api/ai/hard': (q) => require('./lib/aiescalate').list({ state: q.state, n: q.n }),
+  'GET /api/ai/hard/pack': (q) => require('./lib/aiescalate').pack(q.n),
+  'POST /api/ai/hard/answer': (b, _, ctx) => require('./lib/aiescalate').importAnswer(String(b.text || '').slice(0, 200000), ctx.user ? ctx.user.name : ''),
+  'POST /api/ai/hard/close': (b) => require('./lib/aiescalate').close(String(b.id || '')),
   'GET /api/ai/log': () => { const d = store.read('ai-log', null) || {}; return { totals: d.totals || {}, items: (d.items || []).slice(-30).reverse() }; },
   // a site of the internet: approved (its prices count) / rejected / nothing; the list of sites by kind
   'POST /api/codes/shop': (b) => require('./lib/codefind').decideShop(b.host, b.answer),
@@ -798,6 +820,7 @@ const routes = {
   'POST /api/system/check': () => systemCheck(),
   'POST /api/workers/mode': async (b) => ({ ok: await coord.setMode(String(b.id || ''), String(b.mode || '')) }),
   'POST /api/workers/perf': async (b) => ({ ok: await coord.setPerf(String(b.id || ''), String(b.profile || '')) }),
+  'POST /api/workers/when': async (b) => ({ ok: await coord.setWhen(String(b.id || ''), { night: b.night, idle: b.idle, full: b.full }) }),
   'POST /api/workers/revoke': async (b) => ({ ok: await coord.revoke(String(b.id || '')) }),
   'GET /api/audit': (q) => audit.list(Math.min(1000, Number(q.n) || 200)),
   'POST /api/shutdown': () => { if (SERVER) throw new Error('Ο διακομιστής δεν κλείνει από εδώ.'); setTimeout(() => process.exit(0), 300); return { ok: true }; },
@@ -824,7 +847,7 @@ const routes = {
 };
 // server mode: open without a session / only for administrators
 const PUBLIC_ROUTES = new Set(['GET /api/session', 'POST /api/login', 'POST /api/setup', 'POST /api/logout']);
-const ADMIN_ROUTES = new Set(['POST /api/system/check-update', 'POST /api/system/stop', 'GET /api/system/log', 'POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/analysis/pack', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
+const ADMIN_ROUTES = new Set(['POST /api/system/check-update', 'POST /api/system/stop', 'GET /api/system/log', 'POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/when', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/analysis/pack', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
 
 const OPEN_WHEN_LOCKED = new Set(['GET /api/lock', 'POST /api/unlock', 'POST /api/shutdown', 'GET /api/session']);
 function safeEq(a, b) { a = Buffer.from(String(a || '')); b = Buffer.from(String(b || '')); return a.length === b.length && crypto.timingSafeEqual(a, b); }
@@ -993,9 +1016,9 @@ function cleanLoad(l) {
     ...(Array.isArray(l.held) ? { held: l.held.slice(0, 33).filter((x) => x && typeof x === 'object').map((x) => ({ id: String(x.id || '').slice(0, 40), attempt: Number(x.attempt) || 0, runner: x.runner == null ? null : lnum(x.runner, 64), lane: String(x.lane || '').slice(0, 20), since: lnum(x.since, 1e14) })) } : {}),
     // (a worker from 2026-11-25: every runner, and the AI of the computer busy or not)
     ...(Array.isArray(l.runnerList) ? { runnerList: l.runnerList.slice(0, 40).filter((x) => x && typeof x === 'object').map((x) => ({ i: lnum(x.i, 64), lane: String(x.lane || '').slice(0, 20), job: String(x.job || '').slice(0, 40), paused: !!x.paused, rssMB: lnum(x.rssMB, 1e5) })) } : {}),
-    ...(l.ai && typeof l.ai === 'object' ? { ai: { busy: !!l.ai.busy, waiting: lnum(l.ai.waiting, 1000), away: lnum(l.ai.away, 1e7) } } : {}),
+    ...(l.ai && typeof l.ai === 'object' ? { ai: { busy: !!l.ai.busy, waiting: lnum(l.ai.waiting, 1000), away: lnum(l.ai.away, 1e7), model: String(l.ai.model || '').slice(0, 80), swaps: lnum(l.ai.swaps, 1e9), given: lnum(l.ai.given, 1e9) } } : {}),
     // is someone working on that computer (lib/userpresence.js): the AI of the research waits for a free PC or the night
-    ...(l.presence && typeof l.presence === 'object' ? { presence: { known: !!l.presence.known, idleSec: l.presence.idleSec == null ? null : lnum(l.presence.idleSec, 1e8), night: !!l.presence.night, active: !!l.presence.active, aiAllowed: l.presence.aiAllowed !== false } } : {}),
+    ...(l.presence && typeof l.presence === 'object' ? { presence: { known: !!l.presence.known, idleSec: l.presence.idleSec == null ? null : lnum(l.presence.idleSec, 1e8), night: !!l.presence.night, active: !!l.presence.active, aiAllowed: l.presence.aiAllowed !== false, when: l.presence.when && typeof l.presence.when === 'object' ? require('./lib/userpresence').normWhen(l.presence.when) : null } } : {}),
     perHour: { products: lnum(ph.products, 1e6), pages: lnum(ph.pages, 1e6), searches: lnum(ph.searches, 1e6), jobs: lnum(ph.jobs, 1e6) },
     // every engine the computer asked (SearXNG, Brave, Google… — 29/11 «να φαίνονται όλες οι μηχανές»), as it is now
     engines: Object.fromEntries(['ddg', 'bing', 'yahoo'].concat(Object.keys(eng).filter((k) => /^[a-z0-9_-]{2,20}$/.test(k) && !['ddg', 'bing', 'yahoo'].includes(k)).slice(0, 10)).map((k) => [k, eng[k] === 'paused' ? 'paused' : 'ok'])), dormant: !!l.dormant,
@@ -1075,7 +1098,7 @@ async function handleWorker(req, res, url, q, key0) {
       // until the job ends, then rests (seen 24/11: jobs cut when a screen stayed idle, retried, then failed)
       // (only «with the program open»: a computer a person switched off gives its jobs back at once — coord.setMode)
       const holds = w.mode === 'app' && !workerActive(w) ? await coord.heldBy(w.id) : 0;
-      return send(res, 200, { ok: true, version: VERSION, name: w.name, mode: w.mode || 'off', perf: w.perf || 'normal', active: workerActive(w) || holds > 0, finishing: holds, rev: WORKER_REV }); }
+      return send(res, 200, { ok: true, version: VERSION, name: w.name, mode: w.mode || 'off', perf: w.perf || 'normal', when: require('./lib/userpresence').normWhen(w.when), active: workerActive(w) || holds > 0, finishing: holds, rev: WORKER_REV }); }
     // what went wrong on a computer, into the program's log (said with the computer's name; never trusted as more than text)
     if (key0 === 'POST /api/worker/event') {
       const sv = ['worker', 'search', 'ai'].includes(b.service) ? b.service : 'worker';
@@ -1128,7 +1151,7 @@ function webPayload(items, run) {
   const ch = cf.contextHosts();
   // (run: who / why this research was started — kept with each product's research: «mine» apart from the program's)
   const meta = Object.assign({ id: U.uid('r'), at: new Date().toISOString(), origin: 'automatic', kind: 'auto', by: '', reason: '' }, run || {});
-  return { items, own: [...cf.ownHosts()], compHosts: ch.compHosts, supplierHosts: ch.supplierHosts, limits: s.webResearch, ai: !!(s.localAI && s.localAI.enabled && s.localAI.research !== false), aiModel: (s.localAI && s.localAI.model) || '', run: meta };
+  return { items, own: [...cf.ownHosts()], compHosts: ch.compHosts, supplierHosts: ch.supplierHosts, limits: s.webResearch, ai: !!(s.localAI && s.localAI.enabled && s.localAI.research !== false), aiModel: (s.localAI && s.localAI.model) || '', aiModels: (s.localAI && s.localAI.models) || null, run: meta };
 }
 /**
  * The free AI (Ollama) in server mode: the cloud has none, so a question goes to a shop's computer that has it
@@ -1137,7 +1160,7 @@ function webPayload(items, run) {
  */
 async function aiWorkers() {
   if (!coordReady) return [];
-  return (await coord.workersView()).filter((w) => w.online && w.caps && (w.caps.types || []).includes('ai.call')).map((w) => ({ id: w.id, name: w.name, rev: String(w.caps.rev || ''), models: w.caps.ollama || [], busy: w.jobs.some((j) => j.type === 'ai.call') }));
+  return (await coord.workersView()).filter((w) => w.online && w.caps && (w.caps.types || []).includes('ai.call')).map((w) => ({ id: w.id, name: w.name, rev: String(w.caps.rev || ''), models: w.caps.ollama || [], details: w.caps.ollamaModels || null, gpu: w.caps.gpu || null, ramMB: w.caps.ramMB || 0, busy: w.jobs.some((j) => j.type === 'ai.call') }));
 }
 /** Why the AI of the computers can / cannot answer now → { ok, text } */
 async function aiWhy() {
@@ -1768,7 +1791,16 @@ function afterStart() {
     require('./lib/accuracy').aiRound(Number(process.env.SFK_AI_ROUND_N) || 15).then((r) => {
       if (r.judged) events.record({ severity: 'info', service: 'ai', code: 'AI_MATCH_ROUND', message: `Το AI έλεγξε ${r.judged} αντιστοιχίες (σιωπηλά)` });
       else if (r.error) events.record({ severity: 'info', service: 'ai', code: 'AI_MATCH_ROUND_SKIPPED', message: 'Έλεγχος αντιστοιχιών από το AI: όχι τώρα — ' + r.error.slice(0, 160) });
-    }).catch(() => {});
+    }).catch(() => {}).then(() => photoVisionRound());
+  };
+  // (30/11) the AI's eyes on the photos waiting in Διορθώσεις — after the matches, under the same «when» of the computer
+  // (night / idle / always); only with a model that sees (role «Όραση»: gemma3:4b); nothing changes on the sites
+  const aiMayNow = () => ![...workerLoad.values()].some((l) => Date.now() - l.at < 60000 && l.presence && l.presence.aiAllowed === false);
+  const photoVisionRound = async () => {
+    if (!(settings.all().localAI || {}).enabled || (settings.all().localAI || {}).vision === false || jobs.heavyWorking() || !aiMayNow()) return null;
+    const r = await require('./lib/photocheck').visionRound(Number(process.env.SFK_VISION_ROUND_N) || 12, { allowed: aiMayNow }).catch((e) => ({ error: e.message }));
+    if (r && r.looked) events.record({ severity: 'info', service: 'ai', code: 'AI_PHOTO_ROUND', message: `Το AI (όραση, ${r.model}) κοίταξε ${r.looked} φωτογραφίες· ${r.doubt} θέλουν ματιά${r.left ? ` · μένουν ${r.left}` : ''}` });
+    return r;
   };
   setTimeout(aiRound, 10 * 60 * 1000).unref();
   // (said at once in Συμβάντα when the update of the computers cannot be built here)

@@ -1209,3 +1209,10 @@ html.lb-open, html.lb-open body { overflow: hidden; }
 .hl-t.ok { color: var(--ok); } .hl-t.crit { color: var(--signal); } .hl-t.warn { color: var(--amber); }
 .hl-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
 .hl-list li { border-bottom: 1px solid var(--line); padding: 4px 0 6px; overflow-wrap: anywhere; font-size: 13.5px; }
+/* (30/11) AI roles */
+.ai-roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 8px 0; }
+.ai-role { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--surface); min-width: 0; }
+.ai-role.missing { border-style: dashed; }
+.ai-role-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.ai-role select { max-width: 100%; }
+.lv-when .chip { font-size: 12.5px; }

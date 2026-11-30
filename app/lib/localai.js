@@ -182,6 +182,51 @@ async function chooseModel() {
   return p;
 }
 
+// ---------- the roles (lib/aimodels.js): which model answers which kind of question ----------
+let rolesMemo = { at: 0, v: null, key: '' };
+/**
+ * The models of the computer(s) and which does which role → { fast, strong, vision, notes, models, hw, where }.
+ * In the cloud from what the computers reported (no round trip); here from this Ollama. Kept a minute.
+ */
+async function roles(force) {
+  // (kept a minute — a change in the settings is seen at once)
+  const key = JSON.stringify([cfg().model || '', cfg().models || {}, cfg().url || '']);
+  if (!force && rolesMemo.v && rolesMemo.key === key && Date.now() - rolesMemo.at < 60000) return rolesMemo.v;
+  const aimodels = require('./aimodels');
+  let details = [], vision = [], hw = {};
+  if (remote && remote.models) {
+    for (const w of await remote.models()) {
+      const list = Array.isArray(w.details) && w.details.length ? w.details : (w.models || []).map((n) => ({ name: n }));
+      for (const m of list) { if (!details.some((x) => x.name === m.name)) details.push(m); if (m.vision) vision.push(m.name); }
+      if (!hw.ramMB || (w.gpu && w.gpu.vramMB)) hw = { ramMB: w.ramMB || 0, vramMB: (w.gpu && w.gpu.vramMB) || 0, gpu: (w.gpu && w.gpu.name) || '', computer: w.name || '' };
+    }
+  } else {
+    details = (await status()).details;
+    vision = (await visionModels().catch(() => [])).map((x) => x.name);
+    hw = { ramMB: Math.round(require('os').totalmem() / 1048576), vramMB: 0 };
+  }
+  const A = aimodels.assign(details, vision, cfg());
+  const v = Object.assign(A, { models: details.map((m) => ({ name: m.name, gb: m.size ? Math.round((m.size / 1073741824) * 10) / 10 : null, vision: vision.includes(m.name) })), hw, where: where(), recommend: aimodels.recommend(A, hw) });
+  rolesMemo = { at: Date.now(), v, key };
+  return v;
+}
+/**
+ * The model for a kind of question. The person's choices win and are never swapped silently (a chosen model that is
+ * not installed is an error, as before); the «fast» role falls back to the strong model; «vision» needs a model that sees.
+ */
+async function modelFor(task) {
+  const aimodels = require('./aimodels');
+  const role = aimodels.roleOf(task);
+  const want = cfg().models || {};
+  if (role === 'strong' && !want.strong) return (await chooseModel()).model;
+  let R;
+  try { R = await roles(); } catch (e) { if (role === 'vision') throw e; return (await chooseModel()).model; }
+  if (want[role] && !(R[role] && R[role].model && R[role].how === 'επιλογή σου')) throw aiError('model_missing', (R.notes.find((n) => n.includes(want[role])) || `Το μοντέλο «${want[role]}» δεν είναι εγκατεστημένο.`) + ' (Ρυθμίσεις → AI → Ρόλοι)');
+  if (role === 'vision') { if (!R.vision.model) throw aiError('no_vision', 'Κανένα εγκατεστημένο μοντέλο δεν βλέπει εικόνες (το qwen2.5:7b διαβάζει μόνο κείμενο). Στο PC: ollama pull gemma3:4b'); return R.vision.model; }
+  if (role === 'fast' && R.fast && R.fast.model && !R.fast.shared) return R.fast.model;
+  return (await chooseModel()).model;
+}
+
 /** Strip a «thinking» model's reasoning (<think>…</think>) and the polite openings: only the text. */
 function cleanAnswer(s) {
   return String(s || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^<think>[\s\S]*$/i, '').replace(/^\s*(Φυσικά|Βεβαίως|Ορίστε|Εδώ είναι)[^\n]{0,80}:\s*\n/i, '').trim();
@@ -192,12 +237,13 @@ async function ask(prompt, opts) {
   const o = opts || {};
   const c = cfg();
   if (!c.enabled && !o.force) throw aiError('disabled', 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI: «Ενεργό»).');
-  const model = o.model || (await chooseModel()).model;
+  const model = o.model || (await modelFor(o.task || 'text'));
   const t0 = Date.now();
-  const body = Object.assign({ model, prompt, stream: false, keep_alive: '15m', options: { temperature: o.temperature == null ? 0.3 : o.temperature, num_ctx: NUM_CTX, num_predict: o.maxTokens || 1200 } }, o.format ? { format: o.format } : {}, o.system ? { system: o.system } : {}, Array.isArray(o.imageUrls) && o.imageUrls.length ? { imageUrls: o.imageUrls.slice(0, 4) } : {});
+  const body = require('./aimodels').bodyFor(model, Object.assign({ model, prompt, stream: false, keep_alive: '15m', options: { temperature: o.temperature == null ? 0.3 : o.temperature, num_ctx: NUM_CTX, num_predict: o.maxTokens || 1200 } }, o.format ? { format: o.format } : {}, o.system ? { system: o.system } : {}, Array.isArray(o.imageUrls) && o.imageUrls.length ? { imageUrls: o.imageUrls.slice(0, 4) } : {}));
   let r;
   try { r = await call('/api/generate', body, o.timeout || GEN_TIMEOUT, { model }); } catch (e) {
     // (into the program's log: which model, what went wrong — the test of «Σύστημα» says the same in words)
+    logUse(o.task || 'text', { model, ms: Date.now() - t0, tokens: 0, ok: false });
     if (!o.quietLog) { try { require('./events').record({ severity: 'error', service: 'ai', code: 'AI_' + String(e.code || 'FAILED').toUpperCase(), message: `${model}: ${e.message}` }); } catch (_) { /* fine */ } }
     throw e;
   }
@@ -391,4 +437,4 @@ async function translateFull(html) {
 }
 async function translate(html) { return (await translateFull(html)).html; }
 
-module.exports = { NUM_CTX, cpuOnly, resetCpuOnly: () => { cpuOnlyUntil = 0; }, visionModels, withImages, askJson, logUse, setRemote, status, generate, ask, test, describe, describeFull, translate, translateFull, pickModel, modelsOf, resolveUrl, ollamaFetch, guardFacts, cleanAnswer, toHtml, DEFAULT_URL, where };
+module.exports = { roles, modelFor, resetRoles: () => { rolesMemo = { at: 0, v: null }; }, NUM_CTX, cpuOnly, resetCpuOnly: () => { cpuOnlyUntil = 0; }, visionModels, withImages, askJson, logUse, setRemote, status, generate, ask, test, describe, describeFull, translate, translateFull, pickModel, modelsOf, resolveUrl, ollamaFetch, guardFacts, cleanAnswer, toHtml, DEFAULT_URL, where };

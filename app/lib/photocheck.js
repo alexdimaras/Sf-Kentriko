@@ -203,21 +203,87 @@ const VISION_SCHEMA = {
  */
 async function visionCompare(ourUrl, theirUrl, ctx) {
   const localai = require('./localai');
-  const vm = (await localai.visionModels())[0];
-  if (!vm) throw Object.assign(new Error('Κανένα εγκατεστημένο μοντέλο δεν βλέπει εικόνες (το qwen2.5:7b διαβάζει μόνο κείμενο).'), { code: 'no_vision' });
+  // (30/11) the model of the role «Όραση» (lib/aimodels.js): the person's choice, else the installed one Ollama says sees
+  let vm;
+  try { vm = { name: await localai.modelFor('photo'), how: 'ρόλος «Όραση»' }; } catch (e) { throw Object.assign(new Error(e.message), { code: 'no_vision' }); }
   const c = ctx || {};
+  // (a product without a photo of its own: the candidate alone, judged against our title)
+  if (!ourUrl) {
+    const prompt1 = `Η εικόνα είναι υποψήφια φωτογραφία για το ΔΙΚΟ ΜΑΣ προϊόν: «${String(c.name || '').slice(0, 160)}»${c.title ? ` (από σελίδα με τίτλο «${String(c.title).slice(0, 160)}»)` : ''}.
+Κρίνε ΧΩΡΙΣΤΑ: δείχνει αυτό το μοντέλο; αυτό το χρώμα; συμφωνεί με τον τίτλο της σελίδας; ίδιο προϊόν ή μόνο ίδιο είδος; ενδείξεις άλλης έκδοσης (PRO, MK2, V2); Στο «ίδιο σχήμα» απάντησε «unsure» (δεν υπάρχει δική μας φωτογραφία).
+Και διάλεξε κατηγορία: ${Object.entries(CATS).map(([k, v]) => `${k} = ${v}`).join(' · ')}.
+Αν δεν είσαι βέβαιος, «unsure». Απάντησε JSON.`;
+    const a1 = await localai.askJson(prompt1, VISION_SCHEMA, (o) => (o && CATS[o.category] ? o : null), { model: vm.name, task: 'photo', imageUrls: [theirUrl], maxTokens: 300, timeout: 180000 });
+    return Object.assign({}, a1.data, { model: a1.model || vm.name, how: vm.how, alone: true });
+  }
   const prompt = `Η πρώτη εικόνα είναι το ΔΙΚΟ ΜΑΣ προϊόν: «${String(c.name || '').slice(0, 160)}». Η δεύτερη είναι υποψήφια φωτογραφία από άλλη σελίδα${c.title ? ` με τίτλο «${String(c.title).slice(0, 160)}»` : ''}.
 Κρίνε ΧΩΡΙΣΤΑ: ίδιο μοντέλο; ίδιο χρώμα; ίδιο σχήμα και βασικά χαρακτηριστικά; συμφωνεί με τον τίτλο της σελίδας; ίδιο προϊόν ή μόνο ίδιο είδος; ενδείξεις άλλης έκδοσης (PRO, MK2, V2);
 Και διάλεξε κατηγορία: ${Object.entries(CATS).map(([k, v]) => `${k} = ${v}`).join(' · ')}.
 Αν δεν είσαι βέβαιος, «unsure». Απάντησε JSON.`;
-  const a = await localai.askJson(prompt, VISION_SCHEMA, (o) => (o && CATS[o.category] ? o : null), { model: vm.name, imageUrls: [ourUrl, theirUrl], maxTokens: 300, timeout: 180000 });
+  const a = await localai.askJson(prompt, VISION_SCHEMA, (o) => (o && CATS[o.category] ? o : null), { model: vm.name, task: 'photo', imageUrls: [ourUrl, theirUrl], maxTokens: 300, timeout: 180000 });
   return Object.assign({}, a.data, { model: a.model || vm.name, how: vm.how });
 }
 /** The AI's answer can only add doubt: a «right» photo stays as the rules said; anything else → «look at it». */
 function withVision(row, v) {
   if (!v) return row;
   const bad = v.same_model === 'no' || v.same_colour === 'no' || v.other_version === 'yes' || v.same_product_or_kind !== 'same_product' || (v.category && v.category !== 'right');
-  return Object.assign({}, row, { ai: { category: v.category, colour: v.same_colour, model: v.same_model, version: v.other_version, kind: v.same_product_or_kind, why: v.why, by: v.model }, ...(bad && row.category === 'right' ? { category: 'maybe', why: row.why + ' · το AI είδε: ' + (v.why || CATS[v.category] || 'διαφορά') } : {}) });
+  return Object.assign({}, row, { ai: { category: v.category, colour: v.same_colour, model: v.same_model, version: v.other_version, kind: v.same_product_or_kind, why: v.why, by: v.model }, ...(bad && row.category === 'right' ? { category: 'maybe', label: CATS.maybe, why: (row.why ? row.why + ' · ' : '') + 'το AI είδε: ' + (v.why || CATS[v.category] || 'διαφορά') } : {}) });
 }
 
-module.exports = { ourKeysOf, recordFromFixes, forgetFromFixes, KEY, VER, CATS, NEVER, classify, gallery, keyOf, sample, check, undo, checksFor, agreement, visionCompare, withVision, VISION_SCHEMA };
+// ---------- the AI's eyes on the proposed photos, a few at a time (30/11) ----------
+// When the computer may use its AI (night / idle / «always» — lib/userpresence.js), the model of the role «Όραση»
+// (gemma3:4b) looks at photos waiting in Διορθώσεις: each photo once per model. Its answer only ADDS doubt (a «right»
+// photo becomes «look at it», with what it saw) — never makes one sure, never approves, never removes one.
+const VKEY = 'photo-vision'; // { items: { 'site:id|url': { model, at, category, same_model, same_colour, other_version, kind, why, error } } }
+function visionData() { const d = store.read(VKEY, null) || {}; d.items = d.items || {}; return d; }
+/** The AI's answers for one product → { url: answer }. */
+function visionFor(k) { const out = {}; for (const [id, x] of Object.entries(visionData().items)) if (id.startsWith(k + '|')) out[id.slice(k.length + 1)] = x; return out; }
+/** All the AI's answers by product (for fixes.compute: one read) → { k: { url: answer } } */
+function visionAll() { const o = {}; for (const [id, x] of Object.entries(visionData().items)) { const i = id.indexOf('|'); (o[id.slice(0, i)] = o[id.slice(0, i)] || {})[id.slice(i + 1)] = x; } return o; }
+/**
+ * One round: up to n photos of pending photo proposals that the AI has not looked at (and no person answered). →
+ * { looked, doubt, skipped, errors, model, left, stopped }. budgetMs: stops in time (the next round goes on).
+ */
+async function visionRound(n, opts) {
+  const o = opts || {};
+  const localai = require('./localai');
+  let model;
+  try { model = await localai.modelFor('photo'); } catch (e) { return { looked: 0, doubt: 0, skipped: 0, errors: 0, error: e.message, model: '' }; }
+  const fixes = require('./fixes');
+  const seen = visionData().items, persons = data().items;
+  const pool = [];
+  for (const c of fixes.compute().items) {
+    if (c.field !== 'images' || c.status !== 'pending') continue;
+    const k = c.site + ':' + c.pid;
+    for (const ph of c.photos || []) {
+      const id = k + '|' + ph.u;
+      if (persons[id] || (seen[id] && seen[id].model === model)) continue;
+      if (ph.category !== 'right' && ph.category !== 'maybe') continue; // (the rules already keep the others out)
+      pool.push({ id, k, name: c.name, ours: (c.from || [])[0] || '', url: ph.u, title: '' });
+    }
+  }
+  const t0 = Date.now(), budget = o.budgetMs || 20 * 60000;
+  const out = { looked: 0, doubt: 0, skipped: 0, errors: 0, model, left: pool.length };
+  const write = (id, row) => store.update(VKEY, {}, (d) => { d.items = d.items || {}; d.items[id] = row; const ks = Object.keys(d.items); if (ks.length > 6000) for (const x of ks.slice(0, ks.length - 6000)) delete d.items[x]; return d; });
+  let errorsInRow = 0;
+  for (const x of pool.slice(0, Math.max(1, Math.min(60, Number(n) || 12)))) {
+    if (Date.now() - t0 > budget || (o.allowed && !o.allowed())) { out.stopped = Date.now() - t0 > budget ? 'χρόνος' : 'δουλεύεις στο PC'; break; }
+    try {
+      const v = await visionCompare(x.ours, x.url, { name: x.name, title: x.title });
+      const row = { model, at: U.nowIso(), category: v.category, same_model: v.same_model, same_colour: v.same_colour, other_version: v.other_version, kind: v.same_product_or_kind, why: String(v.why || '').slice(0, 200), alone: !!v.alone };
+      write(x.id, row);
+      out.looked++; errorsInRow = 0;
+      if (withVision({ category: 'right', why: '' }, v).category !== 'right') out.doubt++;
+    } catch (e) {
+      // a photo the model cannot read (WebP, too big): written once, not asked again; anything else: tried next round
+      if (e && (e.code === 'image_format' || e.code === 'image_size')) { write(x.id, { model, at: U.nowIso(), error: e.code, why: String(e.message).slice(0, 160) }); out.skipped++; continue; }
+      out.errors++; errorsInRow++;
+      if (e && (e.code === 'no_vision' || e.code === 'no_worker' || e.code === 'disabled' || errorsInRow >= 3)) { out.error = e.message; break; }
+    }
+  }
+  out.left = Math.max(0, pool.length - out.looked - out.skipped);
+  if (out.looked) { try { require('./fixes').invalidate(); } catch (_) { /* not loaded */ } }
+  return out;
+}
+
+module.exports = { VKEY, visionFor, visionAll, visionRound, ourKeysOf, recordFromFixes, forgetFromFixes, KEY, VER, CATS, NEVER, classify, gallery, keyOf, sample, check, undo, checksFor, agreement, visionCompare, withVision, VISION_SCHEMA };

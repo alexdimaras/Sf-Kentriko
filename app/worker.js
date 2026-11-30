@@ -63,6 +63,8 @@ function caps() {
     // the AI only with a model that writes text (an Ollama without one cannot answer anything)
     types: ['market.shop'].concat(canRead() ? ['codes.web', 'codes.one', 'research.measure'] : [], ollama.ok && ollama.models.length ? ['ai.call'] : []),
     ollama: ollama.ok ? ollama.models.slice(0, 20) : null,
+    ollamaModels: ollama.ok ? ollama.details.slice(0, 20) : null,
+    gpu: gpu.name ? { name: gpu.name, vramMB: gpu.vramMB } : null,
     ollamaInfo: { ok: ollama.ok, version: ollama.version, error: ollama.ok ? (ollama.models.length ? '' : 'χωρίς μοντέλο που γράφει κείμενο') : ollama.error, at: ollama.at },
     rev: require('./lib/workerrev'),
     boot: BOOT,
@@ -74,7 +76,21 @@ function caps() {
 // the free AI of this computer (Ollama), if it runs here: the cloud may ask it questions. The address: the one set
 // with «node worker.js ollama <address>» (worker.json), else SFK_OLLAMA_URL, else 127.0.0.1:11434 — the same one the
 // runners use for the questions (lib/localai.js resolveUrl)
-const ollama = { ok: false, models: [], at: 0, url: '', version: '', error: '' };
+const ollama = { ok: false, models: [], details: [], at: 0, url: '', version: '', error: '' };
+// (30/11) which model SEES, by Ollama's own word (/api/show «capabilities»), asked once per model
+const seesMemo = new Map();
+// the graphics card (NVIDIA): its memory decides which models fit side by side — asked once, never in the way
+const gpu = { name: '', vramMB: 0, asked: false };
+function probeGpu() {
+  if (gpu.asked) return;
+  gpu.asked = true;
+  try {
+    const r = require('child_process').spawnSync('nvidia-smi', ['--query-gpu=name,memory.total', '--format=csv,noheader,nounits'], { encoding: 'utf8', timeout: 5000, windowsHide: true });
+    const line = String(r.stdout || '').split('\n')[0] || '';
+    const [name, mb] = line.split(',').map((x) => x.trim());
+    if (name && Number(mb) > 0) { gpu.name = name.slice(0, 60); gpu.vramMB = Number(mb); }
+  } catch (_) { /* no NVIDIA card / no nvidia-smi: the roles go by the computer's memory */ }
+}
 function ollamaBase() { return require('./lib/localai').resolveUrl(process.env.SFK_WORKER_OLLAMA_URL || ''); }
 async function probeOllama() {
   const localai = require('./lib/localai');
@@ -82,11 +98,20 @@ async function probeOllama() {
     ollama.url = ollamaBase();
     const j = await localai.ollamaFetch(ollama.url, '/api/tags', null, { timeout: 4000 });
     // only models that write text can answer (an embedding model cannot)
-    ollama.models = localai.modelsOf(j).filter((m) => !m.embedding).map((m) => m.name);
+    const ms = localai.modelsOf(j).filter((m) => !m.embedding);
+    ollama.models = ms.map((m) => m.name);
     ollama.ok = true; ollama.error = '';
+    for (const m of ms) {
+      if (seesMemo.has(m.name + '|' + m.size)) continue;
+      const sh = await localai.ollamaFetch(ollama.url, '/api/show', { model: m.name }, { timeout: 8000 }).catch(() => null);
+      // (an older Ollama without «capabilities»: its families say it — clip / mllama are the eyes)
+      if (sh) seesMemo.set(m.name + '|' + m.size, Array.isArray(sh.capabilities) ? sh.capabilities.includes('vision') : ((sh.details && sh.details.families) || []).some((f) => /clip|mllama/i.test(f)));
+    }
+    ollama.details = ms.map((m) => ({ name: m.name, size: m.size, vision: !!seesMemo.get(m.name + '|' + m.size) }));
+    probeGpu();
     const v = await localai.ollamaFetch(ollama.url, '/api/version', null, { timeout: 3000 }).catch(() => null);
     ollama.version = v && v.version ? String(v.version).slice(0, 20) : '';
-  } catch (e) { ollama.ok = false; ollama.models = []; ollama.error = String(e.message || e).slice(0, 200); }
+  } catch (e) { ollama.ok = false; ollama.models = []; ollama.details = []; ollama.error = String(e.message || e).slice(0, 200); }
   ollama.at = Date.now();
 }
 function slotsOf() {
@@ -322,7 +347,20 @@ async function supervise() {
   const aiQueue = [];
   let aiBusy = false, aiOwner = null, aiAway = 0;
   presence.start();
-  const nextAi = () => { while (!aiBusy && aiQueue.length) { const [p, id] = aiQueue.shift(); if (p.connected === false) continue; aiBusy = true; aiOwner = p; try { p.send({ t: 'ailock', id }); } catch (_) { aiBusy = false; aiOwner = null; } } };
+  // (30/11) the model loaded now goes first: on a 6 GB card a change of model = unload + load (seconds); nobody waits
+  // more than 15″ for that (lib/aimodels.js nextIndex)
+  let aiLoaded = '', aiSwaps = 0, aiGiven = 0;
+  const nextAi = () => {
+    while (!aiBusy && aiQueue.length) {
+      const k = require('./lib/aimodels').nextIndex(aiQueue.map((x) => ({ model: x[2], at: x[3] })), aiLoaded);
+      const [p, id, model] = aiQueue.splice(Math.max(0, k), 1)[0];
+      if (p.connected === false) continue;
+      if (model && aiLoaded && model !== aiLoaded) aiSwaps++;
+      if (model) aiLoaded = model;
+      aiGiven++;
+      aiBusy = true; aiOwner = p; try { p.send({ t: 'ailock', id }); } catch (_) { aiBusy = false; aiOwner = null; }
+    }
+  };
   // The permits of one engine / one shop, in line: each at its own time, the same pace for the whole computer. The
   // quick lane (one product a person waits for) goes first: it takes the next free moment and every waiting permit of
   // the other runners moves one step back — the pace stays the same, nobody asks the engine faster.
@@ -373,7 +411,7 @@ async function supervise() {
         pausedUntil[m.eng] = Date.now() + hrs * 3600000; log(`${m.eng}: μπλόκο, παύση ${hrs} ώρ.`);
       } else if (m.t === 'blocked') { tell('SEARCH_BLOCKED_' + String(m.eng).toUpperCase().replace(/[^A-Z0-9]/g, ''), 'warn', `η μηχανή αναζήτησης ${m.eng} ζήτησε παύση (10 λεπτά, μετά πιο αργά)`, 'search'); pausedUntil[m.eng] = Date.now() + 10 * 60000; gapBy[m.eng] = Math.min(ceilOf(m.eng), (gapBy[m.eng] || Math.max(START_GAP, floorOf(m.eng))) * 2); okSince = Date.now(); log(`η μηχανή αναζήτησης ${m.eng} ζήτησε παύση: 10 λεπτά, μετά πιο αργά (${gapBy[m.eng]} ms)`); }
       // (29/11 the owner: the AI of the research only when nobody works on the PC, or at night — asked by a person: always)
-      else if (m.t === 'ailock') { if (!lane && !presence.aiAllowed()) { aiAway++; try { p.send({ t: 'ailock', id: m.id, skip: true }); } catch (_) { /* gone */ } return; } aiQueue.push([p, m.id]); nextAi(); }
+      else if (m.t === 'ailock') { if (!lane && !presence.aiAllowed()) { aiAway++; try { p.send({ t: 'ailock', id: m.id, skip: true }); } catch (_) { /* gone */ } return; } aiQueue.push([p, m.id, String(m.model || ''), Date.now()]); nextAi(); }
       else if (m.t === 'aicancel') { const k = aiQueue.findIndex(([q, id]) => q === p && id === m.id); if (k >= 0) aiQueue.splice(k, 1); }
       else if (m.t === 'aiunlock') { if (aiOwner === p) { aiBusy = false; aiOwner = null; } nextAi(); }
       else if (m.t === 'permit' && String(m.eng).startsWith('site:')) {
@@ -442,7 +480,7 @@ async function supervise() {
       held: [...runners.entries()].filter(([, r]) => r.job && r.job.id).map(([i, r]) => ({ id: r.job.id, attempt: r.job.attempt || 0, runner: i, lane: r.lane || '', since: r.jobAt || 0 })),
       // the runners one by one (alive = its process answers; free = no job), and the AI of this computer: busy or not
       runnerList: [...runners.entries()].map(([i, r]) => ({ i, lane: r.lane || '', job: r.job ? r.job.id : '', paused: !!r.paused, rssMB: Math.round((r.rss || 0) / 1048576) })),
-      ai: { busy: aiBusy, waiting: aiQueue.length, away: aiAway },
+      ai: { busy: aiBusy, waiting: aiQueue.length, away: aiAway, model: aiLoaded, swaps: aiSwaps, given: aiGiven },
       presence: presence.view(),
       perHour: { products: per('product'), pages: per('page'), searches: per('search'), jobs: per('job') },
       // (the three of always, and every other engine this computer asked: SearXNG, Brave, Google — 28/11)
@@ -489,8 +527,10 @@ async function supervise() {
       }
       // the profile chosen for this computer + what it measures now → how many jobs, pages, how polite
       if (h && h.perf) perfName = h.perf;
+      // (30/11) when it works fully: night / idle / always — «always» = everything at full, even while someone works on it
+      if (h && h.when) { const was = JSON.stringify(presence.getWhen()); presence.setWhen(h.when); if (JSON.stringify(presence.getWhen()) !== was) log('πότε δουλεύει: ' + [h.when.full ? 'πάντα στο φουλ' : '', !h.when.full && h.when.night !== false ? 'τη νύχτα' : '', !h.when.full && h.when.idle !== false ? 'όταν είναι αδρανής' : ''].filter(Boolean).join(' + ') || 'μόνο όταν το ζητήσει άνθρωπος (AI)'); }
       const ramUsed = Math.round(100 * (1 - os.freemem() / os.totalmem()));
-      const next = perf.policy({ profile: perfName, cpus: (os.cpus() || []).length, ramTotalMB: Math.round(os.totalmem() / 1048576), ramUsedPct: ramUsed, cpuPct: lastCpu, ollama: !!(c.ollama && c.ollama.length), active: presence.active() });
+      const next = perf.policy({ profile: presence.getWhen().full ? 'boost' : perfName, cpus: (os.cpus() || []).length, ramTotalMB: Math.round(os.totalmem() / 1048576), ramUsedPct: ramUsed, cpuPct: lastCpu, ollama: !!(c.ollama && c.ollama.length), active: presence.active() });
       if (next.slots !== P.slots || next.pages !== P.pages || next.used !== P.used) {
         log(`προφίλ ${next.label}${next.down ? ' (κατέβηκε από ' + perf.PROFILES[next.profile].label + ': ' + next.reason + ')' : ''}: ${Math.min(K, next.slots)} εργασίες μαζί, ${next.pages} σελίδες ανά προϊόν`);
         P = next; applyPerf();

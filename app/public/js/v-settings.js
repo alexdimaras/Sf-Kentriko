@@ -229,6 +229,8 @@
             } catch (e) { clear(res).appendChild(h('div', { class: 'note crit' }, e.message)); }
           })), res));
         box.appendChild(saveBtn(() => ({ localAI: { enabled: en.checked, url: url.value, model: model.value, research: inResearch.checked } })));
+        // (30/11) the roles of the models, the AI's eyes, the hard cases for Claude — public/js/v-ai.js
+        if (App.aiPanels) { const more = h('div', { class: 'stack', style: { marginTop: '14px' } }); box.appendChild(more); App.aiPanels(more).catch(() => {}); }
       }
 
       if (tab === 'phone') await phoneTab(box, server, admin);
