@@ -45,7 +45,8 @@ function greekShare(text) {
 const EAN_PROOF = { supplier: 'Από τον αντιπρόσωπο', shops3: '3+ καταστήματα συμφωνούν', shops2: '2 καταστήματα συμφωνούν', weak: '2+ καταστήματα, χωρίς χρώμα στον τίτλο', one: 'Ένα κατάστημα μόνο' };
 function eanProof(srcs, weak) {
   if ((srcs || []).some((x) => x.kind === 'supplier')) return 'supplier';
-  const n = new Set((srcs || []).map((x) => String(x.label || '').split(' ')[0])).size;
+  // (1/12 audit) independent SHOPS (util.shopOf through srcKey), not the first word of a label
+  const n = new Set((srcs || []).map((x) => srcKey(x))).size;
   return n >= 2 && weak ? 'weak' : n >= 3 ? 'shops3' : n >= 2 ? 'shops2' : 'one';
 }
 // the first digits of an EAN say WHERE the code was registered (GS1), not where the product was made
