@@ -40,7 +40,7 @@ const WEIGHT = { sku: 5, price: 4, ean: 3, images: 2, brand: 1 };
 // what the AI said about a page, kept with the page: which model, and — fast and strong disagreeing — «hard»
 // (a case for a person / Claude: lib/aiescalate.js)
 function aiNote(ai) {
-  return Object.assign({ verdict: ai.verdict, reason: String(ai.reason || '').slice(0, 160), confidence: ai.confidence || 0 }, ai.by ? { by: String(ai.by).slice(0, 60) } : {}, ai.hard ? { hard: true, first: ai.first || null } : {});
+  return Object.assign({ verdict: ai.verdict, reason: String(ai.reason || '').slice(0, 160), confidence: ai.confidence || 0 }, ai.by ? { by: String(ai.by).slice(0, 60) } : {}, ai.hard ? { hard: true, first: ai.first || null } : {}, ai.conflict ? { conflict: String(ai.conflict).slice(0, 20) } : {});
 }
 const DEFAULT_LIMITS = { maxQueries: 12, pagesPerQuery: 8, perHost: 4, maxPages: 60, minQueries: 4, minShops: 4, fullQueries: 20, fullPages: 120, minImages: 3, stale: 3 };
 // (29/11, έρευνα v2 — the speed is the pace of the engines: ~3.000 searches an hour on Bing for the whole computer; every
@@ -835,7 +835,9 @@ async function lookUp(it, io) {
       if (io.judge && (match === 'code' || (!match && chk.match === 'similar') || (match === 'exact' && how === 'words' && !view.ean && !facts.sku))) {
         act({ k: 'ai', u: String(pg0.url).slice(0, 200), t: String(pg.name || '').slice(0, 100) });
         try { ai = await io.judge(our, { name: pg.name, brand: pg.brand || '', sku: pg.sku || pg.code || '', ean: view.ean, price: view.price, avail: view.avail, variants: (pg.variants || []).slice(0, 12).map((v) => [v.color, v.size, v.sku].filter(Boolean).join(' ')), url: pg0.url }, { match: match || chk.match, why: chk.why || '' }); } catch (_) { ai = null; }
-        if (ai && match === 'exact' && ai.verdict && ai.verdict !== 'exact') { match = ai.verdict === 'family' ? 'family' : ''; why = 'το AI: ' + (ai.reason || ai.verdict); if (!match) { chk.match = 'similar'; chk.why = 'το AI είδε διαφορά: ' + (ai.reason || ''); } }
+        // (1/12 audit) the rules said «same», the AI does not: a CONFLICT of evidence — the careful side wins (no «same»), and it
+        // is kept as such (ai.conflict → the list of hard cases for a person / Claude), «αβέβαιο» when the AI was only unsure
+        if (ai && match === 'exact' && ai.verdict && ai.verdict !== 'exact') { ai = Object.assign({}, ai, { conflict: 'rules-exact' }); match = ai.verdict === 'family' ? 'family' : ''; why = 'το AI: ' + (ai.reason || ai.verdict); if (!match) { chk.match = 'similar'; chk.why = (ai.verdict === 'similar' ? 'αντίφαση: οι κανόνες «ίδιο», το AI «αβέβαιο»: ' : 'αντίφαση: οι κανόνες «ίδιο», το AI είδε διαφορά: ') + (ai.reason || ''); } }
       }
       const cur = String(pg.currency || '').toUpperCase();
       const euro = cur === 'EUR' || (!cur && /\.(gr|cy)$/.test(pg0.host));
@@ -987,7 +989,7 @@ function save(results) {
   try {
     const catalog = require('./catalog');
     for (const [k, t] of Object.entries(traces)) {
-      if (!t || !(t.pages || []).some((p) => p && p.ai && p.ai.hard)) continue;
+      if (!t || !(t.pages || []).some((p) => p && p.ai && (p.ai.hard || p.ai.conflict))) continue;
       const [site, id] = String(k).split(':');
       const p = catalog.byId(site).get(Number(id)) || {};
       require('./aiescalate').fromTrace(k, { name: p.name || '', brand: p.brand || '', sku: p.sku || '', ean: p.ean || '' }, t);

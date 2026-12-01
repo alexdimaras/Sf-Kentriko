@@ -29,17 +29,27 @@ function waiting(why) { store.update(KEY, { kinds: {} }, (d) => { d.waiting = { 
 // ---------- 2. the approved titles against their product ----------
 const SCHEMA = { type: 'object', properties: { consistent: { type: 'boolean' }, why: { type: 'string' } }, required: ['consistent', 'why'] };
 // (1/12 «δεν έδωσε έγκυρη δομημένη απάντηση») a small model may write "true" as text, «ναι» / «όχι», or name the key in Greek
-const yesNo = (v) => (typeof v === 'boolean' ? v : /^(true|yes|ναι|σωστ|συνεπ)/i.test(String(v || '').trim()) ? true : /^(false|no|όχι|οχι|λάθος|ασυνεπ)/i.test(String(v || '').trim()) ? false : null);
+// (1/12 audit: «Όχι αντίφαση» was read as «όχι» = inconsistent) a sentence about a contradiction is read by its meaning:
+// «no / without / δεν υπάρχει … αντίφαση» = consistent, «αντίφαση» alone = not consistent
+const yesNo = (v) => {
+  if (typeof v === 'boolean') return v;
+  const t = String(v || '').trim();
+  if (/αντίφασ|αντιφατ|contradict|conflict/i.test(t)) return /(όχι|οχι|δεν|χωρίς|καμία|καμια|no|not|without|none)(?=$|[\s,.!;:])[^.]{0,20}(αντίφασ|αντιφατ|contradict|conflict)/i.test(t) || /^(no|όχι|οχι)(?=$|[\s,.!;:])/i.test(t) ? true : false;
+  return /^(true|yes|ναι|σωστ|συνεπ)/i.test(t) ? true : /^(false|no|όχι|οχι|λάθος|ασυνεπ)/i.test(t) ? false : null;
+};
+const NOT_VERDICT = new Set(['why', 'reason', 'αιτία', 'γιατί', 'explanation', 'εξήγηση']);
 const clean = (o) => {
   if (!o || typeof o !== 'object') return null;
-  const key = ['consistent', 'συνεπής', 'συνεπες', 'ok', 'same', 'answer'].find((k) => k in o) || Object.keys(o).find((k) => yesNo(o[k]) !== null && typeof o[k] !== 'object');
+  const key = ['consistent', 'συνεπής', 'συνεπες', 'ok', 'same', 'answer'].find((k) => k in o) || Object.keys(o).find((k) => !NOT_VERDICT.has(k) && yesNo(o[k]) !== null && typeof o[k] !== 'object');
   const v = key ? yesNo(o[key]) : null;
   return v === null ? null : { consistent: v, why: String(o.why || o.reason || o.αιτία || o.γιατί || '').slice(0, 200) };
 };
 function reviewPool() {
   const fixes = require('./fixes');
   const done = (store.read(REVIEW, null) || {}).items || {};
-  return fixes.compute().items.filter((c) => c.field === 'name' && (c.status === 'approved' || c.status === 'exported') && typeof c.to === 'string' && !(done[c.id] && done[c.id].hash === hashOf(c)));
+  // (1/12 audit) a title the AI answered unclearly is asked again after a week (another model / version may answer it)
+  const settled = (x, c) => x && x.hash === hashOf(c) && !(x.unclear && Date.now() - new Date(x.at).getTime() > 7 * 864e5);
+  return fixes.compute().items.filter((c) => c.field === 'name' && (c.status === 'approved' || c.status === 'exported') && typeof c.to === 'string' && !settled(done[c.id], c));
 }
 const hashOf = (c) => U.foldKey(String(c.to || '')).slice(0, 200);
 // the product's category paths (the site's own names), also when the catalog keeps only their ids
@@ -95,7 +105,7 @@ function reviewOf(c) { const x = ((store.read(REVIEW, null) || {}).items || {})[
 let cur = null;
 const step = (i, of, item) => { if (cur) { cur.did = i; cur.of = of || cur.of; cur.item = String(item || '').slice(0, 90); cur.stepAt = Date.now(); } };
 const RUN = {
-  photos: async () => { const r = await require('./photocheck').visionRound(Number(process.env.SFK_VISION_ROUND_N) || 12, { allowed: deps && deps.allowed, onStep: step }); return { did: r.looked || 0, left: r.left != null ? Math.max(0, r.left - (r.looked || 0)) : null, doubt: r.doubt || 0, error: r.error || '', model: r.model || '' }; },
+  photos: async () => { const r = await require('./photocheck').visionRound(Number(process.env.SFK_VISION_ROUND_N) || 12, { allowed: deps && deps.allowed, onStep: step }); return { did: r.looked || 0, left: r.left != null ? r.left : null /* (1/12 audit: visionRound's «left» already leaves out what it looked at) */, doubt: r.doubt || 0, error: r.error || '', model: r.model || '' }; },
   review: async () => { const r = await reviewRound(10, step); return { did: r.looked, left: r.left, doubt: r.doubt, error: r.error || '', model: r.model }; },
   matches: async () => { const r = await require('./accuracy').aiRound(Number(process.env.SFK_AI_ROUND_N) || 15, { onStep: step }); return { did: r.judged || 0, left: r.left != null ? r.left : null, error: r.error || '', model: '' }; },
 };
@@ -206,7 +216,7 @@ function coverage() {
   // 2. the approved / exported titles against their category and brand
   try {
     const titles = items.filter((c) => c.field === 'name' && (c.status === 'approved' || c.status === 'exported') && typeof c.to === 'string');
-    row('review', 'Εγκεκριμένοι τίτλοι (αντιφάσεις)', titles.length, titles.filter((c) => reviewOf(c)).length, 10, 'Τίτλος ↔ κατηγορία ↔ μάρκα του προϊόντος.');
+    row('review', 'Εγκεκριμένοι τίτλοι (αντιφάσεις)', titles.length, titles.filter((c) => { const r = reviewOf(c); return r && !r.unclear; }).length, 10, 'Τίτλος ↔ κατηγορία ↔ μάρκα του προϊόντος.');
   } catch (_) { /* not measured */ }
   // 3. the price research's matches (a second opinion; the person's own checks count as looked at)
   try {

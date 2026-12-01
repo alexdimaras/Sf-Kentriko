@@ -234,12 +234,16 @@ async function modelFor(task) {
   const aimodels = require('./aimodels');
   const role = aimodels.roleOf(task);
   const want = cfg().models || {};
-  if (role === 'strong' && !want.strong) return (await chooseModel()).model;
+  // (1/12 audit: with no model chosen, «the first suitable model of Ollama's list» answered — gemma3:4b while the screen
+  // said «Δυνατό: qwen2.5:7b-8k») the strong role IS what the screen of roles shows; the older single choice still wins
+  if (role === 'strong' && !want.strong && cfg().model) return (await chooseModel()).model;
   let R;
   try { R = await roles(); } catch (e) { if (role === 'vision') throw e; return (await chooseModel()).model; }
+  if (role === 'strong' && !want.strong) return (R.strong && R.strong.model) || (await chooseModel()).model;
   if (want[role] && !(R[role] && R[role].model && R[role].how === 'επιλογή σου')) throw aiError('model_missing', (R.notes.find((n) => n.includes(want[role])) || `Το μοντέλο «${want[role]}» δεν είναι εγκατεστημένο.`) + ' (Ρυθμίσεις → AI → Ρόλοι)');
   if (role === 'vision') { if (!R.vision.model) throw aiError('no_vision', 'Κανένα εγκατεστημένο μοντέλο δεν βλέπει εικόνες (το qwen2.5:7b διαβάζει μόνο κείμενο). Στο PC: ollama pull gemma3:4b'); return R.vision.model; }
   if (role === 'fast' && R.fast && R.fast.model && !R.fast.shared) return R.fast.model;
+  if (!want.strong && !cfg().model && R.strong && R.strong.model) return R.strong.model;
   return (await chooseModel()).model;
 }
 

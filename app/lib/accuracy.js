@@ -242,7 +242,14 @@ function aiPrompt(r) {
 Απάντησε JSON: {"same": "yes" | "no" | "unsure", "why": "έως 12 λέξεις στα ελληνικά"}`;
 }
 // (1/12: «δεν έδωσε έγκυρη δομημένη απάντηση» in the matches) a small model writes «ναι» / true / «Yes» too
-const sameOf = (v) => { const t = String(v == null ? '' : v).trim().toLowerCase(); return /^(yes|true|ναι|ίδιο|ιδιο)/.test(t) ? 'yes' : /^(no|false|όχι|οχι|άλλο|αλλο|διαφορ)/.test(t) ? 'no' : /^(unsure|maybe|ίσως|ισως|αβέβαι|αβεβαι|δεν ξέρ)/.test(t) ? 'unsure' : null; };
+// (1/12 audit: «not sure» → no, «ίδιο μοντέλο, άλλο χρώμα» → yes) «unsure» first; a «same model, other colour» is not «yes»
+const sameOf = (v) => {
+  const t = String(v == null ? '' : v).trim().toLowerCase();
+  if (/^(unsure|maybe|not sure|ίσως|ισως|αβέβαι|αβεβαι|δεν ξέρ|δεν ειμαι σιγουρ|δεν είμαι σίγουρ)/.test(t)) return 'unsure';
+  if (/^(yes|true|ναι)(?=$|[\s,.!;:])/.test(t) || /^(ίδιο|ιδιο)( προϊόν| προιον)?$/.test(t)) return 'yes';
+  if (/^(no|false|όχι|οχι|άλλο|αλλο|διαφορ)/.test(t) || /άλλο χρώμα|αλλο χρωμα|άλλη έκδοση|αλλη εκδοση/.test(t)) return 'no';
+  return null;
+};
 async function aiJudge(r) {
   const a = await require('./localai').askJson(aiPrompt(r), AI_SCHEMA, (o) => { const v = o && sameOf(o.same != null ? o.same : o.answer); return v ? { same: v, why: String(o.why || o.reason || o.γιατί || '').slice(0, 200) } : null; }, { maxTokens: 400 });
   return { verdict: a.data.same, why: a.data.why, model: a.model || '' };

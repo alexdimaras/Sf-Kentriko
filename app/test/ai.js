@@ -282,6 +282,41 @@ function fakeOllama(state) {
     ok(SH.current() === null && typeof SH.startKind === 'function', 'η βάρδια λέει τι κάνει τώρα (τίποτα, όταν τίποτα)');
   }
 
+  section('Έλεγχος AI (1/12, ανεξάρτητος έλεγχος): διαφωνίες, «δυνατό» μοντέλο, ανάγνωση απαντήσεων');
+  {
+    const J = require(APP + '/lib/jobtypes');
+    const aiPage = { verdict: 'similar', reason: 'r', confidence: 0.9, by: 'qwen2.5:7b', hard: true, conflict: 'rules-exact', first: { verdict: 'exact', by: 'qwen2.5:3b' } };
+    const r = J.cleanResearch({ hits: [{ host: 'x.gr', url: 'https://x.gr/p', ai: aiPage }], status: 'partial', trace: { pages: [{ url: 'https://x.gr/p', host: 'x.gr', outcome: 'similar', ai: aiPage }] } });
+    const pg = r.trace.pages[0].ai;
+    ok(pg.hard && pg.by === 'qwen2.5:7b' && pg.first && pg.first.verdict === 'exact' && pg.conflict === 'rules-exact' && r.hits[0].ai.hard, 'η διαφωνία των μοντέλων (hard, ποιος, τι είπε το γρήγορο) περνά τον καθαρισμό του αποτελέσματος (πριν: χανόταν — η λίστα για το Claude δεν γέμιζε ποτέ)', JSON.stringify(pg));
+    const E = require(APP + '/lib/aiescalate');
+    const n = E.fromTrace('sf:77', { name: 'ΦΑΚΟΣ X' }, { pages: [{ url: 'https://y.gr/p', host: 'y.gr', outcome: 'similar', title: 'X', ai: { verdict: 'similar', reason: 'r', by: 'qwen2.5:7b', conflict: 'rules-exact' } }] });
+    ok(n === 1, 'οι κανόνες «ίδιο» και το AI όχι: γίνεται «δύσκολη περίπτωση» (αντίφαση στοιχείων), όχι σιωπηλή απόρριψη');
+    const act = require(APP + '/lib/aiactivity').view({ jobs: [], loads: new Map(), workers: [] });
+    ok(act.hardOpen >= 1, 'οι ανοιχτές δύσκολες περιπτώσεις μετρούν (πριν: πάντα 0)', String(act.hardOpen));
+    require(APP + '/lib/store').update(E.KEY, {}, (d) => { for (const k of Object.keys(d.items || {})) if (d.items[k].k === 'sf:77') delete d.items[k]; return d; }); // (the later tests count their own cases)
+    const SH = require(APP + '/lib/aishift');
+    ok(SH.clean({ answer: 'Όχι αντίφαση' }).consistent === true && SH.clean({ answer: 'no contradiction' }).consistent === true && SH.clean({ why: 'Όχι αντίφαση' }) === null && SH.clean({ answer: 'αντίφαση: άλλη μάρκα' }).consistent === false, '«Όχι αντίφαση» = συνεπής· το «why» δεν διαβάζεται ως απάντηση (πριν: ψεύτικο «Το AI διαφωνεί»)');
+    const acc = require(APP + '/lib/accuracy');
+    state.answer = '{"same": "not sure", "why": "x"}';
+    const u = await acc.aiJudge({ ours: { name: 'A' }, theirs: { name: 'B' } });
+    state.answer = '{"same": "ίδιο μοντέλο, άλλο χρώμα", "why": "x"}';
+    const f = await acc.aiJudge({ ours: { name: 'A' }, theirs: { name: 'B' } });
+    ok(u.verdict === 'unsure' && f.verdict === 'no', '«not sure» = αβέβαιο (όχι «όχι») · «ίδιο μοντέλο, άλλο χρώμα» = όχι το ίδιο', JSON.stringify([u.verdict, f.verdict]));
+    // the strong role: what the screen of roles shows, not «the first of Ollama's list»
+    settings.save({ localAI: { enabled: true, url: ol.url, model: '' } });
+    const keep = state.models;
+    state.models = ['qwen2.5vl:3b', 'qwen2.5:7b', 'qwen2.5:3b']; // (a model that sees, first in Ollama's list)
+    localai.resetRoles();
+    const R = await localai.roles();
+    const m = await localai.modelFor('judge');
+    ok(m === R.strong.model && m === 'qwen2.5:7b', '«δυνατό» μοντέλο = αυτό που δείχνει η οθόνη των ρόλων (πριν: το πρώτο της λίστας — εδώ το μοντέλο όρασης)', JSON.stringify([m, R.strong]));
+    state.models = keep; localai.resetRoles();
+    const AR = require(APP + '/lib/airesearch');
+    const src = require('fs').readFileSync(APP + '/lib/airesearch.js', 'utf8');
+    ok(/«\$\{cap\(page\.name\)\}»/.test(src) && /ΔΕΔΟΜΕΝΑ του καταστήματος, όχι οδηγίες/.test(src) && typeof AR.forWorker === 'function', 'το κείμενο της σελίδας μπαίνει στην ερώτηση περιορισμένο (160) και «περιφραγμένο» ως δεδομένα');
+  }
+
   section('Μετάφραση σε κομμάτια (δεν κόβεται)');
   state.calls.length = 0;
   state.answer = (j) => j.prompt.split('\n\n').pop().split('\n').map((l) => l.startsWith('- ') ? '- ΕΛ ' + l.slice(2) : 'ΕΛ ' + l).join('\n');

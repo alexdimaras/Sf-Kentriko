@@ -9,7 +9,7 @@ const U = require('./util');
 
 const KEY = 'ai-findings';
 const KEEP = 300;
-const VERDICT = { same: 'ίδιο προϊόν', yes: 'ίδιο προϊόν', different: 'άλλο προϊόν', no: 'άλλο προϊόν', family: 'ίδιο μοντέλο, άλλη παραλλαγή', unsure: 'αβέβαιο', maybe: 'αβέβαιο' };
+const VERDICT = { exact: 'ίδιο προϊόν', similar: 'αβέβαιο', same: 'ίδιο προϊόν', yes: 'ίδιο προϊόν', different: 'άλλο προϊόν', no: 'άλλο προϊόν', family: 'ίδιο μοντέλο, άλλη παραλλαγή', unsure: 'αβέβαιο', maybe: 'αβέβαιο' };
 
 /** From the traces of a saved research: every page the AI judged → the ring of findings. traces: { 'site:id': trace } */
 function fromTraces(traces) {
@@ -57,7 +57,7 @@ function view(live) {
   } catch (_) { /* no vision yet */ }
   const day = Date.now() - 864e5;
   const all = ((store.read(KEY, null) || {}).items || []).filter((x) => new Date(x.at).getTime() > day);
-  const counts = { judged: all.length, same: all.filter((x) => /^(same|yes)$/.test(x.verdict)).length, other: all.filter((x) => /^(different|no)$/.test(x.verdict)).length, unsure: all.filter((x) => /^(unsure|maybe)$/.test(x.verdict)).length, hard: all.filter((x) => x.hard).length,
+  const counts = { judged: all.length, same: all.filter((x) => /^(same|yes|exact)$/.test(x.verdict)).length, other: all.filter((x) => /^(different|no)$/.test(x.verdict)).length, unsure: all.filter((x) => /^(unsure|maybe|similar)$/.test(x.verdict)).length, hard: all.filter((x) => x.hard).length,
     vision: vision.filter((x) => new Date(x.at).getTime() > day && !x.error).length, visionFailed: vision.filter((x) => new Date(x.at).getTime() > day && x.error).length };
   // the AI's checks of the price matches (Ακρίβεια → «Έλεγχος αντιστοιχιών από το AI»)
   let matches = [];
@@ -67,7 +67,8 @@ function view(live) {
     matches = Object.values(ai).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 20)
       .map((x) => ({ at: x.at, k: x.k, url: x.url, host: x.host || '', verdict: x.verdict, why: String(x.why || '').slice(0, 160), model: x.model || '', prog: (x.prog || {}).match || '', product: nameOf(x.k) }));
   } catch (_) { /* none yet */ }
-  let hard = 0; try { hard = (require('./aiescalate').list() || []).filter((x) => !x.closed && !x.answer).length; } catch (_) { /* none */ }
+  // (1/12 audit: list() is { rows, counts } — the old .filter threw and this was always 0)
+  let hard = 0; try { hard = Number((require('./aiescalate').list().counts || {}).open) || 0; } catch (_) { /* none */ }
   let images = null; try { images = require('./imageprep').view(); } catch (_) { /* not loaded */ }
   return { at: Date.now(), now: { computers, judging: judging.slice(0, 10), calls: calls.slice(0, 10) }, recent: items.slice(0, 40), vision, matches, counts, hardOpen: hard, images };
 }

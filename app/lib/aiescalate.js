@@ -25,7 +25,8 @@ const idOf = (k, url) => require('crypto').createHash('sha1').update(k + '|' + u
  * brand, sku, ean }, trace = { pages: [{ url, host, outcome, title, facts, ai }] } → how many were written.
  */
 function fromTrace(k, our, trace) {
-  const pages = ((trace && trace.pages) || []).filter((p) => p && p.ai && p.ai.hard && /^https?:\/\//.test(String(p.url || '')));
+  // (1/12 audit) also a conflict of the rules («same») with the AI (not «same») — the comment above promised it
+  const pages = ((trace && trace.pages) || []).filter((p) => p && p.ai && (p.ai.hard || p.ai.conflict) && /^https?:\/\//.test(String(p.url || '')));
   if (!pages.length) return 0;
   let n = 0;
   store.update(KEY, {}, (d) => {

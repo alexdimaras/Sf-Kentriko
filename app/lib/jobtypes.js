@@ -188,7 +188,8 @@ function cleanResearch(r) {
     how: ['code', 'ean'].includes(h.how) ? h.how : 'words', match: h.match === 'code' ? 'code' : 'exact', cls: cls(h.cls), at: at(h.at), proof: str(h.proof, 200),
     variants: (Array.isArray(h.variants) ? h.variants : []).slice(0, 30).map((v) => ({ colour: str(v.colour, 40), size: str(v.size, 20), sku: str(v.sku, 60), ean: String(v.ean || '').replace(/\D/g, '').slice(0, 14) })),
     colours: (Array.isArray(h.colours) ? h.colours : []).slice(0, 12).map((c) => str(c, 40)).filter(Boolean),
-    ...(h.ai && typeof h.ai === 'object' ? { ai: { verdict: str(h.ai.verdict, 12), reason: str(h.ai.reason, 160) } } : {}),
+    // (1/12 audit) who answered, whether the two models disagreed («hard» → the list for Claude), what the fast one said
+    ...(h.ai && typeof h.ai === 'object' ? { ai: { verdict: str(h.ai.verdict, 12), reason: str(h.ai.reason, 160), by: str(h.ai.by, 60), hard: !!h.ai.hard, conflict: str(h.ai.conflict, 20), first: h.ai.first && typeof h.ai.first === 'object' ? { verdict: str(h.ai.first.verdict, 12), by: str(h.ai.first.by, 60) } : null } } : {}),
   })).filter((h) => h.host) };
   // what happened (a result from an older worker has none: it is kept as before)
   const ST = ['complete', 'partial', 'family_only', 'not_found', 'no_results', 'pages_failed', 'search_failed', 'blocked', 'cancelled', 'error', 'coverage_limited'];
@@ -208,7 +209,7 @@ function cleanResearch(r) {
       pages: (Array.isArray(t.pages) ? t.pages : []).slice(0, 200).map((x) => ({ url: url(x.url).slice(0, 300), host: str(x.host, 100), q: Number(x.q) || 0, cls: cls(x.cls), outcome: str(x.outcome, 16), why: str(x.why, 160), at: at(x.at), title: str(x.title, 120),
         ...(x.facts && typeof x.facts === 'object' ? { facts: { title: str(x.facts.title, 120), sku: str(x.facts.sku, 60), ean: String(x.facts.ean || '').replace(/\D/g, '').slice(0, 14), price: num(x.facts.price), avail: avail(x.facts.avail), colour: str(x.facts.colour, 40) } } : {}),
         ...(x.imgs != null ? { imgs: Number(x.imgs) || 0, imgHow: str(x.imgHow, 10) } : {}),
-        ...(x.ai && typeof x.ai === 'object' ? { ai: { verdict: str(x.ai.verdict, 12), reason: str(x.ai.reason, 160), confidence: Number(x.ai.confidence) || 0 } } : {}) })),
+        ...(x.ai && typeof x.ai === 'object' ? { ai: { verdict: str(x.ai.verdict, 12), reason: str(x.ai.reason, 160), confidence: Number(x.ai.confidence) || 0, by: str(x.ai.by, 60), hard: !!x.ai.hard, conflict: str(x.ai.conflict, 20), first: x.ai.first && typeof x.ai.first === 'object' ? { verdict: str(x.ai.first.verdict, 12), by: str(x.ai.first.by, 60) } : null } } : {}) })),
       domains: (Array.isArray(t.domains) ? t.domains : []).slice(0, 120).map((d) => ({ host: str(d.host, 100), cls: cls(d.cls) })).filter((d) => d.host),
       ms: Number(t.ms) || 0,
       ...(t.coverage && typeof t.coverage === 'object' ? { coverage: { level: ['adequate', 'limited', 'unknown'].includes(t.coverage.level) ? t.coverage.level : 'unknown', ok: (Array.isArray(t.coverage.ok) ? t.coverage.ok : []).slice(0, 8).map((x) => str(x, 12)), failed: (Array.isArray(t.coverage.failed) ? t.coverage.failed : []).slice(0, 8).map((x) => str(x, 12)), queries: Number(t.coverage.queries) || 0, planned: Number(t.coverage.planned) || 0 } } : {}) };
