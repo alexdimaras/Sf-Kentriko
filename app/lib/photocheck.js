@@ -213,16 +213,28 @@ async function visionCompare(ourUrl, theirUrl, ctx) {
 Κρίνε ΧΩΡΙΣΤΑ: δείχνει αυτό το μοντέλο; αυτό το χρώμα; συμφωνεί με τον τίτλο της σελίδας; ίδιο προϊόν ή μόνο ίδιο είδος; ενδείξεις άλλης έκδοσης (PRO, MK2, V2); Στο «ίδιο σχήμα» απάντησε «unsure» (δεν υπάρχει δική μας φωτογραφία).
 Και διάλεξε κατηγορία: ${Object.entries(CATS).map(([k, v]) => `${k} = ${v}`).join(' · ')}.
 Αν δεν είσαι βέβαιος, «unsure». Απάντησε JSON.`;
-    const a1 = await localai.askJson(prompt1, VISION_SCHEMA, (o) => (o && CATS[o.category] ? o : null), { model: vm.name, task: 'photo', imageUrls: [theirUrl], maxTokens: 300, timeout: 180000 });
+    const a1 = await localai.askJson(prompt1, VISION_SCHEMA, (o) => (o && CATS[o.category] ? o : null), { model: vm.name, task: 'photo', imageSide: 896, imageUrls: [theirUrl], maxTokens: 450, timeout: 180000 });
     return Object.assign({}, a1.data, { model: a1.model || vm.name, how: vm.how, alone: true });
   }
   const prompt = `Η πρώτη εικόνα είναι το ΔΙΚΟ ΜΑΣ προϊόν: «${String(c.name || '').slice(0, 160)}». Η δεύτερη είναι υποψήφια φωτογραφία από άλλη σελίδα${c.title ? ` με τίτλο «${String(c.title).slice(0, 160)}»` : ''}.
 Κρίνε ΧΩΡΙΣΤΑ: ίδιο μοντέλο; ίδιο χρώμα; ίδιο σχήμα και βασικά χαρακτηριστικά; συμφωνεί με τον τίτλο της σελίδας; ίδιο προϊόν ή μόνο ίδιο είδος; ενδείξεις άλλης έκδοσης (PRO, MK2, V2);
 Και διάλεξε κατηγορία: ${Object.entries(CATS).map(([k, v]) => `${k} = ${v}`).join(' · ')}.
 Αν δεν είσαι βέβαιος, «unsure». Απάντησε JSON.`;
-  const a = await localai.askJson(prompt, VISION_SCHEMA, (o) => (o && CATS[o.category] ? o : null), { model: vm.name, task: 'photo', imageUrls: [ourUrl, theirUrl], maxTokens: 300, timeout: 180000 });
-  return Object.assign({}, a.data, { model: a.model || vm.name, how: vm.how });
+  // (1/12: the model saw one small picture but answered NOTHING to the two photos at once) two at once first; empty →
+  // the candidate alone against our title (and remembered for an hour: no time lost on the two-photo question)
+  if (!(twoFail.model === vm.name && Date.now() - twoFail.at < 3600e3)) {
+    try {
+      const a = await localai.askJson(prompt, VISION_SCHEMA, (o) => (o && CATS[o.category] ? o : null), { model: vm.name, task: 'photo', imageSide: 896, imageUrls: [ourUrl, theirUrl], maxTokens: 450, timeout: 180000 });
+      return Object.assign({}, a.data, { model: a.model || vm.name, how: vm.how });
+    } catch (e) {
+      if (!(e && (e.code === 'empty' || e.code === 'bad_json' || /δεν έδωσε (έγκυρη|απάντηση)/.test(String(e.message || ''))))) throw e;
+      twoFail.model = vm.name; twoFail.at = Date.now();
+    }
+  }
+  const one = await visionCompare('', theirUrl, ctx);
+  return Object.assign(one, { how: vm.how + ' · μία φωτογραφία (με τον τίτλο μας)' });
 }
+const twoFail = { model: '', at: 0 };
 /** The AI's answer can only add doubt: a «right» photo stays as the rules said; anything else → «look at it». */
 function withVision(row, v) {
   if (!v) return row;
@@ -297,4 +309,4 @@ async function visionRound(n, opts) {
 }
 
 const DIAG_KEY = 'ai-vision-diag';
-module.exports = { DIAG_KEY, VKEY, visionFor, visionAll, visionRound, ourKeysOf, recordFromFixes, forgetFromFixes, KEY, VER, CATS, NEVER, classify, gallery, keyOf, sample, check, undo, checksFor, agreement, visionCompare, withVision, VISION_SCHEMA };
+module.exports = { _resetTwo: () => { twoFail.model = ''; twoFail.at = 0; }, DIAG_KEY, VKEY, visionFor, visionAll, visionRound, ourKeysOf, recordFromFixes, forgetFromFixes, KEY, VER, CATS, NEVER, classify, gallery, keyOf, sample, check, undo, checksFor, agreement, visionCompare, withVision, VISION_SCHEMA };

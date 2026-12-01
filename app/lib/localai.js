@@ -132,13 +132,14 @@ async function withImages(body) {
   const prep = require('./imageprep');
   const out = Object.assign({}, body);
   delete out.imageUrls;
+  delete out.imageSide;
   if (body.model) {
     const cap = await capsOf(body.model).catch(() => null);
     if (cap && !cap.includes('vision')) throw aiError('not_vision', `Το μοντέλο «${body.model}» δεν βλέπει εικόνες (Ollama: χωρίς «vision»). Ρυθμίσεις → AI → ρόλος «Όραση» (π.χ. gemma3:4b ή qwen2.5vl:3b).`);
   }
   const imgs = [];
   for (const u of [].concat(body.imageUrls || []).slice(0, 4)) {
-    try { imgs.push((await prep.prepare(String(u))).b64); } catch (e) {
+    try { imgs.push((await prep.prepare(String(u), body.imageSide ? { maxSide: body.imageSide } : undefined)).b64); } catch (e) {
       const code = e && e.code ? e.code : 'image_download';
       throw aiError(code, `Εικόνα ${String(u).slice(0, 90)}: ${e && e.message ? e.message : e}`);
     }
@@ -251,7 +252,7 @@ async function ask(prompt, opts) {
   if (!c.enabled && !o.force) throw aiError('disabled', 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI: «Ενεργό»).');
   const model = o.model || (await modelFor(o.task || 'text'));
   const t0 = Date.now();
-  const body = require('./aimodels').bodyFor(model, Object.assign({ model, prompt, stream: false, keep_alive: '15m', options: { temperature: o.temperature == null ? 0.3 : o.temperature, num_ctx: o.numCtx || ((Array.isArray(o.imageUrls) && o.imageUrls.length) || (Array.isArray(o.images) && o.images.length) ? Math.max(NUM_CTX, 8192) : NUM_CTX), num_predict: o.maxTokens || 1200 } }, o.format ? { format: o.format } : {}, o.system ? { system: o.system } : {}, Array.isArray(o.imageUrls) && o.imageUrls.length ? { imageUrls: o.imageUrls.slice(0, 4) } : {}, Array.isArray(o.images) && o.images.length ? { images: o.images.slice(0, 2) } : {}));
+  const body = require('./aimodels').bodyFor(model, Object.assign({ model, prompt, stream: false, keep_alive: '15m', options: { temperature: o.temperature == null ? 0.3 : o.temperature, num_ctx: o.numCtx || ((Array.isArray(o.imageUrls) && o.imageUrls.length) || (Array.isArray(o.images) && o.images.length) ? Math.max(NUM_CTX, 8192) : NUM_CTX), num_predict: o.maxTokens || 1200 } }, o.format ? { format: o.format } : {}, o.system ? { system: o.system } : {}, Array.isArray(o.imageUrls) && o.imageUrls.length ? Object.assign({ imageUrls: o.imageUrls.slice(0, 4) }, o.imageSide ? { imageSide: o.imageSide } : {}) : {}, Array.isArray(o.images) && o.images.length ? { images: o.images.slice(0, 2) } : {}));
   let r;
   try { r = await call('/api/generate', body, o.timeout || GEN_TIMEOUT, { model }); } catch (e) {
     // (into the program's log: which model, what went wrong — the test of «Σύστημα» says the same in words)
@@ -285,6 +286,37 @@ function logUse(task, a) {
  * with validate(obj) → the clean object or null; one more try only when the answer is not valid JSON / not valid.
  * Older Ollama without schemas: asked again with format 'json'. → { data, model, ms, tokens, tries }
  */
+/**
+ * JSON out of a model's text, also when it is wrapped in ``` or words, or CUT at the end (a «why» that ran out of
+ * tokens): the open string / object is closed, a half-written last field dropped. → object or null
+ */
+function parseLoose(text) {
+  const t0 = String(text || '').replace(/^```(?:json)?\s*|\s*```$/g, '').trim();
+  const tryP = (x) => { try { const v = JSON.parse(x); return v && typeof v === 'object' ? v : null; } catch (_) { return null; } };
+  let v = tryP(t0);
+  if (v) return v;
+  const i = t0.indexOf('{');
+  if (i < 0) return null;
+  const whole = t0.slice(i).match(/^\{[\s\S]*\}/);
+  if (whole && (v = tryP(whole[0]))) return v;
+  // cut: close what is open
+  let t = t0.slice(i), inStr = false, esc = false;
+  const stack = [];
+  for (const ch of t) {
+    if (esc) { esc = false; continue; }
+    if (ch === '\\') { esc = inStr; continue; }
+    if (ch === '"') { inStr = !inStr; continue; }
+    if (inStr) continue;
+    if (ch === '{' || ch === '[') stack.push(ch === '{' ? '}' : ']');
+    else if (ch === '}' || ch === ']') stack.pop();
+  }
+  const close = stack.slice().reverse().join('');
+  if ((v = tryP(t + (inStr ? '"' : '') + close))) return v;
+  // a half-written last field («, "why": "…» or «, "wh») dropped
+  const cut = t.replace(/,\s*"[^"]*("\s*:\s*("([^"\\]|\\.)*)?)?\s*$/, '');
+  if (cut !== t && (v = tryP(cut + close))) return v;
+  return null;
+}
 async function askJson(prompt, schema, validate, opts) {
   const o = Object.assign({ temperature: 0, maxTokens: 500 }, opts || {});
   let last = null, tries = 0;
@@ -298,11 +330,14 @@ async function askJson(prompt, schema, validate, opts) {
       if ((/format|schema|invalid/i.test(e.message) || e.code === 'empty') && fmt !== '') { last = e; continue; }
       throw e;
     }
-    let obj = null;
-    try { obj = JSON.parse(a.text.replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch (_) { const m = String(a.text).match(/\{[\s\S]*\}/); try { obj = m ? JSON.parse(m[0]) : null; } catch (__) { obj = null; } }
+    const obj = parseLoose(a.text);
     const clean = obj && validate ? validate(obj) : obj;
     if (clean) return Object.assign({ data: clean, tries }, a);
-    last = aiError('bad_json', 'Το AI δεν έδωσε έγκυρη δομημένη απάντηση.');
+    // (1/12: 0 of 3.253 titles checked — a Greek «why» ran past the few tokens allowed and the JSON was cut in the
+    // middle) cut → the next try has twice the room; what it wrote is said (short), so the cause shows on the screen
+    if (a.cut) o.maxTokens = Math.min(2000, (o.maxTokens || 500) * 2);
+    const said = String(a.text || '').replace(/\s+/g, ' ').slice(0, 90);
+    last = aiError('bad_json', `Το AI δεν έδωσε έγκυρη δομημένη απάντηση${a.cut ? ' (κόπηκε: λίγος χώρος)' : ''}${said ? ` — έγραψε: «${said}${a.text.length > 90 ? '…' : ''}»` : ''}.`);
   }
   throw last || aiError('bad_json', 'Το AI δεν έδωσε έγκυρη δομημένη απάντηση.');
 }
@@ -312,6 +347,7 @@ async function askJson(prompt, schema, validate, opts) {
  * Ollama version of the computer. → { model, version, text, image, why (in plain words), fix }
  */
 const RED_JPG = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx4BBQUFBwYHDggIDh4UERQeHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHv/AABEIAGAAYAMBEQACEQEDEQH/xAGiAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgsQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+gEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoLEQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2gAMAwEAAhEDEQA/APPa+MP6YCgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoA//9k=';
+const BLUE_JPG = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx4BBQUFBwYHDggIDh4UERQeHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHv/AABEIAGAAYAMBEQACEQEDEQH/xAGiAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgsQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+gEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoLEQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2gAMAwEAAhEDEQA/APIa/og+SCgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoA//9k=';
 async function ollamaVersion() {
   try { if (remote && remote.models) { const ws = await remote.models(); const v = ws.map((w) => w.version).find(Boolean); if (v) return v; } } catch (_) { /* the computer's word */ }
   try { const j = await call('/api/version', null, 5000); return (j && j.version) || ''; } catch (_) { return ''; }
@@ -320,10 +356,13 @@ async function visionProbe(model) {
   const out = { model, version: await ollamaVersion(), text: null, image: null, at: new Date().toISOString() };
   try { const a = await ask('Γράψε μόνο τη λέξη: εντάξει', { model, maxTokens: 12, temperature: 0, quietLog: true, task: 'photo', timeout: 120000 }); out.text = !!a.text; } catch (e) { out.text = false; out.textErr = String(e.message || e).slice(0, 160); }
   try { const a = await ask('Τι χρώμα έχει αυτή η εικόνα; Απάντησε με μία λέξη.', { model, maxTokens: 12, temperature: 0, quietLog: true, task: 'photo', images: [RED_JPG], timeout: 120000 }); out.image = !!a.text; out.imageAnswer = String(a.text || '').slice(0, 40); } catch (e) { out.image = false; out.imageErr = String(e.message || e).slice(0, 160); }
+  // (1/12: «απαντά και με εικόνα» — yet the real question gave nothing) the real one sends TWO pictures at once
+  if (out.image) { try { const a = await ask('Δύο εικόνες. Τι χρώμα έχει η πρώτη και τι χρώμα η δεύτερη; Απάντησε με δύο λέξεις.', { model, maxTokens: 16, temperature: 0, quietLog: true, task: 'photo', images: [RED_JPG, BLUE_JPG], timeout: 120000 }); out.two = !!a.text; out.twoAnswer = String(a.text || '').slice(0, 40); } catch (e) { out.two = false; out.twoErr = String(e.message || e).slice(0, 160); } }
   const old = out.version && /^0\.(\d+)\./.test(out.version) && Number(out.version.split('.')[1]) < 6;
   if (out.text === false) { out.why = `Το ${model} δεν απαντά ούτε σε απλό κείμενο${out.textErr ? ' (' + out.textErr + ')' : ''}.`; out.fix = `Στο PC: κλείσε και άνοιξε το Ollama (εικονίδιο κάτω δεξιά). Αν συνεχίσει: «ollama pull ${model}» (ξανακατεβαίνει το μοντέλο).`; }
   else if (out.image === false) { out.why = `Το ${model} απαντά σε κείμενο, αλλά ΟΧΙ όταν του δίνεται εικόνα${out.version ? ` (Ollama ${out.version})` : ''}.`; out.fix = old ? 'Το Ollama του PC είναι παλιό για εικόνες: κατέβασε το νέο από ollama.com → Download και εγκατάστησέ το από πάνω (τα μοντέλα μένουν).' : `Στο PC: ενημέρωσε το Ollama (ollama.com → Download) και ξανακατέβασε το μοντέλο: «ollama pull ${model}».`; }
-  else { out.why = `Το ${model} απαντά και με εικόνα («${out.imageAnswer}»)· η κενή απάντηση ήταν στη μορφή της ερώτησης.`; out.fix = 'Το πρόγραμμα ρωτά πλέον με τρεις τρόπους· αν το βλέπεις ακόμα, πάτα «Ενημέρωση τώρα» για τη νέα έκδοση.'; }
+  else if (out.two === false) { out.why = `Το ${model} βλέπει μία εικόνα («${out.imageAnswer}») αλλά ΟΧΙ δύο μαζί${out.version ? ` (Ollama ${out.version})` : ''}.`; out.fix = 'Το πρόγραμμα κρίνει πλέον κάθε φωτογραφία μόνη της, με τον τίτλο του προϊόντος μας (χρώμα, μοντέλο, αξεσουάρ). Για σύγκριση δύο φωτογραφιών: νεότερο Ollama από ollama.com.'; }
+  else { out.why = `Το ${model} βλέπει μία και δύο εικόνες («${out.imageAnswer}» · «${out.twoAnswer || ''}»)· η κενή απάντηση ήρθε με μεγάλες φωτογραφίες / μεγάλη ερώτηση.`; out.fix = 'Το πρόγραμμα ξαναδοκιμάζει με μία φωτογραφία κάθε φορά και μικρότερη ερώτηση.'; }
   return out;
 }
 async function generate(prompt, opts) { return (await ask(prompt, opts)).text; }
@@ -472,4 +511,4 @@ async function translateFull(html) {
 }
 async function translate(html) { return (await translateFull(html)).html; }
 
-module.exports = { visionProbe, ollamaVersion, roles, modelFor, resetRoles: () => { rolesMemo = { at: 0, v: null }; }, NUM_CTX, cpuOnly, resetCpuOnly: () => { cpuOnlyUntil = 0; }, visionModels, withImages, askJson, logUse, setRemote, status, generate, ask, test, describe, describeFull, translate, translateFull, pickModel, modelsOf, resolveUrl, ollamaFetch, guardFacts, cleanAnswer, toHtml, DEFAULT_URL, where };
+module.exports = { parseLoose, visionProbe, ollamaVersion, roles, modelFor, resetRoles: () => { rolesMemo = { at: 0, v: null }; }, NUM_CTX, cpuOnly, resetCpuOnly: () => { cpuOnlyUntil = 0; }, visionModels, withImages, askJson, logUse, setRemote, status, generate, ask, test, describe, describeFull, translate, translateFull, pickModel, modelsOf, resolveUrl, ollamaFetch, guardFacts, cleanAnswer, toHtml, DEFAULT_URL, where };

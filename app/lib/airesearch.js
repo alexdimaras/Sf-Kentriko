@@ -201,7 +201,7 @@ function forWorker(api, wanted, roleWant) {
         stats.calls++; stats.ms += Date.now() - t0; stats.tokens += (Number(j.eval_count) || 0) + (Number(j.prompt_eval_count) || 0);
         if (m === fast) stats.fast++; else stats.strong++;
         let obj = null;
-        try { obj = JSON.parse(localai.cleanAnswer(j.response)); } catch (_) { obj = null; }
+        obj = localai.parseLoose(localai.cleanAnswer(j.response)); // (1/12) also a cut / wrapped answer
         const v = obj ? validate(obj) : null;
         if (v) { remember(task, m + '|' + prompt, v); return v; }
       }
@@ -258,7 +258,7 @@ async function suggestFor(p, facts) {
 }
 async function judgeFor(our, page, det) {
   const localai = require('./localai');
-  const a = await localai.askJson(judgePrompt(our, page, det), JUDGE_SCHEMA, cleanJudge, { maxTokens: 220, task: 'judge' });
+  const a = await localai.askJson(judgePrompt(our, page, det), JUDGE_SCHEMA, cleanJudge, { maxTokens: 400, task: 'judge' });
   return Object.assign({ model: a.model, ms: a.ms }, a.data);
 }
 

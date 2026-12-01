@@ -53,7 +53,7 @@ function promptOf(c, p) {
 Τίτλος: ${c.to}
 Κατηγορίες: ${catsOf(c.site, p).join(' · ') || '—'}
 Μάρκα: ${p.brand || '—'}
-Απάντησε JSON: {"consistent": true|false, "why": "σύντομα στα ελληνικά"}`;
+Απάντησε JSON: {"consistent": true|false, "why": "έως 12 λέξεις στα ελληνικά"}`;
 }
 async function reviewRound(n) {
   const pool = reviewPool();
@@ -63,17 +63,25 @@ async function reviewRound(n) {
   const catalog = require('./catalog');
   const model = await localai.modelFor('review').catch(() => '');
   out.model = model;
+  let fails = 0;
   for (const c of pool.slice(0, n || 10)) {
     if (deps && deps.allowed && !deps.allowed()) break;
     const p = catalog.byId(c.site).get(Number(c.pid));
     if (!p) continue;
     let r = null;
-    try { r = await localai.askJson(promptOf(c, p), SCHEMA, clean, { task: 'review', model: model || undefined, maxTokens: 160 }); } catch (e) { out.error = e.message; break; }
+    try { r = await localai.askJson(promptOf(c, p), SCHEMA, clean, { task: 'review', model: model || undefined, maxTokens: 400 }); fails = 0; } catch (e) {
+      // (1/12: 0 of 3.253 — ONE title the model could not answer stopped every batch, and came first again each time)
+      // an unclear answer: that title is set aside as «unclear» and the batch goes on; the AI down / 3 in a row → stop
+      if (!(e && e.code === 'bad_json') || ++fails >= 3) { out.error = e.message; break; }
+      out.unclear = (out.unclear || 0) + 1;
+      store.update(REVIEW, {}, (d) => { d.items = d.items || {}; d.items[c.id] = { hash: hashOf(c), ok: null, unclear: true, why: 'Το AI δεν απάντησε καθαρά.', model, at: U.nowIso() }; return d; });
+      continue;
+    }
     out.looked++;
     if (r && r.data && !r.data.consistent) out.doubt++;
     store.update(REVIEW, {}, (d) => { d.items = d.items || {}; d.items[c.id] = { hash: hashOf(c), ok: r && r.data ? r.data.consistent : null, why: r && r.data ? r.data.why : '', model: r ? r.model || model : model, at: U.nowIso() }; const ks = Object.keys(d.items); if (ks.length > 20000) for (const k of ks.slice(0, ks.length - 20000)) delete d.items[k]; return d; });
   }
-  out.left = Math.max(0, pool.length - out.looked);
+  out.left = Math.max(0, pool.length - out.looked - (out.unclear || 0));
   if (out.doubt) try { require('./fixes').invalidate(); } catch (_) { /* fine */ }
   return out;
 }

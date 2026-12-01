@@ -239,10 +239,12 @@ function aiPrompt(r) {
 Αν δεν φαίνεται χρώμα ή μέγεθος στο ένα από τα δύο, και τα υπόλοιπα συμφωνούν, απάντησε «yes» μόνο αν ο κωδικός ή το EAN είναι ίδιος· αλλιώς «unsure».
 Α: ${side(r.ours)}
 Β: ${side(r.theirs)}
-Απάντησε JSON: {"same": "yes" | "no" | "unsure", "why": "σύντομα, στα ελληνικά"}`;
+Απάντησε JSON: {"same": "yes" | "no" | "unsure", "why": "έως 12 λέξεις στα ελληνικά"}`;
 }
+// (1/12: «δεν έδωσε έγκυρη δομημένη απάντηση» in the matches) a small model writes «ναι» / true / «Yes» too
+const sameOf = (v) => { const t = String(v == null ? '' : v).trim().toLowerCase(); return /^(yes|true|ναι|ίδιο|ιδιο)/.test(t) ? 'yes' : /^(no|false|όχι|οχι|άλλο|αλλο|διαφορ)/.test(t) ? 'no' : /^(unsure|maybe|ίσως|ισως|αβέβαι|αβεβαι|δεν ξέρ)/.test(t) ? 'unsure' : null; };
 async function aiJudge(r) {
-  const a = await require('./localai').askJson(aiPrompt(r), AI_SCHEMA, (o) => (o && ['yes', 'no', 'unsure'].includes(o.same) ? { same: o.same, why: String(o.why || '').slice(0, 200) } : null), { maxTokens: 200 });
+  const a = await require('./localai').askJson(aiPrompt(r), AI_SCHEMA, (o) => { const v = o && sameOf(o.same != null ? o.same : o.answer); return v ? { same: v, why: String(o.why || o.reason || o.γιατί || '').slice(0, 200) } : null; }, { maxTokens: 400 });
   return { verdict: a.data.same, why: a.data.why, model: a.model || '' };
 }
 /** One silent round: n random matches nobody (person or AI) judged → the AI's answers. Stops at the first AI error. */
@@ -254,13 +256,14 @@ async function aiRound(n, opts) {
   const ai0 = d0.ai || {};
   const pool = automatic().filter(({ k, c }) => !ai0[k + '|' + c.url] && !d0.items[k + '|' + c.url]);
   for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
-  let judged = 0, error = '';
+  let judged = 0, error = '', fails = 0;
   for (const { k, c } of pool.slice(0, Math.max(1, Math.min(50, Number(n) || 15)))) {
     const [site, id] = k.split(':');
     const p = catalog.byId(site).get(Number(id));
     if (!p) continue;
     let v;
-    try { v = await judge(view(k, p, c)); } catch (e) { error = e.message || String(e); break; }
+    // (1/12) an unclear answer about ONE match: that one waits for a later round, the batch goes on; 3 in a row → stop
+    try { v = await judge(view(k, p, c)); fails = 0; } catch (e) { error = e.message || String(e); if (e && e.code === 'bad_json' && ++fails < 3) { error = ''; continue; } break; }
     const id2 = k + '|' + c.url;
     store.update(KEY, {}, (d) => { d.ai = d.ai || {}; d.ai[id2] = { k, url: c.url, host: U.hostOf(c.url), verdict: v.verdict, why: v.why, model: v.model, at: U.nowIso(), prog: { match: c.match, how: c.how || '' } }; const ks = Object.keys(d.ai); if (ks.length > MAX) for (const x of ks.slice(0, ks.length - MAX)) delete d.ai[x]; return d; });
     judged++;

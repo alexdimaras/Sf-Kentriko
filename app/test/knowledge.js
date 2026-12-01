@@ -217,6 +217,25 @@ W('settings', { firstRunDone: true });
     ok(rv && rv.total >= 1 && rv.done >= 1 && rv.pct === Math.round((100 * rv.done) / rv.total) && cov.areas.some((x) => x.id === 'photos') && cov.areas.some((x) => x.id === 'matches'), 'κάλυψη ανά τομέα: φωτογραφίες, τίτλοι, αντιστοιχίες — πόσα, πόσα ελέγχθηκαν, %, πόσες παρτίδες μένουν', JSON.stringify(cov.areas));
     FX.ackReview(c.id); FX.invalidate();
     ok(!FX.compute().items.find((x) => x.id === c.id).aiDoubt, '«Είναι σωστό, κράτα το»: δεν ξαναεμφανίζεται');
+    // (1/12: «Μένουν 3.248 από 3.253 · 0% · δεν έδωσε έγκυρη δομημένη απάντηση») ONE unclear title stopped every batch
+    {
+      const t1 = byName('ΣΗΜΑ ΡΑΦΤΟ ΠΥΡΟΣΒΕΣΤΙΚΗΣ 5'), t2 = byName('ΣΗΜΑ ΡΑΦΤΟ ΠΥΡΟΣΒΕΣΤΙΚΗΣ 6');
+      FX.setManual('sf', t1.id, 'name', 'ΣΗΜΑ ΡΑΦΤΟ ΠΥΡΟΣΒΕΣΤΙΚΗΣ ΠΕΝΤΕ', 'alex');
+      FX.setManual('sf', t2.id, 'name', 'ΣΗΜΑ ΡΑΦΤΟ ΠΥΡΟΣΒΕΣΤΙΚΗΣ ΕΞΙ', 'alex');
+      FX.invalidate();
+      const k1 = { a: LA.askJson, m: LA.modelFor };
+      LA.modelFor = async () => 'qwen2.5:3b';
+      LA.askJson = async (prompt) => { if (/ΠΕΝΤΕ/.test(prompt)) throw Object.assign(new Error('Το AI δεν έδωσε έγκυρη δομημένη απάντηση.'), { code: 'bad_json' }); return { data: { consistent: true, why: '' }, model: 'qwen2.5:3b' }; };
+      const r2 = await SH.reviewRound(20);
+      const pool2 = SH.reviewPool();
+      ok(r2.unclear === 1 && r2.looked >= 1 && !r2.error && !pool2.some((x) => x.pid === t1.id || x.pid === t2.id), 'ένας τίτλος χωρίς καθαρή απάντηση: μπαίνει στην άκρη ως «ασαφές» και η παρτίδα συνεχίζει (πριν: σταματούσε κάθε φορά στον ίδιο)', JSON.stringify(r2));
+      LA.askJson = async () => { throw Object.assign(new Error('Το AI δεν έδωσε έγκυρη δομημένη απάντηση.'), { code: 'bad_json' }); };
+      FX.setManual('sf', t1.id, 'name', 'ΣΗΜΑ ΡΑΦΤΟ ΠΥΡΟΣΒΕΣΤΙΚΗΣ Α', 'alex'); FX.setManual('sf', t2.id, 'name', 'ΣΗΜΑ ΡΑΦΤΟ ΠΥΡΟΣΒΕΣΤΙΚΗΣ Β', 'alex');
+      FX.setManual('sf', byName('ΣΗΜΑ ΡΑΦΤΟ ΠΥΡΟΣΒΕΣΤΙΚΗΣ 8').id, 'name', 'ΣΗΜΑ ΡΑΦΤΟ ΠΥΡΟΣΒΕΣΤΙΚΗΣ Γ', 'alex'); FX.invalidate();
+      const r3 = await SH.reviewRound(20);
+      ok(r3.error && r3.unclear === 2, 'τρεις ασαφείς στη σειρά: σταματά και λέει γιατί (το μοντέλο μάλλον δεν κάνει)', JSON.stringify(r3));
+      LA.askJson = k1.a; LA.modelFor = k1.m;
+    }
   }
 
   section('Μαθαίνει από τις αλλαγές τίτλων με το χέρι → κανόνας');

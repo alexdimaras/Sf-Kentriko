@@ -206,6 +206,19 @@ function fakeOllama(state) {
       state.answer = (j) => (Array.isArray(j.images) && j.images.length ? 'Κόκκινο' : 'εντάξει');
       const dg2 = await localai.visionProbe('qwen2.5vl:3b');
       ok(dg2.text && dg2.image && /Κόκκινο/.test(dg2.why), 'διάγνωση: βλέπει τη μικρή κόκκινη εικόνα → το πρόβλημα ήταν η μορφή της ερώτησης', JSON.stringify(dg2));
+      // (1/12, PC: still nothing on the real question) one picture yes, two at once NO → diagnosis says so; the photo is
+      // judged ALONE against our title (and the two-photo question is not asked again for an hour)
+      state.answer = (j) => (Array.isArray(j.images) && j.images.length === 2 ? '' : Array.isArray(j.images) && j.images.length ? (j.prompt.length > 200 ? good : 'Κόκκινο') : 'εντάξει');
+      const dg3 = await localai.visionProbe('qwen2.5vl:3b');
+      ok(dg3.image && dg3.two === false && /ΟΧΙ δύο μαζί/.test(dg3.why) && /μόνη της/.test(dg3.fix), 'διάγνωση: βλέπει μία εικόνα αλλά όχι δύο μαζί → το λέει, με τι κάνει το πρόγραμμα', JSON.stringify(dg3));
+      state.calls.length = 0;
+      const v3 = await PC.visionCompare(base + '/a.jpg', base + '/b.png', { name: 'ΣΑΚΙΔΙΟ PENTAGON KYLER ΜΑΥΡΟ', title: 'Kyler Olive' });
+      const n = state.calls.map((c) => (c.images || []).length);
+      ok(v3 && v3.category === 'other_colour' && v3.alone && /μία φωτογραφία/.test(v3.how) && n[n.length - 1] === 1 && n.includes(2), 'κενή απάντηση με δύο φωτογραφίες: η υποψήφια κρίνεται μόνη της με τον τίτλο μας — κάποια απάντηση αντί για καμία', JSON.stringify(n));
+      state.calls.length = 0;
+      await PC.visionCompare(base + '/a.jpg', base + '/b.png', { name: 'X' });
+      ok(state.calls.length && state.calls.every((c) => (c.images || []).length === 1), 'μετά: για μία ώρα κατευθείαν μία φωτογραφία (χωρίς χαμένο χρόνο στην ερώτηση των δύο)', JSON.stringify(state.calls.map((c) => (c.images || []).length)));
+      PC._resetTwo();
       state.answer = good;
     }
     const row = PC.withVision({ u: 'x', category: 'right', why: 'Ίδιο EAN, ίδιο χρώμα' }, v);
@@ -220,6 +233,22 @@ function fakeOllama(state) {
     ok(okWebp && !(okWebp instanceof Error), '(30/11) a WebP photo (the new photos of specialforces.gr) reaches the model as JPEG', okWebp && okWebp.message);
     img.close(); gif.close();
     state.models = ['qwen2.5:7b', 'nomic-embed-text:latest'];
+  }
+
+  section('Κομμένη απάντηση (1/12: «δεν έδωσε έγκυρη δομημένη απάντηση» σε τίτλους και αντιστοιχίες)');
+  {
+    ok(localai.parseLoose('{"consistent": true, "why": "ο τίτλος ταιριάζ').consistent === true && localai.parseLoose('{"same": "no", "wh').same === 'no' && localai.parseLoose('Λοιπόν: {"same":"yes","why":"x"} τέλος').same === 'yes' && localai.parseLoose('σκέτο κείμενο') === null, 'απάντηση που κόπηκε στη μέση (ελληνικό «γιατί» πέρα από τα όρια): διαβάζεται· σκέτο κείμενο όχι');
+    settings.save({ localAI: { enabled: true, url: ol.url, model: 'qwen2.5' } });
+    const keepA = state.answer;
+    state.calls.length = 0;
+    state.answer = 'μάλλον ναι, αλλά';
+    let e1 = null; try { await localai.askJson('x', { type: 'object' }, (o) => o, { maxTokens: 100 }); } catch (e) { e1 = e; }
+    ok(e1 && e1.code === 'bad_json' && /έγραψε: «μάλλον ναι/.test(e1.message), 'όταν δεν διαβάζεται: το σφάλμα λέει τι έγραψε το AI (φαίνεται η αιτία)', e1 && e1.message);
+    const acc = require(APP + '/lib/accuracy');
+    state.answer = '{"same": "Ναι", "why": "ίδιος κωδικός"}';
+    const j = await acc.aiJudge({ ours: { name: 'A' }, theirs: { name: 'A' } });
+    ok(j.verdict === 'yes', 'αντιστοιχίες: «Ναι» αντί για "yes" διαβάζεται', JSON.stringify(j));
+    state.answer = keepA;
   }
 
   section('Μετάφραση σε κομμάτια (δεν κόβεται)');

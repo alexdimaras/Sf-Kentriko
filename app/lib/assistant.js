@@ -107,7 +107,7 @@ async function askAi(text) {
   try {
     const localai = require('./localai');
     const model = await localai.modelFor('fast').catch(() => '');
-    const r = await localai.askJson(promptOf(text), SCHEMA, validate, { maxTokens: 200, task: 'chat', model: model || undefined });
+    const r = await localai.askJson(promptOf(text), SCHEMA, validate, { maxTokens: 400, task: 'chat', model: model || undefined });
     return r && r.data ? Object.assign({ by: r.model || '' }, r.data) : { none: 'Το AI δεν έδωσε καθαρή απάντηση.' };
   } catch (e) { return { none: 'Το AI δεν απάντησε: ' + (e.message || e) }; }
 }
