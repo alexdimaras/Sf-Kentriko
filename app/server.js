@@ -850,6 +850,45 @@ const routes = {
   // (1/12) the assistant: «μιλάω στο AI» — it understands, shows what would happen, and waits for «Επιβεβαίωση»
   'GET /api/ai/shift': () => require('./lib/aishift').view(),
   'GET /api/ai/coverage': () => require('./lib/aishift').coverage(),
+  // (1/12 «στο σύστημα: πόσα προϊόντα μένουν για την έρευνα και για το AI — όλα πιο μαζεμένα») one small answer for the
+  // card «Τι μένει»: the internet research, the AI per area, the competitors' catalogs
+  // (1/12 «βάλε και στο AI εκκρεμότητες για έρευνες internet και κουμπί που τις κάνει») the two researches side by side:
+  // what is left, the pace, why it does not run now — and the button that starts what is due at once
+  'GET /api/research/left': async () => {
+    const out = { at: Date.now() };
+    if (coordReady) {
+      const ws = (await coord.workersView()).map((w) => { const l = workerLoad.get(w.id); return Object.assign({}, w, { load: l && Date.now() - l.at < 20000 ? l : null }); });
+      const lq = await coord.liveOf('codes.web');
+      out.web = researchView(ws.filter((w) => w.load).map((w) => w.load), lq);
+      const able = ws.filter((w) => w.online && w.caps && (w.caps.types || []).includes('codes.web') && workerActive(w));
+      out.web.why = settings.all().webResearchAuto === false ? 'Η αυτόματη έρευνα internet είναι κλειστή (Ρυθμίσεις).' : !able.length ? (ws.some((w) => w.online) ? 'Ο υπολογιστής είναι ανοιχτός αλλά σταματημένος ή σε μπαταρία (κάρτα υπολογιστή → «Πάντα»).' : 'Κανένας υπολογιστής ανοιχτός: η έρευνα internet γίνεται στον υπολογιστή.') : '';
+    }
+    try {
+      const meta = store.read('market-meta', {}) || {};
+      const prog = require('./lib/research').progressNote(false);
+      const comps = market.readable();
+      const resting = require('./lib/research').shopsResting();
+      const done = comps.filter((c) => prog.done[c.id] != null).length;
+      const cov = market.catalogCoverage(comps);
+      out.market = { today: meta.lastRunDay === market.localDay(new Date()), lastRun: meta.lastRun || null, done, of: comps.length, resting: comps.filter((c) => resting.has(String(c.id))).map((c) => ({ name: c.name, until: resting.get(String(c.id)).until, error: resting.get(String(c.id)).error })),
+        running: jobs.busy('market'), catalogs: { whole: cov.whole, of: cov.of, pagesLeft: cov.partial.reduce((x, y) => x + (y.left || 0), 0) }, errors: (meta.errors || []).slice(0, 10) };
+    } catch (e) { out.market = { error: e.message }; }
+    return out;
+  },
+  'POST /api/research/web-now': async () => {
+    if (!coordReady) throw new Error('Η ουρά δεν είναι έτοιμη ακόμα.');
+    const before = (await coord.liveOf('codes.web')).length;
+    await feedWebResearch();
+    const after = (await coord.liveOf('codes.web')).length;
+    const left = await routes['GET /api/research/left']();
+    return { added: Math.max(0, after - before), groups: after, why: left.web ? left.web.why : '', waiting: left.web ? left.web.waiting : 0 };
+  },
+  'GET /api/system/left': async () => {
+    const out = { at: Date.now() };
+    try { const c = require('./lib/aishift').coverage(); out.ai = { left: c.areas.reduce((a, x) => a + x.left, 0), hours: Math.round(c.areas.reduce((a, x) => a + x.hours, 0) * 10) / 10, areas: c.areas.map((x) => ({ id: x.id, label: x.label, left: x.left, total: x.total, pct: x.pct })), waiting: (require('./lib/aishift').view().waiting || {}).why || '', on: !!(settings.all().localAI || {}).enabled }; } catch (e) { out.ai = { error: e.message }; }
+    try { const cov = market.catalogCoverage(market.readable()); out.catalogs = { whole: cov.whole, of: cov.of, pagesLeft: cov.partial.reduce((a, x) => a + (x.left || 0), 0), partial: cov.partial.slice(0, 40) }; } catch (e) { out.catalogs = { error: e.message }; }
+    return out;
+  },
   'GET /api/research/learned-sites': () => require('./lib/codefind').hostAdvice().view.slice(0, 300),
   'POST /api/ai/shift/now': async () => require('./lib/aishift').tick(),
   'GET /api/assistant': (q) => require('./lib/assistant').history(q.n),
@@ -1021,7 +1060,7 @@ function serveReport(req, res, url) {
 let coordReady = false;
 const pairTries = new Map(); // ip -> { n, at }
 const AUDITED = {
-  'POST /api/fixes/decide': 'απόφαση για διορθώσεις', 'POST /api/assistant/confirm': 'επιβεβαίωση οδηγίας στον βοηθό AI', 'POST /api/knowledge/adopt': 'κανόνας από τις αλλαγές του', 'POST /api/knowledge/flip': 'κοινό όνομα είδους (φορά)', 'POST /api/fixes/keep-prior': 'κράτησε την παλιά απόφαση (αντίφαση)', 'POST /api/fixes/ack': 'κράτησε τη δική του τιμή (νέο εύρημα)', 'POST /api/fixes/reason': 'λόγος απόρριψης', 'POST /api/catalog-health/measure': 'μέτρηση υγείας καταλόγου', 'POST /api/fixes/take-new': 'δέχτηκε το νέο εύρημα', 'POST /api/fixes/recheck': 'έλεγχος ξανά εγκεκριμένων', 'POST /api/product/restore': 'επαναφορά τιμής από το ιστορικό', 'POST /api/fixes/manual': 'αλλαγή με το χέρι στο προϊόν', 'POST /api/fixes/ai-desc': 'περιγραφή με AI για προϊόν', 'POST /api/learn/check': 'έλεγχος αντιστοιχίας (ίδιο / όχι)', 'POST /api/learn/ai': 'έλεγχος αντιστοιχιών από το AI', 'POST /api/learn/undo': 'αναίρεση ελέγχου αντιστοιχίας', 'POST /api/learn/photo': 'έλεγχος φωτογραφίας', 'POST /api/learn/photo-undo': 'αναίρεση ελέγχου φωτογραφίας', 'POST /api/fixes/approve-sure': 'έγκριση όλων των σίγουρων', 'POST /api/fixes/export': 'αρχείο διορθώσεων',
+  'POST /api/fixes/decide': 'απόφαση για διορθώσεις', 'POST /api/research/web-now': 'έρευνα internet τώρα (όσα μένουν)', 'POST /api/assistant/confirm': 'επιβεβαίωση οδηγίας στον βοηθό AI', 'POST /api/knowledge/adopt': 'κανόνας από τις αλλαγές του', 'POST /api/knowledge/flip': 'κοινό όνομα είδους (φορά)', 'POST /api/fixes/keep-prior': 'κράτησε την παλιά απόφαση (αντίφαση)', 'POST /api/fixes/ack': 'κράτησε τη δική του τιμή (νέο εύρημα)', 'POST /api/fixes/reason': 'λόγος απόρριψης', 'POST /api/catalog-health/measure': 'μέτρηση υγείας καταλόγου', 'POST /api/fixes/take-new': 'δέχτηκε το νέο εύρημα', 'POST /api/fixes/recheck': 'έλεγχος ξανά εγκεκριμένων', 'POST /api/product/restore': 'επαναφορά τιμής από το ιστορικό', 'POST /api/fixes/manual': 'αλλαγή με το χέρι στο προϊόν', 'POST /api/fixes/ai-desc': 'περιγραφή με AI για προϊόν', 'POST /api/learn/check': 'έλεγχος αντιστοιχίας (ίδιο / όχι)', 'POST /api/learn/ai': 'έλεγχος αντιστοιχιών από το AI', 'POST /api/learn/undo': 'αναίρεση ελέγχου αντιστοιχίας', 'POST /api/learn/photo': 'έλεγχος φωτογραφίας', 'POST /api/learn/photo-undo': 'αναίρεση ελέγχου φωτογραφίας', 'POST /api/fixes/approve-sure': 'έγκριση όλων των σίγουρων', 'POST /api/fixes/export': 'αρχείο διορθώσεων',
   'POST /api/codes/find': 'αναζήτηση κωδικών στο internet', 'POST /api/codes/shop': 'έγκριση / απόρριψη καταστήματος του internet', 'POST /api/families/decide': 'οικογένεια προϊόντων (έγκριση)', 'POST /api/families/export': 'αρχεία οικογένειας προϊόντων', 'POST /api/search-keys': 'κλειδιά αναζήτησης', 'POST /api/market/export': 'αρχείο νέων τιμών', 'POST /api/market/decide': 'ίδιο / όχι ίδιο προϊόν', 'POST /api/drafts/export': 'αρχείο νέων προϊόντων',
   'POST /api/knowledge/rule': 'κανόνας λέξεων του καταστήματος', 'POST /api/knowledge/remove': 'αναίρεση κανόνα λέξεων', 'POST /api/knowledge/forget': 'αναίρεση όσων έμαθε το πρόγραμμα',
   'POST /api/settings': 'ρυθμίσεις', 'POST /api/users': 'χρήστης (νέος / αλλαγή)', 'POST /api/users/delete': 'διαγραφή χρήστη', 'POST /api/users/session-end': 'αποσύνδεση συσκευής',

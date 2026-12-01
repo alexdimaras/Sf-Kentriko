@@ -322,6 +322,15 @@ function page(o) {
   if (process.env.COORD_PG) { const db = require(APP + '/lib/db'); const pool = await db.connect(process.env.COORD_PG); await db.reset(pool); B = db.coordBackend(pool); } else B = require(APP + '/lib/coord-store').fileBackend();
   coord.use(B);
   require(APP + '/lib/jobtypes').register();
+  // (1/12 «να γίνεται από εκεί που έμεινε κάθε έρευνα») a group stopped in the middle (the computer went off): at the
+  // next try, the products already handed in are left out — only the rest are searched
+  {
+    const H = coord.handler('codes.web');
+    const again = H.prepare({ items: [{ k: 'sf:1' }, { k: 'sf:2' }, { k: 'sf:3' }], doneKeys: ['sf:1', 'sf:2'] });
+    ok(again.items.length === 1 && again.items[0].k === 'sf:3', 'διακοπή στη μέση: η επόμενη προσπάθεια ψάχνει μόνο όσα δεν τελείωσαν', JSON.stringify(again.items));
+    const M = coord.handler('market.shop');
+    ok(M && M.maxAttempts === 3, 'κατάστημα της έρευνας τιμών: 3 προσπάθειες, ο κατάλογος συνεχίζει από τις σελίδες που έχει ήδη διαβάσει');
+  }
   const pr = await coord.newPairing('t');
   // a computer with an older worker (it searches the old way) does not take the research; the current one does
   const prOld = await coord.newPairing('t');

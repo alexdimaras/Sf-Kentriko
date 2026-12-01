@@ -500,6 +500,16 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (moda
 function dlgHead(title, sub, which) {
   return h('div', { class: 'dlg-head' }, h('div', null, h('h2', null, title), sub ? h('p', { class: 'muted', style: { margin: '4px 0 0' } }, sub) : null), h('button', { class: 'x', 'aria-label': 'Κλείσιμο', onclick: () => (which || modal).close() }, icon('x')));
 }
+/**
+ * (1/12 «όλα πιο μαζεμένα — οι λεπτομέρειες με pop-up») one line: a title, a short text, a pill and «Λεπτομέρειες»;
+ * the whole of it opens in a pop-up (build() → the content, called when it opens — nothing is drawn before).
+ */
+function summaryRow(o) {
+  const openIt = () => { const body = h('div', { class: 'stack s' }); modal.open(h('div', null, dlgHead(o.title, o.sub || null), body), { wide: !!o.wide }); Promise.resolve(o.build ? o.build() : null).then((x) => { if (x) add(body, [x]); }).catch((e) => add(body, [h('div', { class: 'note crit' }, e.message || String(e))])); };
+  return h('div', { class: 'sum-row', style: { display: 'flex', gap: '8px', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', padding: '8px 0', borderTop: '1px solid var(--line-2)' } },
+    h('div', { style: { flex: '1 1 220px', minWidth: 0 } }, h('b', null, o.title), o.pill != null ? [' ', h('span', { class: 'pill sm ' + (o.pillCls || '') }, o.pill)] : null, o.text ? h('div', { class: 'faint', style: { fontSize: '13px', overflowWrap: 'anywhere' } }, o.text) : null),
+    (o.extra || o.build) ? h('div', { class: 'row tight', style: { flexWrap: 'wrap', gap: '6px' } }, o.extra || null, o.build ? btn('Λεπτομέρειες', { cls: 'sm ghost', icon: 'chev' }, openIt) : null) : null);
+}
 function confirmBox(title, text, okLabel, danger) {
   return new Promise((resolve) => {
     let done = false;
@@ -1078,6 +1088,6 @@ function newVersion(v) {
   } else reload();
 }
 
-Object.assign(App, { startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
+Object.assign(App, { summaryRow, startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
 // a tab seen again after it was hidden: what changed meanwhile, once
 document.addEventListener('visibilitychange', () => { if (!document.hidden && App.stale) { App.stale = false; refreshState().catch(() => {}); } });

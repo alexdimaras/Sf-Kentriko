@@ -3,6 +3,7 @@
 'use strict';
 (function () {
   const { h, fmt, GET, POST, toast, fail } = App;
+  const btn = (...a) => App.btn(...a);
   const STATE = {
     moving: ['Εκτελείται · προχωρά', 'ok'], running: ['Εκτελείται', 'ok'], waiting: ['Περιμένει', 'warn'], starting: ['Ξεκινά', ''],
     stalled: ['Χωρίς «ζω»', 'warn'], orphan: ['Χωρίς ενεργό εργάτη', 'crit'], unknown: ['Άγνωστο', ''], queued: ['Στη σειρά', ''],
@@ -53,12 +54,19 @@
     // (30/11 «δεν χρειάζεται να βλέπω τόση πληροφορία· μόνο αν το πατήσω — αλλά ΤΙ ΚΑΝΕΙ ΤΟ AI ναι») one line: searches ·
     // pages · found the same; the AI's steps always; every search / page only when opened
     const qs = rows.filter((r) => r.k === 'q'), pg = rows.filter((r) => r.k === 'page'), same = pg.filter((r) => r.o === 'same').length, ais = rows.filter((r) => r.k === 'ai');
-    const lastQ = qs[0];
+    // (1/12 «πιο μαζεμένα — οι λεπτομέρειες με pop-up») ONE line: the product, the counts, the AI's last step in a few
+    // words; every search / page / AI step in a pop-up
+    const lastAi = ais[0];
+    const judged = rows.filter((r) => r.k === 'page' && /^AI/.test(r.w || '')).length;
+    const open = () => App.modal.open(h('div', null, App.dlgHead(prod || 'Έρευνα', `${fmt.plural(qs.length, 'αναζήτηση', 'αναζητήσεις')} · ${fmt.plural(pg.length, 'σελίδα', 'σελίδες')}` + (same ? ` · ίδιο προϊόν σε ${same}` : '')),
+      ais.length ? h('div', null, h('h4', { class: 'needs-h' }, 'Τι κάνει το AI'), h('ul', { class: 'lv-steps' }, ais.map(line))) : null,
+      h('h4', { class: 'needs-h' }, 'Αναζητήσεις και σελίδες'), h('ul', { class: 'lv-steps' }, rows.filter((r) => r.k !== 'ai').map(line))), { wide: true });
     return h('div', { class: 'lv-now' },
-      h('div', { class: 'lv-now-h' }, h('span', { class: 'lv-dot', 'aria-hidden': 'true' }), h('b', null, 'Τώρα'), prod ? h('span', null, '· ' + prod) : null),
-      h('div', { class: 'faint', style: { margin: '2px 0 4px' } }, `🔎 ${fmt.plural(qs.length, 'αναζήτηση', 'αναζητήσεις')} · 📄 ${fmt.plural(pg.length, 'σελίδα', 'σελίδες')}` + (same ? ` · ✓ ίδιο προϊόν σε ${same}` : '') + (lastQ ? ` · τελευταία: «${String(lastQ.t).slice(0, 60)}»` : '')),
-      ais.length ? h('ul', { class: 'lv-steps' }, ais.slice(0, 3).map(line)) : null,
-      h('details', { class: 'lv-more', 'data-k': 'now-' + j.id }, h('summary', null, `Αναζητήσεις και σελίδες (${rows.length})`), h('ul', { class: 'lv-steps' }, rows.map(line))));
+      h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap', alignItems: 'center' } },
+        h('div', { style: { flex: '1 1 200px', minWidth: 0 } },
+          h('div', { class: 'lv-now-h' }, h('span', { class: 'lv-dot', 'aria-hidden': 'true' }), h('b', null, 'Τώρα'), prod ? h('span', { style: { overflowWrap: 'anywhere' } }, '· ' + prod) : null),
+          h('div', { class: 'faint', style: { fontSize: '13px' } }, `🔎 ${qs.length} · 📄 ${pg.length}` + (same ? ` · ✓ ίδιο σε ${same}` : '') + (lastAi ? ` · 🤖 κρίνει «${String(lastAi.t || shortUrl(lastAi.u)).slice(0, 40)}»` : judged ? ` · 🤖 έκρινε ${judged}` : ''))),
+        btn('Λεπτομέρειες', { cls: 'sm ghost', icon: 'chev' }, open)));
   }
 
   function jobRow(j) {

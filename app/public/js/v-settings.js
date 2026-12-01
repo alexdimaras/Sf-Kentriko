@@ -307,12 +307,13 @@
           const look = rows.filter((x) => x.level !== 'ok' && x.state !== 'disabled'), fine = rows.filter((x) => (x.level === 'ok' || x.state === 'disabled') && !PIN.includes(x.id));
           const all = LVL[lastSys.level] || LVL.unknown;
           // «not checked yet» (just after a start: the checks run by themselves in a minute) — one line, not four
-          const notYet = look.filter((x) => x.level === 'unknown' && /^Δεν έχει ελεγχθεί/.test(x.text || ''));
+          // (1/12 «πιο μαζεμένα») every «unknown» (not checked yet / no search today…) in ONE line, opened on a click
+          const notYet = look.filter((x) => x.level === 'unknown');
           const shown = look.length - notYet.length + (notYet.length ? 1 : 0);
           sysList.appendChild(h('li', { class: 'sys-all ' + all[2] }, h('span', { class: 'pill ' + all[1] }, all[0]), ' ', h('b', null, 'Συνολικά: '), lastSys.level === 'ok' && !shown ? 'όλα ελεγμένα και εντάξει.' : lastSys.level === 'unknown' && shown <= 1 ? 'κάποια δεν έχουν ελεγχθεί πρόσφατα — πάτα «Έλεγχος όλων».' : `${shown === 1 ? '1 γραμμή θέλει' : shown + ' γραμμές θέλουν'} προσοχή (εδώ από κάτω).`));
           for (const x of pin) sysList.appendChild(line(x));
           for (const x of look) if (!notYet.includes(x)) sysList.appendChild(line(x));
-          if (notYet.length) sysList.appendChild(h('li', null, h('span', { class: 'pill' }, 'ΑΓΝΩΣΤΟ'), ' ', h('b', null, 'Δεν έχουν ελεγχθεί ακόμα: '), notYet.map((x) => x.label).join(' · '), h('span', { class: 'faint' }, ' — γίνεται μόνο του σε λίγο, ή «Έλεγχος όλων».')));
+          if (notYet.length) sysList.appendChild(h('li', null, h('details', null, h('summary', null, h('span', { class: 'pill' }, 'ΑΓΝΩΣΤΟ ' + notYet.length), ' ', h('b', null, 'Χωρίς στοιχεία ακόμα: '), h('span', { class: 'faint' }, notYet.map((x) => x.label).join(' · '))), h('ul', { class: 'todo-list' }, notYet.map((x) => line(x))))));
           if (fine.length) {
             const d = h('details', { class: 'sys-fine', open: okOpen }, h('summary', null, h('span', { class: 'pill ok' }, '✓ ' + fine.length), ' εντάξει: ', h('span', { class: 'faint' }, fine.map((x) => x.label).join(' · '))), h('ul', { class: 'todo-list' }, fine.map(line)));
             d.addEventListener('toggle', () => { okOpen = d.open; });
@@ -339,13 +340,37 @@
         // 2–4: the computers (one card each), the queue, the research — one refresh for all of them
         const hist = App.workerHist || (App.workerHist = new Map()); // id → last CPU readings (for the line)
         const nz = (v) => fmt.num(Number(v) || 0);
-        const hours = (x) => (x == null ? '—' : x < 1 ? `${Math.max(1, Math.round(x * 60))} λεπτά` : `${String(x).replace('.', ',')} ώρες`);
+        const hours = (x) => (x == null ? '—' : x < 1 ? `${Math.max(1, Math.round(x * 60))} λεπτά` : Number(x) === 1 ? '1 ώρα' : `${String(x).replace('.', ',')} ώρες`);
         const pcHead = h('div', { class: 'row', style: { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px', margin: '4px 2px 0' } }, h('h2', { style: { margin: 0 } }, 'Υπολογιστές'), h('span', { class: 'faint lv-at' }, 'φόρτωση…'));
         const pcs = h('div', { class: 'stack lv' });
         const queueBox = h('div');
         const researchBox = h('div');
-        const aiBox = h('div');
-        box.appendChild(pcHead); box.appendChild(pcs); box.appendChild(aiBox); box.appendChild(queueBox); box.appendChild(researchBox);
+        // (1/12 «πόσα προϊόντα μένουν για την έρευνα και για το AI — όλα πιο μαζεμένα, οι λεπτομέρειες με pop-up»):
+        // ONE card on top; the research panel and the AI's work open in a pop-up (still live while open)
+        const leftBox = h('div', { class: 'panel', style: { padding: '10px 14px' } }, h('h2', { style: { margin: 0 } }, 'Τι μένει'), h('p', { class: 'faint', style: { margin: '4px 0 0' } }, 'Φόρτωση…'));
+        let lastLeft = null;
+        const drawLeft = () => {
+          const rs = (lastW && lastW.research) || null, lf = lastLeft;
+          clear(leftBox).appendChild(h('h2', { style: { margin: 0 } }, 'Τι μένει'));
+          leftBox.appendChild(App.summaryRow({ title: 'Έρευνα internet', pill: rs ? nz(rs.waiting) + ' προϊόντα' : '…', pillCls: rs && !rs.waiting ? 'ok' : '',
+            text: rs ? (rs.waiting ? `${nz(rs.perHour)} / ώρα · ${rs.hoursLeft != null ? 'τελειώνουν σε ~' + hours(rs.hoursLeft) : rs.perHour ? '' : 'σε αναμονή υπολογιστή'} · βρέθηκαν σε άλλα καταστήματα ${nz(rs.found)}` : `Όλα ερευνημένα · επόμενες 24 ώρες ${nz(rs.soon24h)} επανέλεγχοι`) : '',
+            sub: 'Κωδικοί, EAN, φωτογραφίες, μάρκα από καταστήματα με το ίδιο προϊόν', wide: true, build: () => researchBox }));
+          const ai = lf && lf.ai;
+          leftBox.appendChild(App.summaryRow({ title: 'AI', pill: ai && !ai.error ? (ai.on ? nz(ai.left) + ' για έλεγχο' : 'κλειστό') : '…', pillCls: ai && ai.on && !ai.left ? 'ok' : ai && !ai.on ? 'warn' : '',
+            text: ai && !ai.error ? (ai.areas || []).filter((x) => x.total).map((x) => `${x.label.split(' (')[0]} ${x.pct}%`).join(' · ') + (ai.left ? ` · ~${hours(ai.hours)} με ελεύθερο PC` : '') + (ai.waiting ? ' · ⏸ ' + ai.waiting : '') : '',
+            sub: 'Τι κάνει τώρα, τι βρήκε, πού διαφωνεί', wide: true,
+            build: () => Promise.all([GET('/api/ai/activity'), GET('/api/ai/coverage')]).then(([a, c]) => h('div', { class: 'stack s' },
+              h('ul', { class: 'hl-list' }, c.areas.map((x) => h('li', null, h('b', null, x.label + ': '), x.total ? `${x.pct}% · ${nz(x.done)} από ${nz(x.total)} · μένουν ${nz(x.left)}` : 'τίποτα να ελεγχθεί'))),
+              L.aiBlock(a), btn('Όλη η σελίδα AI', { cls: 'sm', icon: 'arrow' }, () => { App.modal.close(); App.go('ai'); }))) }));
+          const ct = lf && lf.catalogs;
+          if (ct && !ct.error && ct.of) leftBox.appendChild(App.summaryRow({ title: 'Κατάλογοι ανταγωνιστών', pill: `${ct.whole}/${ct.of} ολόκληροι`, pillCls: ct.whole === ct.of ? 'ok' : '',
+            text: ct.pagesLeft ? `μένουν ${nz(ct.pagesLeft)} σελίδες σε ${ct.partial.length} καταστήματα · ο υπολογιστής τα διαβάζει σταδιακά (έως 2.500 / κατάστημα κάθε φορά)` : 'Όλοι διαβασμένοι',
+            build: ct.partial.length ? () => h('ul', { class: 'hl-list' }, ct.partial.map((x) => h('li', null, h('b', null, x.name), ` — μένουν ${nz(x.left)} από ${nz(x.wanted)} σελίδες`))) : null }));
+        };
+        const loadLeft = () => GET('/api/system/left').then((r) => { lastLeft = r; drawLeft(); }).catch(() => {});
+        loadLeft();
+        if (sys.parentNode === box) box.insertBefore(leftBox, sys); else box.appendChild(leftBox);
+        box.appendChild(pcHead); box.appendChild(pcs); box.appendChild(queueBox);
         const drawResearch = (d) => {
           clear(researchBox);
           const rs = d.research || { looked: 0, found: 0, waiting: 0, perHour: 0, hoursLeft: null };
@@ -391,8 +416,8 @@
             if (!d.computers.length) pcs.appendChild(h('div', { class: 'panel empty' }, h('h3', null, 'Κανένας υπολογιστής ακόμα'), h('p', null, 'Η δουλειά γίνεται αργά από το πρόγραμμα μόνο του. Πρόσθεσε το PC του μαγαζιού (πιο κάτω) για να δουλεύει στο τέρμα.')));
           });
           L.keepOpen(queueBox, () => { clear(queueBox); if (!d.starting) queueBox.appendChild(L.queueBlock(d)); });
-          // (30/11) what the AI does / finds — its own section, every 20″
-          if (!aiBox.lastAt || Date.now() - aiBox.lastAt > 20000) { aiBox.lastAt = Date.now(); GET('/api/ai/activity').then((a) => L.keepOpen(aiBox, () => { clear(aiBox); aiBox.appendChild(L.aiBlock(a)); })).catch(() => {}); }
+          // (1/12) «Τι μένει»: the numbers every 10″ from the live answer; the AI / catalogs every minute
+          if (!leftBox.lastAt || Date.now() - leftBox.lastAt > 60000) { leftBox.lastAt = Date.now(); loadLeft(); } else drawLeft();
           if (ws) drawResearch(ws);
         };
 

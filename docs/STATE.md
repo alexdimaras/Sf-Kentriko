@@ -6,8 +6,15 @@
 | Branch | `claude/friendly-sagan-bfjrkj` (κάθε push = deploy στο Render) |
 | Worker (υπολογιστές) | rev `2026-12-01b` — ενημερώνεται μόνος του (και το μενού `SF-Kentro-Worker.cmd`) |
 | CI | `.github/workflows/test.yml`: `npm test` + ουρά/workers/βάση σε PostgreSQL 16 |
-| Τεστ | run 98 · rules 179 · knowledge 53 · units 162 · brain 53 · images 20 · conn 29 · jobs 36 · integrity 46 · coord 85 · workers 52 · ai 101 · research 129 · variants 73 · db 13 (PG) |
+| Τεστ | run 98 · rules 179 · knowledge 53 · units 162 · brain 53 · images 20 · conn 29 · jobs 36 · integrity 46 · coord 85 · workers 52 · ai 101 · research 131 · variants 73 · db 13 (PG) |
 | Πώς βλέπω τι τρέχει | `https://sf-kentro.onrender.com/ping` → `sha`, `workerRev`, `ready`, `busy`, `step` |
+
+## 1/12/2026 (γ) — πιο μαζεμένα, λεπτομέρειες σε pop-up, εκκρεμότητες ερευνών
+- Σύστημα: πρώτη η κάρτα **«Τι μένει»** (έρευνα internet / AI / κατάλογοι, μία γραμμή + pop-up)· τα «ΑΓΝΩΣΤΟ» σε μία γραμμή.
+- Σελίδα AI: **«Εκκρεμότητες έρευνας»** (internet + τιμών, «Ξεκίνα τώρα», «Ποια η διαφορά;»)· επισκόπηση «Τι κάνει το AI»
+  (βάρδια, κάλυψη, τώρα, διαφωνίες, δύσκολες — μία γραμμή η καθεμία, όλα σε pop-up)· έρευνα ανά προϊόν: μία γραμμή + pop-up.
+- Συνέχεια από εκεί που έμεινε: έρευνα internet (`doneKeys` → `prepare`, νέο τεστ), κατάλογοι (σελίδες που διαβάστηκαν).
+- `GET /api/research/left`, `POST /api/research/web-now`, `GET /api/system/left`, `App.summaryRow`.
 
 ## 1/12/2026 (β) — βελτιώσεις από τα πραγματικά νούμερα + μίλα στο AI
 - **Έρευνα internet: 60% των σελίδων χαμένες** (τελευταίες 40 έρευνες: 285 σελίδες → 20 ίδιο προϊόν, 89 όχι σελίδα
