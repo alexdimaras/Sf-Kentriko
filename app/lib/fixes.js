@@ -577,7 +577,11 @@ function rejectedValues() {
   if (rejMemo.v && Date.now() - rejMemo.at < 60000) return rejMemo.v;
   const m = new Map();
   try {
+    const latest = new Set(); // (recent() is newest first: the first line of a product+field is its decision now — 1/12 review)
     for (const r of require('./decisionlog').recent({ n: 5000, learn: true }) || []) {
+      const pk = r.site + ':' + r.pid + ':' + r.field;
+      if (latest.has(pk)) continue;
+      latest.add(pk);
       if (r.status !== 'rejected' || !TRUST_FIELDS.has(r.field)) continue;
       const v = normVal(r.field, typeof r.toRaw === 'string' ? r.toRaw : r.to);
       if (v.length < 3) continue;
@@ -1233,6 +1237,8 @@ function compute() {
           try { const rv = require('./aishift').reviewOf(c); if (rv && rv.ok === false) c.aiDoubt = { why: rv.why, model: rv.model, at: rv.at }; } catch (_) { /* no review yet */ }
         }
       }
+      // (1/12 review) the scale once more, now that an earlier decision / a newer finding / the AI's doubt is known
+      c.certainty = require('./certainty').ofFix(c);
       out.push(c);
       if (c.twin != null && c.status !== 'rejected') { lead.push(c); leadKey.add(c.twin + ':' + c.field); }
     }

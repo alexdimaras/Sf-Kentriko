@@ -910,6 +910,8 @@ const routes = {
   // (1/12 «να βλέπω την πρόοδο του AI και των ερευνών συγκεντρωτικά πάντα … πότε δουλεύει το PC και πότε όχι») the bar
   // on every screen: small (~1–2 KB), the heavy counts kept 60″ (lib/pulse.js)
   'GET /api/pulse': async () => {
+    // (1/12 review: every open tab asked the database every 8″) one answer for 6″, shared by every screen
+    if (pulseCache.v && Date.now() - pulseCache.at < 6000) return pulseCache.v;
     const live = coordReady ? await coord.live() : [];
     if (!pulseLeft.v || Date.now() - pulseLeft.at > 60000) {
       const L = await routes['GET /api/research/left']().catch(() => ({}));
@@ -919,11 +921,13 @@ const routes = {
     }
     const ws = coordReady ? (await coord.workersView()).map((w) => { const l = workerLoad.get(w.id); const fresh = l && Date.now() - l.at < 20000; return { name: w.name, online: !!w.online, active: workerActive(w), jobs: live.filter((j) => j.worker === w.name && j.status !== 'queued' && j.type !== 'ai.call').length, aiBusy: !!(fresh && l.ai && l.ai.busy) }; }) : [];
     const sh = require('./lib/aishift');
-    return require('./lib/pulse').build({ live, program: jobs.running(), workers: ws, aiOn: !!(settings.all().localAI || {}).enabled, aiCurrent: sh.current(), aiWaiting: ((sh.view().waiting) || {}).why || '', left: pulseLeft.v });
+    pulseCache.v = require('./lib/pulse').build({ live, program: jobs.running(), workers: ws, aiOn: !!(settings.all().localAI || {}).enabled, aiCurrent: sh.current(), aiWaiting: ((sh.view().waiting) || {}).why || '', left: pulseLeft.v });
+    pulseCache.at = Date.now();
+    return pulseCache.v;
   },
   'POST /api/work/run': async (b, _q, ctx) => {
     const id = String(b.id || '');
-    pulseLeft.at = 0; // the bar counts again at once
+    pulseLeft.at = 0; pulseCache.at = 0; // the bar counts again at once
     if (id === 'sync') return Object.assign({ started: true }, await routes['POST /api/sync']({ sites: ['sf', 'st'] }, null, ctx));
     if (id === 'market') { const r = await routes['POST /api/market/run']({}, null, ctx); return r && r.continued ? { text: r.queued ? `Συνεχίζουν οι κατάλογοι: ${r.shops.join(', ')}` : r.why || 'Τίποτα να συνεχίσει.' } : { job: r, text: 'Η έρευνα τιμών ξεκίνησε.' }; }
     if (id === 'web') { const r = await routes['POST /api/research/web-now'](); return { text: r.why ? r.why : r.added ? `Μπήκαν ${r.added} ομάδες στη σειρά του υπολογιστή.` : 'Ήδη στη σειρά: ο υπολογιστής δουλεύει όσα μένουν.', error: !!r.why }; }
@@ -1613,7 +1617,7 @@ async function systemCheck() {
   Object.assign(st, await systemStatus());
   return Object.assign(st, { checked: true, ms: Date.now() - t0, steps });
 }
-const pulseLeft = { at: 0, v: null };
+const pulseLeft = { at: 0, v: null }, pulseCache = { at: 0, v: null };
 async function askComputerAI(pathName, body, timeout, meta) {
   if (!coordReady) throw new Error('Το πρόγραμμα ξεκινάει· δοκίμασε σε λίγο.');
   const ws = await aiWorkers();

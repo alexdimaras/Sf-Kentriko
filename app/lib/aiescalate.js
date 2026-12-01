@@ -39,6 +39,8 @@ function fromTrace(k, our, trace) {
         our: { name: String(our.name || '').slice(0, 160), brand: String(our.brand || '').slice(0, 60), sku: String(our.sku || '').slice(0, 60), ean: String(our.ean || '').slice(0, 14) },
         other: { name: String(p.title || '').slice(0, 160), url: String(p.url).slice(0, 300), host: String(p.host || '').slice(0, 80), sku: String((p.facts && p.facts.sku) || '').slice(0, 60), colour: String((p.facts && p.facts.colour) || '').slice(0, 40) },
         result: p.outcome === 'same' ? 'exact' : p.outcome === 'family' ? 'family' : 'similar',
+        // (1/12 review) what the RULES said before the AI changed it, so the case is shown whole
+        ...(p.ai && p.ai.conflict === 'rules-exact' ? { rules: 'exact' } : {}),
         opinions: [p.ai.first ? { who: 'fast', model: String(p.ai.first.by || '').slice(0, 60), verdict: p.ai.first.verdict } : null, { who: 'strong', model: String(p.ai.by || '').slice(0, 60), verdict: p.ai.verdict, reason: String(p.ai.reason || '').slice(0, 160) }].filter(Boolean),
       };
       n++;

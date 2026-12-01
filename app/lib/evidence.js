@@ -61,7 +61,7 @@ function sourcesOf(site, p, ctx) {
 function crossCheck(field, ours, sources) {
   const r = crossCheck0(field, ours, sources);
   // (1/12 §4) the one scale of the program, next to the research's own words
-  if (r && typeof r === 'object') r.certainty = require('./certainty').ofCheck(r.level, r.oursAgrees);
+  if (r && typeof r === 'object') r.certainty = require('./certainty').ofCheck(r.level, r.oursAgrees, ours);
   return r;
 }
 function crossCheck0(field, ours, sources) {

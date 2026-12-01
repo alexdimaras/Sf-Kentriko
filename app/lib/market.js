@@ -225,7 +225,7 @@ Object.assign(COLOR_ALIAS, { FDE: 'FDE', EARTH: 'FDE', DARKEARTH: 'FDE', TRANSPA
 for (const k of Object.keys(COLOR_ALIAS)) COLORS.add(k);
 const GREEK_COLORS = [[/^ΜΑΥΡ/, 'BLACK'], [/^(ΛΕΥΚ|ΑΣΠΡ)/, 'WHITE'], [/^ΓΚΡΙ/, 'GREY'], [/^ΜΠΛΕ/, 'BLUE'], [/^ΚΟΚΚΙΝ/, 'RED'], [/^ΚΑΦΕ/, 'BROWN'], [/^ΠΡΑΣΙΝ/, 'GREEN'],
   [/^ΛΑΔΙ/, 'OLIVE'], [/^ΧΑΚΙ/, 'KHAKI'], [/^ΜΠΕΖ/, 'BEIGE'], [/^ΠΟΡΤΟΚΑΛ/, 'ORANGE'], [/^ΚΙΤΡΙΝ/, 'YELLOW'], [/^ΡΟΖ$/, 'PINK'], [/^ΜΩΒ$/, 'PURPLE'], [/^ΑΣΗΜ/, 'SILVER'],
-  [/^ΧΡΥΣ/, 'GOLD'], [/^ΠΑΡΑΛΛΑΓ/, 'CAMO'], [/^ΚΑΜΟΥΦΛΑΖ/, 'CAMO'], [/^ΚΟΓΙΟΤ/, 'COYOTE'], [/^ΤΑΝ$/, 'TAN'], [/^ΑΝΘΡΑΚ/, 'ANTHRACITE'], [/^ΔΙΑΦΑΝΕΣ$/, 'CLEAR'], [/^ΕΡΗΜΟΥ$/, 'DESERT'], [/^ΑΜΜΟΥ$/, 'SAND'], [/^ΜΠΟΡΝΤΟ/, 'RED'], [/^ΔΙΑΦΑΝ/, 'CLEAR'], [/^ΦΙΜΕ$/, 'SMOKE']];
+  [/^ΧΡΥΣ/, 'GOLD'], [/^ΠΑΡΑΛΛΑΓ/, 'CAMO'], [/^ΚΑΜΟΥΦΛΑΖ/, 'CAMO'], [/^ΚΟΓΙΟΤ/, 'COYOTE'], [/^ΤΑΝ$/, 'TAN'], [/^ΑΝΘΡΑΚΙ$/, 'ANTHRACITE'], [/^ΔΙΑΦΑΝΕΣ$/, 'CLEAR'], [/^ΕΡΗΜΟΥ$/, 'DESERT'], [/^ΑΜΜΟΥ$/, 'SAND'], [/^ΜΠΟΡΝΤΟ/, 'RED'], [/^ΔΙΑΦΑΝ/, 'CLEAR'], [/^ΦΙΜΕ$/, 'SMOKE']];
 /** The colour of ONE word (its alias, a pattern, a Greek colour word) or '' — the same reading as colorsOf. */
 // a word written half in Latin, half in Greek look-alike letters («TΑΝ», «BLΑCK»): read as Latin
 const LOOK = { Α: 'A', Β: 'B', Ε: 'E', Ζ: 'Z', Η: 'H', Ι: 'I', Κ: 'K', Μ: 'M', Ν: 'N', Ο: 'O', Ρ: 'P', Τ: 'T', Υ: 'Y', Χ: 'X' };
@@ -256,7 +256,7 @@ function variantColours(f, cf) {
 }
 function colorsOf(toks) {
   const out = new Set();
-  for (const t of toks) { const c = colourOfTok(ntok(t)); if (c) out.add(c); }
+  toks.forEach((t, i) => { const n = ntok(t); if (n === 'RAL' && /^\d{4}$/.test(ntok(toks[i + 1] || ''))) return; const c = /^\d{4}$/.test(n) && ntok(toks[i - 1] || '') === 'RAL' ? 'RAL' + n : colourOfTok(n); if (c) out.add(c); }); // (RAL 7013 = RAL7013)
   return out;
 }
 const USED = /ΜΕΤΑΧΕΙΡΙΣΜΕΝ|\bUSED\b|\bΜΤΧ\b|ΣΕ (ΚΑΛΗ|ΑΡΙΣΤΗ|ΠΟΛΥ ΚΑΛΗ) ΚΑΤΑΣΤΑΣΗ|\bREFURBISHED\b|\bΕΚΘΕΣΙΑΚΟ\b/;
@@ -444,7 +444,9 @@ function compare(f, cand, cf) {
   // (nor when the tails name different prints / versions of one base: K09012-SH «ΣΠΑΡΤΙΑΤΗΣ» is not K09012-01 «BLANK»)
   const theirCode = codeSame(f.code, cf.code) ? cf.code : codeSame(f.code, cf.mpn) ? cf.mpn : null;
   // (nor when both codes name a variant and the variants differ: K13079-01 is not K13079-06)
-  const vClash = !!(theirCode && f.code.vtail && theirCode.vtail && f.code.vtail !== theirCode.vtail);
+  // (a size written after the colour number — K13079-01-42 ⇄ K13079-01 — is the same colour: no clash; 1/12 review)
+  const vPrefix = (a, b) => (a + '-').startsWith(b + '-') || (b + '-').startsWith(a + '-');
+  const vClash = !!(theirCode && f.code.vtail && theirCode.vtail && f.code.vtail !== theirCode.vtail && !vPrefix(f.code.vtail, theirCode.vtail));
   let baseHit = brandOk && !!theirCode && f.code.tail === theirCode.tail && !vClash && !titleCodeClash(f.code, f.codes) && !titleCodeClash(cf.code, cf.codes);
   const hit = f.keys.filter((k, i) => cf.set.has(k) || (i + 1 < f.keys.length && cf.set.has(k + f.keys[i + 1])) || (i > 0 && cf.set.has(f.keys[i - 1] + k))); // BODY SHOCK = BODYSHOCK
   // the same base code under two different model names (CREST TRUCKER / TRIAD): one of the shops filed it wrong — the person decides
@@ -538,7 +540,7 @@ function compare(f, cand, cf) {
     if (mod) { match = 'similar'; why = `Ίδιος κωδικός μοντέλου αλλά «${mod}» μόνο στον έναν τίτλο (άλλη έκδοση;)`; }
     else {
       // (PACK / KIT name models too — ASSAULT PACK — so here only the words that always mean «several»)
-      const several = (x) => (x.seq || []).some((t) => /^(SET|ΣΕΤ|ΠΑΚΕΤΟ|COMBO|BUNDLE|\dPACK|\d+X|X\d+)$/.test(t));
+      const several = (x) => (x.seq || []).some((t) => /^(SET|ΣΕΤ|ΠΑΚΕΤΟ|COMBO|BUNDLE|\dPACK)$/.test(t)); // (3X / X300 = magnification / a model: no)
       if (several(f) !== several(cf)) { match = 'similar'; why = several(cf) ? 'Ίδιος κωδικός μοντέλου, εκείνοι πουλάνε σετ / πακέτο' : 'Ίδιος κωδικός μοντέλου, εμείς πουλάμε σετ / πακέτο'; }
     }
   }
@@ -565,7 +567,7 @@ function compare(f, cand, cf) {
     if ((fc.size > 0) !== (cc.size > 0)) { match = 'similar'; why = `Χρώμα μόνο στον ένα τίτλο (${[...fc, ...cc].join(' ')}) και άλλος κωδικός (${f.sku} / ${cf.sku}): ίσως άλλη παραλλαγή`; }
   }
   if (match === 'exact' && !skuFull && f.seq && cf.seq) {
-    const sz = (seq) => new Set(seq.filter((t) => SIZES.has(t) && !['ONE', 'SIZE', 'ONESIZE'].includes(t)));
+    const sz = (seq) => new Set(seq.filter((t, i) => SIZES.has(t) && !['ONE', 'SIZE', 'ONESIZE'].includes(t) && !(t === 'S' && /^(MEN|WOMEN|KID|LADIE|GIRL|BOY)$/.test(seq[i - 1] || '')))); // (MEN'S is no size S)
     const a = sz(f.seq), b = sz(cf.seq);
     if (a.size && b.size && ![...a].some((x) => b.has(x))) { match = 'family'; why = `Ίδιο μοντέλο, άλλο μέγεθος: εκείνοι ${[...b].join(' ')}, εμείς ${[...a].join(' ')}`; }
   }

@@ -466,14 +466,16 @@ const BLOCKED_RX = /cloudflare|just a moment|\b403\b|μπλόκαρε|δεν ε�
 const DEAD_RX = /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|CERT_|certificate|self.signed|δεν βρέθηκε η διεύθυνση/i;
 function learnHosts(traces) {
   const add = new Map();
-  for (const t of Object.values(traces || {})) for (const p of (t && t.pages) || []) {
+  let ti = 0;
+  const deadSeen = new Set(); // (one dead count per research, not per page: a brief outage is not 3 strikes — 1/12 review)
+  for (const t of Object.values(traces || {})) { ti++; for (const p of (t && t.pages) || []) {
     if (!p || !p.host) continue;
     const e = add.get(p.host) || { product: 0, notProduct: 0, blocked: 0, failed: 0 };
     if (['same', 'other', 'similar', 'family'].includes(p.outcome)) e.product++;
     else if (p.outcome === 'not_product' || p.outcome === 'no_data') e.notProduct++;
-    else if (p.outcome === 'error') { const w = String(p.why || '') + ' ' + String(p.code || ''); if (BLOCKED_RX.test(w)) e.blocked++; else if (DEAD_RX.test(w)) { e.dead = (e.dead || 0) + 1; e.failed++; } else e.failed++; }
+    else if (p.outcome === 'error') { const w = String(p.why || '') + ' ' + String(p.code || ''); if (BLOCKED_RX.test(w)) e.blocked++; else if (DEAD_RX.test(w)) { if (!deadSeen.has(ti + '|' + p.host)) { deadSeen.add(ti + '|' + p.host); e.dead = (e.dead || 0) + 1; } e.failed++; } else e.failed++; }
     add.set(p.host, e);
-  }
+  } }
   if (!add.size) return 0;
   store.update(HOSTS_KEY, {}, (d) => {
     d.hosts = d.hosts || {};
@@ -511,16 +513,17 @@ const NOT_PRODUCT = /[?&](s|q|search|query|keyword)=|\/(showthread|viewtopic)\.p
 /**
  * (1/12 audit: 27.743 pages read were «not a product» — 58%) addresses that are never ONE product, known before opening
  * them: a home page (/, /el/, /en/), a page of a list (/page/2, ?page=2, ?p=3, ?limit=, ?orderby=), the shop's list
- * itself (/shop/, /eshop/, /products/, /proionta/), a PrestaShop category (/12-sakidia).
+ * itself (/shop/, /eshop/, /products/, /proionta/).
  */
 function listingUrl(u) {
   let x; try { x = new URL(String(u || '')); } catch (_) { return false; }
   const p = x.pathname.replace(/\/+$/, '').toLowerCase();
-  if (!p || /^\/(el|en|gr|de|it|fr|es)$/.test(p)) return true;
+  // (a home page — unless its query names one product: ?p=4567, ?product_id=…, ?route=product/…)
+  if ((!p || /^\/(el|en|gr|de|it|fr|es)$/.test(p)) && !['p', 'product_id', 'id_product', 'route', 'product'].some((k) => x.searchParams.has(k))) return true;
   if (/\/page\/\d+$/.test(p)) return true;
   if (/^\/(?:(el|en|gr)\/)?(shop|eshop|store|products|proionta|προϊόντα|katastima)$/i.test(decodeURIComponent(p))) return true;
-  if (/^\/\d{1,4}-[a-z0-9-]+$/.test(p) && !/\.html?$/.test(p)) return true; // PrestaShop: /12-sakidia (a product is /12-34-name.html)
-  for (const k of x.searchParams.keys()) if (/^(page|paged|p|limit|orderby|sort|order|per_page|product_count)$/i.test(k) && !x.searchParams.has('id_product') && !x.searchParams.has('product_id')) return true;
+  // (1/12 review: «/5-11-rush-24-backpack/» and «?p=4567» are PRODUCTS of WordPress shops — never guessed from a number)
+  for (const k of x.searchParams.keys()) if (/^(page|paged|limit|orderby|per_page|product_count)$/i.test(k) && !x.searchParams.has('id_product') && !x.searchParams.has('product_id')) return true;
   return false;
 }
 
@@ -862,7 +865,7 @@ async function lookUp(it, io) {
         // the same model, another variant: kept for what it tells (the model, its colours), never as a value of ours
         const fv = (pg.variants || []).filter((v) => v.color).slice(0, 8).map((v) => ({ colour: v.color, size: v.size || '', sku: v.sku || '', ean: gtin(v.ean) || '', price: v.price || 0, avail: v.inStock === true ? 'in' : v.inStock === false ? 'out' : 'unknown', img: (v.images || [])[0] || '' }));
         if (family.length < 20) family.push({ host: pg0.host, url: pg.url || pg0.url, name: title, colour: facts.colour, sku: facts.sku, ean: gtin(pg.ean) || '', price: euro ? Number(pg.price) || 0 : 0, avail: pg.availability || 'unknown', img: (pg.images || [])[0] || '', variants: fv, at: U.nowIso(), cls: domains.get(pg0.host) });
-        note(pg0, 'family', 'ίδιο μοντέλο, άλλη παραλλαγή: ' + (why || chk.why || ''), { title, facts });
+        note(pg0, 'family', 'ίδιο μοντέλο, άλλη παραλλαγή: ' + (why || chk.why || ''), Object.assign({ title, facts }, ai ? { ai: aiNote(ai) } : {})); // (the AI turned a rules «same» into «family»: kept — 1/12 review)
         return;
       }
       if (!match) {

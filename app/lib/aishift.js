@@ -34,8 +34,12 @@ const SCHEMA = { type: 'object', properties: { consistent: { type: 'boolean' }, 
 const yesNo = (v) => {
   if (typeof v === 'boolean') return v;
   const t = String(v || '').trim();
-  if (/αντίφασ|αντιφατ|contradict|conflict/i.test(t)) return /(όχι|οχι|δεν|χωρίς|καμία|καμια|no|not|without|none)(?=$|[\s,.!;:])[^.]{0,20}(αντίφασ|αντιφατ|contradict|conflict)/i.test(t) || /^(no|όχι|οχι)(?=$|[\s,.!;:])/i.test(t) ? true : false;
-  return /^(true|yes|ναι|σωστ|συνεπ)/i.test(t) ? true : /^(false|no|όχι|οχι|λάθος|ασυνεπ)/i.test(t) ? false : null;
+  // (1/12 review: «Δεν είναι συνεπής, αντίφαση μάρκας» / «not consistent» were read as consistent) «not consistent» first;
+  // «no contradiction» only when the negation stands right before the noun; anything else unclear (asked again)
+  if (/(δεν είναι|δεν ειναι|όχι|οχι|not|isn't|is not)\s+(συνεπ|consistent)|ασυνεπ|inconsistent/i.test(t)) return false;
+  if (/(όχι|οχι|χωρίς|χωρις|καμία|καμια|καμιά|δεν υπάρχει|δεν υπαρχει|δεν βλέπω|δεν βλεπω|no|without|not any)\s+(καμία\s+|καμια\s+)?(αντίφασ|αντιφασ|αντιφατ|contradiction|conflict)/i.test(t)) return true;
+  if (/αντίφασ|αντιφασ|αντιφατ|contradict|conflict/i.test(t)) return false;
+  return /^(true|yes|ναι|σωστ|συνεπ|consistent)/i.test(t) ? true : /^(false|no|όχι|οχι|λάθος)(?=$|[\s,.!;:])/i.test(t) ? false : null;
 };
 const NOT_VERDICT = new Set(['why', 'reason', 'αιτία', 'γιατί', 'explanation', 'εξήγηση']);
 const clean = (o) => {
@@ -126,7 +130,8 @@ function startKind(id) {
   const s = require('./settings').all();
   if (!(s.localAI && s.localAI.enabled)) return { error: true, text: 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI).' };
   const k = KINDS.find((x) => x.id === id);
-  runKind(id).then((r) => { if (r && r.did && deps && deps.events) deps.events({ kind: id, label: k.label, r }); }).catch(() => {});
+  // (1/12 review) an answer before any work (AI closed / not answering / busy) is written on the line of the work — never silent
+  runKind(id).then((r) => { if (r && r.did && deps && deps.events) deps.events({ kind: id, label: k.label, r }); else if (r && r.error && !r.did) note(id, { at: U.nowIso(), did: 0, error: r.error }); }).catch((e) => note(id, { at: U.nowIso(), did: 0, error: String((e && e.message) || e) }));
   return { started: true, text: `Ξεκίνησε: ${k.label}. Η πρόοδος φαίνεται στο κουμπί και στη γραμμή πάνω.` };
 }
 /** One step of the shift: the first kind with work, a small batch. → what was done, or why it waits. */
@@ -210,7 +215,7 @@ function coverage() {
     const pc = require('./photocheck');
     const seen = ((store.read(pc.VKEY, null) || {}).items) || {}, persons = ((store.read('photo-checks', null) || {}).items) || {};
     let total = 0, done = 0;
-    for (const c of items) { if (c.field !== 'images' || c.status !== 'pending') continue; for (const ph of c.photos || []) { if (ph.category !== 'right' && ph.category !== 'maybe') continue; total++; const id = c.site + ':' + c.pid + '|' + ph.u; if (seen[id] || persons[id]) done++; } }
+    for (const c of items) { if (c.field !== 'images' || c.status !== 'pending') continue; for (const ph of c.photos || []) { if (ph.category !== 'right' && ph.category !== 'maybe') continue; total++; const id = c.site + ':' + c.pid + '|' + ph.u; if ((seen[id] && !seen[id].error) || persons[id]) done++; } } // (1/12 review: a photo the AI failed on is not «checked»)
     row('photos', 'Φωτογραφίες που περιμένουν (όραση)', total, done, Number(process.env.SFK_VISION_ROUND_N) || 12, 'Ελεγμένη = την κοίταξε το AI ή εσύ.');
   } catch (_) { /* not measured */ }
   // 2. the approved / exported titles against their category and brand

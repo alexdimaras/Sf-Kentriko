@@ -373,7 +373,7 @@ function qreset() { qmem = null; qfile = ''; }
 async function searchWide(q, state, o) {
   // asked already (this computer, the last 3 days) with results: the same answer, no engine asked again
   const hit = state.noCache ? null : qget(q);
-  if (hit && hit.list.length) { const l = hit.list.map((x) => Object.assign({}, x)); l.engines = [{ id: 'cache', state: 'ok', n: l.length, cached: true }].concat((hit.eng || []).map((x) => Object.assign({}, x, { cached: true }))); l.cached = true; return l; }
+  if (hit && hit.list.length) { const l = hit.list.map((x) => Object.assign({}, x)); l.engines = [{ id: 'cache', state: 'ok', n: l.length, cached: true }].concat(hit.eng ? hit.eng.map((x) => Object.assign({}, x, { cached: true })) : [{ id: 'cache-old', state: 'ok', n: l.length, cached: true }]); /* (an entry from before 1/12 says no engines: it counts as one answer, as it did — 1/12 review) */ l.cached = true; return l; }
   const list = await searchWide0(q, state, o);
   if (list.length && (list.engines || []).some((e) => e.state === 'ok' && e.n > 0)) qput(q, list);
   return list;

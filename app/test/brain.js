@@ -244,6 +244,11 @@ section('Μάθηση από αποφάσεις (ανεξάρτητος έλεγ
   FX._rejectedBefore(c2);
   const c3 = { site: 'sf', pid: 9101, field: 'gtin', to: '4046872358951', level: 'high', why: '' };
   FX._rejectedBefore(c3);
+  DL.append([{ id: 'sf:9101:gtin', site: 'sf', pid: 9101, field: 'gtin', name: 'A', status: 'approved', from: '', to: '4046872358951', source: { kind: 'web', label: 'x.gr' } }]);
+  FX._trustReset();
+  const c4 = { site: 'sf', pid: 9103, field: 'gtin', to: '4046872358951', level: 'high', why: '' };
+  FX._rejectedBefore(c4);
+  ok(c4.level === 'high' && !c4.rejectedElsewhere, 'η απόρριψη που άλλαξε σε έγκριση δεν μετρά πια (μόνο η τελευταία απόφαση κάθε προϊόντος)');
   ok(c2.level === 'medium' && c2.rejectedElsewhere === 1 && /απέρριψες ήδη/.test(c2.why) && c3.level === 'high', 'ίδιο EAN που απέρριψες σε άλλο προϊόν: η νέα πρόταση το λέει και δεν είναι «σίγουρη» (για το ίδιο προϊόν μετρά η δική του απόφαση)', JSON.stringify([c2.level, c3.level]));
 }
 section('Μία κλίμακα βεβαιότητας (master prompt 1/12 §4)');
@@ -252,6 +257,8 @@ section('Μία κλίμακα βεβαιότητας (master prompt 1/12 §4)')
   const S = (o) => CT.ofFix(Object.assign({ confidence: 92, level: 'high', indep: 2, source: { kind: 'competitor', label: 'a.gr' }, sources: [{ kind: 'web', label: 'b.gr' }] }, o));
   ok(S({}) === 'high' && S({ source: { kind: 'rule', label: 'κανόνας' }, sources: [] }) === 'confirmed' && S({ level: 'medium', confidence: 78, indep: 1 }) === 'medium', 'δύο ανεξάρτητα καταστήματα = Υψηλή · κανόνας = Επιβεβαιωμένο · μία πηγή = Μέτρια');
   ok(S({ aiDoubt: { why: 'x' } }) === 'conflicting' && S({ prior: { status: 'approved', to: 'Y' } }) === 'conflicting' && S({ confidence: 55, level: 'medium' }) === 'low' && S({ indep: 0 }) === 'insufficient', 'το AI διαφωνεί / αντίθετα με παλιότερη απόφαση = Αντιφατικά στοιχεία · <70% = Χαμηλή · καμία ανεξάρτητη πηγή = Ανεπαρκή');
+  ok(S({ source: { kind: 'rule', label: 'κατηγορίες' }, sources: [], level: 'medium', confidence: 55 }) === 'low' && S({ source: { kind: 'rule', label: 'μάρκα' }, sources: [], level: 'medium', confidence: 70, refused: 1 }) === 'medium', 'κανόνας που μόνο ΠΡΟΤΕΙΝΕΙ (55%, μέτριο) δεν είναι «Επιβεβαιωμένο» (ανεξάρτητος έλεγχος)');
+  ok(CT.ofCheck('strong', false, '') === 'high' && CT.ofCheck('strong', false, 'X-1') === 'conflicting', 'κενή δική μας τιμή: όχι «Αντιφατικά» · άλλη δική μας τιμή: Αντιφατικά');
   ok(CT.ofCheck('conflict') === 'conflicting' && CT.ofCheck('strong') === 'high' && CT.ofCheck('single') === 'low' && CT.ofCheck('site') === 'insufficient' && CT.ofCheck('extensive') !== 'confirmed', 'έρευνα: ποτέ «Επιβεβαιωμένο» μόνο από καταστήματα (χρειάζεται άνθρωπος / προμηθευτής)');
   const E = require(APP + '/lib/evidence');
   ok(E.crossCheck('sku', '', []).certainty === 'insufficient', 'κάθε διασταύρωση της έρευνας λέει και τη βεβαιότητα στην ίδια κλίμακα');

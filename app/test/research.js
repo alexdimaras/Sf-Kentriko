@@ -696,17 +696,28 @@ function page(o) {
   {
     const U2 = require(APP + '/lib/util'), CF = require(APP + '/lib/codefind');
     ok(U2.urlKey('https://www.x.gr/p/') === U2.urlKey('http://x.gr/p') && U2.urlKey('https://x.gr/index.php?route=product/product&product_id=111') !== U2.urlKey('https://x.gr/index.php?route=product/product&product_id=222') && U2.urlKey('https://x.gr/p?utm_source=a') === U2.urlKey('https://x.gr/p'), 'http/https και www = μία σελίδα · δύο προϊόντα OpenCart (product_id) = δύο (πριν: γίνονταν ένα) · tracking αγνοείται');
-    ok(CF.listingUrl('https://x.gr/') && CF.listingUrl('https://x.gr/page/2/') && CF.listingUrl('https://x.gr/c?page=3') && CF.listingUrl('https://x.gr/12-sakidia') && !CF.listingUrl('https://x.gr/12-345-sakidio.html') && !CF.listingUrl('https://x.gr/index.php?route=product/product&product_id=2'), 'αρχικές / σελίδες λίστας δεν ανοίγουν (πριν: 58% των σελίδων «όχι προϊόν») · σελίδες προϊόντων ανοίγουν');
+    ok(CF.listingUrl('https://x.gr/') && CF.listingUrl('https://x.gr/page/2/') && CF.listingUrl('https://x.gr/c?page=3') && !CF.listingUrl('https://x.gr/12-345-sakidio.html') && !CF.listingUrl('https://x.gr/index.php?route=product/product&product_id=2'), 'αρχικές / σελίδες λίστας δεν ανοίγουν (πριν: 58% των σελίδων «όχι προϊόν») · σελίδες προϊόντων ανοίγουν');
     const two = [{ host: 'allaboutarmy.gr', sku: 'MT-1', code: 'MT-1' }, { host: 'allaboutarmy.com', sku: 'MT-1', code: 'MT-1' }];
     ok(CF.openNeeds(['sku'], two).includes('sku') && !CF.openNeeds(['sku'], [two[0], { host: 'military1st.co.uk', code: 'MT-1' }]).includes('sku'), 'ένα κατάστημα με δύο ονόματα = μία πηγή: ο κωδικός θέλει ακόμα δεύτερο κατάστημα (πριν: «έφτασε» και η έρευνα σταματούσε)');
     ok(CF.openNeeds(['ean'], [{ host: 'bestprice.gr', cls: 'compare', ean: '4046872358951' }, { host: 'a.gr', ean: '4046872358951' }]).includes('ean'), 'σύγκριση τιμών (BestPrice) δεν είναι μάρτυρας EAN');
     const CF2 = require(APP + '/lib/codefind');
     const st0 = require(APP + '/lib/store');
     st0.write(CF2.HOSTS_KEY, { hosts: {} });
-    CF2.learnHosts({ a: { pages: [1, 2, 3].map((i) => ({ host: 'fast429.gr', url: 'https://fast429.gr/p' + i, outcome: 'error', why: 'HTTP 429' })).concat([1, 2, 3].map((i) => ({ host: 'gone-dns.gr', url: 'https://gone-dns.gr/p' + i, outcome: 'error', why: 'getaddrinfo', code: 'ENOTFOUND' }))) } });
+    const dead = (h, i) => ({ host: h, url: 'https://' + h + '/p' + i, outcome: 'error', why: 'getaddrinfo', code: 'ENOTFOUND' });
+    CF2.learnHosts({ a: { pages: [1, 2, 3].map((i) => ({ host: 'fast429.gr', url: 'https://fast429.gr/p' + i, outcome: 'error', why: 'HTTP 429' })).concat([1, 2, 3].map((i) => dead('brief.gr', i))) } });
+    CF2.learnHosts({ a: { pages: [dead('gone-dns.gr', 1)] }, b: { pages: [dead('gone-dns.gr', 2)] }, c: { pages: [dead('gone-dns.gr', 3)] } });
     const hh = (st0.read(CF2.HOSTS_KEY, null) || {}).hosts || {};
-    ok(!(hh['fast429.gr'] || {}).skipUntil && (hh['gone-dns.gr'] || {}).why === 'dead', '429 (δικός μας ρυθμός) δεν κάνει το κατάστημα «μπλοκαρισμένο» · διεύθυνση που δεν υπάρχει (DNS) ×3 → παραλείπεται', JSON.stringify([hh['fast429.gr'], hh['gone-dns.gr']]));
+    ok(!(hh['fast429.gr'] || {}).skipUntil && !(hh['brief.gr'] || {}).skipUntil && (hh['gone-dns.gr'] || {}).why === 'dead', '429 (δικός μας ρυθμός) δεν κάνει το κατάστημα «μπλοκαρισμένο» · 3 σελίδες σε ΜΙΑ έρευνα (σύντομη διακοπή) δεν το αφήνουν 14 μέρες · DNS σε 3 χωριστές έρευνες → παραλείπεται', JSON.stringify([hh['fast429.gr'], hh['brief.gr'], hh['gone-dns.gr']]));
     ok(U2.shopOf('127.0.0.1') !== U2.shopOf('127.0.0.2') && U2.shopOf('www.allaboutarmy.gr') === U2.shopOf('allaboutarmy.com'), 'διευθύνσεις με αριθμούς δεν ενώνονται· ονόματα ενός καταστήματος ενώνονται');
+  }
+
+  section('Ανεξάρτητος έλεγχος κώδικα (1/12): διορθώσεις');
+  {
+    const M = require(APP + '/lib/market'), CF = require(APP + '/lib/codefind');
+    ok(!CF.listingUrl('https://shop.gr/5-11-rush-24-backpack/') && !CF.listingUrl('https://shop.gr/1911-kydex-holster') && !CF.listingUrl('https://shop.gr/?p=4567') && !CF.listingUrl('https://shop.gr/product/x?sort=asc'), 'σελίδες προϊόντων WordPress (/5-11-rush…, ?p=4567, ?sort=) ανοίγουν');
+    ok(M.score({ name: 'ΣΑΚΙΔΙΟ PENTAGON KYLER ΜΑΥΡΟ', brand: 'PENTAGON', sku: 'K13079-01' }, { name: 'PENTAGON KYLER BLACK', sku: 'K13079-01-42' }).match === 'exact', 'κωδικός μεγέθους μετά το χρώμα (K13079-01-42 ⇄ K13079-01): ίδιο χρώμα, ίδιο');
+    ok([...M.coloursOf('ΣΑΚΙΔΙΟ RAL 7013')].join() === [...M.coloursOf('ΣΑΚΙΔΙΟ RAL7013')].join() && !M.coloursOf('ΦΙΛΤΡΟ ΑΝΘΡΑΚΑ').size, 'RAL 7013 = RAL7013 · «ΦΙΛΤΡΟ ΑΝΘΡΑΚΑ» δεν είναι χρώμα');
+    ok(M.score({ name: 'ΚΙΑΛΙΑ STEINER X300 3X', brand: 'STEINER', sku: 'ST-300' }, { name: 'STEINER X300 3X binoculars', brand: 'STEINER', sku: 'ST-300-1' }).match === 'exact', '3X / X300 (μεγέθυνση, μοντέλο) δεν είναι «σετ»');
   }
 
   section('Κατάλογος καταστήματος: συνεχίζει μετά από ενημέρωση / push (1/12: optics-trade 344/2.500 → από την αρχή)');

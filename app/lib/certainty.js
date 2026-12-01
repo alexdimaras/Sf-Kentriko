@@ -29,17 +29,20 @@ function ofFix(c) {
   // a contradiction first: never hidden behind a percentage
   if ((c.prior && c.prior.status && c.prior.status !== 'rejected') || c.review || c.aiDoubt) return 'conflicting';
   const kinds = [c.source && c.source.kind].concat((c.sources || []).map((x) => x && x.kind)).filter(Boolean);
-  if (kinds.some((k) => STRONG.has(k)) || (kinds.includes('supplier') && c.level === 'high')) return 'confirmed';
-  if (!kinds.length && !c.source) return 'insufficient';
   const conf = Number(c.confidence) || 0;
+  // (1/12 review: a 55% category suggestion of a rule showed «Επιβεβαιωμένο») a rule / our other site / the supplier / a
+  // person confirm only what they state as sure — a rule that only SUGGESTS falls to medium / low like any other source
+  if ((kinds.some((k) => STRONG.has(k)) || kinds.includes('supplier')) && c.level === 'high' && (!conf || conf >= 90) && !c.refused && !c.rejectedElsewhere) return 'confirmed';
+  if (!kinds.length && !c.source) return 'insufficient';
   if (c.indep === 0) return 'insufficient';
   if (conf && conf < 70) return 'low';
   if (c.level === 'high' && !c.weakProof) return 'high';
   return 'medium';
 }
 /** A cross-check of the research (lib/evidence.js crossCheck level) → one of ORDER. */
-function ofCheck(level, oursAgrees) {
-  if (level === 'conflict' || oursAgrees === false) return 'conflicting';
+function ofCheck(level, oursAgrees, ours) {
+  // (our value empty: «ours does not agree» means nothing — 1/12 review)
+  if (level === 'conflict' || (oursAgrees === false && ours != null && String(ours).trim() !== '')) return 'conflicting';
   if (level === 'strong' || level === 'extensive') return 'high'; // (shops only: «Επιβεβαιωμένο» needs a person / the supplier)
   if (level === 'single') return 'low';
   return 'insufficient'; // none · site (only our own site)
