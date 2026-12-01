@@ -15,10 +15,11 @@ const OWNER = [
   { id: 'o-diakritika', kind: 'preferred', from: ['ΣΗΜΑΤΑ'], to: 'ΔΙΑΚΡΙΤΙΚΑ', source: 'Απόφαση ιδιοκτήτη 24/11 (ΔΙΑΚΡΙΤΙΚΟ, όχι ΣΗΜΑ)' },
   { id: 'o-patch', kind: 'foreign', from: ['PATCH', 'PATCHES'], to: 'ΔΙΑΚΡΙΤΙΚΟ', source: 'Απόφαση ιδιοκτήτη 24/11 (PATCH = ΔΙΑΚΡΙΤΙΚΟ)' },
   // (30/11 «διόπτρα με οπτικό βοήθημα είναι το ίδιο… να έχουν όλα ένα κοινό όνομα») the same kind under two names: ONE
-  // name for all. Which one: ΔΙΟΠΤΡΑ (the shop's category «ΔΙΟΠΤΡΕΣ», Google «scopes»); the person can turn it the other
-  // way round with one button (flip) — the titles come as proposals for approval either way
-  { id: 'o-dioptra', kind: 'preferred', from: ['ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ'], to: 'ΔΙΟΠΤΡΑ', source: 'Απόφαση ιδιοκτήτη 30/11 (ΔΙΟΠΤΡΑ = ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ, ένα κοινό όνομα)', flippable: true },
-  { id: 'o-dioptres', kind: 'preferred', from: ['ΟΠΤΙΚΑ ΒΟΗΘΗΜΑΤΑ'], to: 'ΔΙΟΠΤΡΕΣ', source: 'Απόφαση ιδιοκτήτη 30/11 (ΔΙΟΠΤΡΑ = ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ, ένα κοινό όνομα)', flippable: true, pair: 'o-dioptra' },
+  // name for all — (1/12 «δεν θα χρησιμοποιούμε από εδώ και πέρα τη λέξη διόπτρα, θα χρησιμοποιούμε οπτικό βοήθημα»)
+  // ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ. The person can turn it the other way round with one button (flip) or by saying so to the assistant;
+  // the titles come as proposals for approval either way. (New ids: a flip made on the older rule does not turn this one.)
+  { id: 'o-optiko', kind: 'preferred', from: ['ΔΙΟΠΤΡΑ'], to: 'ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ', source: 'Απόφαση ιδιοκτήτη 1/12 (ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ, όχι ΔΙΟΠΤΡΑ — ένα κοινό όνομα)', flippable: true },
+  { id: 'o-optika', kind: 'preferred', from: ['ΔΙΟΠΤΡΕΣ'], to: 'ΟΠΤΙΚΑ ΒΟΗΘΗΜΑΤΑ', source: 'Απόφαση ιδιοκτήτη 1/12 (ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ, όχι ΔΙΟΠΤΡΑ — ένα κοινό όνομα)', flippable: true, pair: 'o-optiko' },
 ];
 const word = (w) => U.greekUpper(String(w || '')).replace(/[^A-ZΑ-Ω0-9]/g, '');
 // a kind may be two words (ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ): the words, one space between them

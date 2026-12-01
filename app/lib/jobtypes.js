@@ -40,7 +40,11 @@ function register() {
         const prev = await io.prev(comp.id);
         if (prev) store.write('comp-' + comp.id, prev);
       }
-      const extra = { budget: payload.budget || 300, want: comp.kind === 'sitemap' ? await research.wantedFromPack(pack) : null };
+      // (1/12 «21 από 35 διαβάστηκαν ολόκληροι — tacticalshop μένουν 4.386 από 4.905…») 300 pages / 6′ a day was the
+      // cloud's measure; a shop's computer reads the whole catalog over a few days at most: 2.500 pages / 45′ per shop and
+      // run, at the shop's own polite pace (one page every ≥1,2″, never faster) — the cloud keeps the small measure
+      const local = !api.cloud;
+      const extra = { budget: local ? Math.max(Number(payload.budget) || 300, Number(process.env.SFK_SHOP_PAGES) || 2500) : payload.budget || 300, maxMs: local ? (Number(process.env.SFK_SHOP_MINUTES) || 45) * 60000 : 6 * 60000, want: comp.kind === 'sitemap' ? await research.wantedFromPack(pack) : null };
       let total = 0, done = 0;
       const prog = { note: (t) => api.progress(done, total, `${comp.name}: ${t}`), addTotal: (n) => { total += n; api.progress(done, total, `${comp.name}: κατάλογος…`); }, add: (n) => { done += n; api.progress(done, total, `${comp.name}: ${done.toLocaleString('el-GR')}/${total.toLocaleString('el-GR')}`); } };
       let read = null;
@@ -255,6 +259,7 @@ function registerCodes() {
           try { const r = await extract.fromUrl(url, { gap: 1500, signal: state.signal, timeout: 15000, retries: 0, worth: o && o.worth }); hostOk(url); return r; } catch (e) { if (!(state.signal && state.signal.aborted)) hostFailed(url, e); throw e; }
         },
         skipHost: (h) => hostBad(h),
+        learnedSkip: new Set(payload.skipHosts || []),
         cancelled: api.cancelled, parallel: api.cloud ? 2 : Math.max(1, Math.min(6, Number(process.env.SFK_PAGES_PARALLEL) || 2)) };
       // (what it searches and which pages it opens, now: to the live screen)
       if (api.act) io.act = api.act;

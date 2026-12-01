@@ -847,6 +847,15 @@ const routes = {
   'POST /api/catalog/trust': () => { const v = require('./lib/evidence').catalogView(); store.write('catalog-trust', Object.assign({ measured: true }, v)); return Object.assign({ measured: true }, v); },
   // (30/11) the phone's link: its state, and «Έλεγχος / επανασύνδεση τώρα» (the tunnel again only if it is down)
   // (30/11) «τι κάνει / τι βρίσκει το AI»: now (each computer's AI, the pages being judged, the AI lane) + its findings
+  // (1/12) the assistant: «μιλάω στο AI» — it understands, shows what would happen, and waits for «Επιβεβαίωση»
+  'GET /api/ai/shift': () => require('./lib/aishift').view(),
+  'GET /api/ai/coverage': () => require('./lib/aishift').coverage(),
+  'GET /api/research/learned-sites': () => require('./lib/codefind').hostAdvice().view.slice(0, 300),
+  'POST /api/ai/shift/now': async () => require('./lib/aishift').tick(),
+  'GET /api/assistant': (q) => require('./lib/assistant').history(q.n),
+  'POST /api/assistant/say': (b, _, ctx) => require('./lib/assistant').say(String(b.text || ''), ctx.user ? ctx.user.name : ''),
+  'POST /api/assistant/confirm': (b, _, ctx) => require('./lib/assistant').confirm(String(b.id || ''), ctx.user ? ctx.user.name : ''),
+  'POST /api/assistant/cancel': (b) => require('./lib/assistant').cancel(String(b.id || '')),
   'GET /api/ai/activity': async () => {
     const jobs = coordReady ? (await coord.snapshot(80)).live || [] : [];
     const workers = coordReady ? await coord.workersView() : [];
@@ -1012,7 +1021,7 @@ function serveReport(req, res, url) {
 let coordReady = false;
 const pairTries = new Map(); // ip -> { n, at }
 const AUDITED = {
-  'POST /api/fixes/decide': 'απόφαση για διορθώσεις', 'POST /api/knowledge/adopt': 'κανόνας από τις αλλαγές του', 'POST /api/knowledge/flip': 'κοινό όνομα είδους (φορά)', 'POST /api/fixes/keep-prior': 'κράτησε την παλιά απόφαση (αντίφαση)', 'POST /api/fixes/ack': 'κράτησε τη δική του τιμή (νέο εύρημα)', 'POST /api/fixes/reason': 'λόγος απόρριψης', 'POST /api/catalog-health/measure': 'μέτρηση υγείας καταλόγου', 'POST /api/fixes/take-new': 'δέχτηκε το νέο εύρημα', 'POST /api/fixes/recheck': 'έλεγχος ξανά εγκεκριμένων', 'POST /api/product/restore': 'επαναφορά τιμής από το ιστορικό', 'POST /api/fixes/manual': 'αλλαγή με το χέρι στο προϊόν', 'POST /api/fixes/ai-desc': 'περιγραφή με AI για προϊόν', 'POST /api/learn/check': 'έλεγχος αντιστοιχίας (ίδιο / όχι)', 'POST /api/learn/ai': 'έλεγχος αντιστοιχιών από το AI', 'POST /api/learn/undo': 'αναίρεση ελέγχου αντιστοιχίας', 'POST /api/learn/photo': 'έλεγχος φωτογραφίας', 'POST /api/learn/photo-undo': 'αναίρεση ελέγχου φωτογραφίας', 'POST /api/fixes/approve-sure': 'έγκριση όλων των σίγουρων', 'POST /api/fixes/export': 'αρχείο διορθώσεων',
+  'POST /api/fixes/decide': 'απόφαση για διορθώσεις', 'POST /api/assistant/confirm': 'επιβεβαίωση οδηγίας στον βοηθό AI', 'POST /api/knowledge/adopt': 'κανόνας από τις αλλαγές του', 'POST /api/knowledge/flip': 'κοινό όνομα είδους (φορά)', 'POST /api/fixes/keep-prior': 'κράτησε την παλιά απόφαση (αντίφαση)', 'POST /api/fixes/ack': 'κράτησε τη δική του τιμή (νέο εύρημα)', 'POST /api/fixes/reason': 'λόγος απόρριψης', 'POST /api/catalog-health/measure': 'μέτρηση υγείας καταλόγου', 'POST /api/fixes/take-new': 'δέχτηκε το νέο εύρημα', 'POST /api/fixes/recheck': 'έλεγχος ξανά εγκεκριμένων', 'POST /api/product/restore': 'επαναφορά τιμής από το ιστορικό', 'POST /api/fixes/manual': 'αλλαγή με το χέρι στο προϊόν', 'POST /api/fixes/ai-desc': 'περιγραφή με AI για προϊόν', 'POST /api/learn/check': 'έλεγχος αντιστοιχίας (ίδιο / όχι)', 'POST /api/learn/ai': 'έλεγχος αντιστοιχιών από το AI', 'POST /api/learn/undo': 'αναίρεση ελέγχου αντιστοιχίας', 'POST /api/learn/photo': 'έλεγχος φωτογραφίας', 'POST /api/learn/photo-undo': 'αναίρεση ελέγχου φωτογραφίας', 'POST /api/fixes/approve-sure': 'έγκριση όλων των σίγουρων', 'POST /api/fixes/export': 'αρχείο διορθώσεων',
   'POST /api/codes/find': 'αναζήτηση κωδικών στο internet', 'POST /api/codes/shop': 'έγκριση / απόρριψη καταστήματος του internet', 'POST /api/families/decide': 'οικογένεια προϊόντων (έγκριση)', 'POST /api/families/export': 'αρχεία οικογένειας προϊόντων', 'POST /api/search-keys': 'κλειδιά αναζήτησης', 'POST /api/market/export': 'αρχείο νέων τιμών', 'POST /api/market/decide': 'ίδιο / όχι ίδιο προϊόν', 'POST /api/drafts/export': 'αρχείο νέων προϊόντων',
   'POST /api/knowledge/rule': 'κανόνας λέξεων του καταστήματος', 'POST /api/knowledge/remove': 'αναίρεση κανόνα λέξεων', 'POST /api/knowledge/forget': 'αναίρεση όσων έμαθε το πρόγραμμα',
   'POST /api/settings': 'ρυθμίσεις', 'POST /api/users': 'χρήστης (νέος / αλλαγή)', 'POST /api/users/delete': 'διαγραφή χρήστη', 'POST /api/users/session-end': 'αποσύνδεση συσκευής',
@@ -1204,7 +1213,7 @@ function webPayload(items, run) {
   const ch = cf.contextHosts();
   // (run: who / why this research was started — kept with each product's research: «mine» apart from the program's)
   const meta = Object.assign({ id: U.uid('r'), at: new Date().toISOString(), origin: 'automatic', kind: 'auto', by: '', reason: '' }, run || {});
-  return { items, own: [...cf.ownHosts()], compHosts: ch.compHosts, supplierHosts: ch.supplierHosts, limits: s.webResearch, ai: !!(s.localAI && s.localAI.enabled && s.localAI.research !== false), aiModel: (s.localAI && s.localAI.model) || '', aiModels: (s.localAI && s.localAI.models) || null, run: meta };
+  return { items, skipHosts: cf.hostAdvice().skip, own: [...cf.ownHosts()], compHosts: ch.compHosts, supplierHosts: ch.supplierHosts, limits: s.webResearch, ai: !!(s.localAI && s.localAI.enabled && s.localAI.research !== false), aiModel: (s.localAI && s.localAI.model) || '', aiModels: (s.localAI && s.localAI.models) || null, run: meta };
 }
 /**
  * The free AI (Ollama) in server mode: the cloud has none, so a question goes to a shop's computer that has it
@@ -1954,12 +1963,15 @@ function afterStart() {
     if (r && r.looked) events.record({ severity: 'info', service: 'ai', code: 'AI_PHOTO_ROUND', message: `Το AI (όραση, ${r.model}) κοίταξε ${r.looked} φωτογραφίες· ${r.doubt} θέλουν ματιά${r.left ? ` · μένουν ${r.left}` : ''}` });
     return r;
   };
-  setTimeout(aiRound, 10 * 60 * 1000).unref();
+  // (1/12) the AI's shift: every 5′, whenever it may, a small batch of the first work that has something (photos →
+  // approved titles → price matches) — no more «once every 3 hours» (lib/aishift.js; the old round stays for the button)
+  require('./lib/aishift').start({ allowed: aiMayNow, heavy: () => jobs.heavyWorking(),
+    events: (x) => events.record({ severity: 'info', service: 'ai', code: 'AI_SHIFT_' + x.kind.toUpperCase(), message: `Βάρδια AI · ${x.label}: ${x.r.did}${x.r.doubt ? ` · αμφιβολία σε ${x.r.doubt}` : ''}${x.r.left != null ? ` · μένουν ${x.r.left}` : ''}` }) });
   // (said at once in Συμβάντα when the update of the computers cannot be built here)
   setTimeout(() => { const pk = updatePackCheck(); if (!pk.ok) events.record({ severity: 'error', service: 'worker', code: 'WORKER_UPDATE_PACK_BROKEN', message: 'Η ενημέρωση των υπολογιστών δεν φτιάχνεται στο cloud: ' + pk.error }); }, 30 * 1000).unref();
   // (answers «Άλλο χρώμα / μέγεθος» kept as «Όχι ίδιο» by the older version → another colour, its price evaluated)
   setTimeout(() => { try { const n = require('./lib/accuracy').migrateVariants(); if (n) events.record({ severity: 'info', service: 'server', code: 'VARIANT_ANSWERS_MOVED', message: `${n} απαντήσεις «Άλλο χρώμα / μέγεθος» μετράνε πλέον ως ένδειξη τιμής` }); } catch (e) { console.error('variant answers:', e.message); } }, 90 * 1000).unref();
-  setInterval(aiRound, Number(process.env.SFK_AI_ROUND_MS) || 3 * 3600 * 1000).unref();
+  void aiRound; // (the shift does the matches and the photos now)
   // a competitor's price written by hand stops counting at its end date, also when no research runs meanwhile
   setInterval(() => { try { if (market.manualExpired()) market.recomputeAsync().catch((e) => console.error('market recompute:', e.message)); } catch (_) { /* next hour */ } }, 3600 * 1000).unref();
   engine.ready().then(async () => {

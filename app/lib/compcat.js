@@ -242,7 +242,7 @@ async function syncSitemap(c, prev, o) {
   };
   let total = 0, shown = 0;
   const st = await sm.sync(c, prev.kind === 'sitemap' ? prev : null, {
-    want: o.want, budget: o.budget, gap: Math.max(1200, o.gap), signal: o.signal, cancelled: o.cancelled, headers: o.headers,
+    want: o.want, budget: o.budget, maxMs: o.maxMs, gap: Math.max(1200, o.gap), signal: o.signal, cancelled: o.cancelled, headers: o.headers,
     // page by page on the screen (it used to stay at 0 until the whole shop was read: it looked stuck)
     onProgress: (done, tot, note) => { if (note) { o.prog.note(note); return; } if (tot && !total) { total = tot; o.prog.note(''); o.prog.addTotal(tot); } if (done > shown) { o.prog.add(done - shown); shown = done; } },
     save: async (s2) => { keep(s2, false); },

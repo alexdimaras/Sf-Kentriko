@@ -230,7 +230,8 @@ function offerSum(all) {
  * Returns the new state { products, pages, sitemaps, left, opened, … }.
  */
 async function sync(c, prev, opts) {
-  const o = Object.assign({ budget: 150, gap: 1500, maxMs: 6 * 60000 }, opts || {});
+  const o = Object.assign({ budget: 150, gap: 1500 }, opts || {});
+  if (!(Number(o.maxMs) > 0)) o.maxMs = 6 * 60000;
   const t0 = Date.now();
   const now = Date.now();
   const stopped = () => !!((o.cancelled && o.cancelled()) || (o.signal && o.signal.aborted));

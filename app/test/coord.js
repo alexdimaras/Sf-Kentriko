@@ -206,7 +206,7 @@ async function makeBackend() {
 
     const su = require(APP + '/lib/selfupdate');
     const rev = require(APP + '/lib/workerrev');
-    ok(su.shouldUpdate('2026-11-18c', rev).ok && !su.shouldUpdate(rev, rev).ok && !su.shouldUpdate('2026-12-01a', rev).ok, 'update: newer → yes · same → no · never back to an older one');
+    ok(su.shouldUpdate('2026-11-18c', rev).ok && !su.shouldUpdate(rev, rev).ok && !su.shouldUpdate('2099-12-31z', rev).ok, 'update: newer → yes · same → no · never back to an older one');
     ok(!su.shouldUpdate('2026-11-18c', rev, { [rev]: Date.now() - 20 * 60000 }).ok && su.shouldUpdate('2026-11-18c', rev, { [rev]: Date.now() - 61 * 60000 }).ok, 'a revision that failed is tried again after 1 hour, not before (was 6 hours)');
     // (seen 23/11: a worker of 2026-11-23b refused a pack with the computer's menu file — an older one gets only what it knows)
     const OLD_NAMES = /^(worker\.js|package\.json|lib\/[\w.-]+\.js|vendor\/[\w.-]+\.js)$/;

@@ -612,6 +612,19 @@ function page(o) {
     ok(asked4.join('|') === 'PENTAGON KYLER 36L|PENTAGON KYLER' && r4.hits.some((h) => h.host === 'shop-x.gr'), 'nothing with «PENTAGON KYLER 36L» → «PENTAGON KYLER» finds the page', JSON.stringify(asked4));
   }
 
+  section('Έρευνα internet: μαθαίνει ποια sites δεν δίνουν σελίδες προϊόντων ή μπλοκάρουν (πακέτο 1/12: 60% χαμένες σελίδες)');
+  {
+    const CF = require(APP + '/lib/codefind');
+    const pg = (host, outcome, why) => ({ host, outcome, why: why || '' });
+    CF.learnHosts({ 'sf:1': { pages: [pg('rugerforum.com', 'not_product'), pg('rugerforum.com', 'not_product'), pg('ar15.com', 'error', 'Το ar15.com μπλόκαρε την ανάγνωση: έλεγχος «Just a moment…» του Cloudflare'), pg('army-market.gr', 'same')] } });
+    CF.learnHosts({ 'sf:2': { pages: [pg('rugerforum.com', 'not_product'), pg('rugerforum.com', 'not_product'), pg('rugerforum.com', 'not_product'), pg('ar15.com', 'error', 'σφάλμα 403'), pg('ar15.com', 'error', 'Cloudflare 1015'), pg('army-market.gr', 'not_product'), pg('slow.gr', 'error', 'χρονικό όριο')] } });
+    const adv = CF.hostAdvice();
+    ok(adv.skip.includes('rugerforum.com') && adv.skip.includes('ar15.com'), 'φόρουμ (5 σελίδες, καμία προϊόντος) και site που μπλοκάρει 3 φορές: εκτός για 14 μέρες', JSON.stringify(adv.view));
+    ok(!adv.skip.includes('army-market.gr') && !adv.skip.includes('slow.gr'), 'site που έδωσε έστω ένα ίδιο προϊόν, ή ένα απλό σφάλμα δικτύου: ποτέ εκτός');
+    ok(!CF.hostAdvice(Date.now() + 15 * 864e5).skip.includes('rugerforum.com'), 'μετά από 14 μέρες δοκιμάζεται ξανά');
+    ok(CF.NOT_PRODUCT.test('https://www.ar15.com/forums/t_1_5/12345_gun-oil.html') && CF.NOT_PRODUCT.test('https://shotgunworld.com/viewtopic.php?t=1') && !CF.NOT_PRODUCT.test('https://army-market.gr/product/hoppes-gun-oil/'), 'φόρουμ / συζητήσεις: δεν ανοίγουν· σελίδα προϊόντος: ανοίγει');
+  }
+
   section('Κατάστημα που μπλοκάρει: αφήνεται για τη μέρα, ξαναδοκιμάζεται αργότερα (πακέτο 1/12)');
   {
     const R = require(APP + '/lib/research');

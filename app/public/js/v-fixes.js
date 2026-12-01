@@ -160,7 +160,7 @@
       let origin = p.origin || '';
       let notApplied = p.na === '1';
       let field = p.field || '', proof = p.proof || '';
-      let state = p.state === 'contra' || p.state === 'review' ? p.state : '';
+      let state = ['contra', 'review', 'look'].includes(p.state) ? p.state : '';
       // «Πρόσφατα»: its own filters
       const R = { field: '', open: false, q: '' };
       let q = p.q || '';
@@ -172,9 +172,10 @@
       const chips = h('div', { class: 'row tight' });
       const ochips = h('div', { class: 'row tight fx-origins' });
       const act = h('div', { class: 'fx-act' });
+      const planBox = h('div', { class: 'fx-plan-wrap' });
       const list = h('div', { class: 'stack s' });
       const pager = h('div');
-      main.appendChild(head); main.appendChild(qual); main.appendChild(tabs); main.appendChild(bar); main.appendChild(act); main.appendChild(list); main.appendChild(pager);
+      main.appendChild(head); main.appendChild(planBox); main.appendChild(qual); main.appendChild(tabs); main.appendChild(bar); main.appendChild(act); main.appendChild(list); main.appendChild(pager);
       const search = h('input', { type: 'search', placeholder: 'Αναζήτηση προϊόντος', value: q, oninput: debounce((e) => { q = e.target.value; page = 1; load(); }, 300) });
       const by = () => (App.me ? App.me.name : '');
 
@@ -433,6 +434,19 @@
         for (const [k, l] of Object.entries(v.origins || {})) if ((v.counts.origins || {})[k] || origin === k) ochips.appendChild(h('button', { type: 'button', class: 'chip o-' + k + (origin === k ? ' on' : ''), onclick: () => { origin = k; page = 1; load(); } }, l, ' ', h('b', null, fmt.num((v.counts.origins || {})[k] || 0))));
         if (status === 'pending' && (v.counts.notApplied || notApplied)) ochips.appendChild(h('button', { type: 'button', class: 'chip warn' + (notApplied ? ' on' : ''), title: 'Μπήκαν σε αρχείο, αλλά το site δεν άλλαξε μετά', onclick: () => { notApplied = !notApplied; page = 1; load(); } }, 'Δεν μπήκαν στο site ', h('b', null, fmt.num(v.counts.notApplied || 0))));
         clear(act);
+        // (1/12 «οι διορθώσεις είναι χαοτικές») the order of work: 5 steps, how many each, one button to each
+        clear(planBox);
+        if (v.plan) {
+          const open = (g) => { status = g.status || 'pending'; level = g.level || ''; state = g.state || ''; field = g.field || ''; group = ''; origin = ''; proof = ''; notApplied = false; page = 1; load(); };
+          const here = (g) => (g.status || 'pending') === status && (g.level || '') === level && (g.state || '') === state && (g.field || '') === field;
+          act.appendChild(h('div', { class: 'panel fx-plan', style: { padding: '10px 12px' } }, h('b', null, 'Τι να κάνω τώρα — με αυτή τη σειρά'),
+            h('ol', { style: { margin: '6px 0 0', paddingLeft: '20px', display: 'flex', flexDirection: 'column', gap: '6px' } }, v.plan.map((x) => h('li', { style: { opacity: x.n ? 1 : 0.55 } },
+              h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } },
+                h('span', null, h('b', null, x.label), ' ', h('span', { class: 'pill sm ' + (x.n ? (x.id === 'look' ? 'warn' : '') : 'ok') }, x.n ? fmt.num(x.n) : '✓')),
+                x.n && !here(x.go) ? btn(x.id === 'file' ? 'Δες τα' : 'Πήγαινε', { cls: 'sm' + (x.id === 'sure' ? ' primary' : ''), icon: 'arrow' }, () => open(x.go)) : here(x.go) ? h('span', { class: 'faint' }, '← εδώ είσαι') : null),
+              h('div', { class: 'faint', style: { fontSize: '12.5px' } }, x.how))))));
+          planBox.appendChild(act.lastChild);
+        }
         if (field) act.appendChild(h('div', { class: 'row tight' }, h('span', { class: 'chip on' }, 'Μόνο: ', h('b', null, (v.fields || {})[field] || field), proof && v.eanProof ? ' · ' + v.eanProof[proof] : ''), h('button', { type: 'button', class: 'linkish', onclick: () => { field = ''; proof = ''; page = 1; load(); } }, '✕ όλα')));
         if (status === 'pending') { const bx = bulkBox(v); if (bx) act.appendChild(bx); }
         // (29/11 master §3) contradictions of earlier decisions / newer findings on values a person wrote: said first
@@ -502,6 +516,10 @@
             c.weakProof ? h('div', { class: 'fx-prior' }, h('div', null, h('b', null, '⚠ Μία μόνο ανεξάρτητη πηγή'), c.weakProof.same.length ? ` (${c.weakProof.same.join(', ')} είναι το ίδιο κατάστημα)` : ''),
               h('div', { class: 'faint' }, 'Η έγκρισή σου μένει, αλλά δεν μπαίνει στο αρχείο μέχρι να βρεθεί δεύτερο κατάστημα (η έρευνα το ψάχνει πρώτα) ή να την κρατήσεις.'),
               h('div', { class: 'row tight' }, btn('Κράτα την έγκριση', { cls: 'sm' }, () => POST('/api/fixes/ack', { id: c.id }).then(() => { toast('Κρατήθηκε: μπαίνει στο αρχείο.'); load(); }).catch(fail)))) : null,
+            // (1/12) the AI's shift: the approved title says another kind / brand than the product
+            c.aiDoubt ? h('div', { class: 'fx-prior' }, h('div', null, h('b', null, '🤖 Το AI διαφωνεί'), ' — ', c.aiDoubt.why || ''),
+              h('div', { class: 'faint' }, `Έλεγχος εγκεκριμένων (${c.aiDoubt.model || 'AI'}): ο τίτλος δεν λέει το ίδιο είδος / μάρκα με την κατηγορία του προϊόντος. Το AI δεν αλλάζει τίποτα — δες το εσύ.`),
+              h('div', { class: 'row tight' }, btn('Είναι σωστό, κράτα το', { cls: 'sm' }, () => POST('/api/fixes/ack', { id: c.id }).then(() => { toast('Κρατήθηκε.'); load(); }).catch(fail)))) : null,
             status === 'rejected' ? reasonRow(c) : null,
             changeBody(c, status),
             h('p', { class: 'fx-why' }, h('b', null, 'Γιατί: '), c.why),

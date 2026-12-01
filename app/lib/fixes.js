@@ -1154,6 +1154,11 @@ function compute() {
         if (EVIDENCE_FIELDS.has(c.field) && d.edited === undefined && ['approved', 'exported'].includes(d.status) && c.indep != null && c.indep < 2 && !(c.source && STRONG_KIND.has(c.source.kind)) && !([].concat(c.sources || []).some((x) => x && STRONG_KIND.has(x.kind))) && d.ack !== c.hash) {
           c.weakProof = { indep: c.indep, same: c.sameShop || [], at: d.at };
         }
+        // (1/12) the AI's shift looked at the approved title against its category and brand and found a contradiction:
+        // said here for a look («Κράτα την έγκριση» hides it) — it never changes anything, and is never proof by itself
+        if (c.field === 'name' && ['approved', 'exported'].includes(d.status) && d.ack !== c.hash) {
+          try { const rv = require('./aishift').reviewOf(c); if (rv && rv.ok === false) c.aiDoubt = { why: rv.why, model: rv.model, at: rv.at }; } catch (_) { /* no review yet */ }
+        }
       }
       out.push(c);
       if (c.twin != null && c.status !== 'rejected') { lead.push(c); leadKey.add(c.twin + ':' + c.field); }
@@ -1249,7 +1254,7 @@ function setReason(id, reason, by) {
 /** «Κράτα τη δική μου» on a newer finding: the person's value stays; this finding is not shown again (until it changes). */
 function ackReview(id) {
   const c = compute().items.find((x) => x.id === id);
-  if (!c || !(c.review || c.weakProof)) throw new Error('Δεν υπάρχει νέο εύρημα εδώ.');
+  if (!c || !(c.review || c.weakProof || c.aiDoubt)) throw new Error('Δεν υπάρχει νέο εύρημα εδώ.');
   store.update(KEY, {}, (d) => { if (d[id]) d[id].ack = c.hash; return d; });
   invalidate();
   return { ok: true };
@@ -1355,9 +1360,9 @@ function view(q) {
   }
   for (const c of all) if (c.status === 'approved') counts.sites[c.site]++;
   for (const f of BULK_FIELDS) counts.sureBy[f] = sureOf(f, site).length;
-  let list = all.filter((c) => (!site || c.site === site) && c.status === status && (!q.group || c.group === q.group) && (!origin || c.origin === origin) && (q.level !== 'high' || c.level === 'high') && (q.notApplied !== '1' || c.notApplied) && (!q.field || c.field === q.field) && (!q.proof || c.proof === q.proof)
+  let list = all.filter((c) => (!site || c.site === site) && c.status === status && (!q.group || c.group === q.group) && (!origin || c.origin === origin) && (q.level !== 'high' || c.level === 'high') && (q.notApplied !== '1' || c.notApplied) && (!q.field || c.field === q.field || (q.field === 'one' && ONE_BY_ONE.has(c.field))) && (!q.proof || c.proof === q.proof)
     // (29/11 master §3) a contradiction of an earlier decision · a newer finding on a value the person wrote
-    && (q.state !== 'contra' || (c.prior && c.prior.status !== 'rejected')) && (q.state !== 'review' || !!c.review));
+    && (q.state !== 'contra' || (c.prior && c.prior.status !== 'rejected')) && (q.state !== 'review' || !!c.review) && (q.state !== 'look' || !!(c.review || c.weakProof || c.aiDoubt)));
   if (q.q) { const t = U.foldKey(q.q).split(' ').filter(Boolean); list = list.filter((c) => { const h = U.foldKey(c.name + ' ' + (c.sku || '')); return t.every((x) => h.includes(x)); }); }
   // one card per product, the products with the most (and surest) changes first
   const by = new Map();
@@ -1375,7 +1380,25 @@ function view(q) {
     at: compute().at, cacheAt: compute().cacheAt, counts, total: cards.length, cards: withPriors(cards.slice((page - 1) * per, page * per).map((cd) => Object.assign({}, cd, { changes: cd.changes.map(withFrom) }))), groups: GROUPS, origins: ORIGINS, fields: FIELD, eanProof: EAN_PROOF,
     quality: ['sf', 'st'].filter((x) => compute().P.q[x]).map((x) => quality(x)),
     ai: !!(settings.all().localAI || {}).enabled,
+    plan: planOf(compute().items),
   };
+}
+/**
+ * (1/12 «οι διορθώσεις είναι λίγο χαοτικές, δεν μου τις ξεκαθαρίζει») The order of work, the same every time:
+ *   1. the sure ones, approved by kind with a preview · 2. what needs your eyes (contradictions, newer findings, one
+ *   source, the AI disagrees, not on the site) · 3. codes / EAN / prices one by one · 4. the rest, by group ·
+ *   5. the file for the site. Each step: how many, and where it opens (the filters of this screen).
+ */
+function planOf(items) {
+  const n = (f) => items.filter(f).length;
+  const look = (c) => c.status === 'approved' && !!(c.review || c.weakProof || c.aiDoubt);
+  return [
+    { id: 'sure', n: n((c) => c.status === 'pending' && c.level === 'high' && !ONE_BY_ONE.has(c.field)), label: 'Σίγουρες: έγκριση ανά είδος', how: 'Από κανόνες ή σίγουρη πηγή. Βλέπεις δείγμα και εγκρίνεις όλο το είδος μαζί.', go: { status: 'pending', level: 'high' } },
+    { id: 'look', n: n(look), label: 'Θέλουν τη ματιά σου', how: 'Εγκεκριμένες με νεότερο διαφορετικό εύρημα, με μία μόνο πηγή, ή όπου το AI διαφωνεί: κρατάς ή αλλάζεις.', go: { status: 'approved', state: 'look' } },
+    { id: 'one', n: n((c) => c.status === 'pending' && ONE_BY_ONE.has(c.field)), label: 'Κωδικοί, EAN, τιμές: ένα-ένα', how: 'Ποτέ μαζικά: κάθε ένα με την πηγή του.', go: { status: 'pending', field: 'one' } },
+    { id: 'rest', n: n((c) => c.status === 'pending' && c.level !== 'high' && !ONE_BY_ONE.has(c.field)), label: 'Οι υπόλοιπες, ανά ομάδα', how: 'Τίτλοι, περιεχόμενο, κατηγορίες, φωτογραφίες — διάλεξε ομάδα από τα κουμπιά.', go: { status: 'pending' } },
+    { id: 'file', n: n((c) => c.status === 'approved' && c.exportable !== false && !c.weakProof && !c.review), label: 'Αρχείο για το site', how: 'Τα εγκεκριμένα μπαίνουν στο site μόνο με το αρχείο (WooCommerce → Εισαγωγή).', go: { status: 'approved' } },
+  ];
 }
 
 // (a title approved, changed or refused teaches the shop's naming: lib/knowledge.js — written after the decision)
@@ -1566,6 +1589,13 @@ function exportGate(site, list) {
       if (!t.trim()) why = 'Κενός τίτλος.';
       else if (code.length >= 5 && t.split(/\s+/).some((w) => U.normSku(w) === code)) why = `Ο τίτλος γράφει τον κωδικό ${p.sku} (κανένας κωδικός σε τίτλο).`;
       else if (/[a-zα-ωάέήίόύώ]/.test(t)) why = 'Ο τίτλος έχει πεζά γράμματα (μόνο κεφαλαία).';
+    } else if (c.field === 'desc' && c.to && c.to.html && stripText(c.to.html).length >= 20) {
+      // (1/12, pack 10:20: «Διόπτρα Holosun…» approved as the heading of «ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN…» — the heading had
+      // followed a title PROPOSAL that was never approved) the heading must say the title the product will really have
+      const hd = descHeading(c.to.html);
+      const title = (items.find((x) => x.pid === c.pid && x.field === 'name' && typeof x.to === 'string') || {}).to || p.name;
+      if (hd && c.headingOnly && U.foldKey(hd.text) !== U.foldKey(title)) why = `Η επικεφαλίδα λέει «${hd.text}» αλλά ο τίτλος του προϊόντος μένει «${title}»: εγκρίνεις πρώτα τον τίτλο, ή απορρίπτεις αυτή την αλλαγή.`;
+      else if (hd && U.foldKey(hd.text) !== U.foldKey(title) && U.foldKey(hd.text).split(' ')[0] !== U.foldKey(title).split(' ')[0]) note = `Η επικεφαλίδα («${hd.text}») δεν λέει το ίδιο είδος με τον τίτλο («${title}»).`;
     } else if (c.field === 'images') {
       const k = c.site + ':' + c.pid;
       const bad = (c.to || []).filter((u) => { const x = checks[k + '|' + u]; return x && x.verdict === 'no' && BAD_PHOTO.has(x.category) && !(p.images || []).includes(u); });

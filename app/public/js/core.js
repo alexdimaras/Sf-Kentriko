@@ -868,7 +868,7 @@ function startSync(sites, full) {
 // ---------- router & shell ----------
 const NAV = [
   ['today', 'Σήμερα', 'today'], ['flow', 'Ροή εργασίας', 'bolt'], ['fixes', 'Διορθώσεις', 'fixes'], ['products', 'Προϊόντα', 'products'], ['checks', 'Έλεγχοι καταλόγου', 'checks'], ['health', 'Υγεία καταλόγου', 'checks'], ['new', 'Νέα προϊόντα', 'new'],
-  ['suppliers', 'Αντιπρόσωποι', 'suppliers'], ['market', 'Τιμές αγοράς', 'market'], ['learn', 'Ακρίβεια & εκμάθηση', 'check'], ['ai', 'AI: τι κάνει & βρίσκει', 'bolt'], ['settings', 'Ρυθμίσεις', 'settings'],
+  ['suppliers', 'Αντιπρόσωποι', 'suppliers'], ['market', 'Τιμές αγοράς', 'market'], ['learn', 'Ακρίβεια & εκμάθηση', 'check'], ['ai', 'AI: μίλα, τι κάνει & βρίσκει', 'bolt'], ['settings', 'Ρυθμίσεις', 'settings'],
 ];
 function parseHash() {
   const raw = location.hash.replace(/^#\/?/, '');

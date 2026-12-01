@@ -19,7 +19,7 @@ const ROLES = {
   vision: { label: 'Όραση', text: 'φωτογραφίες: ίδιο μοντέλο, ίδιο χρώμα, άλλη έκδοση, αξεσουάρ' },
 };
 // what each kind of question needs (the task names written in the AI's log)
-const TASK_ROLE = { queries: 'fast', attrs: 'fast', kind: 'fast', judge1: 'fast', judge: 'strong', suggest: 'strong', text: 'strong', describe: 'strong', translate: 'strong', learn: 'strong', photo: 'vision', vision: 'vision' };
+const TASK_ROLE = { chat: 'fast', review: 'fast', queries: 'fast', attrs: 'fast', kind: 'fast', judge1: 'fast', judge: 'strong', suggest: 'strong', text: 'strong', describe: 'strong', translate: 'strong', learn: 'strong', photo: 'vision', vision: 'vision' };
 const roleOf = (task) => TASK_ROLE[String(task || '')] || 'strong';
 
 // what is known of the models that suit this kind of computer (Ollama library, Q4 — the size is the download)

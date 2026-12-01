@@ -16,7 +16,8 @@
       const live = h('div');
       const results = h('div');
       const hard = h('div');
-      main.appendChild(head); main.appendChild(actions); main.appendChild(live); main.appendChild(results); main.appendChild(hard);
+      const chat = chatPanel();
+      main.appendChild(head); main.appendChild(chat); main.appendChild(actions); main.appendChild(live); main.appendChild(results); main.appendChild(hard);
 
       // ---- the state of the AI: on / off, the models, the eyes ----
       (async () => {
@@ -31,6 +32,45 @@
           s && s.error ? h('p', { class: 'faint', style: { margin: '6px 0 0' } }, s.error) : null,
           v && !v.ok && v.text ? h('p', { class: 'faint', style: { margin: '6px 0 0' } }, v.text) : null));
       })();
+
+      // ---- the AI's shift: what it works on, when, what is left (1/12 «κάθε πότε δουλεύει το AI και τι κάνει;») ----
+      const shift = h('div');
+      main.insertBefore(shift, actions);
+      const drawShift = () => GET('/api/ai/shift').then((v) => {
+        clear(shift);
+        const p = h('div', { class: 'panel stack s' }, h('div', { class: 'row', style: { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' } }, h('h2', { style: { margin: 0 } }, 'Η βάρδια του AI'),
+          btn('Μία παρτίδα τώρα', { cls: 'sm', icon: 'bolt' }, (e) => { const b = e.currentTarget; b.disabled = true; toast('Το AI δουλεύει μία παρτίδα…'); POST('/api/ai/shift/now').then((r) => { b.disabled = false; toast(r.waiting ? 'Περιμένει: ' + ((v.waiting || {}).why || r.waiting) : r.idle ? 'Τίποτα για το AI τώρα.' : `Έκανε ${r.did || 0}${r.doubt ? ' · αμφιβολία σε ' + r.doubt : ''}.`); drawShift(); drawLive(); }).catch((err) => { b.disabled = false; fail(err); }); })),
+          h('p', { class: 'faint', style: { margin: 0 } }, `Κάθε ${v.every}′, όσο επιτρέπεται (AI ανοιχτό, καμία βαριά εργασία, ο υπολογιστής ελεύθερος ή νύχτα): μία μικρή παρτίδα από την πρώτη δουλειά της σειράς που έχει κάτι. Το AI μόνο προσθέτει αμφιβολία — δεν εγκρίνει ποτέ.`));
+        if (v.waiting && v.waiting.why) p.appendChild(h('div', { class: 'note' }, '⏸ ' + v.waiting.why, h('span', { class: 'faint' }, ' · ' + fmt.ago(v.waiting.at))));
+        v.kinds.forEach((k, i) => p.appendChild(h('div', { class: 'fx-mini' },
+          h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } }, h('b', null, `${i + 1}. ${k.label}`),
+            h('span', { class: 'pill sm ' + (k.error ? 'warn' : k.left === 0 ? 'ok' : '') }, k.error ? 'σφάλμα' : k.left === 0 ? 'όλα ελεγμένα' : k.left != null ? `μένουν ${fmt.num(k.left)}` : 'δεν έχει ξεκινήσει')),
+          h('div', { class: 'faint' }, k.what),
+          k.at ? h('div', { class: 'faint', style: { fontSize: '12px' } }, `Τελευταία: ${fmt.ago(k.at)} · έκανε ${fmt.num(k.did || 0)}${k.doubt ? ` · αμφιβολία σε ${fmt.num(k.doubt)}` : ''} · σύνολο ${fmt.num(k.total || 0)}${k.model ? ' · ' + k.model : ''}${k.error ? ' · ' + k.error : ''}`) : null)));
+        shift.appendChild(p);
+      }).catch(() => {});
+      drawShift();
+
+      // ---- how much the AI has covered, area by area · the sites the research learned to leave out (1/12) ----
+      const cov = h('div');
+      main.insertBefore(cov, actions);
+      Promise.all([GET('/api/ai/coverage'), GET('/api/research/learned-sites').catch(() => [])]).then(([c, sites]) => {
+        const p = h('div', { class: 'panel stack s' }, h('h2', { style: { margin: 0 } }, 'Πόσα έχει καλύψει το AI'));
+        for (const a of c.areas) p.appendChild(h('div', { class: 'fx-mini' },
+          h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } }, h('b', null, a.label), h('span', { class: 'pill sm ' + (!a.total ? '' : a.pct >= 90 ? 'ok' : a.pct >= 40 ? '' : 'warn') }, a.total ? a.pct + '%' : '—')),
+          h('div', { class: 'bar', style: { height: '8px', background: 'var(--line-2)', borderRadius: '4px', overflow: 'hidden', margin: '6px 0' } }, h('i', { style: { display: 'block', height: '100%', width: a.pct + '%', background: a.pct >= 90 ? 'var(--ok, #3a7)' : 'var(--accent, #b77)' } })),
+          h('div', { class: 'faint' }, (!a.total ? 'Τίποτα να ελεγχθεί αυτή τη στιγμή.' : `${fmt.num(a.done)} από ${fmt.num(a.total)} ελεγμένα · μένουν ${fmt.num(a.left)}` + (a.left ? ` → ${fmt.plural(a.batches, 'παρτίδα', 'παρτίδες')} της βάρδιας (~${a.hours < 1 ? Math.max(1, Math.round(a.hours * 60)) + ' λεπτά' : String(a.hours).replace('.', ',') + ' ώρες'} όταν το PC είναι ελεύθερο)` : ' · όλα ελεγμένα')) + (a.note ? ' · ' + a.note : ''))));
+        const r = c.research;
+        if (r) p.appendChild(h('div', { class: 'fx-mini' },
+          h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } }, h('b', null, 'Έρευνα internet (το AI κρίνει τις αμφίβολες σελίδες της)'), h('span', { class: 'pill sm' }, r.pct + '%')),
+          h('div', { class: 'faint' }, `${fmt.num(r.total)} προϊόντα ερευνήθηκαν: ${fmt.num(r.complete)} πλήρη · ${fmt.num(r.partial)} μερικά · ${fmt.num(r.notFound)} δεν βρέθηκε το ίδιο · ${fmt.num(r.noResults)} καμία απάντηση μηχανών · ${fmt.num(r.failed)} απέτυχαν · ${fmt.num(r.waiting)} περιμένουν νέα έρευνα (όταν περάσει ο χρόνος τους ή λείπει κάτι).`),
+          h('div', { class: 'faint', style: { fontSize: '12px' } }, '% = πλήρη + μισά τα μερικά. «Δεν βρέθηκε» σημαίνει ότι κανένα άλλο κατάστημα δεν έδειξε το ίδιο ακριβώς προϊόν — ξαναψάχνεται αργότερα.')));
+        const ls = h('details', { class: 'lv-more' }, h('summary', null, `Μάθηση sites: ${fmt.num(sites.length)} sites εκτός έρευνας για 14 μέρες`),
+          h('p', { class: 'faint', style: { margin: '6px 0' } }, 'Από κάθε έρευνα το πρόγραμμα μετρά τι έδωσε κάθε site. Όσα δεν έδωσαν ποτέ σελίδα προϊόντος (φόρουμ, περιοδικά, σελίδες αναζήτησης) ή μπλοκάρουν κάθε ανάγνωση (Cloudflare, 403) δεν ανοίγουν για 14 μέρες — έτσι οι σελίδες της έρευνας πάνε σε καταστήματα που έχουν το προϊόν. Ο κατασκευαστής, οι αντιπρόσωποι και οι γνωστοί ανταγωνιστές ανοίγουν πάντα.'),
+          sites.length ? h('ul', { class: 'lv-steps' }, sites.slice(0, 60).map((x) => h('li', { class: 'lv-st' }, h('span', { class: 'lv-st-t' }, h('b', null, x.host), ` — ${x.why === 'blocked' ? `μπλοκάρει (${x.blocked} φορές)` : `καμία σελίδα προϊόντος (${x.notProduct} σελίδες)`} · ξανά από ${new Date(x.skipUntil).toLocaleDateString('el-GR')}`)))) : h('p', { class: 'faint' }, 'Κανένα ακόμα: μαζεύονται από τις επόμενες έρευνες.'));
+        p.appendChild(ls);
+        clear(cov).appendChild(p);
+      }).catch(() => {});
 
       // ---- buttons: research with the AI ----
       actions.appendChild(actionsPanel(() => { drawLive(); drawResults(); }));
@@ -66,6 +106,51 @@
       if (App.aiHard) await App.aiHard(hard);
     },
   };
+
+  /** «Μίλα στο AI»: a sentence → what would happen → «Επιβεβαίωση» (nothing changes before it). */
+  function chatPanel() {
+    const p = h('div', { class: 'panel stack s' }, h('h2', { style: { margin: 0 } }, 'Μίλα στο AI'),
+      h('p', { class: 'faint', style: { margin: 0 } }, 'Γράψε μια οδηγία με δικά σου λόγια. Το πρόγραμμα δείχνει τι θα γίνει και πόσα προϊόντα αγγίζει· τίποτα δεν αλλάζει πριν πατήσεις «Επιβεβαίωση», και οι τίτλοι έρχονται πάντα για έγκριση στις Διορθώσεις.'));
+    const log = h('div', { class: 'chat-log', style: { display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '420px', overflowY: 'auto' } });
+    const inp = h('textarea', { rows: 2, placeholder: 'π.χ. «Δεν θα χρησιμοποιούμε τη λέξη διόπτρα, θα χρησιμοποιούμε οπτικό βοήθημα»', style: { width: '100%', resize: 'vertical' } });
+    const ex = h('div', { class: 'row tight', style: { flexWrap: 'wrap', gap: '6px' } });
+    const bubble = (x) => {
+      const me = h('div', { style: { alignSelf: 'flex-end', maxWidth: '90%', background: 'var(--accent-soft, rgba(0,0,0,.06))', borderRadius: '12px', padding: '8px 10px', overflowWrap: 'anywhere' } }, x.text);
+      const reply = h('div', { style: { alignSelf: 'flex-start', maxWidth: '95%', border: '1px solid var(--line-2)', borderRadius: '12px', padding: '8px 10px', overflowWrap: 'anywhere' } },
+        h('div', null, String(x.reply || '').split('**').map((t, i) => (i % 2 ? h('b', null, t) : t))),
+        x.how ? h('div', { class: 'faint', style: { fontSize: '12px', marginTop: '4px' } }, 'Κατάλαβε με: ' + x.how) : null);
+      if (x.proposal && x.state === 'waiting') reply.appendChild(h('div', { class: 'row tight', style: { marginTop: '6px', flexWrap: 'wrap' } },
+        btn('Επιβεβαίωση', { cls: 'sm primary', icon: 'check' }, () => POST('/api/assistant/confirm', { id: x.id }).then((r) => { toast(r.done || 'Έγινε.'); draw(); }).catch(fail)),
+        btn('Άκυρο', { cls: 'sm ghost' }, () => POST('/api/assistant/cancel', { id: x.id }).then(draw).catch(fail))));
+      else if (x.proposal) reply.appendChild(h('div', { class: 'faint', style: { marginTop: '4px' } }, x.state === 'done' ? '✓ ' + (x.done || 'Έγινε') : 'Ακυρώθηκε'));
+      if ((x.products || []).length) reply.appendChild(h('div', { class: 'stack s', style: { marginTop: '6px' } }, x.products.map((pr) => h('div', { class: 'row tight', style: { flexWrap: 'wrap', gap: '6px' } }, h('span', { style: { flex: '1 1 200px' } }, pr.name, h('span', { class: 'faint' }, ' · ' + siteName(pr.site))),
+        btn('Έρευνα', { cls: 'sm primary', icon: 'search' }, (e) => { const b = e.currentTarget; b.disabled = true; POST('/api/codes/find', { site: pr.site, id: pr.id, mode: 'full' }).then((job) => watchJob(job, { done: () => { b.disabled = false; toast('Η έρευνα τελείωσε: οι λύσεις είναι στην καρτέλα του προϊόντος.'); App.openProduct(pr.site, pr.id); } })).catch((err) => { b.disabled = false; fail(err); }); }),
+        btn('Άνοιγμα', { cls: 'sm ghost' }, () => App.openProduct(pr.site, pr.id))))));
+      if (x.link) reply.appendChild(h('div', { style: { marginTop: '6px' } }, btn(x.link.label, { cls: 'sm ghost', icon: 'arrow' }, () => App.go(x.link.view))));
+      return [me, reply];
+    };
+    const draw = async () => {
+      let r; try { r = await GET('/api/assistant', { n: 20 }); } catch (e) { clear(log).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
+      clear(log);
+      if (!r.items.length) log.appendChild(h('p', { class: 'faint', style: { margin: 0 } }, 'Καμία συζήτηση ακόμα.'));
+      for (const x of r.items) for (const el of bubble(x)) log.appendChild(el);
+      log.scrollTop = log.scrollHeight;
+      if (!ex.childNodes.length) for (const t of r.examples || []) ex.appendChild(h('button', { type: 'button', class: 'chip', onclick: () => { inp.value = t; inp.focus(); } }, t));
+    };
+    const send = async () => {
+      const text = inp.value.trim();
+      if (!text) return;
+      sendBtn.disabled = true;
+      try { await POST('/api/assistant/say', { text }); inp.value = ''; } catch (e) { fail(e); }
+      sendBtn.disabled = false;
+      draw();
+    };
+    const sendBtn = btn('Αποστολή', { cls: 'primary', icon: 'arrow' }, send);
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+    p.appendChild(log); p.appendChild(inp); p.appendChild(h('div', { class: 'row', style: { justifyContent: 'flex-end' } }, sendBtn)); p.appendChild(ex);
+    draw();
+    return p;
+  }
 
   /** The AI's checks of the price matches (accuracy.aiRound): what it said for which product / shop. */
   function matchesPanel(rows) {

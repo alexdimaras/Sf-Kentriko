@@ -122,21 +122,84 @@ W('settings', { firstRunDone: true });
   const ai = require(APP + '/lib/airesearch');
   ok(/ΑΔΙΑΒΡΟΧΟ ΜΠΟΥΦΑΝ PENTAGON ORION/.test(ai.suggestPrompt ? ai.suggestPrompt(Object.assign({}, hy, { catNames: [] }), '-') : ''), 'the AI\'s question carries the approved examples of the category and the shop\'s words');
 
-  section('Ίδιο είδος, δύο ονόματα: ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ = ΔΙΟΠΤΡΑ (ένα κοινό όνομα)');
-  const o1 = ck.titleFix(byName('ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HS407K X2'), ck.titleContext('sf'));
-  ok(o1.fix === 'ΔΙΟΠΤΡΑ HOLOSUN HS407K X2' && o1.steps.some((x) => x.kind === 'term' && /κοινό όνομα/.test(x.why) && x.level === 'medium'), '«ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HS407K X2» → «ΔΙΟΠΤΡΑ HOLOSUN HS407K X2» (a proposal for a look, named the owner\'s rule)', JSON.stringify(o1));
-  const o2 = ck.titleFix(byName('ΟΠΤΙΚO ΒΟHΘΗΜΑ HOLOSUN HE507COMP-GR'), ck.titleContext('sf'));
-  ok(o2.fix === 'ΔΙΟΠΤΡΑ HOLOSUN HE507COMP-GR', 'with Latin O / H inside the Greek words: mended first, then the common name', o2.fix);
-  ok(!/^ΔΙΟΠΤΡΑ/.test(ck.titleFix(byName('ΣΤΟΧΑΣΤΡΟ ΟΠΤΙΚΗΣ ΙΝΑΣ HI-VIZ MPB SNAP-ON'), ck.titleContext('sf')).fix) && ck.titleFix(byName('ΣΚΟΠΕΥΤΙΚΗ ΔΙΟΠΤΡΑ STEINER M5XI 5-25X56'), ck.titleContext('sf')).fix.startsWith('ΣΚΟΠΕΥΤΙΚΗ ΔΙΟΠΤΡΑ'), '«ΟΠΤΙΚΗΣ ΙΝΑΣ» (fibre optic) and «ΣΚΟΠΕΥΤΙΚΗ ΔΙΟΠΤΡΑ» are untouched');
-  const fl = K.flip('o-dioptra', 'alex');
-  const o3 = ck.titleFix(byName('ΔΙΟΠΤΡΑ VORTEX VENOM 1-6X24 SFP'), ck.titleContext('sf'));
-  ok(fl.flipped && o3.fix === 'ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ VORTEX VENOM 1-6X24 SFP' && !/^ΔΙΟΠΤΡΑ/.test(ck.titleFix(byName('ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HS407K X2'), ck.titleContext('sf')).fix), 'the other way round, one button: «ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ» is the common name (both rules, singular and plural, turn)', JSON.stringify(o3));
-  K.flip('o-dioptra', 'alex');
-  ok(ck.titleFix(byName('ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HS407K X2'), ck.titleContext('sf')).fix.startsWith('ΔΙΟΠΤΡΑ'), '…and back');
+  section('Ίδιο είδος, δύο ονόματα: ΔΙΟΠΤΡΑ → ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ (ένα κοινό όνομα, απόφαση 1/12)');
+  const tf = (n) => ck.titleFix(byName(n), ck.titleContext('sf'));
+  const o1 = tf('ΔΙΟΠΤΡΑ VORTEX VENOM 1-6X24 SFP');
+  ok(o1.fix === 'ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ VORTEX VENOM 1-6X24 SFP' && o1.steps.some((x) => x.kind === 'term' && x.level === 'medium'), '«ΔΙΟΠΤΡΑ VORTEX VENOM …» → «ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ VORTEX VENOM …» (πρόταση για έγκριση, με τον κανόνα του ιδιοκτήτη)', JSON.stringify(o1));
+  ok(tf('ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HS407K X2').fix === 'ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HS407K X2', 'όσα γράφουν ήδη ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ μένουν όπως είναι');
+  ok(tf('ΟΠΤΙΚO ΒΟHΘΗΜΑ HOLOSUN HE507COMP-GR').fix === 'ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HE507COMP-GR', 'με λατινικά O / H μέσα στις ελληνικές λέξεις: διορθώνονται τα γράμματα');
+  ok(!/^ΟΠΤΙΚΟ/.test(tf('ΣΤΟΧΑΣΤΡΟ ΟΠΤΙΚΗΣ ΙΝΑΣ HI-VIZ MPB SNAP-ON').fix) && tf('ΣΚΟΠΕΥΤΙΚΗ ΔΙΟΠΤΡΑ STEINER M5XI 5-25X56').fix.startsWith('ΣΚΟΠΕΥΤΙΚΗ ΔΙΟΠΤΡΑ'), '«ΟΠΤΙΚΗΣ ΙΝΑΣ» και «ΣΚΟΠΕΥΤΙΚΗ ΔΙΟΠΤΡΑ» δεν αγγίζονται');
+  const fl = K.flip('o-optiko', 'alex');
+  ok(fl.flipped && tf('ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HS407K X2').fix === 'ΔΙΟΠΤΡΑ HOLOSUN HS407K X2', 'ανάποδα με ένα κουμπί: κοινό όνομα η ΔΙΟΠΤΡΑ');
+  K.flip('o-optiko', 'alex');
+  ok(tf('ΔΙΟΠΤΡΑ VORTEX VENOM 1-6X24 SFP').fix.startsWith('ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ'), '…και πίσω');
+
+  {
+    // (pack 1/12: «Διόπτρα Holosun…» approved as the heading of «ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN…») the heading = the REAL title
+    const FX = require(APP + '/lib/fixes');
+    const hp = byName('ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HS407K X2');
+    const dc = { id: 'sf:' + hp.id + ':desc', site: 'sf', pid: hp.id, name: hp.name, field: 'desc', label: 'Περιγραφή', headingOnly: true, to: { html: '<h2>Διόπτρα Holosun HS407K X2</h2><p>Ανοιχτού τύπου σκοπευτικό για πιστόλια, με μεγάλο παράθυρο.</p>' } };
+    const g1 = FX.exportGate('sf', [dc]);
+    ok(g1.blocked.length === 1 && /τίτλος του προϊόντος μένει/.test(g1.blocked[0].why), 'επικεφαλίδα που λέει άλλο από τον τίτλο που θα έχει το προϊόν: δεν μπαίνει στο αρχείο', JSON.stringify(g1.blocked));
+    const g2 = FX.exportGate('sf', [dc, { id: 'sf:' + hp.id + ':name', site: 'sf', pid: hp.id, name: hp.name, field: 'name', label: 'Τίτλος', to: 'ΔΙΟΠΤΡΑ HOLOSUN HS407K X2' }]);
+    ok(!g2.blocked.some((x) => x.field === 'desc'), '…με εγκεκριμένο και τον τίτλο που λέει: μπαίνει', JSON.stringify(g2.blocked));
+  }
+
+  section('Βοηθός: «μιλάω στο AI» — καταλαβαίνει, δείχνει τι θα γίνει, περιμένει «Επιβεβαίωση»');
+  const AS = require(APP + '/lib/assistant');
+  const it1 = AS.parse('Δεν θα χρησιμοποιούμε από εδώ και πέρα τη λέξη διόπτρα, θα χρησιμοποιούμε οπτικό βοήθημα');
+  ok(it1 && it1.action === 'term' && it1.from === 'ΔΙΟΠΤΡΑ' && it1.to === 'ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ', 'η φράση του ιδιοκτήτη, χωρίς AI: ΔΙΟΠΤΡΑ → ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ', JSON.stringify(it1));
+  ok(JSON.stringify(AS.parse('αντί για σήμα γράφε διακριτικό')) === JSON.stringify({ action: 'term', from: 'ΣΗΜΑ', to: 'ΔΙΑΚΡΙΤΙΚΟ' }) && AS.parse('Γκέτες αντί για gaiters').to === 'ΓΚΕΤΕΣ', '«αντί για Χ γράφε Υ» και «Υ αντί για Χ»');
+  ok(AS.parse('PATCH σημαίνει διακριτικό').action === 'foreign' && AS.parse('Η MIL-TEC και η MILTEC είναι ίδια μάρκα').action === 'brand_same' && AS.parse('Ψάξε το HS407K').q === 'HS407K' && AS.parse('Πόσα προϊόντα δεν έχουν EAN;').action === 'count', 'ξένη λέξη, μάρκες, έρευνα, ερώτηση');
+  ok(AS.parse('καλημέρα τι καιρό έχει') === null, 'ό,τι δεν είναι οδηγία: στο AI (ή «δεν κατάλαβα»), ποτέ μια τυχαία ενέργεια');
+  const say1 = await AS.say('Δεν θα χρησιμοποιούμε τη λέξη διόπτρα, θα χρησιμοποιούμε οπτικό βοήθημα', 'alex');
+  ok(say1.reply && /ισχύει ήδη/.test(say1.reply) && !say1.proposal, 'ήδη κοινό όνομα το ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ: «ισχύει ήδη», τίποτα δεν αλλάζει', JSON.stringify(say1));
+  const say2 = await AS.say('Από εδώ και πέρα δεν θα γράφουμε οπτικό βοήθημα, θα γράφουμε διόπτρα', 'alex');
+  ok(say2.proposal && say2.proposal.kind === 'term' && say2.proposal.flip === 'o-optiko' && say2.state === 'waiting' && /τίτλους/.test(say2.reply), 'ανάποδα: πρόταση που γυρίζει τον κανόνα (όχι δύο κανόνες που μάχονται) — περιμένει επιβεβαίωση', JSON.stringify(say2));
+  ok(tf('ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HS407K X2').fix.startsWith('ΟΠΤΙΚΟ'), 'πριν την «Επιβεβαίωση»: τίποτα δεν άλλαξε');
+  const cf1 = AS.confirm(say2.id, 'alex');
+  ok(cf1.ok && tf('ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HS407K X2').fix === 'ΔΙΟΠΤΡΑ HOLOSUN HS407K X2', 'μετά: οι τίτλοι προτείνονται με το νέο κοινό όνομα (για έγκριση)', JSON.stringify(cf1));
+  K.flip('o-optiko', 'alex');
+  let twice = null; try { AS.confirm(say2.id, 'alex'); } catch (e) { twice = e; }
+  ok(twice && /ήδη/.test(twice.message), 'η ίδια επιβεβαίωση δεν εκτελείται δύο φορές');
+  const say3 = await AS.say('Αντί για ΓΚΕΤΑ γράφε ΓΑΙΤΕΣ', 'alex');
+  AS.confirm(say3.id, 'alex');
+  const say4 = await AS.say('Αντί για ΓΑΙΤΕΣ γράφε ΓΚΕΤΑ', 'alex');
+  AS.confirm(say4.id, 'alex');
+  const g = K.terms();
+  ok(g.preferred.get('ΓΑΙΤΕΣ') && g.preferred.get('ΓΑΙΤΕΣ').to === 'ΓΚΕΤΑ' && !g.preferred.get('ΓΚΕΤΑ'), 'κανόνας του ανθρώπου ανάποδα: ο παλιός φεύγει (ποτέ Χ→Υ και Υ→Χ μαζί)');
+
   const mk = require(APP + '/lib/market');
   const cmp = (ours, theirs) => { const c = { n: theirs, b: 'HOLOSUN', p: 300 }; return mk.compare(mk.features({ name: ours, brand: 'HOLOSUN', sku: '', price: 300 }), c, mk.candFeatures(c)); };
   const c1 = cmp('ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HS407K X2', 'ΔΙΟΠΤΡΑ HOLOSUN HS407K X2');
   ok(c1.match === 'exact' && cmp('ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN HS407K X2', 'ΘΗΚΗ HOLOSUN HS407K X2').match !== 'exact', 'price research: «ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ X» = «ΔΙΟΠΤΡΑ X» (one kind); a pouch for it is not', JSON.stringify(c1));
+
+  section('Βάρδια AI: ελέγχει τους εγκεκριμένους τίτλους για αντιφάσεις (μόνο αμφιβολία, ποτέ αλλαγή)');
+  {
+    const SH = require(APP + '/lib/aishift');
+    const FX = require(APP + '/lib/fixes');
+    const LA = require(APP + '/lib/localai');
+    const w0 = await SH.tick();
+    ok(w0.waiting === 'off' && /κλειστό/.test(SH.view().waiting.why), 'AI κλειστό: η βάρδια περιμένει και λέει γιατί', JSON.stringify(w0));
+    const pv = byName('POWERBANK TRACER 30000MAH 2A ΜΑΥΡΟ');
+    FX.setManual('sf', pv.id, 'name', 'ΜΠΟΥΦΑΝ TRACER 30000MAH 2A ΜΑΥΡΟ', 'alex'); // a slip: a power bank titled as a jacket
+    const keep = { a: LA.askJson, m: LA.modelFor }; const asked = [];
+    LA.modelFor = async () => 'qwen2.5:3b';
+    LA.askJson = async (prompt) => { asked.push(prompt); return { data: /ΜΠΟΥΦΑΝ/.test(prompt) && /POWER BANKS/.test(prompt) ? { consistent: false, why: 'Ο τίτλος λέει μπουφάν, η κατηγορία power banks.' } : { consistent: true, why: '' }, model: 'qwen2.5:3b' }; };
+    FX.invalidate();
+    const r = await SH.reviewRound(20);
+    LA.askJson = keep.a; LA.modelFor = keep.m;
+    ok(r.looked >= 1 && r.doubt === 1 && asked.some((x) => /Κατηγορίες: POWER BANKS/.test(x)), 'ο εγκεκριμένος τίτλος ελέγχεται με την κατηγορία και τη μάρκα του προϊόντος', JSON.stringify(r));
+    FX.invalidate();
+    const c = FX.compute().items.find((x) => x.pid === pv.id && x.field === 'name');
+    ok(c && c.aiDoubt && /μπουφάν/.test(c.aiDoubt.why) && c.status === 'approved', '«Το AI διαφωνεί» στις Διορθώσεις — η έγκριση μένει όπως είναι', JSON.stringify(c && c.aiDoubt));
+    ok(SH.reviewPool().every((x) => x.id !== c.id), 'ο ίδιος τίτλος δεν ξαναρωτιέται (μόνο αν αλλάξει)');
+    const cov = SH.coverage();
+    const rv = cov.areas.find((x) => x.id === 'review');
+    ok(rv && rv.total >= 1 && rv.done >= 1 && rv.pct === Math.round((100 * rv.done) / rv.total) && cov.areas.some((x) => x.id === 'photos') && cov.areas.some((x) => x.id === 'matches'), 'κάλυψη ανά τομέα: φωτογραφίες, τίτλοι, αντιστοιχίες — πόσα, πόσα ελέγχθηκαν, %, πόσες παρτίδες μένουν', JSON.stringify(cov.areas));
+    FX.ackReview(c.id); FX.invalidate();
+    ok(!FX.compute().items.find((x) => x.id === c.id).aiDoubt, '«Είναι σωστό, κράτα το»: δεν ξαναεμφανίζεται');
+  }
 
   section('Μαθαίνει από τις αλλαγές τίτλων με το χέρι → κανόνας');
   ok(JSON.stringify(K.substitution('ΘΗΚΗ ΠΙΣΤΟΛΙΟΥ ΑΡΙΣΤΕΡΗ X', 'ΘΗΚΗ ΟΠΛΟΥ ΑΡΙΣΤΕΡΗ X')) === JSON.stringify({ from: 'ΠΙΣΤΟΛΙΟΥ', to: 'ΟΠΛΟΥ', lead: false }) && K.substitution('A B', 'Γ Δ Ε Ζ') === null && K.substitution('ΣΑΚΙΔΙΟ X 20L', 'ΣΑΚΙΔΙΟ X 25L') === null, 'the words a title replaced (never a whole new title, never a number)');

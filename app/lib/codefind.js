@@ -456,9 +456,56 @@ function normUrl(u) {
     return (x.origin + x.pathname.replace(/\/+$/, '') + (x.search || '')).toLowerCase();
   } catch (_) { return String(u || '').toLowerCase(); }
 }
+// ---------- what each site gave in earlier researches (1/12) ----------
+// From the pages of every research: per site, how many were the same / another product (a product page at all), not a
+// product page, blocked (Cloudflare, 403, «Just a moment») or failed. A site whose pages are never product pages (a
+// forum, a magazine, a search page) or that blocks every reading is left out of the next researches for 14 days, then
+// tried again (a site may change). The maker / supplier / known competitors are never left out (codefind loop).
+const HOSTS_KEY = 'research-hosts';
+const BLOCKED_RX = /cloudflare|just a moment|403|μπλόκαρε|δεν επιτρέπει|captcha|1015|429/i;
+function learnHosts(traces) {
+  const add = new Map();
+  for (const t of Object.values(traces || {})) for (const p of (t && t.pages) || []) {
+    if (!p || !p.host) continue;
+    const e = add.get(p.host) || { product: 0, notProduct: 0, blocked: 0, failed: 0 };
+    if (['same', 'other', 'similar', 'family'].includes(p.outcome)) e.product++;
+    else if (p.outcome === 'not_product' || p.outcome === 'no_data') e.notProduct++;
+    else if (p.outcome === 'error') { if (BLOCKED_RX.test(p.why || '')) e.blocked++; else e.failed++; }
+    add.set(p.host, e);
+  }
+  if (!add.size) return 0;
+  store.update(HOSTS_KEY, {}, (d) => {
+    d.hosts = d.hosts || {};
+    const now = U.nowIso();
+    for (const [h, e] of add) {
+      const x = d.hosts[h] = d.hosts[h] || { product: 0, notProduct: 0, blocked: 0, failed: 0 };
+      for (const k of Object.keys(e)) x[k] = (x[k] || 0) + e[k];
+      x.at = now;
+      // a product page found: it gives products — nothing to hold against it
+      if (e.product) { x.notProduct = Math.min(x.notProduct, 2); x.blocked = 0; delete x.skipUntil; }
+      const why = x.product ? '' : x.blocked >= 3 ? 'blocked' : x.notProduct >= 5 ? 'not_product' : '';
+      if (why && !x.skipUntil) { x.skipUntil = new Date(Date.now() + 14 * 864e5).toISOString(); x.why = why; }
+    }
+    // the oldest go when there are too many (the screen and the payload stay small)
+    const keys = Object.keys(d.hosts);
+    if (keys.length > 6000) for (const k of keys.sort((a, b) => String(d.hosts[a].at).localeCompare(String(d.hosts[b].at))).slice(0, keys.length - 6000)) delete d.hosts[k];
+    return d;
+  });
+  return add.size;
+}
+/** The sites left out now → { skip: [hosts], view: [{ host, why, until, … }] } */
+function hostAdvice(now) {
+  const t = now || Date.now();
+  const d = (store.read(HOSTS_KEY, null) || {}).hosts || {};
+  const view = [];
+  for (const [h, x] of Object.entries(d)) if (x.skipUntil && new Date(x.skipUntil).getTime() > t) view.push(Object.assign({ host: h }, x));
+  view.sort((a, b) => (b.notProduct + b.blocked) - (a.notProduct + a.blocked));
+  return { skip: view.map((x) => x.host).slice(0, 2000), view };
+}
+
 // pages that are never a product: the shop's search, tags, blog posts, files
 // (29/11: and the shops' categories, brands, collections without a product — a list is never «the same product»)
-const NOT_PRODUCT = /[?&](s|q|search|query|keyword)=|\/(search|tag|tags|blog|news|article|articles|product-category|product-tag|categor(y|ies)|kategori[a-z]*|brands?|manufacturers?|marka|markes)(\/|$)|\/collections\/[^/]+\/?$|route=product\/(category|manufacturer|search)|\.(pdf|jpe?g|png|webp|gif|zip|docx?|xlsx?)$/i;
+const NOT_PRODUCT = /[?&](s|q|search|query|keyword)=|\/(showthread|viewtopic)\.php|\/(forums?|threads?|topics?|questions?|community|discussions?|wiki|search|tag|tags|blog|news|article|articles|product-category|product-tag|categor(y|ies)|kategori[a-z]*|brands?|manufacturers?|marka|markes)(\/|$)|\/collections\/[^/]+\/?$|route=product\/(category|manufacturer|search)|\.(pdf|jpe?g|png|webp|gif|zip|docx?|xlsx?)$/i;
 
 /**
  * What kind of site a host is: own · competitor · supplier · maker · marketplace · irrelevant · shop (a shop not on our
@@ -714,6 +761,12 @@ async function lookUp(it, io) {
       // our own sites, marketplaces and unrelated sites: recorded, not read
       if (cls === 'own' || cls === 'marketplace' || cls === 'irrelevant') { tried.add(nu); rec.open = cls; continue; }
       if (NOT_PRODUCT.test(r.url)) { tried.add(nu); rec.open = 'όχι σελίδα προϊόντος'; continue; }
+      // (1/12, pack 10:20: «Δεν βρέθηκε το go» ×5) an address without a real site name is never opened
+      if (!host.includes('.') && !(process.env.SFK_ALLOW_PRIVATE === '1' && host === 'localhost')) { tried.add(nu); rec.open = 'όχι διεύθυνση site'; continue; }
+      // (1/12: 60% of the pages opened were not a product, or blocked) a site LEARNED from earlier researches to give no
+      // product pages, or to block every reading (Cloudflare / 403), is not opened again for a while — the maker, a
+      // supplier and a known competitor are always opened
+      if (io.learnedSkip && io.learnedSkip.has(host) && !['maker', 'supplier', 'competitor'].includes(cls)) { tried.add(nu); sum.learnedSkip = (sum.learnedSkip || 0) + 1; rec.open = 'το site δεν δίνει σελίδες προϊόντων / μπλοκάρει (μάθηση)'; continue; }
       // a site that did not answer twice a little while ago (this computer): not tried again for half an hour
       if (io.skipHost && io.skipHost(host)) { tried.add(nu); rec.open = 'το site δεν απαντούσε πριν από λίγο'; continue; }
       // a price comparison: only its page of ONE product, one per product (its lists and categories are not read)
@@ -944,6 +997,7 @@ function save(results) {
   for (const [k, t] of Object.entries(traces)) (byShard[shardOf(k)] = byShard[shardOf(k)] || {})[k] = t;
   // (30/11) every page the AI judged → «Τι βρίσκει το AI» (the last 300)
   try { require('./aiactivity').fromTraces(traces); } catch (_) { /* the screen never stops the saving */ }
+  try { learnHosts(traces); } catch (e) { console.error('research hosts:', e.message); }
   for (const [shard, items] of Object.entries(byShard)) {
     store.update(shard, {}, (t) => {
       t.items = t.items || {}; t.order = (t.order || []).filter((k) => !items[k]);
@@ -1216,4 +1270,4 @@ function status() {
   return { looked: all.filter((e) => !FAILED.has(e.status)).length, withCode: all.filter((e) => (e.hits || []).length).length, waiting: candidates(2000).length, byStatus: by, failed: all.filter((e) => FAILED.has(e.status)).length, sites: Object.keys(d.shops).length };
 }
 
-module.exports = { backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };
+module.exports = { learnHosts, hostAdvice, HOSTS_KEY, backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };

@@ -1,0 +1,168 @@
+'use strict';
+// SF Κέντρο — Η ΒΑΡΔΙΑ ΤΟΥ AI (1/12: «κάθε πότε δουλεύει το AI και τι κάνει; … βλέπω μια εφαρμογή λίγο στάσιμη»).
+//
+// Πριν: μία φορά κάθε 3 ώρες, 15 αντιστοιχίες + 12 φωτογραφίες. Τώρα: κάθε 5′, ΟΣΟ επιτρέπεται (το τοπικό AI ανοιχτό,
+// καμία βαριά εργασία, και ο υπολογιστής με το μοντέλο ελεύθερος / νύχτα κατά το «Πότε στο φουλ» του), μία μικρή παρτίδα
+// από την πρώτη δουλειά της σειράς που έχει κάτι να κάνει:
+//   1. photos  — οι φωτογραφίες που περιμένουν στις Διορθώσεις (όραση: σωστό / άλλο χρώμα / αξεσουάρ…)
+//   2. review  — οι ΕΓΚΕΚΡΙΜΕΝΟΙ τίτλοι: λέει ο τίτλος το ίδιο είδος με την κατηγορία και τη μάρκα του προϊόντος;
+//                (αντίφαση → «Το AI διαφωνεί» στις Διορθώσεις, για ματιά· ποτέ αλλαγή μόνο του)
+//   3. matches — δεύτερη γνώμη στις αντιστοιχίες της έρευνας τιμών (Ακρίβεια & εκμάθηση)
+// Ό,τι κάνει / γιατί περιμένει / τι μένει: στη σελίδα «AI» (view()). Το AI μόνο προσθέτει αμφιβολία· δεν εγκρίνει.
+const store = require('./store');
+const U = require('./util');
+
+const KEY = 'ai-shift';
+const REVIEW = 'ai-review';
+const EVERY_MS = Number(process.env.SFK_AI_SHIFT_MS) || 5 * 60000;
+const KINDS = [
+  { id: 'photos', label: 'Φωτογραφίες που περιμένουν', what: 'Η «όραση» κοιτάζει κάθε προτεινόμενη φωτογραφία: σωστό προϊόν, άλλο χρώμα, αξεσουάρ, συσκευασία, διπλή.' },
+  { id: 'review', label: 'Έλεγχος εγκεκριμένων τίτλων', what: 'Λέει ο εγκεκριμένος τίτλος το ίδιο είδος με την κατηγορία και τη μάρκα; Αντίφαση → «Το AI διαφωνεί» στις Διορθώσεις.' },
+  { id: 'matches', label: 'Αντιστοιχίες τιμών', what: 'Δεύτερη γνώμη: είναι πράγματι το ίδιο προϊόν στο άλλο κατάστημα; Όπου διαφωνεί, το βλέπεις στη σελίδα AI.' },
+];
+let deps = null, timer = null, busy = false;
+
+function data() { return store.read(KEY, null) || { kinds: {}, last: null }; }
+function note(id, row) { store.update(KEY, { kinds: {} }, (d) => { d.kinds = d.kinds || {}; d.kinds[id] = Object.assign({}, d.kinds[id], row); d.last = Object.assign({ kind: id }, row); return d; }); }
+function waiting(why) { store.update(KEY, { kinds: {} }, (d) => { d.waiting = { why, at: U.nowIso() }; return d; }); }
+
+// ---------- 2. the approved titles against their product ----------
+const SCHEMA = { type: 'object', properties: { consistent: { type: 'boolean' }, why: { type: 'string' } }, required: ['consistent', 'why'] };
+const clean = (o) => (o && typeof o.consistent === 'boolean' ? { consistent: o.consistent, why: String(o.why || '').slice(0, 200) } : null);
+function reviewPool() {
+  const fixes = require('./fixes');
+  const done = (store.read(REVIEW, null) || {}).items || {};
+  return fixes.compute().items.filter((c) => c.field === 'name' && (c.status === 'approved' || c.status === 'exported') && typeof c.to === 'string' && !(done[c.id] && done[c.id].hash === hashOf(c)));
+}
+const hashOf = (c) => U.foldKey(String(c.to || '')).slice(0, 200);
+// the product's category paths (the site's own names), also when the catalog keeps only their ids
+function catsOf(site, p) {
+  if ((p.catNames || []).length) return p.catNames;
+  try { const idx = require('./catalog').categoryIndex(site); return (p.cats || []).map((id) => idx.pathOf(id).join(' > ')).filter(Boolean); } catch (_) { return []; }
+}
+function promptOf(c, p) {
+  return `Κατάστημα στρατιωτικών / κυνηγετικών ειδών. Έλεγξε αν ο ΤΙΤΛΟΣ ενός προϊόντος λέει το ίδιο ΕΙΔΟΣ προϊόντος με την ΚΑΤΗΓΟΡΙΑ του και τη ΜΑΡΚΑ του.
+Αντίφαση είναι μόνο κάτι ξεκάθαρο (π.χ. τίτλος «ΦΑΚΟΣ …» σε κατηγορία «ΜΑΧΑΙΡΙΑ», ή άλλη μάρκα στον τίτλο από τη μάρκα του προϊόντος). Συνώνυμα και πιο γενικές κατηγορίες ΔΕΝ είναι αντίφαση.
+Τίτλος: ${c.to}
+Κατηγορίες: ${catsOf(c.site, p).join(' · ') || '—'}
+Μάρκα: ${p.brand || '—'}
+Απάντησε JSON: {"consistent": true|false, "why": "σύντομα στα ελληνικά"}`;
+}
+async function reviewRound(n) {
+  const pool = reviewPool();
+  const out = { looked: 0, doubt: 0, left: pool.length, model: '' };
+  if (!pool.length) return out;
+  const localai = require('./localai');
+  const catalog = require('./catalog');
+  const model = await localai.modelFor('review').catch(() => '');
+  out.model = model;
+  for (const c of pool.slice(0, n || 10)) {
+    if (deps && deps.allowed && !deps.allowed()) break;
+    const p = catalog.byId(c.site).get(Number(c.pid));
+    if (!p) continue;
+    let r = null;
+    try { r = await localai.askJson(promptOf(c, p), SCHEMA, clean, { task: 'review', model: model || undefined, maxTokens: 160 }); } catch (e) { out.error = e.message; break; }
+    out.looked++;
+    if (r && r.data && !r.data.consistent) out.doubt++;
+    store.update(REVIEW, {}, (d) => { d.items = d.items || {}; d.items[c.id] = { hash: hashOf(c), ok: r && r.data ? r.data.consistent : null, why: r && r.data ? r.data.why : '', model: r ? r.model || model : model, at: U.nowIso() }; const ks = Object.keys(d.items); if (ks.length > 20000) for (const k of ks.slice(0, ks.length - 20000)) delete d.items[k]; return d; });
+  }
+  out.left = Math.max(0, pool.length - out.looked);
+  if (out.doubt) try { require('./fixes').invalidate(); } catch (_) { /* fine */ }
+  return out;
+}
+/** What the AI said about an approved title (for fixes.compute): { ok, why, model, at } when it is still the same title. */
+function reviewOf(c) { const x = ((store.read(REVIEW, null) || {}).items || {})[c.id]; return x && x.hash === hashOf(c) ? x : null; }
+
+// ---------- the shift ----------
+const RUN = {
+  photos: async () => { const r = await require('./photocheck').visionRound(Number(process.env.SFK_VISION_ROUND_N) || 12, { allowed: deps && deps.allowed }); return { did: r.looked || 0, left: r.left != null ? Math.max(0, r.left - (r.looked || 0)) : null, doubt: r.doubt || 0, error: r.error || '', model: r.model || '' }; },
+  review: async () => { const r = await reviewRound(10); return { did: r.looked, left: r.left, doubt: r.doubt, error: r.error || '', model: r.model }; },
+  matches: async () => { const r = await require('./accuracy').aiRound(Number(process.env.SFK_AI_ROUND_N) || 15); return { did: r.judged || 0, left: r.left != null ? r.left : null, error: r.error || '', model: '' }; },
+};
+/** One step of the shift: the first kind with work, a small batch. → what was done, or why it waits. */
+async function tick() {
+  if (busy) return { skipped: 'busy' };
+  const s = require('./settings').all();
+  if (!(s.localAI && s.localAI.enabled)) { waiting('Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI).'); return { waiting: 'off' }; }
+  if (deps && deps.heavy && deps.heavy()) { waiting('Τρέχει βαριά εργασία (π.χ. ημερήσια ενημέρωση): συνεχίζει μετά.'); return { waiting: 'heavy' }; }
+  if (deps && deps.allowed && !deps.allowed()) { waiting('Δουλεύεις στον υπολογιστή με το AI: συνεχίζει όταν είναι ελεύθερος ή τη νύχτα («Πότε στο φουλ» στην κάρτα του υπολογιστή).'); return { waiting: 'presence' }; }
+  busy = true;
+  try {
+    const d = data();
+    // the first kind that is not known to have nothing left (a «nothing left» is asked again after an hour)
+    for (const k of KINDS) {
+      if (k.id === 'photos' && s.localAI.vision === false) continue;
+      const st = (d.kinds || {})[k.id] || {};
+      if (st.left === 0 && st.at && Date.now() - new Date(st.at).getTime() < 3600e3) continue;
+      if (st.error && st.at && Date.now() - new Date(st.at).getTime() < 15 * 60e3) continue; // (a failure: the next kind; this one again in 15′)
+      let r;
+      try { r = await RUN[k.id](); } catch (e) { r = { did: 0, left: st.left == null ? null : st.left, error: e.message || String(e) }; }
+      note(k.id, Object.assign({ at: U.nowIso() }, r, { total: (st.total || 0) + (r.did || 0) }));
+      store.update(KEY, { kinds: {} }, (x) => { x.waiting = null; return x; });
+      if (r.did && deps && deps.events) deps.events({ kind: k.id, label: k.label, r });
+      if (r.did || !r.error) return Object.assign({ kind: k.id }, r);
+    }
+    waiting('Τίποτα για το AI τώρα: όλα ελεγμένα. Ξανακοιτάζει κάθε ώρα.');
+    return { idle: true };
+  } finally { busy = false; }
+}
+function start(d) {
+  deps = d || {};
+  if (timer) return;
+  setTimeout(() => tick().catch(() => {}), 3 * 60000).unref();
+  timer = setInterval(() => tick().catch((e) => console.error('ai shift:', e.message)), EVERY_MS);
+  timer.unref();
+}
+/**
+ * (1/12 «σε τι ποσοστό έχει καλύψει τα πάντα το AI… τι χρειάζεται περισσότερη κάλυψη, πόσες έρευνες ακόμα») per area:
+ * how many things there are to look at, how many the AI (or you) already looked at, %, what is left, in how many
+ * batches / hours of the shift. Counted from what is kept — nothing is asked anywhere.
+ */
+function coverage() {
+  const out = [];
+  const batchesOf = (left, per) => Math.ceil(left / per);
+  const hoursOf = (b) => Math.round((b * EVERY_MS) / 36e5 * 10) / 10;
+  const row = (id, label, total, done, per, note) => { const left = Math.max(0, total - done); const b = batchesOf(left, per); out.push({ id, label, total, done, left, pct: total ? Math.round((100 * done) / total) : 100, batches: b, hours: hoursOf(b), note: note || '' }); };
+  let items = [];
+  try { items = require('./fixes').compute().items; } catch (_) { items = []; }
+  // 1. the photos waiting in Διορθώσεις (only those the rules let through: «σωστό» / «αβέβαιο»)
+  try {
+    const pc = require('./photocheck');
+    const seen = ((store.read(pc.VKEY, null) || {}).items) || {}, persons = ((store.read('photo-checks', null) || {}).items) || {};
+    let total = 0, done = 0;
+    for (const c of items) { if (c.field !== 'images' || c.status !== 'pending') continue; for (const ph of c.photos || []) { if (ph.category !== 'right' && ph.category !== 'maybe') continue; total++; const id = c.site + ':' + c.pid + '|' + ph.u; if (seen[id] || persons[id]) done++; } }
+    row('photos', 'Φωτογραφίες που περιμένουν (όραση)', total, done, Number(process.env.SFK_VISION_ROUND_N) || 12, 'Ελεγμένη = την κοίταξε το AI ή εσύ.');
+  } catch (_) { /* not measured */ }
+  // 2. the approved / exported titles against their category and brand
+  try {
+    const titles = items.filter((c) => c.field === 'name' && (c.status === 'approved' || c.status === 'exported') && typeof c.to === 'string');
+    row('review', 'Εγκεκριμένοι τίτλοι (αντιφάσεις)', titles.length, titles.filter((c) => reviewOf(c)).length, 10, 'Τίτλος ↔ κατηγορία ↔ μάρκα του προϊόντος.');
+  } catch (_) { /* not measured */ }
+  // 3. the price research's matches (a second opinion; the person's own checks count as looked at)
+  try {
+    const acc = require('./accuracy');
+    const d = store.read(acc.KEY, null) || {};
+    const auto = acc.automatic();
+    const done = auto.filter(({ k, c }) => (d.ai || {})[k + '|' + c.url] || (d.items || {})[k + '|' + c.url]).length;
+    row('matches', 'Αντιστοιχίες έρευνας τιμών', auto.length, done, Number(process.env.SFK_AI_ROUND_N) || 15, 'Είναι το ίδιο προϊόν στο άλλο κατάστημα;');
+  } catch (_) { /* not measured */ }
+  // 4. the internet research (the search itself, the AI judges only the doubtful pages in it)
+  let research = null;
+  try {
+    const st = require('./codefind').status();
+    const by = st.byStatus || {};
+    const all = Object.values(by).reduce((a, b) => a + b, 0);
+    research = { looked: st.looked, withFinding: st.withCode, complete: by.complete || 0, partial: by.partial || 0, notFound: by.not_found || 0, noResults: by.no_results || 0, failed: st.failed || 0, waiting: st.waiting || 0, total: all,
+      pct: all ? Math.round((100 * (by.complete || 0) + 50 * (by.partial || 0)) / all) : 0 };
+  } catch (_) { research = null; }
+  return { areas: out, research, everyMin: Math.round(EVERY_MS / 60000) };
+}
+
+/** The screen: every kind of work — what it does, last run, done in all, left, and why the AI waits now. */
+function view() {
+  const d = data();
+  return { every: Math.round(EVERY_MS / 60000), waiting: d.waiting || null, last: d.last || null,
+    kinds: KINDS.map((k) => Object.assign({ id: k.id, label: k.label, what: k.what }, (d.kinds || {})[k.id] || {})) };
+}
+
+module.exports = { coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };
