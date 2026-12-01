@@ -139,7 +139,9 @@ function registerAI() {
       // (a question with pictures: the computer fetches them itself — only public addresses, JPEG / PNG)
       let send = path === '/api/show' ? { model: String(b.model || '').slice(0, 200) } : body;
       if (path === '/api/generate' && Array.isArray(b.imageUrls) && b.imageUrls.length) {
-        try { send = await localai.withImages(Object.assign({}, body, { imageUrls: b.imageUrls.slice(0, 4).map(String) })); } catch (e) { throw Object.assign(new Error(e.message), { fatal: true }); }
+        // (1/12: 184 «failed» AI jobs = photos gone from a shop, 404) a photo that cannot be read is an ANSWER about the
+        // photo (gone / broken / not an image), not a failure of the AI: handed back as such, the job ends normally
+        try { send = await localai.withImages(Object.assign({}, body, { imageUrls: b.imageUrls.slice(0, 4).map(String) })); } catch (e) { if (e && /^image_/.test(String(e.code || ''))) return { imageError: { code: e.code, message: String(e.message || '').slice(0, 300) } }; throw Object.assign(new Error(e.message), { fatal: true }); }
       }
       try { j = await localai.ollamaFetch(base, path, send, { timeout: path === '/api/tags' || path === '/api/show' ? 15000 : Number(payload.timeout) || 300000, signal: api.signal }); } catch (e) {
         // the reason travels to the cloud as it is (missing model, memory, Ollama closed…)

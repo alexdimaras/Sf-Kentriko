@@ -245,9 +245,10 @@ async function prepare(url, opts) {
     stats.failed++;
     if (e && e.tooBig) throw err('image_too_big', 'Πολύ μεγάλη εικόνα (πάνω από 15 MB).');
     if (e && e.private) throw err('image_download', 'Η διεύθυνση της εικόνας δεν είναι δημόσια: δεν κατεβαίνει.');
+    if (e && (e.status === 404 || e.status === 410 || /\(404\)|\(410\)/.test(String(e.message || '')))) throw err('image_gone', 'Η φωτογραφία δεν υπάρχει πια στο site (404).');
     throw err('image_download', `Η εικόνα δεν κατέβηκε: ${String((e && e.message) || e).slice(0, 100)}`);
   }
-  if (!r || (r.status && r.status >= 400)) { stats.failed++; throw err('image_download', `Η εικόνα δεν κατέβηκε (HTTP ${r ? r.status : '?'}).`); }
+  if (!r || (r.status && r.status >= 400)) { stats.failed++; throw err(r && (r.status === 404 || r.status === 410) ? 'image_gone' : 'image_download', r && (r.status === 404 || r.status === 410) ? 'Η φωτογραφία δεν υπάρχει πια στο site (404).' : `Η εικόνα δεν κατέβηκε (HTTP ${r ? r.status : '?'}).`); }
   try {
     const v = await fromBuffer(r.buf || Buffer.alloc(0), opts);
     v.ms = Date.now() - t0; v.declared = String((r.headers && r.headers.get && r.headers.get('content-type')) || '');

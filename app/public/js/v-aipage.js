@@ -12,7 +12,6 @@
     async render(main) {
       main.appendChild(pageHead('AI: τι κάνει και τι βρίσκει', 'Το τοπικό AI του υπολογιστή (δωρεάν, χωρίς αποστολή σε τρίτους). Κρίνει αμφίβολες σελίδες, ελέγχει αντιστοιχίες τιμών, κοιτάζει φωτογραφίες, προτείνει τίτλους — δεν εγκρίνει ποτέ μόνο του.'));
       const head = h('div', { class: 'stack s' });
-      const actions = h('div');
       const live = h('div');
       const results = h('div');
       const hard = h('div');
@@ -36,36 +35,11 @@
           text: rs ? (rs.doubts ? 'Αντιστοιχίες τιμών που το AI λέει «όχι ίδιο» — δες τις εσύ.' : 'Καμία διαφωνία που περιμένει.') + ` · ερωτήσεις στο AI: ${nz(rs.calls)}` : '', wide: true, build: () => results }));
         overview.appendChild(App.summaryRow({ title: 'Δύσκολες περιπτώσεις (Claude)', text: 'Όπου τα μοντέλα διαφώνησαν: κείμενο για αντιγραφή στο Claude, απάντηση με επικόλληση.', wide: true, build: () => hard }));
       };
-      // (1/12 «εκκρεμότητες για έρευνες internet και κουμπί που τις κάνει · τι διαφορά έχει η έρευνα τιμών με την έρευνα
-      // όλου του internet») the two researches: what is left, why it waits, a button each — the difference in a pop-up
-      const todo = h('div', { class: 'panel', style: { padding: '10px 14px' } }, h('h2', { style: { margin: 0 } }, 'Έρευνες: τι μένει και κουμπιά'));
-      const DIFF = () => h('div', { class: 'stack s' },
-        h('p', null, h('b', null, 'Έρευνα τιμών'), ' — διαβάζει τους ', h('b', null, 'καταλόγους των ανταγωνιστών'), ' σου (τα καταστήματα της λίστας «Τιμές αγοράς»: WooCommerce, Shopify, χάρτης site) και βρίσκει σε ποιο από αυτά πουλιέται το ίδιο προϊόν και πόσο. Μία φορά τη μέρα· ένα κατάστημα = μία εργασία στον υπολογιστή· ο κατάλογος συνεχίζει από τις σελίδες που διάβασε. Βγάζει: τιμή αγοράς, προτεινόμενη τιμή, ποιος το έχει.'),
-        h('p', null, h('b', null, 'Έρευνα internet'), ' — ψάχνει ', h('b', null, 'ένα-ένα τα προϊόντα'), ' με μηχανές αναζήτησης (Bing, SearXNG…) σε ΟΠΟΙΟΔΗΠΟΤΕ κατάστημα ή κατασκευαστή, ακόμα κι αν δεν είναι στη λίστα σου, και κρατά μόνο σελίδες με το ίδιο ακριβώς προϊόν (κωδικός / EAN / μάρκα+μοντέλο+χρώμα). Βγάζει: κωδικό, EAN, φωτογραφίες, μάρκα, τιμές — ως προτάσεις στις Διορθώσεις. Το AI κρίνει μόνο τις αμφίβολες σελίδες.'),
-        h('p', { class: 'faint' }, 'Και οι δύο: τίποτα δεν αλλάζει στα sites· κάθε εύρημα έρχεται για έγκριση. Αν σταματήσει ο υπολογιστής στη μέση, η επόμενη προσπάθεια συνεχίζει από εκεί που έμεινε (τα προϊόντα που τελείωσαν δεν ξαναψάχνονται, οι σελίδες καταλόγου που διαβάστηκαν δεν ξαναδιαβάζονται).'));
-      const drawTodo = () => GET('/api/research/left').then((r) => {
-        if (!main.isConnected) return;
-        clear(todo).appendChild(h('h2', { style: { margin: 0 } }, 'Έρευνες: τι μένει και κουμπιά'));
-        const w = r.web, m = r.market;
-        const hrs = (x) => (x == null ? '' : x < 1 ? `~${Math.max(1, Math.round(x * 60))} λεπτά` : `~${String(Math.round(x * 10) / 10).replace('.', ',')} ώρες`);
-        if (w) todo.appendChild(App.summaryRow({ title: 'Έρευνα internet', pill: w.waiting ? `μένουν ${nz(w.waiting)}` : 'τίποτα', pillCls: w.waiting ? (w.why ? 'warn' : '') : 'ok',
-          text: w.why ? '⏸ ' + w.why : w.waiting ? `${nz(w.perHour)} προϊόντα / ώρα${w.hoursLeft != null ? ' · τελειώνουν σε ' + hrs(w.hoursLeft) : ''} · ${nz(w.inFlight)} στην ουρά / τρέχουν` : `Όλα ερευνημένα · τις επόμενες 24 ώρες έρχονται ${nz(w.soon24h)} επανέλεγχοι`,
-          extra: w.waiting ? btn('Ξεκίνα τώρα', { cls: 'sm primary', icon: 'search' }, (e) => { const b = e.currentTarget; b.disabled = true; POST('/api/research/web-now').then((x) => { b.disabled = false; toast(x.why ? x.why : x.added ? `Μπήκαν ${fmt.plural(x.added, 'ομάδα', 'ομάδες')} στη σειρά του υπολογιστή.` : 'Ήδη στη σειρά: ο υπολογιστής δουλεύει όσα μένουν.', x.why ? { err: true } : undefined); drawTodo(); }).catch((err) => { b.disabled = false; fail(err); }); }) : null,
-          sub: 'Κωδικοί, EAN, φωτογραφίες, μάρκα από όλο το internet', build: () => h('div', { class: 'stack s' }, h('ul', { class: 'hl-list' },
-            h('li', null, `Ερευνημένα: ${nz(w.looked)} · βρέθηκε κάτι σε ${nz(w.found)}`), h('li', null, `Μένουν τώρα: ${nz(w.waiting)} (${nz(w.dueNow)} περιμένουν · ${nz(w.inFlight)} στην ουρά / τρέχουν)`),
-            h('li', null, `Ρυθμός: ${nz(w.perHour)} / ώρα${w.endsAt ? ' · τέλος περίπου ' + new Date(w.endsAt).toLocaleString('el-GR', { timeZone: 'Europe/Athens', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : ''}`),
-            h('li', null, `Επόμενες 24 ώρες: ${nz(w.soon24h)} επανέλεγχοι / ξαναδοκιμές`)), DIFF()) }));
-        if (m && !m.error) todo.appendChild(App.summaryRow({ title: 'Έρευνα τιμών', pill: m.running ? 'τρέχει' : m.today ? 'έγινε σήμερα' : `${m.done}/${m.of} καταστήματα`, pillCls: m.today ? 'ok' : '',
-          text: `Κατάλογοι ανταγωνιστών ${m.catalogs.whole}/${m.catalogs.of} ολόκληροι${m.catalogs.pagesLeft ? ` · μένουν ${nz(m.catalogs.pagesLeft)} σελίδες` : ''}${m.resting.length ? ` · ${m.resting.length} σε αναμονή (μπλοκάρουν)` : ''}`,
-          extra: m.running ? null : btn('Έρευνα τιμών τώρα', { cls: 'sm', icon: 'market' }, (e) => { const b = e.currentTarget; b.disabled = true; POST('/api/market/run', {}).then((job) => { if (job && job.continued) { b.disabled = false; toast(job.queued ? `Συνεχίζουν οι κατάλογοι: ${job.shops.join(', ')}` : job.why || 'Τίποτα να συνεχίσει.', job.queued ? undefined : { err: !job.why }); drawTodo(); return; } watchJob(job, { done: () => { b.disabled = false; toast('Η έρευνα τιμών τελείωσε.'); drawTodo(); } }); }).catch((err) => { b.disabled = false; fail(err); }); }),
-          sub: 'Τιμές αγοράς από τους καταλόγους των ανταγωνιστών', build: () => h('div', { class: 'stack s' },
-            m.resting.length ? h('div', null, h('b', null, 'Σε αναμονή (απέτυχαν πρόσφατα, ξαναδοκιμάζονται αργότερα):'), h('ul', { class: 'hl-list' }, m.resting.map((x) => h('li', null, `${x.name} — ξανά από ${new Date(x.until).toLocaleDateString('el-GR')} · ${x.error}`)))) : null,
-            DIFF()) }));
-        todo.appendChild(App.summaryRow({ title: 'Ποια η διαφορά των δύο ερευνών;', build: DIFF }));
-        todo.appendChild(actions); // (1/12 «τα κουμπιά για έρευνες δεν είναι συγκεντρωμένα») the AI's buttons and «one product» here too
-      }).catch(() => {});
-      drawTodo();
-      main.appendChild(head); main.appendChild(todo); main.appendChild(chat); main.appendChild(overview);
+      // (1/12 «όχι ένα κουμπί εδώ ένα εκεί») every research and its button: ONE place, the work centre
+      const toWork = h('div', { class: 'panel', style: { padding: '10px 14px' } }, h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap', alignItems: 'center' } },
+        h('div', null, h('b', null, 'Όλες οι έρευνες και τα κουμπιά τους'), h('div', { class: 'faint', style: { fontSize: '13px' } }, 'Τι μένει, τι τρέχει στον υπολογιστή, κουμπί για κάθε δουλειά — σε μία σελίδα.')),
+        btn('Κέντρο εργασιών', { cls: 'primary', icon: 'arrow' }, () => App.go('work'))));
+      main.appendChild(head); main.appendChild(toWork); main.appendChild(chat); main.appendChild(overview);
 
       // ---- the state of the AI: on / off, the models, the eyes ----
       (async () => {
@@ -121,12 +95,11 @@
       }).catch(() => {});
 
       // ---- buttons: research with the AI ----
-      actions.appendChild(actionsPanel(() => { drawLive(); drawResults(); }));
 
       // ---- now + what it found (every 20″ while the page is open: small answers) ----
       const drawLive = () => GET('/api/ai/activity').then((a) => { if (!main.isConnected) return; last.act = a; drawOverview(); const open = [...live.querySelectorAll('details[data-k]')].filter((d) => d.open).map((d) => d.dataset.k); clear(live).appendChild(App.sysLive.aiBlock(a)); for (const k of open) { const d = live.querySelector(`details[data-k="${k}"]`); if (d) d.open = true; } if (a.matches && a.matches.length) live.appendChild(matchesPanel(a.matches)); }).catch((e) => { clear(live).appendChild(h('div', { class: 'note crit' }, e.message)); });
       await drawLive();
-      const timer = setInterval(() => { if (!main.isConnected) { clearInterval(timer); return; } if (!document.hidden) { drawLive(); drawShift(); drawTodo(); } }, 20000);
+      const timer = setInterval(() => { if (!main.isConnected) { clearInterval(timer); return; } if (!document.hidden) { drawLive(); drawShift(); } }, 20000);
 
       // ---- results: where the AI disagrees with the program · what it costs ----
       const drawResults = async () => {
@@ -211,43 +184,4 @@
     return p;
   }
 
-  /** The buttons: research with the AI — for many products, and for one product chosen here. */
-  function actionsPanel(after) {
-    const p = h('div', { class: 'stack s', style: { borderTop: '1px solid var(--line-2)', paddingTop: '8px' } }, h('b', null, 'Με το AI'));
-    const run = (path, done) => (e) => { const b = e.currentTarget; b.disabled = true; POST(path).then((job) => watchJob(job, { done: (j) => { b.disabled = false; toast(done(j && j.result ? j.result : j)); after(); } })).catch((err) => { b.disabled = false; fail(err); }); };
-    p.appendChild(h('div', { class: 'row tight', style: { flexWrap: 'wrap', gap: '6px' } },
-      btn('Έλεγχος 15 αντιστοιχιών τιμών', { cls: 'sm primary', icon: 'check', title: 'Το AI κρίνει 15 τυχαίες αντιστοιχίες της έρευνας τιμών («είναι το ίδιο προϊόν;»): όπου διαφωνεί, το βλέπεις εδώ' }, run('/api/learn/ai', (r) => `Το AI έλεγξε ${fmt.num(r.judged || 0)} αντιστοιχίες (μένουν ${fmt.num(r.left || 0)}). Δες «Έλεγχοι αντιστοιχιών» και «Διαφωνεί» πιο κάτω.`)),
-      btn('Το AI κοιτάζει φωτογραφίες', { cls: 'sm', icon: 'search', title: 'Η «όραση» κοιτάζει 12 προτεινόμενες φωτογραφίες: σωστό / άλλο χρώμα / αξεσουάρ… (μόνο αμφιβολία, ποτέ έγκριση)' }, run('/api/ai/vision-round', (r) => `Κοίταξε ${fmt.num(r.looked || 0)} φωτογραφίες${r.doubt ? ` · αμφιβολία σε ${fmt.num(r.doubt)}` : ''}${r.errors ? ` · ${fmt.num(r.errors)} δεν διαβάστηκαν` : ''}.`)),
-      btn('Μία παρτίδα της βάρδιας τώρα', { cls: 'sm', icon: 'bolt', title: 'Φωτογραφίες → εγκεκριμένοι τίτλοι → αντιστοιχίες: η πρώτη δουλειά που έχει κάτι' }, (e) => { const b = e.currentTarget; b.disabled = true; toast('Το AI δουλεύει μία παρτίδα…'); POST('/api/ai/shift/now').then((r) => { b.disabled = false; toast(r.waiting ? 'Δεν προχώρησε — δες «Βάρδια» πιο κάτω για τον λόγο.' : r.idle ? 'Τίποτα για το AI τώρα.' : `Έκανε ${r.did || 0}${r.doubt ? ' · αμφιβολία σε ' + r.doubt : ''}.`, r.waiting ? { err: true } : undefined); after(); }).catch((err) => { b.disabled = false; fail(err); }); }),
-      btn('Δοκιμή AI', { cls: 'sm ghost', icon: 'bolt', title: 'Μία πραγματική ερώτηση στο μοντέλο: απαντά; πόσο γρήγορα;' }, (e) => { const b = e.currentTarget; b.disabled = true; POST('/api/ai/test').then((r) => { b.disabled = false; const bad = (r.steps || []).find((x) => !x.ok); toast(r.ok ? `Απαντά (${r.model || 'μοντέλο'}) σε ${sec(r.ms || 0)}: «${String(r.answer || '').slice(0, 40)}».` : 'Δεν απάντησε: ' + (bad ? bad.text : r.state || ''), r.ok ? undefined : { err: true }); }).catch((err) => { b.disabled = false; fail(err); }); })));
-    // one product: search, then the AI's research for it
-    let site = 'sf';
-    const inp = h('input', { type: 'search', placeholder: 'Ένα προϊόν: τίτλος ή κωδικός', style: { width: '100%' } });
-    const list = h('div', { class: 'stack s' });
-    const out = h('div');
-    const pick = (x) => {
-      clear(list).appendChild(h('div', { class: 'fx-mini' }, h('b', null, x.name), h('span', { class: 'faint' }, ' · ' + siteName(site)),
-        h('div', { class: 'row tight', style: { marginTop: '6px', flexWrap: 'wrap', gap: '6px' } },
-          btn('Έρευνα internet με AI', { cls: 'sm primary', icon: 'search', title: 'Πλήρης έρευνα: αναζητήσεις, σελίδες καταστημάτων· το AI κρίνει τις αμφίβολες σελίδες. Ό,τι βρεθεί έρχεται για έγκριση.' }, (e) => { const b = e.currentTarget; b.disabled = true; POST('/api/codes/find', { site, id: x.id, mode: 'full' }).then((job) => watchJob(job, { done: () => { b.disabled = false; toast('Η έρευνα τελείωσε: οι λύσεις είναι στην καρτέλα του προϊόντος.'); App.openProduct(site, x.id); } })).catch((err) => { b.disabled = false; fail(err); }); }),
-          btn('Πρόταση τίτλου & χαρακτηριστικών', { cls: 'sm', icon: 'bolt' }, (e) => { const b = e.currentTarget; b.disabled = true; clear(out).appendChild(h('p', { class: 'muted' }, 'Το AI γράφει…')); POST('/api/ai/suggest', { site, id: x.id }).then((r) => { b.disabled = false; clear(out).appendChild(h('div', { class: 'fx-mini stack s' }, r.title ? h('div', null, h('b', null, 'Τίτλος: '), r.title) : h('div', { class: 'faint' }, 'Κανένας τίτλος που να τηρεί τους κανόνες.'), (r.features || []).length ? h('ul', null, r.features.map((f) => h('li', null, f))) : null, r.category ? h('div', null, h('b', null, 'Κατηγορία: '), r.category) : null, h('div', { class: 'faint' }, `${r.model || ''}${r.ms ? ' · ' + sec(r.ms) : ''} · μόνο πρόταση: ο τίτλος αλλάζει από την καρτέλα, με έγκριση`))); }).catch((err) => { b.disabled = false; clear(out); fail(err); }); }),
-          btn('Περιγραφή με AI', { cls: 'sm', icon: 'edit', title: 'Από τα στοιχεία του προϊόντος μόνο· αριθμοί που δεν υπάρχουν αφαιρούνται. Έρχεται για έγκριση.' }, (e) => { const b = e.currentTarget; b.disabled = true; toast('Το AI γράφει… (1–2 λεπτά)'); POST('/api/fixes/ai-desc', { site, id: x.id }).then(() => { b.disabled = false; toast('Έτοιμη: είναι στην καρτέλα του προϊόντος για έγκριση.'); App.openProduct(site, x.id); }).catch((err) => { b.disabled = false; fail(err); }); }),
-          btn('Άνοιγμα', { cls: 'sm ghost', icon: 'ext' }, () => App.openProduct(site, x.id)))));
-    };
-    const search = debounce(async () => {
-      const q = inp.value.trim();
-      clear(out);
-      if (q.length < 2) { clear(list); return; }
-      let r; try { r = await GET('/api/products', { site, search: q, per: 6 }); } catch (e) { clear(list).appendChild(h('div', { class: 'faint' }, e.message)); return; }
-      const rows = (r.rows || []).slice(0, 6);
-      clear(list);
-      if (!rows.length) list.appendChild(h('p', { class: 'faint', style: { margin: 0 } }, 'Δεν βρέθηκε.'));
-      for (const x of rows) list.appendChild(h('button', { type: 'button', class: 'pick-row', style: { textAlign: 'left', width: '100%', padding: '8px', border: '1px solid var(--line-2)', borderRadius: '8px', background: 'var(--bg-2, transparent)', overflowWrap: 'anywhere' }, onclick: () => pick(x) }, x.name));
-    }, 300);
-    inp.addEventListener('input', search);
-    p.appendChild(h('h3', { style: { margin: '6px 0 0' } }, 'Για ένα προϊόν'));
-    p.appendChild(App.seg([['sf', siteName('sf')], ['st', siteName('st')]], site, (v) => { site = v; search(); }));
-    p.appendChild(inp); p.appendChild(list); p.appendChild(out);
-    p.appendChild(h('p', { class: 'faint', style: { margin: 0 } }, 'Η έρευνα internet τρέχει στον υπολογιστή (γρήγορη λωρίδα). Το AI κρίνει μόνο όσα είναι αμφίβολα, και μόνο όταν το PC είναι ελεύθερο ή «πάντα» (κάρτα υπολογιστή).'));
-    return p;
-  }
 })();

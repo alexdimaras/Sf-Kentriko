@@ -116,6 +116,9 @@ const FX = path.join(__dirname, 'fixtures', 'img');
     ok(f.type === 'png', 'ένα 503 και μετά απάντηση: κατεβαίνει (μία επανάληψη)');
     let e = null; try { await P.prepare('http://127.0.0.1:1/nothing.jpg'); } catch (x) { e = x; }
     ok(e && e.code === 'image_download', 'κανείς δεν απαντά → «δεν κατέβηκε», με τον λόγο', e && e.message);
+    // (1/12: 184 «αποτυχίες» του AI = φωτογραφίες που δεν υπάρχουν πια στο no80511.gr) 404 → «δεν υπάρχει πια», όχι σφάλμα AI
+    let g = null; try { await P.prepare(B + '/image/cache/catalog/gone-photo.png'); } catch (x) { g = x; }
+    ok(g && g.code === 'image_gone' && /δεν υπάρχει πια/.test(g.message) && !/WooCommerce/.test(g.message), 'φωτογραφία που έφυγε από το site (404): «δεν υπάρχει πια» (όχι «ίσως δεν είναι WooCommerce»)', g && (g.code + ' ' + g.message));
     const h0 = hits; const again = await P.prepare(B + '/wp-content/uploads/2026/11/14690-Risberg-HD-Black-Skies');
     ok(again.cached && hits === h0, 'η ίδια εικόνα δεύτερη φορά: από τη μνήμη (καμία λήψη, καμία μετατροπή)');
     process.env.SFK_ALLOW_PRIVATE = '0'; delete process.env.SFK_ALLOW_PRIVATE;

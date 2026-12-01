@@ -860,6 +860,60 @@ const routes = {
   // card «Τι μένει»: the internet research, the AI per area, the competitors' catalogs
   // (1/12 «βάλε και στο AI εκκρεμότητες για έρευνες internet και κουμπί που τις κάνει») the two researches side by side:
   // what is left, the pace, why it does not run now — and the button that starts what is due at once
+  // (1/12 «βγάλε τρόπο να τα φέρνω όλα συγκεντρωτικά — όχι ένα κουμπί εδώ ένα εκεί· δεν ξέρω σε τι εργάζεται το PC, τι
+  // έρευνες με το AI πρέπει να γίνουν ακόμα· δεν κλείνει τις εκκρεμότητες, μόνο λέει «μένουν», ή δεν δίνει κουμπί») ONE
+  // answer for the work centre: what runs now (in plain words), and every kind of pending work IN ORDER — what is left,
+  // whether it runs by itself and when, why it waits, and the button that does it now.
+  'GET /api/work': async (_q, _r, ctx) => {
+    const out = { at: Date.now(), now: [], steps: [] };
+    const nz = (v) => Number(v) || 0;
+    // now: the queue's jobs (computers) and this program's own jobs
+    if (coordReady) for (const j of (await coord.live()).filter((x) => x.type !== 'ai.call').slice(0, 30)) out.now.push({ label: j.label, status: j.queued ? 'στη σειρά' : 'τρέχει', worker: j.worker || '', done: nz(j.done), total: nz(j.total), msg: String(j.msg || '').slice(0, 140) });
+    for (const j of jobs.running()) out.now.push({ label: j.label, status: 'τρέχει', worker: 'πρόγραμμα', done: nz(j.done), total: nz(j.total), msg: String(j.msg || '').slice(0, 140) });
+    const sum = catalog.summary();
+    const ago = (t) => { if (!t) return 'ποτέ'; const h = (Date.now() - new Date(t).getTime()) / 36e5; return h < 1 ? `πριν ${Math.max(1, Math.round(h * 60))}′` : h < 48 ? `πριν ${Math.round(h)} ώρες` : `πριν ${Math.round(h / 24)} μέρες`; };
+    const syncH = Number(settings.all().autoSyncHours) || 12;
+    const old = ['sf', 'st'].filter((x) => sum[x] && (!sum[x].syncedAt || (Date.now() - new Date(sum[x].syncedAt)) / 36e5 > syncH));
+    out.steps.push({ id: 'sync', title: 'Ανάγνωση των δύο sites', left: old.length ? `${old.length === 2 ? 'Και τα δύο' : old[0] === 'sf' ? 'SpecialForces' : 'Στρατιωτικά Είδη'}: παλιά ανάγνωση` : '',
+      note: `SpecialForces ${ago(sum.sf && sum.sf.syncedAt)} · Στρατιωτικά Είδη ${ago(sum.st && sum.st.syncedAt)}`, auto: `μόνο του κάθε ${syncH} ώρες`, state: jobs.busy('sync') ? 'running' : old.length ? 'todo' : 'done', button: 'Διάβασε τώρα' });
+    let L = {};
+    try { L = await routes['GET /api/research/left'](); } catch (_) { L = {}; }
+    const m = L.market || {};
+    if (!m.error && m.of != null) out.steps.push({ id: 'market', title: 'Έρευνα τιμών (κατάλογοι ανταγωνιστών)',
+      left: [m.of - m.done > 0 ? `${m.of - m.done} καταστήματα σήμερα` : '', m.catalogs && m.catalogs.pagesLeft ? `${m.catalogs.pagesLeft.toLocaleString('el-GR')} σελίδες καταλόγων` : ''].filter(Boolean).join(' · '),
+      note: `Κατάλογοι ${m.catalogs ? m.catalogs.whole : 0}/${m.catalogs ? m.catalogs.of : 0} ολόκληροι${m.resting && m.resting.length ? ` · ${m.resting.length} σε αναμονή (μπλοκάρουν): ${m.resting.map((x) => x.name).join(', ')}` : ''}`,
+      auto: 'μόνο του κάθε μέρα + συνέχεια καταλόγων κάθε 10′', state: m.running || (out.now.some((x) => /^Τιμές:|^Κατάλογος/.test(x.label))) ? 'running' : (m.of - m.done > 0 || (m.catalogs && m.catalogs.pagesLeft)) ? 'todo' : 'done', button: 'Έρευνα τιμών τώρα' });
+    const w = L.web || null;
+    if (w) out.steps.push({ id: 'web', title: 'Έρευνα internet (κωδικοί, EAN, φωτογραφίες, μάρκα)', left: w.waiting ? `${w.waiting.toLocaleString('el-GR')} προϊόντα` : '',
+      note: w.waiting ? `${w.perHour} / ώρα${w.hoursLeft != null ? ` · τέλος σε ~${w.hoursLeft < 1 ? Math.max(1, Math.round(w.hoursLeft * 60)) + '′' : Math.round(w.hoursLeft * 10) / 10 + ' ώρες'}` : ''} · ${w.inFlight} στη σειρά / τρέχουν` : `Τις επόμενες 24 ώρες έρχονται ${w.soon24h} επανέλεγχοι`,
+      why: w.why || '', auto: 'μόνο της, συνεχώς όσο ο υπολογιστής είναι ανοιχτός', state: w.why && w.waiting ? 'waiting' : w.inFlight ? 'running' : w.waiting ? 'todo' : 'done', button: 'Ξεκίνα τώρα' });
+    try {
+      const sh = require('./lib/aishift'); const cov = sh.coverage(); const v = sh.view();
+      const on = !!(settings.all().localAI || {}).enabled;
+      const T = { photos: 'AI: φωτογραφίες που περιμένουν', review: 'AI: έλεγχος εγκεκριμένων τίτλων', matches: 'AI: δεύτερη γνώμη στις αντιστοιχίες τιμών' };
+      for (const a of cov.areas) {
+        const k = (v.kinds || []).find((x) => x.id === a.id) || {};
+        out.steps.push({ id: 'ai-' + a.id, title: T[a.id] || a.label, left: a.left ? `${a.left.toLocaleString('el-GR')} από ${a.total.toLocaleString('el-GR')}` : '', note: a.total ? `${a.pct}% ελεγμένα${k.at ? ` · τελευταία παρτίδα ${ago(k.at)}: ${k.did || 0}` : ''}` : 'Τίποτα να ελεγχθεί',
+          why: !on ? 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI).' : k.error ? k.error : '', auto: `βάρδια AI: κάθε ${cov.everyMin}′ όταν το PC είναι ελεύθερο ή νύχτα`, state: !a.left ? 'done' : (!on || k.error) ? 'waiting' : 'todo', button: 'Μία παρτίδα τώρα' });
+      }
+    } catch (_) { /* no AI */ }
+    try {
+      const plan = fixes.planOf(fixes.compute().items);
+      const byId = Object.fromEntries(plan.map((x) => [x.id, x]));
+      const people = (byId.sure ? byId.sure.n : 0) + (byId.look ? byId.look.n : 0) + (byId.one ? byId.one.n : 0) + (byId.rest ? byId.rest.n : 0);
+      out.steps.push({ id: 'fixes', title: 'Διορθώσεις: εγκρίνεις εσύ', left: people ? `${people.toLocaleString('el-GR')} προτάσεις` : '', note: plan.filter((x) => x.id !== 'file').map((x) => `${x.label.split(':')[0]} ${x.n.toLocaleString('el-GR')}`).join(' · '), auto: 'χρειάζεται εσένα', state: people ? 'todo' : 'done', button: 'Άνοιξε τις Διορθώσεις', link: 'fixes' });
+      if (byId.file) out.steps.push({ id: 'file', title: 'Αρχείο για τα sites (WooCommerce → Εισαγωγή)', left: byId.file.n ? `${byId.file.n.toLocaleString('el-GR')} εγκεκριμένες αλλαγές` : '', note: 'Τα εγκεκριμένα μπαίνουν στα sites μόνο με το αρχείο.', auto: 'χρειάζεται εσένα', state: byId.file.n ? 'todo' : 'done', button: 'Πήγαινε στο αρχείο', link: 'fixes?tab=approved' });
+    } catch (_) { /* fixes not ready */ }
+    return out;
+  },
+  'POST /api/work/run': async (b, _q, ctx) => {
+    const id = String(b.id || '');
+    if (id === 'sync') return Object.assign({ started: true }, await routes['POST /api/sync']({ sites: ['sf', 'st'] }, null, ctx));
+    if (id === 'market') { const r = await routes['POST /api/market/run']({}, null, ctx); return r && r.continued ? { text: r.queued ? `Συνεχίζουν οι κατάλογοι: ${r.shops.join(', ')}` : r.why || 'Τίποτα να συνεχίσει.' } : { job: r, text: 'Η έρευνα τιμών ξεκίνησε.' }; }
+    if (id === 'web') { const r = await routes['POST /api/research/web-now'](); return { text: r.why ? r.why : r.added ? `Μπήκαν ${r.added} ομάδες στη σειρά του υπολογιστή.` : 'Ήδη στη σειρά: ο υπολογιστής δουλεύει όσα μένουν.', error: !!r.why }; }
+    if (/^ai-(photos|review|matches)$/.test(id)) { const r = await require('./lib/aishift').runKind(id.slice(3)); return { text: r.error ? r.error : `Έκανε ${r.did || 0}${r.doubt ? ` · αμφιβολία σε ${r.doubt}` : ''}${r.left != null ? ` · μένουν ${r.left}` : ''}.`, error: !!r.error && !r.did }; }
+    throw new Error('Άγνωστη εργασία.');
+  },
   'GET /api/research/left': async () => {
     const out = { at: Date.now() };
     if (coordReady) {
@@ -1066,7 +1120,7 @@ function serveReport(req, res, url) {
 let coordReady = false;
 const pairTries = new Map(); // ip -> { n, at }
 const AUDITED = {
-  'POST /api/fixes/decide': 'απόφαση για διορθώσεις', 'POST /api/research/web-now': 'έρευνα internet τώρα (όσα μένουν)', 'POST /api/assistant/confirm': 'επιβεβαίωση οδηγίας στον βοηθό AI', 'POST /api/knowledge/adopt': 'κανόνας από τις αλλαγές του', 'POST /api/knowledge/flip': 'κοινό όνομα είδους (φορά)', 'POST /api/fixes/keep-prior': 'κράτησε την παλιά απόφαση (αντίφαση)', 'POST /api/fixes/ack': 'κράτησε τη δική του τιμή (νέο εύρημα)', 'POST /api/fixes/reason': 'λόγος απόρριψης', 'POST /api/catalog-health/measure': 'μέτρηση υγείας καταλόγου', 'POST /api/fixes/take-new': 'δέχτηκε το νέο εύρημα', 'POST /api/fixes/recheck': 'έλεγχος ξανά εγκεκριμένων', 'POST /api/product/restore': 'επαναφορά τιμής από το ιστορικό', 'POST /api/fixes/manual': 'αλλαγή με το χέρι στο προϊόν', 'POST /api/fixes/ai-desc': 'περιγραφή με AI για προϊόν', 'POST /api/learn/check': 'έλεγχος αντιστοιχίας (ίδιο / όχι)', 'POST /api/learn/ai': 'έλεγχος αντιστοιχιών από το AI', 'POST /api/learn/undo': 'αναίρεση ελέγχου αντιστοιχίας', 'POST /api/learn/photo': 'έλεγχος φωτογραφίας', 'POST /api/learn/photo-undo': 'αναίρεση ελέγχου φωτογραφίας', 'POST /api/fixes/approve-sure': 'έγκριση όλων των σίγουρων', 'POST /api/fixes/export': 'αρχείο διορθώσεων',
+  'POST /api/fixes/decide': 'απόφαση για διορθώσεις', 'POST /api/work/run': 'Κέντρο εργασιών: εκτέλεση τώρα', 'POST /api/research/web-now': 'έρευνα internet τώρα (όσα μένουν)', 'POST /api/assistant/confirm': 'επιβεβαίωση οδηγίας στον βοηθό AI', 'POST /api/knowledge/adopt': 'κανόνας από τις αλλαγές του', 'POST /api/knowledge/flip': 'κοινό όνομα είδους (φορά)', 'POST /api/fixes/keep-prior': 'κράτησε την παλιά απόφαση (αντίφαση)', 'POST /api/fixes/ack': 'κράτησε τη δική του τιμή (νέο εύρημα)', 'POST /api/fixes/reason': 'λόγος απόρριψης', 'POST /api/catalog-health/measure': 'μέτρηση υγείας καταλόγου', 'POST /api/fixes/take-new': 'δέχτηκε το νέο εύρημα', 'POST /api/fixes/recheck': 'έλεγχος ξανά εγκεκριμένων', 'POST /api/product/restore': 'επαναφορά τιμής από το ιστορικό', 'POST /api/fixes/manual': 'αλλαγή με το χέρι στο προϊόν', 'POST /api/fixes/ai-desc': 'περιγραφή με AI για προϊόν', 'POST /api/learn/check': 'έλεγχος αντιστοιχίας (ίδιο / όχι)', 'POST /api/learn/ai': 'έλεγχος αντιστοιχιών από το AI', 'POST /api/learn/undo': 'αναίρεση ελέγχου αντιστοιχίας', 'POST /api/learn/photo': 'έλεγχος φωτογραφίας', 'POST /api/learn/photo-undo': 'αναίρεση ελέγχου φωτογραφίας', 'POST /api/fixes/approve-sure': 'έγκριση όλων των σίγουρων', 'POST /api/fixes/export': 'αρχείο διορθώσεων',
   'POST /api/codes/find': 'αναζήτηση κωδικών στο internet', 'POST /api/codes/shop': 'έγκριση / απόρριψη καταστήματος του internet', 'POST /api/families/decide': 'οικογένεια προϊόντων (έγκριση)', 'POST /api/families/export': 'αρχεία οικογένειας προϊόντων', 'POST /api/search-keys': 'κλειδιά αναζήτησης', 'POST /api/market/export': 'αρχείο νέων τιμών', 'POST /api/market/decide': 'ίδιο / όχι ίδιο προϊόν', 'POST /api/drafts/export': 'αρχείο νέων προϊόντων',
   'POST /api/knowledge/rule': 'κανόνας λέξεων του καταστήματος', 'POST /api/knowledge/remove': 'αναίρεση κανόνα λέξεων', 'POST /api/knowledge/forget': 'αναίρεση όσων έμαθε το πρόγραμμα',
   'POST /api/settings': 'ρυθμίσεις', 'POST /api/users': 'χρήστης (νέος / αλλαγή)', 'POST /api/users/delete': 'διαγραφή χρήστη', 'POST /api/users/session-end': 'αποσύνδεση συσκευής',
@@ -1562,7 +1616,7 @@ async function askComputerAI(pathName, body, timeout, meta) {
   const until = Date.now() + wait + 60000;
   for (;;) {
     const v = await coord.job(j.id);
-    if (v && v.status === 'completed') return v.result || {};
+    if (v && v.status === 'completed') { const r = v.result || {}; if (r.imageError) throw Object.assign(new Error(r.imageError.message || 'Η εικόνα δεν διαβάστηκε.'), { code: r.imageError.code }); return r; }
     if (v && (v.status === 'failed' || v.status === 'cancelled')) throw new Error(v.error || 'Το AI του υπολογιστή δεν απάντησε.');
     if (v && v.queued && Date.now() > takeBy) { await coord.cancel(j.id).catch(() => {}); throw new Error(`Ο υπολογιστής ${target.name} δεν πήρε την ερώτηση σε 45″ (παλιά έκδοση του φακέλου SF-Kentro-Worker, ή κλειστή η λωρίδα του AI). Ξεκίνα ξανά τον worker.`); }
     if (Date.now() > until) { await coord.cancel(j.id).catch(() => {}); throw new Error('Το AI του υπολογιστή άργησε πολύ. Δοκίμασε ξανά ή διάλεξε μικρότερο μοντέλο.'); }

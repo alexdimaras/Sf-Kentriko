@@ -120,6 +120,22 @@ async function tick() {
     return { idle: true };
   } finally { busy = false; }
 }
+/** One kind now (the button of the work centre): the AI answers? then a batch of that kind → what was done / why not. */
+async function runKind(id) {
+  if (!RUN[id]) throw new Error('Άγνωστη δουλειά του AI.');
+  const s = require('./settings').all();
+  if (!(s.localAI && s.localAI.enabled)) return { did: 0, error: 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI).' };
+  try { await Promise.race([require('./localai').status(), new Promise((_, rej) => setTimeout(() => rej(new Error('δεν απάντησε σε 15″')), 15000))]); } catch (e) { return { did: 0, error: 'Το AI δεν απαντά: ' + String(e.message || e).slice(0, 200) }; }
+  if (busy) return { did: 0, error: 'Το AI δουλεύει ήδη μια παρτίδα: σε λίγο.' };
+  busy = true;
+  try {
+    const st = (data().kinds || {})[id] || {};
+    let r;
+    try { r = await RUN[id](); } catch (e) { r = { did: 0, left: st.left == null ? null : st.left, error: e.message || String(e) }; }
+    note(id, Object.assign({ at: U.nowIso() }, r, { total: (st.total || 0) + (r.did || 0) }));
+    return r;
+  } finally { busy = false; }
+}
 function start(d) {
   deps = d || {};
   if (timer) return;
@@ -179,4 +195,4 @@ function view() {
     kinds: KINDS.map((k) => Object.assign({ id: k.id, label: k.label, what: k.what }, (d.kinds || {})[k.id] || {})) };
 }
 
-module.exports = { coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };
+module.exports = { runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };

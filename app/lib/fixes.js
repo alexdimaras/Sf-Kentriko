@@ -889,9 +889,11 @@ function proposalsFor0(site, p, C) {
       // chart / banner, a duplicate, a thumbnail — left out with why; the right ones first, the box last; a person's answer wins
       const fresh = cand.filter((u) => !(p.images || []).some((x) => sameImage(x, u)) && !onSite.has(PC.keyOf(u)) && !otherColourPhoto(p, u));
       const g = PC.gallery(p, fresh.map((u) => Object.assign({ u }, pctx.get(u) || {})), { checks: C.photoChecks[key] || {} });
-      for (const r of g.take) if (!extraImgs.some((x) => sameImage(x, r.u))) extraImgs.push(r.u);
       // the AI's eyes (role «Όραση», when installed): only more doubt — a «right» photo it saw differently → «look at it»
       const seen = C.photoVision[key] || {};
+      // (1/12) a photo that is no longer on its shop (404) is not proposed: a broken image on our site helps nobody
+      g.take = g.take.filter((r) => !(seen[r.u] && seen[r.u].error === 'image_gone'));
+      for (const r of g.take) if (!extraImgs.some((x) => sameImage(x, r.u))) extraImgs.push(r.u);
       g.take = g.take.map((r) => { const v = seen[r.u]; return v && !v.error && !r.person ? PC.withVision(r, { category: v.category, same_model: v.same_model, same_colour: v.same_colour, other_version: v.other_version, same_product_or_kind: v.kind, why: v.why, model: v.model }) : r; });
       photoRows = g.take; photoLeft = g.left;
       if (g.take.some((r) => r.category !== 'right')) imgLevel = 'medium';
@@ -1910,4 +1912,4 @@ function summary() {
   } catch (e) { return { pending: 0, sure: 0, approved: 0, exported: 0, products: 0, error: e.message }; }
 }
 
-module.exports = { weakList, srcKey, independence, exportGate, descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };
+module.exports = { planOf, weakList, srcKey, independence, exportGate, descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };

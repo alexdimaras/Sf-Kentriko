@@ -4,10 +4,17 @@
 |---|---|
 | Έκδοση εφαρμογής | 1.6.0 |
 | Branch | `claude/friendly-sagan-bfjrkj` (κάθε push = deploy στο Render) |
-| Worker (υπολογιστές) | rev `2026-12-01c` — ενημερώνεται μόνος του (και το μενού `SF-Kentro-Worker.cmd`) |
+| Worker (υπολογιστές) | rev `2026-12-01d` — ενημερώνεται μόνος του (και το μενού `SF-Kentro-Worker.cmd`) |
 | CI | `.github/workflows/test.yml`: `npm test` + ουρά/workers/βάση σε PostgreSQL 16 |
-| Τεστ | run 98 · rules 179 · knowledge 55 · units 162 · brain 53 · images 20 · conn 29 · jobs 36 · integrity 46 · coord 85 · workers 53 · ai 101 · research 132 · variants 73 · db 13 (PG) |
+| Τεστ | run 98 · rules 179 · knowledge 55 · units 162 · brain 53 · images 21 · conn 29 · jobs 36 · integrity 46 · coord 85 · workers 55 · ai 101 · research 132 · variants 73 · db 13 (PG) |
 | Πώς βλέπω τι τρέχει | `https://sf-kentro.onrender.com/ping` → `sha`, `workerRev`, `ready`, `busy`, `step` |
+
+## 1/12/2026 (ε) — Κέντρο εργασιών (ένα σημείο για όλα)
+- **Κέντρο εργασιών** (`#/work`, `public/js/v-work.js`, `GET /api/work`, `POST /api/work/run`): τι τρέχει τώρα στον υπολογιστή,
+  και ΟΛΕΣ οι εκκρεμότητες με σειρά (ανάγνωση sites → έρευνα τιμών → έρευνα internet → AI φωτογραφίες / τίτλοι / αντιστοιχίες
+  → Διορθώσεις → αρχείο), καθεμία με «μένουν», «αυτόματα: …», λόγο αναμονής και κουμπί «τώρα». Πρώτο στο μενού και στην
+  κάτω μπάρα του κινητού («Εργασίες»)· η σελίδα AI και το Σύστημα δείχνουν εκεί (όχι δικά τους κουμπιά ερευνών).
+- AI φωτογραφίες: 404 = «η φωτογραφία δεν υπάρχει πια» (`image_gone`) — απάντηση, όχι αποτυχία AI· δεν προτείνεται.
 
 ## 1/12/2026 (δ) — δυσλειτουργίες που είδε ο χρήστης
 - Βάρδια AI: έλεγε «όλα ελεγμένα» μετά από 3 σφάλματα (αιτία: Ollama κλειστό) → πρώτα ελέγχει αν απαντά το AI και λέει

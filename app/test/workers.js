@@ -213,6 +213,12 @@ function web() {
     // (1/12 «το κουμπί Έρευνα τιμών δεν κάνει τίποτα») the day's research done: the button answers what it did with the catalogs
     const again = await post('/api/market/run', {});
     ok(again && again.continued === true && typeof again.queued === 'number' && (again.queued > 0 || !!again.why), 'η έρευνα της μέρας έγινε: το κουμπί συνεχίζει τους καταλόγους ή λέει γιατί όχι (όχι σιωπή)', JSON.stringify(again));
+    // (1/12 «όλα συγκεντρωτικά, όχι ένα κουμπί εδώ ένα εκεί») the work centre: every pending work in order, each with its button
+    const wk = await get('/api/work');
+    const ids = wk.steps.map((x) => x.id);
+    ok(Array.isArray(wk.now) && ['sync', 'market', 'web', 'fixes'].every((x) => ids.includes(x)) && ids.indexOf('sync') < ids.indexOf('market') && ids.indexOf('market') < ids.indexOf('web') && wk.steps.every((x) => x.title && x.state && (x.button || x.state === 'done')), 'Κέντρο εργασιών: όλες οι εκκρεμότητες με σειρά, κατάσταση και κουμπί', JSON.stringify(ids));
+    const run = await post('/api/work/run', { id: 'web' });
+    ok(run && typeof run.text === 'string' && run.text.length > 3, 'το κουμπί «Ξεκίνα τώρα» απαντά τι έκανε (ή γιατί όχι)', JSON.stringify(run));
     const mk = await get('/api/market?site=sf');
     // (the glove pouch is sold by no competitor: it is listed «Χωρίς στοιχεία», for the search on the internet)
     // (30/11: the internet research is fed at once after a finished job — the glove pouch may already have web offers)
