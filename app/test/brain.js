@@ -185,6 +185,12 @@ section('Πρόγραμμα του PC: ενημερώνεται μόνο του 
   ok(!LA.autoPlan(N).due, 'ίδια έκδοση: τίποτα');
   process.env.SFK_LOCAL = e0.l || ''; process.env.SFK_LOCAL_SHA = e0.s || ''; if (!e0.l) delete process.env.SFK_LOCAL; if (!e0.s) delete process.env.SFK_LOCAL_SHA;
 }
+section('Ημερήσιο αντίγραφο στον υπολογιστή και με τη βάση (πακέτο 1/12 10:20)');
+{
+  const H = require(APP + '/lib/health');
+  ok(H.localCopyWanted({ github: false, cloudHost: false }), 'PC με Supabase, χωρίς GitHub: φτιάχνει το δικό του ημερήσιο αντίγραφο (πριν: ποτέ → ΚΡΙΣΙΜΟ)');
+  ok(!H.localCopyWanted({ github: true, cloudHost: false }) && !H.localCopyWanted({ github: false, cloudHost: true }), 'με αντίγραφο στο GitHub, ή στο δωρεάν cloud (ο δίσκος σβήνεται): όχι');
+}
 section('Λύσεις από την έρευνα, όχι μόνο πηγές (καρτέλα προϊόντος)');
 {
   const U = require(APP + '/lib/util'), E = require(APP + '/lib/evidence');

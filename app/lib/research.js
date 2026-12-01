@@ -149,6 +149,31 @@ async function mergeShopNow(compId, catAt, offers) {
 
 // ---------- 4. the day is done ----------
 /** Every competitor of the day is in: products with a cost but no result yet get one (a sale at a loss shows). */
+// (1/12, pack 10:20: trazeras (Cloudflare), tacticalshop (redirect loop), prosystemarmory (sitemap timeout) failed 3×
+// every 3 minutes all night — a failed shop never counted as «done», so the day never closed and the whole daily update
+// started again and again) a shop that failed is LEFT for the day and tried again later, more and more rarely:
+// 1st day failing → tomorrow; then 2, 4, up to 7 days. One success clears it. Said on the screen (market-meta.errors).
+const FAIL_KEY = 'market-shop-fail';
+function shopFailed(id, error, now) {
+  const t = now || Date.now();
+  let row = null;
+  store.update(FAIL_KEY, {}, (d) => {
+    const prev = d[id] || { n: 0 };
+    const n = prev.day === market().localDay(new Date(t)) ? prev.n : prev.n + 1; // (the same day counts once)
+    const days = Math.min(7, Math.pow(2, Math.max(0, n - 1)));
+    const until = new Date(t); until.setHours(0, 0, 0, 0); until.setDate(until.getDate() + days);
+    row = d[id] = { n, day: market().localDay(new Date(t)), until: until.toISOString(), error: String(error || '').slice(0, 300), at: new Date(t).toISOString() };
+    return d;
+  });
+  return row;
+}
+function shopOk(id) { const d = store.read(FAIL_KEY, null); if (d && d[id]) store.update(FAIL_KEY, {}, (x) => { delete x[id]; return x; }); }
+/** The shops left aside now (failed lately) → Map(id → { n, until, error }) */
+function shopsResting(now) {
+  const t = now || Date.now();
+  const d = store.read(FAIL_KEY, null) || {};
+  return new Map(Object.entries(d).filter(([, x]) => x && new Date(x.until).getTime() > t));
+}
 async function finishDay() { await mergeLine.catch(() => {}); return finishDayNow(); }
 async function finishDayNow() {
   const m = market();
@@ -156,7 +181,9 @@ async function finishDayNow() {
   const pace = bg.pacer();
   const prog = progressNote(false);
   const readable = m.readable();
-  if (!readable.every((c) => prog.done[c.id] != null)) return { complete: false, done: readable.filter((c) => prog.done[c.id] != null).length, of: readable.length };
+  const resting = shopsResting();
+  const due = readable.filter((c) => !resting.has(String(c.id)) && !resting.has(c.id));
+  if (!due.every((c) => prog.done[c.id] != null)) return { complete: false, done: due.filter((c) => prog.done[c.id] != null).length, of: due.length };
   const all = m.results();
   const byId = { sf: catalog().byId('sf'), st: catalog().byId('st') };
   let withData = 0, similar = 0, n = 0;
@@ -192,4 +219,4 @@ async function wantedFromPack(pack) {
   return m.wantedPages(pack.items.map((it, i) => ({ site: 'pk', id: i })), byId);
 }
 
-module.exports = { wantedFromPack, matchPack, readPack, packVersion, compareShop, mergeShop, finishDay, progressNote };
+module.exports = { shopFailed, shopOk, shopsResting, FAIL_KEY, wantedFromPack, matchPack, readPack, packVersion, compareShop, mergeShop, finishDay, progressNote };

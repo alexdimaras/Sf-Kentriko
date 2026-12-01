@@ -119,9 +119,16 @@ function view() {
 }
 
 /** Record a good daily copy (called by the program after it). */
+/**
+ * (1/12, pack 10:20: ΚΡΙΣΙΜΟ «κανένα ημερήσιο αντίγραφο στον υπολογιστή» also with the newest version) Does THIS program
+ * make its own daily copy on its disk? Yes whenever there is no daily copy on GitHub — also when the data live in the
+ * database (the PC: Supabase + no GitHub). The old test was «no saving at all», and with the database the copy was never
+ * made while the health check expected it. Not on the free cloud host (its disk is erased at every restart).
+ */
+function localCopyWanted(o) { return !o.github && !o.cloudHost; }
 function backupDone(at) { store.write('backup-meta', { at: at || new Date().toISOString() }); }
 
 /** The worst of some levels (crit > warn > unknown > ok). */
 function worst(levels) { const o = { crit: 3, warn: 2, unknown: 1, ok: 0 }; return levels.reduce((a, b) => (o[b] > o[a] ? b : a), 'ok'); }
 
-module.exports = { probe, probeDb, probeSave, probeBackup, probeQueue, view, backupDone, worst, set, FRESH_MS, PROBE_DOC };
+module.exports = { localCopyWanted, probe, probeDb, probeSave, probeBackup, probeQueue, view, backupDone, worst, set, FRESH_MS, PROBE_DOC };

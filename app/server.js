@@ -1450,7 +1450,8 @@ async function healthProbe() {
 // (29/11 master §15 · 30/11) the PC's own daily copy (without GitHub): made, opened once to see it is readable, and a
 // failure said in Συμβάντα / Υγεία — used at the start, every hour, and by the repair «Ημερήσιο αντίγραφο τώρα»
 function verifyCopy() { const days = store.listBackups(); const v = store.read('backup-verify', null); if (!days[0] || (v && v.day === days[0])) return null; return store.verifyBackup(days[0]).then((r) => { store.write('backup-verify', r); if (!r.ok) events.record({ severity: 'error', service: 'backup', code: 'BACKUP_UNREADABLE', message: `Το αντίγραφο ${r.day} δεν διαβάζεται ολόκληρο: ${r.bad.join(', ')}` }); }); }
-function dailyCopy() { if (!cloudsave.status().enabled) return store.backupAsync(14).then((r) => { const L = store.read('backup-last', null); if (r && L && L.skipped && L.skipped.length) events.record({ severity: 'warn', service: 'backup', code: 'BACKUP_SKIPPED_FILES', message: `Ημερήσιο αντίγραφο: ${L.skipped.length} αρχεία ήταν κλειδωμένα και έμειναν έξω (${L.skipped.slice(0, 6).join(', ')}) — μπαίνουν στο επόμενο` }); return verifyCopy(); }).catch((e) => { console.error('backup:', e.message); try { store.write('backup-last', { at: new Date().toISOString(), ok: false, error: String((e.code ? e.code + ': ' : '') + e.message).slice(0, 240) }); } catch (_) { /* fine */ } events.record({ severity: 'error', service: 'backup', code: 'BACKUP_FAILED', message: 'Το ημερήσιο αντίγραφο στον υπολογιστή δεν έγινε: ' + String((e.code ? e.code + ': ' : '') + e.message).slice(0, 200) }); }); return Promise.resolve(); }
+const localCopyOn = () => require('./lib/health').localCopyWanted({ github: require('./lib/cloudsave').status().enabled, cloudHost: !!process.env.RENDER });
+function dailyCopy() { if (localCopyOn()) return store.backupAsync(14).then((r) => { const L = store.read('backup-last', null); if (r && L && L.skipped && L.skipped.length) events.record({ severity: 'warn', service: 'backup', code: 'BACKUP_SKIPPED_FILES', message: `Ημερήσιο αντίγραφο: ${L.skipped.length} αρχεία ήταν κλειδωμένα και έμειναν έξω (${L.skipped.slice(0, 6).join(', ')}) — μπαίνουν στο επόμενο` }); return verifyCopy(); }).catch((e) => { console.error('backup:', e.message); try { store.write('backup-last', { at: new Date().toISOString(), ok: false, error: String((e.code ? e.code + ': ' : '') + e.message).slice(0, 240) }); } catch (_) { /* fine */ } events.record({ severity: 'error', service: 'backup', code: 'BACKUP_FAILED', message: 'Το ημερήσιο αντίγραφο στον υπολογιστή δεν έγινε: ' + String((e.code ? e.code + ': ' : '') + e.message).slice(0, 200) }); }); return Promise.resolve(); }
 function repairDeps() {
   const health = require('./lib/health');
   return {
@@ -1461,7 +1462,7 @@ function repairDeps() {
     sweepQueue: async () => { if (coordReady) await coord.sweep(); },
     // (30/11) the PC without GitHub: its own daily copy (it said «Δεν έχει ρυθμιστεί αντίγραφο στο GitHub» and did nothing)
     backupNow: async () => {
-      if (!cloudsave.status().enabled) { await dailyCopy(); const L = store.read('backup-last', null); if (L && L.ok === false) throw new Error(L.error || 'δεν έγινε'); return; }
+      if (localCopyOn()) { await dailyCopy(); const L = store.read('backup-last', null); if (L && L.ok === false) throw new Error(L.error || 'δεν έγινε'); return; }
       const r = cloudsave.backupNow ? await cloudsave.backupNow() : await cloudsave.save('αντίγραφο (αυτοεπισκευή)'); if (r && (r.error || r.ok === false)) throw new Error(r.error || 'δεν έγινε');
     },
     rebuild: async () => { engine.mark('checks'); },
@@ -1573,12 +1574,16 @@ async function distributedResearch(job, opts) {
   const prog = research.progressNote(false);
   const day = market.localDay(new Date());
   const budget = Math.max(20, Number(settings.all().sitemapPages) || 300);
-  const ids = [];
+  const ids = [], compOf = new Map();
+  const resting = research.shopsResting();
+  const rested = comps.filter((c) => resting.has(String(c.id)));
+  if (rested.length) job.log('Σε αναμονή (απέτυχαν πρόσφατα, ξαναδοκιμάζονται αργότερα): ' + rested.map((c) => `${c.name} ως ${new Date(resting.get(String(c.id)).until).toLocaleDateString('el-GR')}`).join(', '));
   for (const c of comps) {
     if (prog.done[c.id] != null) continue; // already in today (a stop or a restart loses nothing)
+    if (resting.has(String(c.id))) continue;
     const j = await coord.enqueue('market.shop', { comp: { id: c.id, name: c.name, url: c.url, kind: c.kind, sitemaps: c.sitemaps || [], foreign: !!c.foreign }, budget },
       { dedupKey: `market.shop:${c.id}:${day}`, priority: o.auto ? 0 : 5, auto: !!o.auto, by: o.by || '', label: 'Τιμές: ' + c.name });
-    ids.push(j.id);
+    ids.push(j.id); compOf.set(j.id, String(c.id));
   }
   job.log(`${comps.length} καταστήματα· ${ids.length} μπήκαν στη σειρά για τους υπολογιστές${comps.length - ids.length ? ', ' + (comps.length - ids.length) + ' είχαν ήδη γίνει σήμερα' : ''}.`);
   const END = new Set(['completed', 'failed', 'cancelled']);
@@ -1602,6 +1607,8 @@ async function distributedResearch(job, opts) {
     if (ended.length === ids.length) {
       const bad = st.filter((x) => x && x.status === 'failed');
       for (const x of bad) job.log(`${x.label}: ${x.error || 'απέτυχε'}`);
+      // a failed shop rests (tomorrow, then rarer); a shop that worked is cleared
+      for (const x of st) { const cid = x ? compOf.get(x.id) || '' : ''; if (!cid) continue; if (x.status === 'failed') { const r = research.shopFailed(cid, x.error); job.log(`${x.label}: ξανά από ${new Date(r.until).toLocaleDateString('el-GR')} (${r.n}η μέρα με αποτυχία)`); } else if (x.status === 'completed') research.shopOk(cid); }
       const meta = store.read('market-meta', {}); meta.errors = bad.map((x) => ({ name: x.label.replace(/^Τιμές: /, ''), error: x.error || '' })); store.write('market-meta', meta);
       break;
     }

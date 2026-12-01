@@ -4,10 +4,18 @@
 |---|---|
 | Έκδοση εφαρμογής | 1.6.0 |
 | Branch | `claude/friendly-sagan-bfjrkj` (κάθε push = deploy στο Render) |
-| Worker (υπολογιστές) | rev `2026-11-30d` — ενημερώνεται μόνος του (και το μενού `SF-Kentro-Worker.cmd`) |
+| Worker (υπολογιστές) | rev `2026-12-01a` — ενημερώνεται μόνος του (και το μενού `SF-Kentro-Worker.cmd`) |
 | CI | `.github/workflows/test.yml`: `npm test` + ουρά/workers/βάση σε PostgreSQL 16 |
-| Τεστ | run 98 · rules 179 · knowledge 34 · units 162 · brain 51 · images 20 · conn 29 · jobs 36 · integrity 46 · coord 85 · workers 52 · ai 101 · research 121 · variants 73 · db 13 (PG) |
+| Τεστ | run 98 · rules 179 · knowledge 34 · units 162 · brain 53 · images 20 · conn 29 · jobs 36 · integrity 46 · coord 85 · workers 52 · ai 101 · research 125 · variants 73 · db 13 (PG) |
 | Πώς βλέπω τι τρέχει | `https://sf-kentro.onrender.com/ping` → `sha`, `workerRev`, `ready`, `busy`, `step` |
+
+## 1/12/2026 — από το πακέτο διάγνωσης 10:20
+- **ΚΡΙΣΙΜΟ αντίγραφο — η πραγματική αιτία**: με τη βάση (Supabase) ως αποθήκευση, το πρόγραμμα θεωρούσε «αποθήκευση = αντίγραφο»
+  και δεν έφτιαχνε ΠΟΤΕ το ημερήσιο αντίγραφο στον δίσκο του PC (ο έλεγχος υγείας το περίμενε). Τώρα: αντίγραφο στον
+  δίσκο πάντα όταν δεν υπάρχει αντίγραφο στο GitHub (`health.localCopyWanted`). Δοκιμή με πραγματική PostgreSQL: έγινε σε 2″.
+- **Καταστήματα που μπλοκάρουν** (trazeras Cloudflare, tacticalshop ανακατευθύνσεις, prosystemarmory χάρτης): η μέρα
+  δεν έκλεινε ποτέ → όλη η ημερήσια ενημέρωση ξανά κάθε ~3′ όλη νύχτα. Τώρα: αφήνεται για τη μέρα, ξανά αύριο, μετά
+  2/4/7 μέρες (`research.shopFailed/shopsResting`)· η μέρα κλείνει με τα υπόλοιπα.
 
 ## 30/11/2026 (ε) — εικόνες για το AI, «σίγουρα» με ανεξάρτητες πηγές, λύσεις στην καρτέλα, μάθηση από αλλαγές
 - **Εικόνες για AI όρασης** `lib/imageprep.js` + `vendor/image-codecs.js` (WASM): αναγνώριση από τα bytes (όχι κατάληξη/

@@ -612,6 +612,20 @@ function page(o) {
     ok(asked4.join('|') === 'PENTAGON KYLER 36L|PENTAGON KYLER' && r4.hits.some((h) => h.host === 'shop-x.gr'), 'nothing with «PENTAGON KYLER 36L» → «PENTAGON KYLER» finds the page', JSON.stringify(asked4));
   }
 
+  section('Κατάστημα που μπλοκάρει: αφήνεται για τη μέρα, ξαναδοκιμάζεται αργότερα (πακέτο 1/12)');
+  {
+    const R = require(APP + '/lib/research');
+    const t0 = Date.parse('2026-12-01T10:00:00Z');
+    const r1 = R.shopFailed('trazeras', 'Cloudflare', t0);
+    ok(R.shopsResting(t0 + 60000).has('trazeras') && !R.shopsResting(Date.parse('2026-12-02T12:00:00Z')).has('trazeras'), '1η μέρα με αποτυχία: όχι ξανά σήμερα (πριν: 3 προσπάθειες κάθε 3′ όλη νύχτα), ξανά αύριο', JSON.stringify(r1));
+    R.shopFailed('trazeras', 'Cloudflare', t0 + 3600000);
+    ok(R.shopsResting(t0).get('trazeras').n === 1, 'δεύτερη αποτυχία την ίδια μέρα δεν μετρά διπλά');
+    const r3 = R.shopFailed('trazeras', 'Cloudflare', Date.parse('2026-12-02T10:00:00Z'));
+    ok(r3.n === 2 && R.shopsResting(Date.parse('2026-12-03T12:00:00Z')).has('trazeras'), '2η μέρα: σε 2 μέρες (μετά 4, ως 7)');
+    R.shopOk('trazeras');
+    ok(!R.shopsResting(Date.parse('2026-12-02T12:00:00Z')).has('trazeras'), 'μία επιτυχία: καθαρό');
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);

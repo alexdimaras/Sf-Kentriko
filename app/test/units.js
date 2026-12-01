@@ -714,7 +714,7 @@ const section = (t) => console.log('\n' + t);
       ok(!err && days.length === 1 && L && L.ok && L.skipped.includes('locked-thing') && renTries >= 3 && fs2.existsSync(path2.join(root, days[0], 'fixes.json.gz')) && !fs2.existsSync(path2.join(root, days[0], 'locked-thing.json.gz')),
         'a locked file (EBUSY) is tried again then left out and SAID; the folder move refused twice by the antivirus (EPERM) is tried again — the copy is made', JSON.stringify({ err: err && err.message, L, renTries }));
       const src = fs2.readFileSync(path2.join(APP, 'server.js'), 'utf8');
-      ok(/^function dailyCopy\(\)/m.test(src) && /BACKUP_FAILED/.test(src) && /if \(!cloudsave\.status\(\)\.enabled\) \{ await dailyCopy\(\)/.test(src), 'a failed copy is said (Συμβάντα); the repair «Ημερήσιο αντίγραφο τώρα» makes the PC\'s own copy when GitHub is not set');
+      ok(/^function dailyCopy\(\)/m.test(src) && /BACKUP_FAILED/.test(src) && /if \(localCopyOn\(\)\) \{ await dailyCopy\(\)/.test(src) && /function dailyCopy\(\) \{ if \(localCopyOn\(\)\)/.test(src), 'a failed copy is said (Συμβάντα); the repair «Ημερήσιο αντίγραφο τώρα» makes the PC\'s own copy when GitHub is not set');
       store.write('backup-last', { ok: false, error: 'EPERM: x' }); fs2.rmSync(root, { recursive: true, force: true });
       H.probeBackup(false);
       ok(H.view().backup.level === 'crit' && /απέτυχε: EPERM/.test(H.view().backup.text), 'no copy, and why the last try failed: in the health line', H.view().backup.text);
