@@ -675,6 +675,23 @@ function page(o) {
     ok(M.score({ name: 'ΑΡΒΥΛΑ HAIX URBAN LINE ΜΑΥΡΟ', brand: 'HAIX' }, { name: 'HAIX Urban Line Black' }).match === 'exact', 'URBAN LINE (μοτίβο μέσα στο όνομα): ίδιο');
   }
 
+  section('Παραλλαγές με κωδικό (ανεξάρτητος έλεγχος 1/12, πραγματικοί κατάλογοι)');
+  {
+    const M = require(APP + '/lib/market');
+    const sc = (a, b) => M.score(a, b);
+    ok(sc({ name: 'ΣΑΚΙΔΙΟ PENTAGON KYLER ΜΑΥΡΟ', brand: 'PENTAGON', sku: 'K13079-01' }, { name: 'PENTAGON KYLER BACKPACK', sku: 'K13079-06' }).match !== 'exact', 'K13079-01 ⇄ K13079-06: όχι «ίδιο» (άλλο νούμερο παραλλαγής)');
+    ok(sc({ name: 'CHEST RIG CONDOR MCR6 ΛΑΔΙ', brand: 'CONDOR', sku: 'MCR6-001' }, { name: 'CONDOR MCR6 CHEST RIG COYOTE', brand: 'CONDOR', sku: 'MCR6-498' }).match === 'family', 'MCR6-001 λαδί ⇄ MCR6-498 κογιότ: ίδιο μοντέλο, άλλη παραλλαγή');
+    ok(sc({ name: 'ΒΟΛΙΔΕΣ JSB EXACT 4.5MM 300ΤΜΧ', brand: 'JSB', sku: '546398-300' }, { name: 'JSB EXACT 4.5mm 150pcs', brand: 'JSB', sku: '546398-150' }).match !== 'exact', '300 ⇄ 150 τεμάχια: όχι «ίδιο»');
+    ok(sc({ name: 'ΣΑΚΙΔΙΟ PENTAGON KYLER ΜΑΥΡΟ', brand: 'PENTAGON', sku: 'K13079-01' }, { name: 'PENTAGON KYLER BACKPACK BLACK', sku: 'K13079-01' }).match === 'exact', 'ίδιος ολόκληρος κωδικός: ίδιο');
+    ok(sc({ name: 'ΣΑΚΙΔΙΟ MIL-TEC ASSAULT', brand: 'MIL-TEC', sku: 'K01014-1755507139' }, { name: 'MIL-TEC ASSAULT PACK', brand: 'MIL-TEC', sku: 'K01014' }).match === 'exact', 'αντίγραφο με χρονοσφραγίδα (K01014-1755507139) = K01014 · «ASSAULT PACK» δεν είναι σετ');
+    ok(sc({ name: 'ΦΑΚΟΣ FENIX PD36R', brand: 'FENIX', sku: 'PD36R' }, { name: 'FENIX PD36R PRO', brand: 'FENIX', sku: 'PD36R-1' }).match !== 'exact', 'ίδια βάση κωδικού αλλά PRO μόνο στον έναν: όχι «ίδιο»');
+    ok(sc({ name: 'ΓΙΛΕΚΟ ANTONINI SICILIANO S', brand: 'ANTONINI' }, { name: 'ANTONINI SICILIANO M', brand: 'ANTONINI' }).match === 'family', 'μέγεθος S ⇄ M στους τίτλους: άλλη παραλλαγή');
+    ok(sc({ name: 'ΒΑΣΗ ΜΗΡΟΥ AMOMAX ΓΙΑ ΟΛΕΣ ΤΙΣ ΘΗΚΕΣ - F', brand: 'AMOMAX' }, { name: 'AMOMAX ΥΦΑΣΜΑ - F', brand: 'AMOMAX' }).match !== 'exact', 'ένα γράμμα (F) δεν είναι λέξη μοντέλου');
+    ok(sc({ name: 'ΣΚΟΠΕΥΤΙΚΟ VORTEX UH-1 BLACK', brand: 'VORTEX', sku: 'AMG-HS02' }, { name: 'VORTEX UH-1 TΑΝ', brand: 'VORTEX', sku: 'AMG-HS02T' }).match === 'family', '«TΑΝ» με ελληνικά γράμματα = TAN ⇄ BLACK: άλλη παραλλαγή');
+    ok(sc({ name: 'ΠΙΣΤΟΛΙ SIG SAUER P211-GT4', brand: 'SIG SAUER', sku: '211CA-9-GT4' }, { name: 'SIG SAUER P211-GT4 COYOTE', brand: 'SIG SAUER', sku: '211CA-9-GT4-COY' }).match !== 'exact', 'χρώμα μόνο στον ένα και άλλος κωδικός: όχι «ίδιο»');
+    ok(['ΚΟΓΙΟΤ', 'FDE', 'DARK EARTH', 'RAL7013', 'ΑΝΘΡΑΚΙ', 'ΚΑΜΟΥΦΛΑΖ', 'CIEL'].every((w) => M.coloursOf('ΧΧΧ ' + w).size === 1), 'νέες λέξεις χρώματος: ΚΟΓΙΟΤ, FDE, DARK EARTH, RAL7013, ΑΝΘΡΑΚΙ, ΚΑΜΟΥΦΛΑΖ, CIEL');
+  }
+
   section('Κατάλογος καταστήματος: συνεχίζει μετά από ενημέρωση / push (1/12: optics-trade 344/2.500 → από την αρχή)');
   {
     const CC = require(APP + '/lib/compcat');

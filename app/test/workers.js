@@ -235,7 +235,9 @@ function web() {
     ok(skuFx && skuFx.to === '56423' && skuFx.level === 'high', 'a product without a code gets the maker\'s code from two shops of the internet → sure, for approval', JSON.stringify(skuFx && [skuFx.to, skuFx.level, skuFx.source && skuFx.source.label]));
     const all6 = await get('/api/fixes?q=GLOVE');
     const fields = (all6.cards[0] || { changes: [] }).changes.map((x) => x.field + ':' + x.level);
-    ok(fields.some((f) => f.startsWith('images:')) && fields.includes('gtin:high'), 'the same search brings the EAN (sure: two shops) and the photo (for a look: our title names no colour, a shop says «Black»)', JSON.stringify(fields));
+    // (1/12, independent review — rule 6 «EAN only for the same variant»: our title names no colour and a shop says «Black»,
+    // so the EAN may be another colour's — for a look, like the photo, never «sure» by itself)
+    ok(fields.some((f) => f.startsWith('images:')) && fields.includes('gtin:medium'), 'the same search brings the EAN and the photo — both for a look: our title names no colour, a shop says «Black» (another variant\'s EAN is possible)', JSON.stringify(fields));
     const wj = (await get('/api/jobs')).find((x) => x.distributed && /internet/.test(x.label || ''));
     ok(wj && wj.worker === os.hostname(), 'the searching was done by the shop\'s computer', JSON.stringify(wj && [wj.worker, wj.status]));
     {

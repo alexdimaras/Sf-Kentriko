@@ -994,7 +994,9 @@ function proposalsFor0(site, p, C) {
       if (found && found.data && found.src.level === 'high') { const g = validGtin(found.data.ean); if (g) gv.set(g, [found.src]); }
       let weak = false;
       for (const w of wit) { const safe = !w.byWords && safeWitness(p, w); if (!safe) continue; const g = validGtin(w.ean); if (!g) continue; if (!gv.has(g)) gv.set(g, []); if (!gv.get(g).some((x) => x.label.startsWith(w.shop))) { gv.get(g).push({ kind: 'competitor', label: `${w.shop} (${w.proof})`, url: w.url }); if (safe === 'maybe') weak = true; } }
-      for (const h of webHits(C, site, p)) { const g = validGtin(h.ean); if (!g || !sameColours(p.name, h.name)) continue; if (!gv.has(g)) gv.set(g, []); if (!gv.get(g).some((x) => x.label.startsWith(h.host))) gv.get(g).push({ kind: 'web', label: `${h.host} (ίδιο προϊόν στο internet)`, url: h.url }); }
+      // (1/12 audit) from the internet only a page of the SAME variant gives an EAN: never «same code, titles differ», never a
+      // price comparison / marketplace, and a page matched by words only (our title naming no colour) is a weak witness
+      for (const h of webHits(C, site, p)) { const g = validGtin(h.ean); if (!g || h.match === 'code' || h.cls === 'compare' || h.cls === 'marketplace' || !sameColours(p.name, h.name)) continue; if (!['ean', 'code'].includes(h.how) && !require('./market').coloursOf(p.name).size && require('./market').coloursOf(h.name).size) weak = true; /* (the shop names a colour, ours none: maybe another variant's EAN — rule 6) */ if (!gv.has(g)) gv.set(g, []); if (!gv.get(g).some((x) => x.label.startsWith(h.host))) gv.get(g).push({ kind: 'web', label: `${h.host} (ίδιο προϊόν στο internet)`, url: h.url }); }
       if (gv.size === 1) {
         const [g, srcs] = [...gv][0];
         const sure = srcs.some((x) => x.kind === 'supplier') || (srcs.length >= 2 && !weak);

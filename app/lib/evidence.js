@@ -45,8 +45,8 @@ function sourcesOf(site, p, ctx) {
   for (const hh of (wr && wr.hits) || []) {
     if (out.some((x) => x.url && x.url === hh.url)) continue;
     out.push({ origin: 'web', shop: hh.host, host: hh.host, site: U.shopOf(hh.host), url: hh.url, title: hh.name || '', brand: hh.brand || '', maker: '', sku: hh.sku || '', mpn: hh.mpn || '', ean: gtin(hh.ean), colour: colours(hh.name).join(' '),
-      price: Number(hh.price) || 0, avail: hh.avail || 'unknown', images: (hh.images || []).length || (hh.img ? 1 : 0), img: hh.img || '', at: hh.at || null, match: 'exact', how: hh.how || hh.match || '',
-      why: [hh.how === 'ean' ? 'ίδιο EAN' : hh.how === 'code' || hh.match === 'code' ? 'ίδιος κωδικός' : hh.how === 'exact' ? 'ίδια μάρκα, μοντέλο, χρώμα' : String(hh.how || '')].filter(Boolean), cls: hh.cls || '', agg: aggregator(hh.host) || (hh.cls === 'compare' || hh.cls === 'marketplace' ? hh.cls : '') });
+      price: Number(hh.price) || 0, avail: hh.avail || 'unknown', images: (hh.images || []).length || (hh.img ? 1 : 0), img: hh.img || '', at: hh.at || null, match: hh.match === 'code' ? 'similar' : 'exact' /* (1/12 audit: «same code, titles differ» is no exact witness) */, how: hh.how || hh.match || '',
+      why: [hh.how === 'ean' ? 'ίδιο EAN' : hh.how === 'code' || hh.match === 'code' ? 'ίδιος κωδικός' : hh.how === 'words' ? 'ίδια μάρκα, μοντέλο, χρώμα' : String(hh.how || '')].filter(Boolean), cls: hh.cls || '', agg: aggregator(hh.host) || (hh.cls === 'compare' || hh.cls === 'marketplace' ? hh.cls : '') });
   }
   for (const f of (wr && wr.family) || []) {
     if (out.some((x) => x.url && x.url === f.url)) continue;
