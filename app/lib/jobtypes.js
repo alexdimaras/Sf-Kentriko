@@ -37,8 +37,13 @@ function register() {
       const pack = await io.pack();
       if (!io.local) {
         // the catalog as the cloud keeps it (incremental reading needs it; site-map shops know which pages they read)
+        // what THIS computer already read of the shop (kept every 20″, also through an update / restart) is joined with
+        // the program's copy — never written over (1/12: 344/2.500 lost at every push)
         const prev = await io.prev(comp.id);
-        if (prev) store.write('comp-' + comp.id, prev);
+        const mine = store.read('comp-' + comp.id, null);
+        const both = compcat.mergeStaged(mine, prev);
+        if (both && both !== mine) store.write('comp-' + comp.id, both);
+        if (mine && both && both.merged) api.progress(0, 0, `${comp.name}: συνεχίζει από εκεί που έμεινε (${Object.keys(both.pages || {}).length} σελίδες ήδη διαβασμένες)…`);
       }
       // (1/12 «21 από 35 διαβάστηκαν ολόκληροι — tacticalshop μένουν 4.386 από 4.905…») 300 pages / 6′ a day was the
       // cloud's measure; a shop's computer reads the whole catalog over a few days at most: 2.500 pages / 45′ per shop and
@@ -146,6 +151,8 @@ function registerAI() {
         try { send = await localai.withImages(Object.assign({}, body, { imageUrls: b.imageUrls.slice(0, 4).map(String) }, Number(b.imageSide) >= 256 && Number(b.imageSide) <= 1344 ? { imageSide: Number(b.imageSide) } : {})); } catch (e) { if (e && /^image_/.test(String(e.code || ''))) return { imageError: { code: e.code, message: String(e.message || '').slice(0, 300) } }; throw Object.assign(new Error(e.message), { fatal: true }); }
       }
       try { j = await localai.ollamaFetch(base, path, send, { timeout: path === '/api/tags' || path === '/api/show' ? 15000 : Number(payload.timeout) || 300000, signal: api.signal }); } catch (e) {
+        // (1/12: 182 «failed» jobs) the model repeating itself is an unclear ANSWER: handed back as such, the job ends normally
+        if (e && e.code === 'repeat') return { modelError: { code: 'repeat', message: String(e.message || '').slice(0, 300) } };
         // the reason travels to the cloud as it is (missing model, memory, Ollama closed…)
         throw Object.assign(new Error(e.message), { fatal: true, cancelled: !!e.cancelled });
       }

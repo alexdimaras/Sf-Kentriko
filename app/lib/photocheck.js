@@ -278,8 +278,10 @@ async function visionRound(n, opts) {
   const out = { looked: 0, doubt: 0, skipped: 0, errors: 0, model, left: pool.length };
   const write = (id, row) => store.update(VKEY, {}, (d) => { d.items = d.items || {}; d.items[id] = row; const ks = Object.keys(d.items); if (ks.length > 6000) for (const x of ks.slice(0, ks.length - 6000)) delete d.items[x]; return d; });
   let errorsInRow = 0;
-  for (const x of pool.slice(0, Math.max(1, Math.min(60, Number(n) || 12)))) {
+  const batch = pool.slice(0, Math.max(1, Math.min(60, Number(n) || 12)));
+  for (const x of batch) {
     if (Date.now() - t0 > budget || (o.allowed && !o.allowed())) { out.stopped = Date.now() - t0 > budget ? 'χρόνος' : 'δουλεύεις στο PC'; break; }
+    if (o.onStep) o.onStep(out.looked + out.skipped, batch.length, x.name);
     try {
       const v = await visionCompare(x.ours, x.url, { name: x.name, title: x.title });
       const row = { model, at: U.nowIso(), category: v.category, same_model: v.same_model, same_colour: v.same_colour, other_version: v.other_version, kind: v.same_product_or_kind, why: String(v.why || '').slice(0, 200), alone: !!v.alone };
@@ -288,7 +290,9 @@ async function visionRound(n, opts) {
       if (withVision({ category: 'right', why: '' }, v).category !== 'right') out.doubt++;
     } catch (e) {
       // a photo the model cannot read (WebP, too big): written once, not asked again; anything else: tried next round
-      if (e && e.code && (/^image_/.test(e.code) || e.code === 'not_vision')) { write(x.id, { model, at: U.nowIso(), error: e.code, why: String(e.message).slice(0, 160) }); out.skipped++; continue; }
+      // (1/12) an answer the model gave unclear for THIS photo (cut, repeated): set aside too — never the same first photo
+      // stopping every round
+      if (e && e.code && (/^image_/.test(e.code) || e.code === 'not_vision' || e.code === 'bad_json')) { write(x.id, { model, at: U.nowIso(), error: e.code, why: String(e.message).slice(0, 160) }); out.skipped++; continue; }
       out.errors++; errorsInRow++;
       if (e && (e.code === 'no_vision' || e.code === 'no_worker' || e.code === 'disabled' || errorsInRow >= 3)) { out.error = e.message; break; }
     }
@@ -300,7 +304,9 @@ async function visionRound(n, opts) {
   if (out.error && !out.looked && /δεν έδωσε απάντηση|empty/i.test(out.error)) {
     try {
       const prev = store.read(DIAG_KEY, null);
-      const d = prev && prev.model === model && Date.now() - new Date(prev.at).getTime() < 3600e3 ? prev : await localai.visionProbe(model);
+      // (1/12: the old text «ρωτά πλέον με τρεις τρόπους…» stayed after the update) kept an hour, but only for the SAME
+      // version of the diagnosis: a new one asks again at once
+      const d = prev && prev.model === model && prev.v === DIAG_VER && Date.now() - new Date(prev.at).getTime() < 3600e3 ? prev : Object.assign(await localai.visionProbe(model), { v: DIAG_VER });
       if (d !== prev) store.write(DIAG_KEY, d);
       out.error = `${d.why} → ${d.fix}`; out.diag = d;
     } catch (_) { /* the plain error stays */ }
@@ -309,4 +315,5 @@ async function visionRound(n, opts) {
 }
 
 const DIAG_KEY = 'ai-vision-diag';
+const DIAG_VER = 2; // (2: also two pictures at once; the photo alone when two give nothing)
 module.exports = { _resetTwo: () => { twoFail.model = ''; twoFail.at = 0; }, DIAG_KEY, VKEY, visionFor, visionAll, visionRound, ourKeysOf, recordFromFixes, forgetFromFixes, KEY, VER, CATS, NEVER, classify, gallery, keyOf, sample, check, undo, checksFor, agreement, visionCompare, withVision, VISION_SCHEMA };

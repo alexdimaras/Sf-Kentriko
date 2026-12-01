@@ -21,7 +21,7 @@
         App.reportButtons('products', q, 'Λίστα'),
         btn('Οικογένειες', { icon: 'link', title: 'Το ίδιο μοντέλο σε ξεχωριστά προϊόντα, ένα ανά χρώμα: προτάσεις για μία σελίδα με επιλογή χρώματος' }, () => familiesDrawer(q.site === 'st' ? 'st' : 'sf')),
         btn('Εισαγωγή CSV', { icon: 'upload' }, () => App.csvImport(q.site)),
-        btn('Ανάγνωση από τα sites', { cls: 'primary', icon: 'sync' }, () => App.startSync()),
+        App.pulse.busyButton(btn('Ανάγνωση από τα sites', { cls: 'primary', icon: 'sync' }, () => App.startSync()), 'sync'),
       ]));
       if (!st.sf.syncedAt && !st.st.syncedAt) {
         main.appendChild(h('div', { class: 'panel empty' }, h('h3', null, 'Δεν έχουν διαβαστεί προϊόντα ακόμα'),

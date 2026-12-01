@@ -182,7 +182,7 @@
       const half = pr && !pr.complete && pr.of ? h('div', { class: 'note', style: { marginBottom: '12px' } }, h('b', null, `Η έρευνα είναι στη μέση: ${pr.done} από ${pr.of} καταστήματα έχουν συγκριθεί και φυλαχτεί. `), pr.stopped ? 'Τη σταμάτησες εσύ· ' : '', 'Με «Έρευνα τώρα» συνεχίζει από εκεί που έμεινε (τίποτα δεν ξαναγίνεται).') : null;
       main.appendChild(pageHead('Τιμές αγοράς', sub, [
         App.reportButtons('market', { site }, 'Λήψη'),
-        btn('Έρευνα τώρα', { cls: 'primary', icon: 'market' }, () => startRun()),
+        App.pulse.busyButton(btn('Έρευνα τώρα', { cls: 'primary', icon: 'market' }, () => { startRun(); App.pulse.now(); }), 'market'),
       ]));
       if (half) main.appendChild(half);
       // the comparison may be finished while a catalog was read only in part: said apart (never «the whole market»)

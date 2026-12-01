@@ -303,4 +303,32 @@ function info(id) {
     complete: c.kind === 'sitemap' ? !!c.complete : !c.limitReached };
 }
 
-module.exports = { attachVariants, fromWooVariation, load, remove, syncOne, syncAll, info, fromWoo, fromShopify };
+/**
+ * (1/12 «κάθε φορά που κάνουμε push δεν θυμάται: optics-trade 344/2.500 → από την αρχή») a computer keeps what it read
+ * every 20″, but a job started again (update, restart) used to take the program's copy and write it OVER that work.
+ * Two site-map catalogs of one shop are joined page by page: the newer reading of each page wins. → the joined catalog
+ * (or the newer one when they cannot be joined)
+ */
+function mergeStaged(a, b) {
+  if (!a) return b || null;
+  if (!b) return a;
+  if (a.kind !== 'sitemap' || b.kind !== 'sitemap') return String(a.at || '') >= String(b.at || '') ? a : b;
+  const t = (x) => new Date((x && x.at) || 0).getTime() || 0;
+  const pages = Object.assign({}, a.pages || {});
+  for (const [u, pg] of Object.entries(b.pages || {})) if (!pages[u] || t(pg) > t(pages[u])) pages[u] = pg;
+  const byU = new Map();
+  for (const src of [a, b]) for (const p of src.products || []) {
+    const u = p.u || p.id;
+    if (!u) continue;
+    const pg = pages[u];
+    const mine = (src === a ? (a.pages || {})[u] : (b.pages || {})[u]);
+    // the product of the page reading that won (a page read later as «not a product» leaves the catalog)
+    if (pg && mine && pg !== mine) continue;
+    if (pg && pg.ok === false) continue;
+    byU.set(u, p);
+  }
+  const newer = String(a.at || '') >= String(b.at || '') ? a : b;
+  const products = [...byU.values()];
+  return Object.assign({}, newer, { pages, products, count: products.length, merged: true });
+}
+module.exports = { attachVariants, mergeStaged, fromWooVariation, load, remove, syncOne, syncAll, info, fromWoo, fromShopify };

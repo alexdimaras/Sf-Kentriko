@@ -1,0 +1,114 @@
+'use strict';
+// SF Κέντρο — Ο «ΠΑΛΜΟΣ»: μία μικρή εικόνα του τι γίνεται ΤΩΡΑ, για τη γραμμή πάνω σε κάθε οθόνη και τα κουμπιά.
+// (1/12: «να βλέπω οπτικά την πρόοδο του AI συγκεντρωτικά πάντα, και έρευνες και AI … να φαίνεται στο κουμπί … να κατανοώ
+//  πότε δουλεύει σε κάποια εργασία το PC και πότε όχι — απλά και κατανοητά»)
+//
+// Τέσσερις «λωρίδες», πάντα με τις ίδιες λέξεις κατάστασης:
+//   working  «Δουλεύει τώρα»     — κάτι εκτελείται και προχωρά (με x / y όπου υπάρχει)
+//   waiting  «Περιμένει»          — έχει δουλειά, αλλά κάτι το κρατά (λέει ΤΙ)
+//   idle     «Τίποτα να κάνει»    — τελείωσε / δεν έχει δουλειά τώρα
+//   off      «Κλειστό»            — απενεργοποιημένο από τις ρυθμίσεις / κανένας υπολογιστής
+// + ο υπολογιστής: δουλεύει / ανοιχτός χωρίς δουλειά / σταματημένος / κλειστός.
+// + busy: ό,τι τρέχει, με το id του κουμπιού του (Κέντρο εργασιών, σελίδα AI) → το κουμπί δείχνει την πρόοδο.
+// Καθαρή συνάρτηση: όλα έρχονται ως ορίσματα (τα τεστ δίνουν τα δικά τους). Μικρή απάντηση (~1–2 KB).
+
+const WORDS = { working: 'Δουλεύει τώρα', waiting: 'Περιμένει', idle: 'Τίποτα να κάνει', off: 'Κλειστό' };
+const nf = (n) => (Number(n) || 0).toLocaleString('el-GR');
+const frac = (d, t) => (t ? `${nf(d)}/${nf(t)}` : '');
+const shortName = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+
+/**
+ * in: { now, live: coord.live() [{ type, label, status|queued, worker, done, total, msg, startedAt }],
+ *       program: jobs.running() [{ type, label, done, total, msg }],
+ *       workers: [{ name, online, active, jobs, aiBusy }], aiOn, aiCurrent: aishift.current(), aiWaiting: why,
+ *       left: { web: { waiting, perHour, why }, market: { of, done, running, catalogs: { pagesLeft } }, ai: [{ id, left, total, pct }] } }
+ */
+function build(o) {
+  const t = o.now || Date.now();
+  const live = (o.live || []).map((j) => Object.assign({}, j, { running: j.status ? j.status !== 'queued' : !j.queued }));
+  const run = live.filter((j) => j.running);
+  const busy = {};
+  const lanes = [];
+  const left = o.left || {};
+
+  // ---- AI ----
+  {
+    const cur = o.aiCurrent;
+    const aiJobs = run.filter((j) => j.type === 'ai.call');
+    const areas = left.ai || [];
+    const todo = areas.reduce((a, x) => a + (Number(x.left) || 0), 0);
+    let lane;
+    if (!o.aiOn) lane = { state: 'off', text: 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI).' };
+    else if (cur) {
+      lane = { state: 'working', text: `${cur.label}${cur.of ? ' ' + frac(cur.did, cur.of) : ''}${cur.item ? ` · «${shortName(cur.item, 48)}»` : ''}`, done: cur.did, total: cur.of, by: cur.by };
+      busy['ai-' + cur.kind] = { done: cur.did, total: cur.of, text: cur.of ? `Τρέχει ${frac(cur.did, cur.of)}` : 'Τρέχει…' };
+    } else if ((o.program || []).some((j) => j.type === 'ai-vision' || j.type === 'learn-ai')) {
+      const j = o.program.find((x) => x.type === 'ai-vision' || x.type === 'learn-ai');
+      lane = { state: 'working', text: `${j.label}${j.total ? ' ' + frac(j.done, j.total) : ''}`, done: j.done, total: j.total };
+    } else if (aiJobs.length) lane = { state: 'working', text: `Απαντά σε ${aiJobs.length === 1 ? 'μία ερώτηση' : aiJobs.length + ' ερωτήσεις'} της έρευνας (κρίση σελίδων)` };
+    else if (todo && o.aiWaiting && !/^Τίποτα/.test(o.aiWaiting)) lane = { state: 'waiting', text: o.aiWaiting };
+    else if (todo) lane = { state: 'waiting', text: `Επόμενη παρτίδα σε λίγα λεπτά (βάρδια AI)` };
+    else lane = { state: 'idle', text: 'Όλα ελεγμένα.' };
+    lane.left = todo ? `μένουν ${nf(todo)}` : '';
+    lane.areas = areas.map((x) => ({ id: x.id, label: x.label, left: x.left, total: x.total, pct: x.pct }));
+    lanes.push(Object.assign({ id: 'ai', title: 'AI' }, lane));
+  }
+  // ---- internet research ----
+  {
+    const w = left.web || {};
+    const js = run.filter((j) => j.type === 'codes.web' || j.type === 'codes.one').concat((o.program || []).filter((j) => j.type === 'codes'));
+    const queued = live.filter((j) => !j.running && (j.type === 'codes.web' || j.type === 'codes.one')).length;
+    const d = js.reduce((a, j) => a + (Number(j.done) || 0), 0), tt = js.reduce((a, j) => a + (Number(j.total) || 0), 0);
+    let lane;
+    if (js.length) {
+      lane = { state: 'working', text: `${js.length === 1 ? '1 ομάδα' : js.length + ' ομάδες'} προϊόντων τώρα${tt ? ' · ' + frac(d, tt) : ''}${queued ? ` · ${queued} στη σειρά` : ''}`, done: d, total: tt };
+      busy.web = { done: d, total: tt, text: tt ? `Τρέχει ${frac(d, tt)}` : 'Τρέχει…' };
+    } else if (w.waiting && w.why) lane = { state: 'waiting', text: w.why };
+    else if (w.waiting) lane = { state: 'waiting', text: queued ? `${queued} ομάδες στη σειρά: ξεκινούν μόλις ελευθερωθεί εργάτης` : 'Μπαίνουν στη σειρά σε λίγο (κάθε λεπτό).' };
+    else lane = { state: 'idle', text: 'Κανένα προϊόν δεν περιμένει έρευνα τώρα.' };
+    lane.left = w.waiting ? `μένουν ${nf(w.waiting)}${w.perHour ? ` · ${nf(w.perHour)}/ώρα` : ''}` : '';
+    lanes.push(Object.assign({ id: 'web', title: 'Έρευνα internet' }, lane));
+  }
+  // ---- price research (competitor catalogs) ----
+  {
+    const m = left.market || {};
+    const js = run.filter((j) => j.type === 'market.shop');
+    const pj = (o.program || []).filter((j) => j.type === 'market');
+    let lane;
+    if (js.length || pj.length) {
+      const j = js[0] || pj[0];
+      const shop = String(j.msg || j.label || '').split(':')[0].replace(/^Τιμές\s*/, '').trim();
+      lane = { state: 'working', text: `${shortName(shop || 'κατάστημα', 28)}${j.total ? ' ' + frac(j.done, j.total) : ''}${js.length > 1 ? ` · +${js.length - 1} ακόμα` : ''}`, done: j.done, total: j.total };
+      busy.market = { done: j.done, total: j.total, text: j.total ? `Τρέχει ${frac(j.done, j.total)}` : 'Τρέχει…' };
+    } else if (m.resting && m.resting.length && m.of - m.done <= m.resting.length) lane = { state: 'waiting', text: `${m.resting.length} καταστήματα μπλοκάρουν: ξανά αργότερα` };
+    else if (m.of != null && m.of - m.done > 0) lane = { state: 'waiting', text: `${nf(m.of - m.done)} καταστήματα σήμερα: ξεκινούν μόνα τους` };
+    else lane = { state: 'idle', text: 'Η σημερινή έρευνα τιμών έγινε.' };
+    lane.left = m.catalogs && m.catalogs.pagesLeft ? `κατάλογοι: μένουν ${nf(m.catalogs.pagesLeft)} σελίδες` : '';
+    lanes.push(Object.assign({ id: 'market', title: 'Έρευνα τιμών' }, lane));
+  }
+  // ---- this program's own work (reading the two sites, files…) — only while something runs ----
+  for (const j of o.program || []) {
+    if (['market', 'codes', 'ai-vision', 'learn-ai'].includes(j.type)) continue;
+    const id = j.type === 'sync' ? 'sync' : 'job-' + j.type;
+    busy[id] = { done: j.done, total: j.total, text: j.total ? `Τρέχει ${frac(j.done, j.total)}` : 'Τρέχει…' };
+    lanes.push({ id, title: shortName(j.label || 'Εργασία', 40), state: 'working', text: shortName(j.msg || '', 80) || (j.total ? frac(j.done, j.total) : 'σε εξέλιξη'), done: j.done, total: j.total, left: '' });
+  }
+  for (const l of lanes) l.word = WORDS[l.state];
+
+  // ---- the computer(s) ----
+  const ws = o.workers || [];
+  const on = ws.filter((w) => w.online);
+  const working = on.filter((w) => w.active && ((w.jobs || 0) > 0 || w.aiBusy));
+  const nJobs = run.filter((j) => j.worker && j.worker !== 'cloud' && j.worker !== 'πρόγραμμα').length;
+  let pc;
+  if (!ws.length) pc = { state: 'none', text: 'Κανένας υπολογιστής συνδεδεμένος: δουλεύει μόνο το πρόγραμμα.' };
+  else if (!on.length) pc = { state: 'off', text: `${ws.length === 1 ? ws[0].name : 'Οι υπολογιστές'}: κλειστός — καμία έρευνα / AI τώρα.` };
+  else if (working.length || nJobs || o.aiCurrent) pc = { state: 'working', text: `${working.map((w) => w.name).join(', ') || on[0].name}: δουλεύει — ${nJobs ? (nJobs === 1 ? '1 εργασία' : nJobs + ' εργασίες') : ''}${o.aiCurrent ? `${nJobs ? ' + ' : ''}AI` : ''}`.replace(/— $/, '— σε εξέλιξη') };
+  else if (!on.some((w) => w.active)) pc = { state: 'stopped', text: `${on[0].name}: ανοιχτός αλλά σταματημένος (Ρυθμίσεις → Υπολογιστές).` };
+  else pc = { state: 'idle', text: `${on[0].name}: ανοιχτός, χωρίς δουλειά αυτή τη στιγμή.` };
+
+  const anyWorking = lanes.some((l) => l.state === 'working');
+  return { at: t, pc, lanes, busy, working: anyWorking, words: WORDS };
+}
+
+module.exports = { build, WORDS };

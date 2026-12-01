@@ -52,6 +52,7 @@
   await start(); // (already open when this device had the last screens kept: their fresh data is on its way)
   App.refreshBadges();
   App.live.start();
+  if (App.pulse) App.pulse.start(); // the bar «what happens now» on every screen
   // the failures of the connection kept on this device (cause, time) → Συμβάντα, once connected
   if (window.Conn && App.MODE === 'server') Conn.report((list) => App.POST('/api/conn-report', { list }));
   // keep the sidebar times fresh

@@ -39,7 +39,7 @@
           const pct = x.total ? Math.min(100, Math.round((100 * x.done) / x.total)) : null;
           nowBox.appendChild(h('div', { style: { padding: '6px 0', borderTop: '1px solid var(--line-2)' } },
             h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } }, h('b', { style: { overflowWrap: 'anywhere' } }, x.label), h('span', { class: 'pill sm ' + (x.status === 'τρέχει' ? 'ok' : '') }, x.status + (x.worker ? ' · ' + x.worker : ''))),
-            pct != null ? h('div', { style: { height: '6px', background: 'var(--line-2)', borderRadius: '3px', overflow: 'hidden', margin: '4px 0' } }, h('i', { style: { display: 'block', height: '100%', width: pct + '%', background: 'var(--accent, #b77)' } })) : null,
+            pct != null ? h('div', { style: { height: '6px', background: 'var(--line-2)', borderRadius: '3px', overflow: 'hidden', margin: '4px 0' } }, h('i', { style: { display: 'block', height: '100%', width: pct + '%', background: 'var(--ok)' } })) : null,
             x.msg || pct != null ? h('div', { class: 'faint', style: { fontSize: '12.5px', overflowWrap: 'anywhere' } }, (pct != null ? `${fmt.num(x.done)} / ${fmt.num(x.total)} · ` : '') + (x.msg || '')) : null));
         }
         if (v.now.length > 12) nowBox.appendChild(h('p', { class: 'faint' }, `και ${v.now.length - 12} ακόμα`));
@@ -47,17 +47,18 @@
         clear(stepsBox).appendChild(h('h2', { style: { margin: '0 0 2px' } }, 'Εκκρεμότητες με σειρά'));
         stepsBox.appendChild(h('p', { class: 'faint', style: { margin: '0 0 6px' } }, 'Γίνονται και μόνες τους (δες «Αυτόματα»). Το κουμπί τις κάνει τώρα.'));
         v.steps.forEach((x, i) => {
-          const st = STATE[x.state] || ['', ''];
+          const st = App.pulse.busy(x.id) ? STATE.running : STATE[x.state] || ['', ''];
           const go = x.link ? btn(x.button, { cls: 'sm' + (x.state === 'todo' ? ' primary' : ''), icon: 'arrow' }, () => { location.hash = '#/' + x.link; })
-            : x.state === 'done' ? null : btn(x.button, { cls: 'sm' + (x.state === 'todo' ? ' primary' : ''), icon: 'bolt' }, (e) => {
-              const b = e.currentTarget; b.disabled = true; toast('Ξεκινά…');
+            : x.state === 'done' && !App.pulse.busy(x.id) ? null : App.pulse.busyButton(btn(x.button, { cls: 'sm' + (x.state === 'todo' ? ' primary' : ''), icon: 'bolt' }, (e) => {
+              const b = e.currentTarget; b.disabled = true;
               POST('/api/work/run', { id: x.id }).then((r) => {
                 b.disabled = false;
                 if (r && r.job && r.job.id) watchJob(r.job, { done: () => draw() });
                 toast((r && r.text) || (r && r.started ? 'Ξεκίνησε.' : 'Έγινε.'), r && r.error ? { err: true } : undefined);
+                App.pulse.now(); // (1/12) the button and the bar show its progress at once
                 draw();
               }).catch((err) => { b.disabled = false; fail(err); });
-            });
+            }), x.id);
           stepsBox.appendChild(h('div', { style: { padding: '8px 0', borderTop: '1px solid var(--line-2)', opacity: x.state === 'done' ? 0.7 : 1 } },
             h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap', alignItems: 'center' } },
               h('div', { style: { flex: '1 1 220px', minWidth: 0 } }, h('b', null, `${i + 1}. ${x.title}`), ' ', h('span', { class: 'pill sm ' + st[1] }, st[0]),

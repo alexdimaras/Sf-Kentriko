@@ -61,12 +61,15 @@
         last.shift = v; drawOverview();
         clear(shift);
         const p = h('div', { class: 'panel stack s' }, h('div', { class: 'row', style: { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' } }, h('h2', { style: { margin: 0 } }, 'Η βάρδια του AI'),
-          btn('Μία παρτίδα τώρα', { cls: 'sm', icon: 'bolt' }, (e) => { const b = e.currentTarget; b.disabled = true; toast('Το AI δουλεύει μία παρτίδα…'); POST('/api/ai/shift/now').then((r) => { b.disabled = false; toast(r.waiting ? 'Περιμένει: ' + ((v.waiting || {}).why || r.waiting) : r.idle ? 'Τίποτα για το AI τώρα.' : `Έκανε ${r.did || 0}${r.doubt ? ' · αμφιβολία σε ' + r.doubt : ''}.`); drawShift(); drawLive(); }).catch((err) => { b.disabled = false; fail(err); }); })),
+          v.current ? h('span', { class: 'pill ok' }, `Δουλεύει τώρα: ${v.current.label}${v.current.of ? ` ${v.current.did}/${v.current.of}` : ''}`) : null),
           h('p', { class: 'faint', style: { margin: 0 } }, `Κάθε ${v.every}′, όσο επιτρέπεται (AI ανοιχτό, καμία βαριά εργασία, ο υπολογιστής ελεύθερος ή νύχτα): μία μικρή παρτίδα από την πρώτη δουλειά της σειράς που έχει κάτι. Το AI μόνο προσθέτει αμφιβολία — δεν εγκρίνει ποτέ.`));
         if (v.waiting && v.waiting.why) p.appendChild(h('div', { class: 'note' }, '⏸ ' + v.waiting.why, h('span', { class: 'faint' }, ' · ' + fmt.ago(v.waiting.at))));
         v.kinds.forEach((k, i) => p.appendChild(h('div', { class: 'fx-mini' },
-          h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } }, h('b', null, `${i + 1}. ${k.label}`),
-            h('span', { class: 'pill sm ' + (k.error ? 'warn' : k.left === 0 ? 'ok' : '') }, k.error ? 'σφάλμα' : k.left === 0 ? 'όλα ελεγμένα' : k.left != null ? `μένουν ${fmt.num(k.left)}` : 'δεν έχει ξεκινήσει')),
+          h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap', alignItems: 'center' } }, h('b', null, `${i + 1}. ${k.label}`),
+            h('span', { class: 'row tight', style: { gap: '6px', flexWrap: 'wrap' } },
+              h('span', { class: 'pill sm ' + (k.error ? 'warn' : k.left === 0 ? 'ok' : '') }, k.error ? 'σφάλμα' : k.left === 0 ? 'όλα ελεγμένα' : k.left != null ? `μένουν ${fmt.num(k.left)}` : 'δεν έχει ξεκινήσει'),
+              // (1/12 «αν είναι φωτο AI να φαίνεται στο κουμπί») one button per work: started in the background, its progress on it
+              App.pulse.busyButton(btn('Τώρα', { cls: 'sm', icon: 'bolt' }, (e) => { const b = e.currentTarget; b.disabled = true; POST('/api/work/run', { id: 'ai-' + k.id }).then((r) => { b.disabled = false; toast(r.text || 'Ξεκίνησε.', r.error ? { err: true } : undefined); App.pulse.now(); setTimeout(drawShift, 1500); }).catch((err) => { b.disabled = false; fail(err); }); }), 'ai-' + k.id))),
           h('div', { class: 'faint' }, k.what),
           k.at ? h('div', { class: 'faint', style: { fontSize: '12px' } }, `Τελευταία: ${fmt.ago(k.at)} · έκανε ${fmt.num(k.did || 0)}${k.doubt ? ` · αμφιβολία σε ${fmt.num(k.doubt)}` : ''} · σύνολο ${fmt.num(k.total || 0)}${k.model ? ' · ' + k.model : ''}${k.error ? ' · ' + k.error : ''}`) : null)));
         shift.appendChild(p);
@@ -99,6 +102,9 @@
       // ---- now + what it found (every 20″ while the page is open: small answers) ----
       const drawLive = () => GET('/api/ai/activity').then((a) => { if (!main.isConnected) return; last.act = a; drawOverview(); const open = [...live.querySelectorAll('details[data-k]')].filter((d) => d.open).map((d) => d.dataset.k); clear(live).appendChild(App.sysLive.aiBlock(a)); for (const k of open) { const d = live.querySelector(`details[data-k="${k}"]`); if (d) d.open = true; } if (a.matches && a.matches.length) live.appendChild(matchesPanel(a.matches)); }).catch((e) => { clear(live).appendChild(h('div', { class: 'note crit' }, e.message)); });
       await drawLive();
+      // the shift's lines follow the AI as it works (the bar says it moved)
+      let wasAi = '';
+      App.pulse.onChange((d) => { if (!main.isConnected) return false; const ai = (d.lanes || []).find((l) => l.id === 'ai') || {}; const k = ai.state + (ai.done || 0); if (k !== wasAi) { wasAi = k; drawShift(); } return true; });
       const timer = setInterval(() => { if (!main.isConnected) { clearInterval(timer); return; } if (!document.hidden) { drawLive(); drawShift(); } }, 20000);
 
       // ---- results: where the AI disagrees with the program · what it costs ----

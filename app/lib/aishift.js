@@ -55,7 +55,7 @@ function promptOf(c, p) {
 Μάρκα: ${p.brand || '—'}
 Απάντησε JSON: {"consistent": true|false, "why": "έως 12 λέξεις στα ελληνικά"}`;
 }
-async function reviewRound(n) {
+async function reviewRound(n, onStep) {
   const pool = reviewPool();
   const out = { looked: 0, doubt: 0, left: pool.length, model: '' };
   if (!pool.length) return out;
@@ -68,6 +68,7 @@ async function reviewRound(n) {
     if (deps && deps.allowed && !deps.allowed()) break;
     const p = catalog.byId(c.site).get(Number(c.pid));
     if (!p) continue;
+    if (onStep) onStep((out.looked || 0) + (out.unclear || 0), Math.min(pool.length, n || 10), c.to);
     let r = null;
     try { r = await localai.askJson(promptOf(c, p), SCHEMA, clean, { task: 'review', model: model || undefined, maxTokens: 400 }); fails = 0; } catch (e) {
       // (1/12: 0 of 3.253 — ONE title the model could not answer stopped every batch, and came first again each time)
@@ -89,11 +90,35 @@ async function reviewRound(n) {
 function reviewOf(c) { const x = ((store.read(REVIEW, null) || {}).items || {})[c.id]; return x && x.hash === hashOf(c) ? x : null; }
 
 // ---------- the shift ----------
+// (1/12 «να βλέπω οπτικά την πρόοδο του AI … να φαίνεται στο κουμπί») what the AI does THIS moment: which work, item i
+// of n, which product, since when, started by the shift or by a button — for the bar on every screen and the buttons
+let cur = null;
+const step = (i, of, item) => { if (cur) { cur.did = i; cur.of = of || cur.of; cur.item = String(item || '').slice(0, 90); cur.stepAt = Date.now(); } };
 const RUN = {
-  photos: async () => { const r = await require('./photocheck').visionRound(Number(process.env.SFK_VISION_ROUND_N) || 12, { allowed: deps && deps.allowed }); return { did: r.looked || 0, left: r.left != null ? Math.max(0, r.left - (r.looked || 0)) : null, doubt: r.doubt || 0, error: r.error || '', model: r.model || '' }; },
-  review: async () => { const r = await reviewRound(10); return { did: r.looked, left: r.left, doubt: r.doubt, error: r.error || '', model: r.model }; },
-  matches: async () => { const r = await require('./accuracy').aiRound(Number(process.env.SFK_AI_ROUND_N) || 15); return { did: r.judged || 0, left: r.left != null ? r.left : null, error: r.error || '', model: '' }; },
+  photos: async () => { const r = await require('./photocheck').visionRound(Number(process.env.SFK_VISION_ROUND_N) || 12, { allowed: deps && deps.allowed, onStep: step }); return { did: r.looked || 0, left: r.left != null ? Math.max(0, r.left - (r.looked || 0)) : null, doubt: r.doubt || 0, error: r.error || '', model: r.model || '' }; },
+  review: async () => { const r = await reviewRound(10, step); return { did: r.looked, left: r.left, doubt: r.doubt, error: r.error || '', model: r.model }; },
+  matches: async () => { const r = await require('./accuracy').aiRound(Number(process.env.SFK_AI_ROUND_N) || 15, { onStep: step }); return { did: r.judged || 0, left: r.left != null ? r.left : null, error: r.error || '', model: '' }; },
 };
+async function runTracked(k, by) {
+  cur = { kind: k.id, label: k.label, by, did: 0, of: 0, item: '', startedAt: Date.now(), stepAt: Date.now() };
+  try { return await RUN[k.id](); } finally { cur = null; }
+}
+/** What the AI does now (null = nothing): { kind, label, by, did, of, item, startedAt, stepAt } */
+function current() { return cur ? Object.assign({}, cur) : null; }
+/**
+ * The button of a kind: started in the background (the screen follows it in the bar and on the button) — never a page that
+ * waits minutes for an answer. → { started, text } or { running, text } (already busy: WHAT it does, how far)
+ */
+function startKind(id) {
+  if (!RUN[id]) throw new Error('Άγνωστη δουλειά του AI.');
+  if (busy && !cur) return { running: true, text: 'Το AI ετοιμάζει μια παρτίδα της βάρδιας (έλεγχος ότι απαντά): η πρόοδος φαίνεται σε λίγα δευτερόλεπτα στη γραμμή πάνω.' };
+  if (cur) return { running: true, text: `Το AI δουλεύει ήδη: ${cur.label}${cur.of ? ` ${cur.did}/${cur.of}` : ''}. ${cur.kind === id ? 'Η πρόοδος φαίνεται στο κουμπί.' : 'Το δικό σου ξεκινά μόλις τελειώσει — πάτα ξανά σε λίγο.'}` };
+  const s = require('./settings').all();
+  if (!(s.localAI && s.localAI.enabled)) return { error: true, text: 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI).' };
+  const k = KINDS.find((x) => x.id === id);
+  runKind(id).then((r) => { if (r && r.did && deps && deps.events) deps.events({ kind: id, label: k.label, r }); }).catch(() => {});
+  return { started: true, text: `Ξεκίνησε: ${k.label}. Η πρόοδος φαίνεται στο κουμπί και στη γραμμή πάνω.` };
+}
 /** One step of the shift: the first kind with work, a small batch. → what was done, or why it waits. */
 async function tick() {
   if (busy) return { skipped: 'busy' };
@@ -120,7 +145,7 @@ async function tick() {
       if (st.left === 0 && st.at && Date.now() - new Date(st.at).getTime() < 3600e3) continue;
       if (st.error && st.at && Date.now() - new Date(st.at).getTime() < 15 * 60e3) continue; // (a failure: the next kind; this one again in 15′)
       let r;
-      try { r = await RUN[k.id](); } catch (e) { r = { did: 0, left: st.left == null ? null : st.left, error: e.message || String(e) }; }
+      try { r = await runTracked(k, 'auto'); } catch (e) { r = { did: 0, left: st.left == null ? null : st.left, error: e.message || String(e) }; }
       note(k.id, Object.assign({ at: U.nowIso() }, r, { total: (st.total || 0) + (r.did || 0) }));
       store.update(KEY, { kinds: {} }, (x) => { x.waiting = null; return x; });
       if (r.did && deps && deps.events) deps.events({ kind: k.id, label: k.label, r });
@@ -146,7 +171,7 @@ async function runKind(id) {
   try {
     const st = (data().kinds || {})[id] || {};
     let r;
-    try { r = await RUN[id](); } catch (e) { r = { did: 0, left: st.left == null ? null : st.left, error: e.message || String(e) }; }
+    try { r = await runTracked(KINDS.find((k) => k.id === id), 'button'); } catch (e) { r = { did: 0, left: st.left == null ? null : st.left, error: e.message || String(e) }; }
     note(id, Object.assign({ at: U.nowIso() }, r, { total: (st.total || 0) + (r.did || 0) }));
     return r;
   } finally { busy = false; }
@@ -206,8 +231,8 @@ function coverage() {
 /** The screen: every kind of work — what it does, last run, done in all, left, and why the AI waits now. */
 function view() {
   const d = data();
-  return { every: Math.round(EVERY_MS / 60000), waiting: d.waiting || null, last: d.last || null,
+  return { every: Math.round(EVERY_MS / 60000), waiting: d.waiting || null, last: d.last || null, current: current(),
     kinds: KINDS.map((k) => Object.assign({ id: k.id, label: k.label, what: k.what }, (d.kinds || {})[k.id] || {})) };
 }
 
-module.exports = { clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };
+module.exports = { current, startKind, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };

@@ -662,6 +662,22 @@ function page(o) {
     ok(!R.shopsResting(Date.parse('2026-12-02T12:00:00Z')).has('trazeras'), 'μία επιτυχία: καθαρό');
   }
 
+  section('Κατάλογος καταστήματος: συνεχίζει μετά από ενημέρωση / push (1/12: optics-trade 344/2.500 → από την αρχή)');
+  {
+    const CC = require(APP + '/lib/compcat');
+    const old = '2026-11-30T10:00:00Z', mid = '2026-12-01T18:40:00Z', late = '2026-12-01T18:50:00Z';
+    // the program's copy: 2 pages read yesterday; the computer's own (saved every 20″ before the update): 3 more today
+    const prog = { kind: 'sitemap', at: old, pages: { a: { at: old, ok: true }, b: { at: old, ok: true } }, products: [{ u: 'a', n: 'A', p: 10 }, { u: 'b', n: 'B', p: 20 }] };
+    const mine = { kind: 'sitemap', at: late, pages: { a: { at: old, ok: true }, b: { at: mid, ok: false }, c: { at: mid, ok: true }, d: { at: late, ok: true }, e: { at: late, ok: true } }, products: [{ u: 'a', n: 'A', p: 10 }, { u: 'c', n: 'C', p: 30 }, { u: 'd', n: 'D', p: 40 }, { u: 'e', n: 'E', p: 50 }] };
+    const m = CC.mergeStaged(mine, prog);
+    ok(Object.keys(m.pages).length === 5 && m.products.map((x) => x.u).sort().join('') === 'acde' && m.merged, 'η δουλειά του υπολογιστή ΔΕΝ σβήνεται από το αντίγραφο του προγράμματος: ενώνονται σελίδα-σελίδα (νεότερο διάβασμα κερδίζει· «b» δεν είναι πια προϊόν)', JSON.stringify(m.products.map((x) => x.u)));
+    ok(CC.mergeStaged(null, prog) === prog && CC.mergeStaged(mine, null) === mine, 'μόνο το ένα: αυτό');
+    const full1 = { kind: 'woo', at: old, products: [] }, full2 = { kind: 'woo', at: late, products: [] };
+    ok(CC.mergeStaged(full1, full2) === full2, 'κατάλογος που διαβάζεται ολόκληρος (WooCommerce/Shopify): ο νεότερος');
+    const src = fs.readFileSync(APP + '/lib/jobtypes.js', 'utf8');
+    ok(/mergeStaged\(mine, prev\)/.test(src) && !/if \(prev\) store\.write\('comp-' \+ comp\.id, prev\)/.test(src), 'η εργασία του καταστήματος ενώνει (δεν γράφει πάνω) όταν ξαναρχίζει');
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);

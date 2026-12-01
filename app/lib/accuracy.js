@@ -257,7 +257,9 @@ async function aiRound(n, opts) {
   const pool = automatic().filter(({ k, c }) => !ai0[k + '|' + c.url] && !d0.items[k + '|' + c.url]);
   for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
   let judged = 0, error = '', fails = 0;
-  for (const { k, c } of pool.slice(0, Math.max(1, Math.min(50, Number(n) || 15)))) {
+  const batch = pool.slice(0, Math.max(1, Math.min(50, Number(n) || 15)));
+  for (const { k, c } of batch) {
+    if (o.onStep) o.onStep(judged, batch.length, c.name || c.url);
     const [site, id] = k.split(':');
     const p = catalog.byId(site).get(Number(id));
     if (!p) continue;

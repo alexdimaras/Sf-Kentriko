@@ -980,6 +980,8 @@ function readsCard() {
       i.state === 'failed' || i.state === 'cancelled' || i.state === 'never' || i.state === 'old' ? btn(i.state === 'never' ? 'Ανάγνωση' : 'Διάβασε ξανά', { cls: 'sm', icon: 'sync', disabled: busy }, () => startSync([site])) : null);
   }));
 }
+// (1/12) a button whose work runs shows its progress (public/js/pulse.js, loaded after this file)
+const pulseBtn = (b, id) => (App.pulse ? App.pulse.busyButton(b, id) : b);
 function renderSyncBox() {
   const box = clear($('#syncbox'));
   if (!App.state) return;
@@ -988,7 +990,7 @@ function renderSyncBox() {
     ['sf', 'st'].map((site) => { const i = readInfo(site); return h('div', { class: 'site ' + i.state, title: i.title + ' — ' + i.text }, h('b', null, h('span', { class: 'dot', 'aria-hidden': 'true' }), s[site].name), h('span', null, i.state === 'running' ? 'διαβάζεται…' : i.state === 'failed' ? 'απέτυχε' : i.state === 'cancelled' ? 'σταμάτησε' : s[site].syncedAt ? fmt.ago(s[site].syncedAt) : 'όχι ακόμα')); }),
     MODE === 'server' && App.state.user ? h('div', { class: 'whoami' }, icon('user'), h('span', null, App.state.user.name, App.state.user.role === 'admin' ? h('small', null, ' · διαχειριστής') : null), h('button', { type: 'button', class: 'x', title: 'Αποσύνδεση', onclick: logout }, icon('logout'))) : null,
     MODE !== 'server' && App.lockInfo && App.lockInfo.pin ? btn('Κλείδωμα τώρα', { cls: 'sm block', icon: 'lock', title: 'Κλειδώνει το πρόγραμμα· ξεκλειδώνει με το PIN' }, () => POST('/api/lock').then(() => showLock()).catch(() => showLock())) : null,
-    btn('Ανάγνωση από τα sites', { cls: 'sm block', icon: 'sync', title: 'Διαβάζει μόνο ό,τι άλλαξε (δευτερόλεπτα). Μία φορά την εβδομάδα γίνεται μόνη της πλήρης ανάγνωση.' }, () => startSync()),
+    pulseBtn(btn('Ανάγνωση από τα sites', { cls: 'sm block', icon: 'sync', title: 'Διαβάζει μόνο ό,τι άλλαξε (δευτερόλεπτα). Μία φορά την εβδομάδα γίνεται μόνη της πλήρης ανάγνωση.' }, () => startSync()), 'sync'),
     h('button', { type: 'button', class: 'linkish', title: 'Ξαναδιαβάζει όλα τα προϊόντα και τις παραλλαγές (λίγα λεπτά)', onclick: () => startSync(null, true) }, 'πλήρης ανάγνωση')));
 }
 async function refreshState() {

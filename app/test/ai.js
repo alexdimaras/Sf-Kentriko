@@ -48,6 +48,7 @@ function fakeOllama(state) {
         const delay = state.delay || 0;
         setTimeout(() => {
           const answer = typeof state.answer === 'function' ? state.answer(j) : state.answer;
+          if (answer && typeof answer === 'object' && answer.status) return send(answer.status, { error: answer.error });
           send(200, { model: j.model, created_at: new Date().toISOString(), response: answer, done: true, done_reason: 'stop', eval_count: 42, prompt_eval_count: 17, load_duration: 2.5e9, prompt_eval_duration: 3e8, eval_duration: 2.1e9, total_duration: 5e9 });
         }, delay);
       });
@@ -248,7 +249,37 @@ function fakeOllama(state) {
     state.answer = '{"same": "Ναι", "why": "ίδιος κωδικός"}';
     const j = await acc.aiJudge({ ours: { name: 'A' }, theirs: { name: 'A' } });
     ok(j.verdict === 'yes', 'αντιστοιχίες: «Ναι» αντί για "yes" διαβάζεται', JSON.stringify(j));
+    // (1/12: 182 «failed» AI jobs: «prediction aborted, token repeat limit reached») → asked again, with a penalty on repeats
+    state.calls.length = 0;
+    state.answer = (q) => ((q.options || {}).repeat_penalty ? '{"same":"no","why":"άλλο χρώμα"}' : { status: 500, error: 'prediction aborted, token repeat limit reached' });
+    const j2 = await acc.aiJudge({ ours: { name: 'A' }, theirs: { name: 'B' } });
+    ok(j2.verdict === 'no' && state.calls.length === 2 && state.calls[1].options.repeat_penalty > 1, 'το μοντέλο «κόλλησε» σε επανάληψη: ξανά με ποινή στις επαναλήψεις — απάντηση αντί για σφάλμα', JSON.stringify(state.calls.map((c) => c.options)));
+    state.answer = () => ({ status: 500, error: 'prediction aborted, token repeat limit reached' });
+    let e3 = null; try { await acc.aiJudge({ ours: { name: 'A' }, theirs: { name: 'B' } }); } catch (e) { e3 = e; }
+    ok(e3 && e3.code === 'bad_json' && /κόλλησε/.test(e3.message), 'όλο κολλημένο: «ασαφής απάντηση» (η παρτίδα συνεχίζει με το επόμενο), όχι βλάβη του AI', e3 && e3.message);
     state.answer = keepA;
+  }
+
+  section('Ο «παλμός»: τι γίνεται τώρα, σε κάθε οθόνη (1/12)');
+  {
+    const P = require(APP + '/lib/pulse');
+    const left = { web: { waiting: 1234, perHour: 80 }, market: { of: 35, done: 35, catalogs: { pagesLeft: 2156 } }, ai: [{ id: 'photos', label: 'Φωτογραφίες', left: 8, total: 20, pct: 60 }, { id: 'review', label: 'Τίτλοι', left: 3248, total: 3253, pct: 0 }] };
+    const ws = [{ name: 'STUDIODESKTOP', online: true, active: true, jobs: 2, aiBusy: true }];
+    const live = [{ type: 'market.shop', status: 'running', worker: 'STUDIODESKTOP', label: 'Τιμές: optics-trade', msg: 'optics-trade: 344/2500', done: 344, total: 2500 },
+      { type: 'codes.web', status: 'running', worker: 'STUDIODESKTOP', label: 'Έρευνα internet', done: 3, total: 8 }, { type: 'codes.web', status: 'queued' }];
+    const v = P.build({ live, program: [], workers: ws, aiOn: true, aiCurrent: { kind: 'photos', label: 'Φωτογραφίες που περιμένουν', did: 4, of: 12, item: 'ΣΑΚΙΔΙΟ PENTAGON KYLER ΜΑΥΡΟ', by: 'button' }, aiWaiting: '', left });
+    const L = Object.fromEntries(v.lanes.map((l) => [l.id, l]));
+    ok(v.pc.state === 'working' && /STUDIODESKTOP: δουλεύει — 2 εργασίες \+ AI/.test(v.pc.text), 'ο υπολογιστής: «δουλεύει — 2 εργασίες + AI»', v.pc.text);
+    ok(L.ai.state === 'working' && /Φωτογραφίες που περιμένουν 4\/12/.test(L.ai.text) && L.ai.word === 'Δουλεύει τώρα' && /μένουν 3\.256/.test(L.ai.left), 'AI: τι κάνει, 4/12, ποιο προϊόν, τι μένει', JSON.stringify(L.ai));
+    ok(L.market.state === 'working' && /optics-trade 344\/2\.500/.test(L.market.text) && L.web.state === 'working' && /1 στη σειρά/.test(L.web.text) && /μένουν 1\.234 · 80\/ώρα/.test(L.web.left), 'έρευνα τιμών: το κατάστημα και x/y · internet: ομάδες, στη σειρά, μένουν, ανά ώρα', JSON.stringify([L.market, L.web]));
+    ok(v.busy['ai-photos'] && v.busy['ai-photos'].text === 'Τρέχει 4/12' && v.busy.market && v.busy.web && !v.busy['ai-review'], 'τα κουμπιά: «Τρέχει 4/12» στο κουμπί των φωτογραφιών — όχι στων τίτλων', JSON.stringify(v.busy));
+    const idle = P.build({ live: [], program: [], workers: [{ name: 'PC', online: true, active: true, jobs: 0 }], aiOn: true, aiCurrent: null, aiWaiting: 'Δουλεύεις στον υπολογιστή με το AI: συνεχίζει όταν είναι ελεύθερος', left });
+    const I = Object.fromEntries(idle.lanes.map((l) => [l.id, l]));
+    ok(idle.pc.state === 'idle' && /χωρίς δουλειά/.test(idle.pc.text) && I.ai.state === 'waiting' && /Δουλεύεις/.test(I.ai.text) && I.market.state === 'idle' && !idle.working, 'τίποτα δεν τρέχει: «ανοιχτός, χωρίς δουλειά» · AI «Περιμένει» με τον λόγο · τιμές «Τίποτα να κάνει»', JSON.stringify([idle.pc, I.ai.text]));
+    const off = P.build({ live: [], program: [], workers: [{ name: 'PC', online: false }], aiOn: false, left: {} });
+    ok(off.pc.state === 'off' && off.lanes[0].state === 'off' && off.lanes[0].word === 'Κλειστό', 'κλειστός υπολογιστής / κλειστό AI: λέγεται έτσι');
+    const SH = require(APP + '/lib/aishift');
+    ok(SH.current() === null && typeof SH.startKind === 'function', 'η βάρδια λέει τι κάνει τώρα (τίποτα, όταν τίποτα)');
   }
 
   section('Μετάφραση σε κομμάτια (δεν κόβεται)');
@@ -279,6 +310,10 @@ function fakeOllama(state) {
   ok(res.response === 'Εντάξει.' && res.model === 'qwen2.5:7b' && res.eval_count === 42, 'on the computer: a real generate through the same address it checks', JSON.stringify(res));
   let me = null; try { await h.run({ path: '/api/generate', body: { model: 'nope:1b', prompt: 'x' } }, api); } catch (e) { me = e; }
   ok(me && /δεν είναι εγκατεστημένο/.test(me.message) && me.fatal, 'a missing model on the computer: the reason travels back (not «error 404»), no second try', me && me.message);
+  state.answer = () => ({ status: 500, error: 'prediction aborted, token repeat limit reached' });
+  const rep = await h.run({ path: '/api/generate', body: { model: 'qwen2.5:7b', prompt: 'x' } }, api);
+  ok(rep && rep.modelError && rep.modelError.code === 'repeat', '(1/12) «token repeat limit reached» στον υπολογιστή: απάντηση «ασαφές» που γυρνά πίσω — όχι αποτυχημένη εργασία (ήταν 182 στα συμβάντα)', JSON.stringify(rep));
+  state.answer = 'Εντάξει.';
   state.delay = 3000;
   const c2 = new AbortController();
   const t0 = Date.now();

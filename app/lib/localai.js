@@ -41,6 +41,9 @@ function explain(status, body) {
   // the graphics card's part of Ollama crashed (seen 24–28/11 on STUDIODESKTOP: «CUDA error: shared object initialization
   // failed», «llama runner process has terminated: exit status 0xc0000409»): the same question on the processor works
   if (/CUDA|cudaMalloc|0xc0000409|runner process (has )?terminated|llama-server|GGML_ASSERT|ggml_cuda/i.test(m)) return aiError('gpu_crash', `Η κάρτα γραφικών (CUDA) του Ollama σταμάτησε (${m.slice(0, 160)}). Οι ερωτήσεις γίνονται στον επεξεργαστή για 6 ώρες (πιο αργά, αλλά δουλεύει).`);
+  // (1/12: 182 «failed» AI jobs) the model said the same word over and over and Ollama stopped it: an unclear ANSWER, not
+  // a broken AI — asked again more firmly (other format, a penalty on repeats), never counted as a failure of the computer
+  if (/repeat limit|prediction aborted/i.test(m)) return aiError('repeat', `Το μοντέλο «κόλλησε» (έγραφε τα ίδια ξανά και ξανά) και το Ollama το σταμάτησε.`);
   if (/memory|out of memory|insufficient/i.test(m)) return aiError('memory', `Δεν φτάνει η μνήμη του υπολογιστή για αυτό το μοντέλο (${m}). Κλείσε προγράμματα ή διάλεξε μικρότερο μοντέλο (π.χ. qwen2.5:3b).`);
   return aiError('http', `Το Ollama απάντησε με σφάλμα ${status}${m ? ': ' + m : ''}.`);
 }
@@ -252,7 +255,7 @@ async function ask(prompt, opts) {
   if (!c.enabled && !o.force) throw aiError('disabled', 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI: «Ενεργό»).');
   const model = o.model || (await modelFor(o.task || 'text'));
   const t0 = Date.now();
-  const body = require('./aimodels').bodyFor(model, Object.assign({ model, prompt, stream: false, keep_alive: '15m', options: { temperature: o.temperature == null ? 0.3 : o.temperature, num_ctx: o.numCtx || ((Array.isArray(o.imageUrls) && o.imageUrls.length) || (Array.isArray(o.images) && o.images.length) ? Math.max(NUM_CTX, 8192) : NUM_CTX), num_predict: o.maxTokens || 1200 } }, o.format ? { format: o.format } : {}, o.system ? { system: o.system } : {}, Array.isArray(o.imageUrls) && o.imageUrls.length ? Object.assign({ imageUrls: o.imageUrls.slice(0, 4) }, o.imageSide ? { imageSide: o.imageSide } : {}) : {}, Array.isArray(o.images) && o.images.length ? { images: o.images.slice(0, 2) } : {}));
+  const body = require('./aimodels').bodyFor(model, Object.assign({ model, prompt, stream: false, keep_alive: '15m', options: Object.assign({ temperature: o.temperature == null ? 0.3 : o.temperature, num_ctx: o.numCtx || ((Array.isArray(o.imageUrls) && o.imageUrls.length) || (Array.isArray(o.images) && o.images.length) ? Math.max(NUM_CTX, 8192) : NUM_CTX), num_predict: o.maxTokens || 1200 }, o.repeatPenalty ? { repeat_penalty: o.repeatPenalty } : {}) }, o.format ? { format: o.format } : {}, o.system ? { system: o.system } : {}, Array.isArray(o.imageUrls) && o.imageUrls.length ? Object.assign({ imageUrls: o.imageUrls.slice(0, 4) }, o.imageSide ? { imageSide: o.imageSide } : {}) : {}, Array.isArray(o.images) && o.images.length ? { images: o.images.slice(0, 2) } : {}));
   let r;
   try { r = await call('/api/generate', body, o.timeout || GEN_TIMEOUT, { model }); } catch (e) {
     // (into the program's log: which model, what went wrong — the test of «Σύστημα» says the same in words)
@@ -327,6 +330,8 @@ async function askJson(prompt, schema, validate, opts) {
     tries++;
     let a;
     try { a = await ask(prompt, Object.assign({}, o, { format: fmt || undefined, quietLog: fmt !== '' ? true : o.quietLog })); } catch (e) {
+      // a model stuck repeating itself: the next try with a penalty on repeats and a little freedom (it gets out of the loop)
+      if (e.code === 'repeat') { last = aiError('bad_json', 'Το AI «κόλλησε» (έγραφε τα ίδια ξανά και ξανά) και δεν έδωσε καθαρή απάντηση.'); o.repeatPenalty = 1.25; o.temperature = 0.2; continue; }
       if ((/format|schema|invalid/i.test(e.message) || e.code === 'empty') && fmt !== '') { last = e; continue; }
       throw e;
     }
