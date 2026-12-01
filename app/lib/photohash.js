@@ -134,14 +134,40 @@ function dhashOf(img) {
   return hex;
 }
 
+/**
+ * (1/12 audit: the grey dHash said a black and an olive bag in the same pose were ONE picture — 0 of 64 bits apart) the
+ * mean colour of what is not white background → 'rrggbb' ('' for a blank picture). Two pictures are one only when
+ * their colours are close too.
+ */
+function colourOf(img) {
+  const { width: W, height: H, data } = img;
+  const step = Math.max(1, Math.floor(Math.max(W, H) / 120));
+  let r = 0, g = 0, b = 0, n = 0;
+  for (let y = 0; y < H; y += step) for (let x = 0; x < W; x += step) {
+    const o = (y * W + x) * 4, a = data[o + 3] / 255;
+    if (a < 0.5) continue;
+    const R = data[o], G = data[o + 1], B = data[o + 2];
+    if (R > 236 && G > 236 && B > 236) continue; // the white frame / background
+    r += R; g += G; b += B; n++;
+  }
+  if (!n) return '';
+  const hx = (v) => Math.round(v / n).toString(16).padStart(2, '0');
+  return hx(r) + hx(g) + hx(b);
+}
+function colourDist(a, b) {
+  if (!a || !b) return 0;
+  const p = (s, i) => parseInt(s.slice(i, i + 2), 16);
+  return Math.sqrt((p(a, 0) - p(b, 0)) ** 2 + (p(a, 2) - p(b, 2)) ** 2 + (p(a, 4) - p(b, 4)) ** 2);
+}
+const SAME_COLOUR = 32; // mean-colour distance (0–441) under which two pictures can be one
 /** The fingerprint of a picture's bytes → { s, d, w, h, t } (d '' when its pixels are not read here). */
 function hashBuffer(buf) {
   const dm = dimsOf(buf);
   if (!dm) throw new Error('Δεν είναι εικόνα');
   const s = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 20);
-  let d = '';
-  try { const px = pixelsOf(buf, dm.type); if (px) d = dhashOf(px); } catch (_) { /* a picture we cannot read: by its bytes */ }
-  return { s, d, w: dm.w, h: dm.h, t: dm.type };
+  let d = '', c = '';
+  try { const px = pixelsOf(buf, dm.type); if (px) { d = dhashOf(px); c = colourOf(px); } } catch (_) { /* a picture we cannot read: by its bytes */ }
+  return Object.assign({ s, d, w: dm.w, h: dm.h, t: dm.type }, c ? { c } : {});
 }
 function bits(a, b) {
   if (!a || !b || a.length !== b.length) return 64;
@@ -157,6 +183,8 @@ function sameAs(a, b) {
     // (a very different shape is another picture, even if the grey boxes look alike)
     const ra = a.w && a.h ? a.w / a.h : 0, rb = b.w && b.h ? b.w / b.h : 0;
     if (ra && rb && Math.max(ra, rb) / Math.min(ra, rb) > 2.2) return '';
+    // (the same shot of the same model in another colour: not one picture)
+    if (a.c && b.c && colourDist(a.c, b.c) > SAME_COLOUR) return '';
     return 'picture';
   }
   return '';
@@ -288,4 +316,4 @@ function start() {
 }
 function stop() { clearTimeout(timer); timer = null; flush(); }
 
-module.exports = { KEY, SAME_BITS, dimsOf, pngPixels, dhashOf, hashBuffer, bits, sameAs, get, put, flush, reset, duplicatesIn, sameAsAny, fingerprint, round, start, stop };
+module.exports = { colourOf, colourDist, SAME_COLOUR, KEY, SAME_BITS, dimsOf, pngPixels, dhashOf, hashBuffer, bits, sameAs, get, put, flush, reset, duplicatesIn, sameAsAny, fingerprint, round, start, stop };

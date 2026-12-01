@@ -892,14 +892,18 @@ function proposalsFor0(site, p, C) {
       // the AI's eyes (role «Όραση», when installed): only more doubt — a «right» photo it saw differently → «look at it»
       const seen = C.photoVision[key] || {};
       // (1/12) a photo that is no longer on its shop (404) is not proposed: a broken image on our site helps nobody
-      g.take = g.take.filter((r) => !(seen[r.u] && seen[r.u].error === 'image_gone'));
+      // (… or a «photo» address that answers with a web page — soft 404; 1/12 audit)
+      g.take = g.take.filter((r) => !(seen[r.u] && (seen[r.u].error === 'image_gone' || seen[r.u].error === 'image_not_image')));
       for (const r of g.take) if (!extraImgs.some((x) => sameImage(x, r.u))) extraImgs.push(r.u);
-      g.take = g.take.map((r) => { const v = seen[r.u]; return v && !v.error && !r.person ? PC.withVision(r, { category: v.category, same_model: v.same_model, same_colour: v.same_colour, other_version: v.other_version, same_product_or_kind: v.kind, why: v.why, model: v.model }) : r; });
+      g.take = g.take.map((r) => { const v = seen[r.u]; return v && !v.error && !r.person ? PC.withVision(r, { alone: !!v.alone, category: v.category, same_model: v.same_model, same_colour: v.same_colour, other_version: v.other_version, same_product_or_kind: v.kind, why: v.why, model: v.model }) : r; });
       photoRows = g.take; photoLeft = g.left;
       if (g.take.some((r) => r.category !== 'right')) imgLevel = 'medium';
       // the same photo file at a shop with the same product: a second witness for the supplier's photos
       if (imgSource && imgSource.kind !== 'competitor') for (const w of wit) { const k = imageKey(fullImage(w.img)); if (k && extraImgs.some((u) => imageKey(u) === k) && !imgAlso.some((x) => x.label.endsWith(w.shop))) imgAlso.push({ kind: 'competitor', label: `ίδια φωτογραφία στο ${w.shop}`, url: w.url }); }
       if (imgAlso.length && imgLevel === 'medium' && imgSource && imgSource.kind !== 'competitor') imgLevel = 'high';
+      // (1/12 audit: «the AI saw another colour» was raised back to «sure» by a second witness, and then bulk-approved) the
+      // AI's doubt only adds doubt: such a set stays «for a look»
+      if (g.take.some((r) => r.ai && r.category !== 'right' && !r.person)) imgLevel = 'medium';
     }
     // a rejected photo proposal with nothing new since: it stays visible in «Απορρίφθηκαν» (with «Αναίρεση»), as decided
     if (!stickyImg && !extraImgs.length && dImg && dImg.status === 'rejected' && Array.isArray(dImg.to) && dImg.to.some((u) => !onSite.has(PC.keyOf(u)))) {

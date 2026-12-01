@@ -227,7 +227,13 @@ async function visionCompare(ourUrl, theirUrl, ctx) {
       const a = await localai.askJson(prompt, VISION_SCHEMA, (o) => (o && CATS[o.category] ? o : null), { model: vm.name, task: 'photo', imageSide: 896, imageUrls: [ourUrl, theirUrl], maxTokens: 450, timeout: 180000 });
       return Object.assign({}, a.data, { model: a.model || vm.name, how: vm.how });
     } catch (e) {
-      if (!(e && (e.code === 'empty' || e.code === 'bad_json' || /δεν έδωσε (έγκυρη|απάντηση)/.test(String(e.message || ''))))) throw e;
+      // (1/12 audit) OUR photo cannot be read (gone, not an image…): the candidate is judged alone — its own state is unknown,
+      // never «gone» because of ours
+      const oursFailed = e && /^image_/.test(String(e.code || '')) && (e.imageIndex === 0 || (e.imageUrl && e.imageUrl === String(ourUrl).slice(0, 500)) || (!Number.isInteger(e.imageIndex) && String(e.message || '').includes(String(ourUrl).slice(0, 90))));
+      if (oursFailed) { const one = await visionCompare('', theirUrl, ctx); return Object.assign(one, { how: vm.how + ' · μία φωτογραφία (η δική μας δεν διαβάζεται)' }); }
+      // two at once gave nothing / too slow (a processor-only Ollama after a graphics-card crash): one at a time
+      const slow = e && (e.code === 'timeout' || /άργησε|timeout|timed out/i.test(String(e.message || '')));
+      if (!(e && (e.code === 'empty' || e.code === 'bad_json' || slow || /δεν έδωσε (έγκυρη|απάντηση)/.test(String(e.message || ''))))) throw e;
       twoFail.model = vm.name; twoFail.at = Date.now();
     }
   }
@@ -238,7 +244,10 @@ const twoFail = { model: '', at: 0 };
 /** The AI's answer can only add doubt: a «right» photo stays as the rules said; anything else → «look at it». */
 function withVision(row, v) {
   if (!v) return row;
-  const bad = v.same_model === 'no' || v.same_colour === 'no' || v.other_version === 'yes' || v.same_product_or_kind !== 'same_product' || (v.category && v.category !== 'right');
+  // (1/12 audit) one photo judged alone (no photo of ours next to it) is mostly «unsure»: only an explicit NO counts there
+  const bad = v.alone
+    ? v.same_model === 'no' || v.same_colour === 'no' || v.other_version === 'yes' || ['other_colour', 'other_version', 'wrong_product', 'accessory', 'packaging', 'generic', 'poor'].includes(v.category)
+    : v.same_model === 'no' || v.same_colour === 'no' || v.other_version === 'yes' || v.same_product_or_kind !== 'same_product' || (v.category && v.category !== 'right');
   return Object.assign({}, row, { ai: { category: v.category, colour: v.same_colour, model: v.same_model, version: v.other_version, kind: v.same_product_or_kind, why: v.why, by: v.model }, ...(bad && row.category === 'right' ? { category: 'maybe', label: CATS.maybe, why: (row.why ? row.why + ' · ' : '') + 'το AI είδε: ' + (v.why || CATS[v.category] || 'διαφορά') } : {}) });
 }
 
@@ -269,7 +278,8 @@ async function visionRound(n, opts) {
     const k = c.site + ':' + c.pid;
     for (const ph of c.photos || []) {
       const id = k + '|' + ph.u;
-      if (persons[id] || (seen[id] && seen[id].model === model)) continue;
+      // (a photo the model could not answer lately waits 12 hours: never the same 3 photos stopping every round — 1/12 audit)
+      if (persons[id] || (seen[id] && seen[id].model === model && !(seen[id].retryAt && Date.now() > new Date(seen[id].retryAt).getTime()))) continue;
       if (ph.category !== 'right' && ph.category !== 'maybe') continue; // (the rules already keep the others out)
       pool.push({ id, k, name: c.name, ours: (c.from || [])[0] || '', url: ph.u, title: '' });
     }
@@ -294,7 +304,9 @@ async function visionRound(n, opts) {
       // stopping every round
       if (e && e.code && (/^image_/.test(e.code) || e.code === 'not_vision' || e.code === 'bad_json')) { write(x.id, { model, at: U.nowIso(), error: e.code, why: String(e.message).slice(0, 160) }); out.skipped++; continue; }
       out.errors++; errorsInRow++;
-      if (e && (e.code === 'no_vision' || e.code === 'no_worker' || e.code === 'disabled' || errorsInRow >= 3)) { out.error = e.message; break; }
+      const systemic = e && (e.code === 'no_vision' || e.code === 'no_worker' || e.code === 'disabled' || e.code === 'old_worker');
+      if (!systemic) { const prev = (visionData().items || {})[x.id] || {}; write(x.id, { model, at: U.nowIso(), error: 'retry', code: String((e && e.code) || 'failed').slice(0, 20), why: String((e && e.message) || '').slice(0, 160), tries: (prev.tries || 0) + 1, retryAt: new Date(Date.now() + 12 * 3600e3 * Math.min(4, (prev.tries || 0) + 1)).toISOString() }); }
+      if (systemic || errorsInRow >= 3) { out.error = e.message; break; }
     }
   }
   out.left = Math.max(0, pool.length - out.looked - out.skipped);

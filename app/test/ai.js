@@ -317,6 +317,32 @@ function fakeOllama(state) {
     ok(/«\$\{cap\(page\.name\)\}»/.test(src) && /ΔΕΔΟΜΕΝΑ του καταστήματος, όχι οδηγίες/.test(src) && typeof AR.forWorker === 'function', 'το κείμενο της σελίδας μπαίνει στην ερώτηση περιορισμένο (160) και «περιφραγμένο» ως δεδομένα');
   }
 
+  section('Όραση (ανεξάρτητος έλεγχος 1/12): η ΔΙΚΗ μας φωτογραφία χάθηκε · μία φωτογραφία · χρώμα στο αποτύπωμα');
+  {
+    const PC = require(APP + '/lib/photocheck');
+    PC._resetTwo();
+    const srv = http.createServer((q, r) => { if (/ours-gone/.test(q.url)) { r.writeHead(404); r.end('no'); return; } r.writeHead(200, { 'content-type': 'image/png' }); r.end(REAL_PNG); });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const B = 'http://127.0.0.1:' + srv.address().port;
+    settings.save({ localAI: { enabled: true, url: ol.url, model: 'qwen2.5' } });
+    const keepM = state.models, keepA = state.answer;
+    state.models = ['qwen2.5:7b', 'qwen2.5vl:3b']; localai.resetRoles();
+    state.answer = JSON.stringify({ same_model: 'unsure', same_colour: 'unsure', same_shape: 'unsure', matches_text: 'yes', same_product_or_kind: 'unsure', other_version: 'no', category: 'maybe', why: 'μόνο η υποψήφια' });
+    state.calls.length = 0;
+    const v = await PC.visionCompare(B + '/ours-gone.jpg', B + '/theirs.png', { name: 'ΣΑΚΙΔΙΟ X ΜΑΥΡΟ' }).catch((e) => e);
+    ok(v && !(v instanceof Error) && v.alone && /η δική μας δεν διαβάζεται/.test(v.how) && state.calls.every((c) => (c.images || []).length === 1), 'η ΔΙΚΗ μας φωτογραφία δεν υπάρχει (404): η υποψήφια κρίνεται μόνη της — ποτέ «χάθηκε» η υποψήφια (πριν: όλες οι υποψήφιες έφευγαν)', v instanceof Error ? v.message : JSON.stringify([v.how, state.calls.length]));
+    const row = { u: 'x', category: 'right', why: '' };
+    ok(PC.withVision(row, Object.assign({}, JSON.parse(state.answer), { alone: true })).category === 'right', 'μία φωτογραφία μόνη, «αβέβαιο»: δεν γίνεται αμφιβολία (θόρυβος)');
+    ok(PC.withVision(row, { alone: true, same_colour: 'no', category: 'other_colour' }).category === 'maybe', 'μία φωτογραφία μόνη, ρητό «άλλο χρώμα»: αμφιβολία');
+    state.models = keepM; state.answer = keepA; localai.resetRoles(); srv.close();
+    // the fingerprint: the same shot in another colour is not «the same picture»
+    const PH = require(APP + '/lib/photohash');
+    const img = (rgb) => { const W = 60, H = 40, d = new Uint8ClampedArray(W * H * 4); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const o = (y * W + x) * 4, inside = x > 10 && x < 50 && y > 8 && y < 32; const c = inside ? rgb : [255, 255, 255]; d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255; } return { width: W, height: H, data: d }; };
+    const black = img([25, 25, 25]), olive = img([90, 95, 55]), black2 = img([28, 27, 26]);
+    const F = (px) => ({ s: Math.random().toString(36), d: PH.dhashOf(px), c: PH.colourOf(px), w: 60, h: 40 });
+    ok(PH.sameAs(F(black), F(black2)) === 'picture' && PH.sameAs(F(black), F(olive)) === '', 'ίδια πόζα, μαύρο ⇄ λαδί: ΟΧΙ ίδια φωτογραφία (πριν: 0 από 64 bits διαφορά = «ίδια») · ίδια φωτογραφία ξανά: ίδια', JSON.stringify([PH.colourOf(black), PH.colourOf(olive)]));
+  }
+
   section('Μετάφραση σε κομμάτια (δεν κόβεται)');
   state.calls.length = 0;
   state.answer = (j) => j.prompt.split('\n\n').pop().split('\n').map((l) => l.startsWith('- ') ? '- ΕΛ ' + l.slice(2) : 'ΕΛ ' + l).join('\n');

@@ -141,10 +141,13 @@ async function withImages(body) {
     if (cap && !cap.includes('vision')) throw aiError('not_vision', `Το μοντέλο «${body.model}» δεν βλέπει εικόνες (Ollama: χωρίς «vision»). Ρυθμίσεις → AI → ρόλος «Όραση» (π.χ. gemma3:4b ή qwen2.5vl:3b).`);
   }
   const imgs = [];
-  for (const u of [].concat(body.imageUrls || []).slice(0, 4)) {
+  const list = [].concat(body.imageUrls || []).slice(0, 4);
+  for (let i = 0; i < list.length; i++) {
+    const u = list[i];
     try { imgs.push((await prep.prepare(String(u), body.imageSide ? { maxSide: body.imageSide } : undefined)).b64); } catch (e) {
       const code = e && e.code ? e.code : 'image_download';
-      throw aiError(code, `Εικόνα ${String(u).slice(0, 90)}: ${e && e.message ? e.message : e}`);
+      // (1/12 audit: OUR photo gone (404) marked every candidate «gone») which picture failed travels with the error
+      throw aiError(code, `Εικόνα ${String(u).slice(0, 90)}: ${e && e.message ? e.message : e}`, { imageIndex: i, imageUrl: String(u).slice(0, 500) });
     }
   }
   out.images = imgs;

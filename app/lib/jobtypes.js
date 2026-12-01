@@ -148,7 +148,7 @@ function registerAI() {
       if (path === '/api/generate' && Array.isArray(b.imageUrls) && b.imageUrls.length) {
         // (1/12: 184 «failed» AI jobs = photos gone from a shop, 404) a photo that cannot be read is an ANSWER about the
         // photo (gone / broken / not an image), not a failure of the AI: handed back as such, the job ends normally
-        try { send = await localai.withImages(Object.assign({}, body, { imageUrls: b.imageUrls.slice(0, 4).map(String) }, Number(b.imageSide) >= 256 && Number(b.imageSide) <= 1344 ? { imageSide: Number(b.imageSide) } : {})); } catch (e) { if (e && /^image_/.test(String(e.code || ''))) return { imageError: { code: e.code, message: String(e.message || '').slice(0, 300) } }; throw Object.assign(new Error(e.message), { fatal: true }); }
+        try { send = await localai.withImages(Object.assign({}, body, { imageUrls: b.imageUrls.slice(0, 4).map(String) }, Number(b.imageSide) >= 256 && Number(b.imageSide) <= 1344 ? { imageSide: Number(b.imageSide) } : {})); } catch (e) { if (e && /^image_/.test(String(e.code || ''))) return { imageError: { code: e.code, message: String(e.message || '').slice(0, 300), index: Number.isInteger(e.imageIndex) ? e.imageIndex : null, url: String(e.imageUrl || '').slice(0, 500) } }; throw Object.assign(new Error(e.message), { fatal: true }); }
       }
       try { j = await localai.ollamaFetch(base, path, send, { timeout: path === '/api/tags' || path === '/api/show' ? 15000 : Number(payload.timeout) || 300000, signal: api.signal }); } catch (e) {
         // (1/12: 182 «failed» jobs) the model repeating itself is an unclear ANSWER: handed back as such, the job ends normally

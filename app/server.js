@@ -1633,10 +1633,10 @@ async function askComputerAI(pathName, body, timeout, meta) {
   const until = Date.now() + wait + 60000;
   for (;;) {
     const v = await coord.job(j.id);
-    if (v && v.status === 'completed') { const r = v.result || {}; if (r.imageError) throw Object.assign(new Error(r.imageError.message || 'Η εικόνα δεν διαβάστηκε.'), { code: r.imageError.code }); if (r.modelError) throw Object.assign(new Error(r.modelError.message || 'Το AI δεν απάντησε καθαρά.'), { code: r.modelError.code, ai: true }); return r; }
+    if (v && v.status === 'completed') { const r = v.result || {}; if (r.imageError) throw Object.assign(new Error(r.imageError.message || 'Η εικόνα δεν διαβάστηκε.'), { code: r.imageError.code, imageIndex: r.imageError.index, imageUrl: r.imageError.url || '' }); if (r.modelError) throw Object.assign(new Error(r.modelError.message || 'Το AI δεν απάντησε καθαρά.'), { code: r.modelError.code, ai: true }); return r; }
     if (v && (v.status === 'failed' || v.status === 'cancelled')) throw new Error(v.error || 'Το AI του υπολογιστή δεν απάντησε.');
     if (v && v.queued && Date.now() > takeBy) { await coord.cancel(j.id).catch(() => {}); throw new Error(`Ο υπολογιστής ${target.name} δεν πήρε την ερώτηση σε 45″ (παλιά έκδοση του φακέλου SF-Kentro-Worker, ή κλειστή η λωρίδα του AI). Ξεκίνα ξανά τον worker.`); }
-    if (Date.now() > until) { await coord.cancel(j.id).catch(() => {}); throw new Error('Το AI του υπολογιστή άργησε πολύ. Δοκίμασε ξανά ή διάλεξε μικρότερο μοντέλο.'); }
+    if (Date.now() > until) { await coord.cancel(j.id).catch(() => {}); throw Object.assign(new Error('Το AI του υπολογιστή άργησε πολύ. Δοκίμασε ξανά ή διάλεξε μικρότερο μοντέλο.'), { code: 'timeout' }); }
     await new Promise((x) => setTimeout(x, 1000));
   }
 }
