@@ -692,6 +692,17 @@ function page(o) {
     ok(['ΚΟΓΙΟΤ', 'FDE', 'DARK EARTH', 'RAL7013', 'ΑΝΘΡΑΚΙ', 'ΚΑΜΟΥΦΛΑΖ', 'CIEL'].every((w) => M.coloursOf('ΧΧΧ ' + w).size === 1), 'νέες λέξεις χρώματος: ΚΟΓΙΟΤ, FDE, DARK EARTH, RAL7013, ΑΝΘΡΑΚΙ, ΚΑΜΟΥΦΛΑΖ, CIEL');
   }
 
+  section('Έρευνα (ανεξάρτητος έλεγχος 1/12): μία σελίδα = ένα κλειδί, ανεξάρτητα καταστήματα, σελίδες λίστας');
+  {
+    const U2 = require(APP + '/lib/util'), CF = require(APP + '/lib/codefind');
+    ok(U2.urlKey('https://www.x.gr/p/') === U2.urlKey('http://x.gr/p') && U2.urlKey('https://x.gr/index.php?route=product/product&product_id=111') !== U2.urlKey('https://x.gr/index.php?route=product/product&product_id=222') && U2.urlKey('https://x.gr/p?utm_source=a') === U2.urlKey('https://x.gr/p'), 'http/https και www = μία σελίδα · δύο προϊόντα OpenCart (product_id) = δύο (πριν: γίνονταν ένα) · tracking αγνοείται');
+    ok(CF.listingUrl('https://x.gr/') && CF.listingUrl('https://x.gr/page/2/') && CF.listingUrl('https://x.gr/c?page=3') && CF.listingUrl('https://x.gr/12-sakidia') && !CF.listingUrl('https://x.gr/12-345-sakidio.html') && !CF.listingUrl('https://x.gr/index.php?route=product/product&product_id=2'), 'αρχικές / σελίδες λίστας δεν ανοίγουν (πριν: 58% των σελίδων «όχι προϊόν») · σελίδες προϊόντων ανοίγουν');
+    const two = [{ host: 'allaboutarmy.gr', sku: 'MT-1', code: 'MT-1' }, { host: 'allaboutarmy.com', sku: 'MT-1', code: 'MT-1' }];
+    ok(CF.openNeeds(['sku'], two).includes('sku') && !CF.openNeeds(['sku'], [two[0], { host: 'military1st.co.uk', code: 'MT-1' }]).includes('sku'), 'ένα κατάστημα με δύο ονόματα = μία πηγή: ο κωδικός θέλει ακόμα δεύτερο κατάστημα (πριν: «έφτασε» και η έρευνα σταματούσε)');
+    ok(CF.openNeeds(['ean'], [{ host: 'bestprice.gr', cls: 'compare', ean: '4046872358951' }, { host: 'a.gr', ean: '4046872358951' }]).includes('ean'), 'σύγκριση τιμών (BestPrice) δεν είναι μάρτυρας EAN');
+    ok(U2.shopOf('127.0.0.1') !== U2.shopOf('127.0.0.2') && U2.shopOf('www.allaboutarmy.gr') === U2.shopOf('allaboutarmy.com'), 'διευθύνσεις με αριθμούς δεν ενώνονται· ονόματα ενός καταστήματος ενώνονται');
+  }
+
   section('Κατάλογος καταστήματος: συνεχίζει μετά από ενημέρωση / push (1/12: optics-trade 344/2.500 → από την αρχή)');
   {
     const CC = require(APP + '/lib/compcat');

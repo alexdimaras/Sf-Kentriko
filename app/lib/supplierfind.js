@@ -363,7 +363,8 @@ const qon = () => process.env.SFK_QCACHE === '1' || (!!process.env.SFK_RUNNER &&
 function qget(q) { if (!qon()) return null; const e = qload().get(q); return e && Date.now() - e.at < QCACHE_MS ? e : null; }
 function qput(q, list) {
   if (!qon()) return;
-  const e = { q, at: Date.now(), list: list.slice(0, 40).map((x) => ({ url: x.url, title: String(x.title || '').slice(0, 200), snippet: String(x.snippet || '').slice(0, 300), rank: x.rank, engine: x.engine })) };
+  // (1/12 audit) which engines answered — and which failed — back then: a cached answer is no more coverage than it was
+  const e = { q, at: Date.now(), eng: (list.engines || []).filter((x) => x && x.id && x.id !== 'cache').slice(0, 12).map((x) => ({ id: x.id, state: x.state, n: Number(x.n) || 0 })), list: list.slice(0, 40).map((x) => ({ url: x.url, title: String(x.title || '').slice(0, 200), snippet: String(x.snippet || '').slice(0, 300), rank: x.rank, engine: x.engine, engines: x.engines })) };
   qload().set(q, e);
   if (qfile) try { require('fs').appendFileSync(qfile, JSON.stringify(e) + '\n'); } catch (_) { /* a memory only */ }
 }
@@ -372,7 +373,7 @@ function qreset() { qmem = null; qfile = ''; }
 async function searchWide(q, state, o) {
   // asked already (this computer, the last 3 days) with results: the same answer, no engine asked again
   const hit = state.noCache ? null : qget(q);
-  if (hit && hit.list.length) { const l = hit.list.map((x) => Object.assign({}, x)); l.engines = [{ id: 'cache', state: 'ok', n: l.length }]; l.cached = true; return l; }
+  if (hit && hit.list.length) { const l = hit.list.map((x) => Object.assign({}, x)); l.engines = [{ id: 'cache', state: 'ok', n: l.length, cached: true }].concat((hit.eng || []).map((x) => Object.assign({}, x, { cached: true }))); l.cached = true; return l; }
   const list = await searchWide0(q, state, o);
   if (list.length && (list.engines || []).some((e) => e.state === 'ok' && e.n > 0)) qput(q, list);
   return list;
@@ -446,7 +447,9 @@ async function searchWide0(q, state, o) {
       } else if (e.quota) engines.push({ id: eng.id, state: 'quota', error: e.message });
       // what went wrong, in kinds (spec 2.0 P1): a limit of the rate (429) apart from a refusal, a network that did not
       // connect apart from an answer of the engine, a page that could not be read
-      else if (e instanceof Blocked || (e.status && REFUSED.includes(e.status))) { state.blocked.add(eng.id); if (!e.paused && !eng.api) tellBlocked(eng.id, e.consent ? 'consent' : ''); engines.push({ id: eng.id, state: 'blocked', why: e.consent ? 'consent' : e.status === 429 || e.status === 999 ? 'ratelimit' : e.paused ? 'paused' : 'refused', error: e.consent ? 'σελίδα συγκατάθεσης cookies' : e.status ? 'HTTP ' + e.status : '' }); }
+      // (1/12 audit: a 10′ pause of the supervisor knocked the engine out for the whole 40-product job) a pause is asked
+      // again next time (a cheap refusal); only a real refusal of the engine leaves it out for this job
+      else if (e instanceof Blocked || (e.status && REFUSED.includes(e.status))) { if (!e.paused) state.blocked.add(eng.id); if (!e.paused && !eng.api) tellBlocked(eng.id, e.consent ? 'consent' : ''); engines.push({ id: eng.id, state: 'blocked', why: e.consent ? 'consent' : e.status === 429 || e.status === 999 ? 'ratelimit' : e.paused ? 'paused' : 'refused', error: e.consent ? 'σελίδα συγκατάθεσης cookies' : e.status ? 'HTTP ' + e.status : '' }); }
       else engines.push({ id: eng.id, state: 'error', kind: e.parser ? 'parser' : e.network || /άργησε|σύνδεση|δεν βρέθηκε το/i.test(String(e.message)) ? 'network' : e.status ? 'http' : 'other', error: String(e.message || e).slice(0, 120) });
       if (state.signal && state.signal.aborted) throw Object.assign(new Error('Σταμάτησε.'), { cancelled: true });
     }
@@ -454,7 +457,10 @@ async function searchWide0(q, state, o) {
   if (!any && all.every((e) => state.blocked.has(e.id))) throw Object.assign(new Blocked('all'), { engines });
   // the two lists interleaved by rank: the best of each engine first
   out.sort((a, b) => a.rank - b.rank);
-  const list = out.filter((x) => { const k = String(x.url).replace(/[?#].*$/, '').replace(/\/$/, ''); if (seen.has(k)) return false; seen.add(k); return true; });
+  // (1/12 audit: the query was dropped — two products of an OpenCart shop became one — and http/https, www were not)
+  // one page = one key; the engines that brought it are all kept (what each engine contributes can be measured)
+  const first = new Map();
+  const list = out.filter((x) => { const k = U.urlKey(x.url); const f = first.get(k); if (f) { if (x.engine && !f.engines.includes(x.engine)) f.engines.push(x.engine); return false; } x.engines = x.engine ? [x.engine] : []; first.set(k, x); seen.add(k); return true; });
   list.engines = engines;
   return list;
 }

@@ -97,8 +97,9 @@ function registerAI() {
     cloudRamMB: 250,
     maxAttempts: 2,
     canTake(w) { return String((w.caps && w.caps.rev) || '') >= '2026-11-23c'; },
-    async run(payload, api) {
-      const r = await require('./measure').run(payload && payload.n, { progress: (d, t, msg) => api.progress(d, t, msg), cancelled: api.cancelled, log: (t) => api.log && api.log(t) });
+    async run(payload, api, io0) {
+      let apis; try { apis = api.cloud ? require('./searchkeys').config() : (io0 && io0.searchKeys ? await io0.searchKeys() : undefined); } catch (_) { apis = undefined; }
+      const r = await require('./measure').run(payload && payload.n, { apis, progress: (d, t, msg) => api.progress(d, t, msg), cancelled: api.cancelled, log: (t) => api.log && api.log(t) });
       return { summary: r.summary, stats: Object.assign({}, r.stats, { rows: r.stats.rows.slice(0, 100) }) };
     },
     apply(job, result) {

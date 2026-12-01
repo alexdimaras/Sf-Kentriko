@@ -108,8 +108,10 @@ const ORDER = { sku: 0, price: 1, images: 2, brand: 3, ean: 4 };
  * price; a price gets old after two weeks. Only «the same variant» counts here (never a family page).
  */
 function openNeeds(needs, hits) {
-  const hs = (hits || []).filter((h) => h && h.host);
-  const agree = (vals) => { const c = new Map(); for (const v of vals) if (v) c.set(v, (c.get(v) || 0) + 1); return Math.max(0, ...c.values()); };
+  // (1/12 audit) agreement = INDEPENDENT shops: one shop under two names (allaboutarmy.gr / .com) is one, and a price
+  // comparison / marketplace repeats other shops — never a witness of a code, an EAN or a brand
+  const hs = (hits || []).filter((h) => h && h.host && h.cls !== 'compare' && h.cls !== 'marketplace');
+  const agree = (vals) => { const c = new Map(); vals.forEach((v, i) => { if (!v) return; const s = c.get(v) || c.set(v, new Set()).get(v); s.add(U.shopOf(hs[i].host)); }); return Math.max(0, ...[...c.values()].map((x) => x.size)); };
   const left = [];
   for (const n of needs) {
     if (n === 'sku' && agree(hs.map((h) => U.normSku(h.code || h.sku || ''))) >= 2) continue;
@@ -450,12 +452,7 @@ function queryOf(it) { return queriesOf(it)[0]; }
 
 /** One address, written one way (no #, no tracking tails, no trailing slash): the same page is never read twice. */
 function normUrl(u) {
-  try {
-    const x = new URL(u);
-    x.hash = '';
-    for (const k of [...x.searchParams.keys()]) if (/^(utm_|gclid|fbclid|srsltid|msclkid|ref$|_pos|_sid|_ss)/i.test(k)) x.searchParams.delete(k);
-    return (x.origin + x.pathname.replace(/\/+$/, '') + (x.search || '')).toLowerCase();
-  } catch (_) { return String(u || '').toLowerCase(); }
+  return U.urlKey(u); // (1/12 audit: the same key as the merge of the engines — http/https and www are one page)
 }
 // ---------- what each site gave in earlier researches (1/12) ----------
 // From the pages of every research: per site, how many were the same / another product (a product page at all), not a
@@ -507,6 +504,22 @@ function hostAdvice(now) {
 // pages that are never a product: the shop's search, tags, blog posts, files
 // (29/11: and the shops' categories, brands, collections without a product — a list is never «the same product»)
 const NOT_PRODUCT = /[?&](s|q|search|query|keyword)=|\/(showthread|viewtopic)\.php|\/(forums?|threads?|topics?|questions?|community|discussions?|wiki|search|tag|tags|blog|news|article|articles|product-category|product-tag|categor(y|ies)|kategori[a-z]*|brands?|manufacturers?|marka|markes)(\/|$)|\/collections\/[^/]+\/?$|route=product\/(category|manufacturer|search)|\.(pdf|jpe?g|png|webp|gif|zip|docx?|xlsx?)$/i;
+
+/**
+ * (1/12 audit: 27.743 pages read were «not a product» — 58%) addresses that are never ONE product, known before opening
+ * them: a home page (/, /el/, /en/), a page of a list (/page/2, ?page=2, ?p=3, ?limit=, ?orderby=), the shop's list
+ * itself (/shop/, /eshop/, /products/, /proionta/), a PrestaShop category (/12-sakidia).
+ */
+function listingUrl(u) {
+  let x; try { x = new URL(String(u || '')); } catch (_) { return false; }
+  const p = x.pathname.replace(/\/+$/, '').toLowerCase();
+  if (!p || /^\/(el|en|gr|de|it|fr|es)$/.test(p)) return true;
+  if (/\/page\/\d+$/.test(p)) return true;
+  if (/^\/(?:(el|en|gr)\/)?(shop|eshop|store|products|proionta|προϊόντα|katastima)$/i.test(decodeURIComponent(p))) return true;
+  if (/^\/\d{1,4}-[a-z0-9-]+$/.test(p) && !/\.html?$/.test(p)) return true; // PrestaShop: /12-sakidia (a product is /12-34-name.html)
+  for (const k of x.searchParams.keys()) if (/^(page|paged|p|limit|orderby|sort|order|per_page|product_count)$/i.test(k) && !x.searchParams.has('id_product') && !x.searchParams.has('product_id')) return true;
+  return false;
+}
 
 /**
  * What kind of site a host is: own · competitor · supplier · maker · marketplace · irrelevant · shop (a shop not on our
@@ -686,14 +699,14 @@ async function lookUp(it, io) {
     // three searches in a row that no engine answered: the engines are down, not the product missing
     if (deadRun >= 3) { stop = 'engines'; break; }
     // enough (auto): the first searches done, what is missing confirmed, by enough shops
-    const shops = new Set(hits.map((h) => h.host)).size;
+    const shops = new Set(hits.map((h) => U.shopOf(h.host))).size;
     if (!full && queries >= L.minQueries && !openNeeds(needs, hits).length && shops >= Math.min(L.minShops, 2 + Math.floor(queries / 4))) { stop = 'enough'; break; }
     // what was missing is proven before any search (the competitors' catalogs / the shops' own search gave the same
     // product by EAN or code in ≥2 independent shops): no engine is asked at all
-    if (!full && !queries && !openNeeds(needs, hits).length && new Set(hits.filter((h) => h.how === 'ean' || h.how === 'code').map((h) => h.host)).size >= 2) { stop = 'enough'; break; }
+    if (!full && !queries && !openNeeds(needs, hits).length && new Set(hits.filter((h) => (h.how === 'ean' || h.how === 'code') && h.cls !== 'compare' && h.cls !== 'marketplace').map((h) => U.shopOf(h.host))).size >= 2) { stop = 'enough'; break; }
     // the searches stopped bringing new shops with the same product
     if (!full && L.stale > 0 && queries >= L.minQueries && dry >= L.stale) { stop = 'stale'; break; }
-    const hostsBefore = new Set(hits.map((h) => h.host)).size;
+    const hostsBefore = new Set(hits.map((h) => U.shopOf(h.host))).size;
     let results;
     if (step.known) { results = step.known.map((x, i) => ({ url: x.url, title: x.shop, rank: i, engine: 'catalog' })); results.engines = [{ id: 'catalog', state: 'ok', n: results.length }]; }
     else if (step.shops) {
@@ -735,7 +748,7 @@ async function lookUp(it, io) {
       queries++;
     }
     const eng = (results && results.engines) || null;
-    if (eng) for (const x of eng) { if (x.id === 'catalog' || x.state === 'skipped') continue; const E = sum.engines[x.id] = sum.engines[x.id] || { ok: 0, failed: 0, blocked: 0, results: 0, odd: 0, net: 0, parse: 0, rate: 0 }; if (x.state === 'ok') { E.ok++; E.results += x.n || 0; engineOk++; if (x.inner) { E.inner = E.inner || {}; for (const [k, v] of Object.entries(x.inner)) E.inner[k] = (E.inner[k] || 0) + v; } if ((x.down || []).length) { E.innerDown = E.innerDown || {}; for (const k of x.down) E.innerDown[k] = (E.innerDown[k] || 0) + 1; } } else if (x.state === 'blocked' || x.state === 'paused' || x.state === 'quota') { E.blocked++; if (x.why === 'ratelimit') E.rate = (E.rate || 0) + 1; if (x.why === 'consent') E.consent = (E.consent || 0) + 1; if (x.why === 'down') E.down = (E.down || 0) + 1; } else { E.failed++; if (x.state === 'unrecognized') E.odd = (E.odd || 0) + 1; if (x.kind === 'network') E.net = (E.net || 0) + 1; if (x.kind === 'parser') E.parse = (E.parse || 0) + 1; engineErr++; }
+    if (eng) for (const x of eng) { if (x.id === 'catalog' || x.state === 'skipped') continue; if (x.cached && x.id !== 'cache') { const C = (sum.cachedEng = sum.cachedEng || {}); const c = (C[x.id] = C[x.id] || { ok: 0, results: 0, failed: 0, blocked: 0 }); if (x.state === 'ok') { c.ok++; c.results += x.n || 0; } else if (x.state === 'blocked' || x.state === 'paused' || x.state === 'quota') c.blocked++; else c.failed++; continue; } /* (the engines of a cached answer: for the coverage only, never counted again as live answers) */ const E = sum.engines[x.id] = sum.engines[x.id] || { ok: 0, failed: 0, blocked: 0, results: 0, odd: 0, net: 0, parse: 0, rate: 0 }; if (x.state === 'ok') { E.ok++; E.results += x.n || 0; engineOk++; if (x.inner) { E.inner = E.inner || {}; for (const [k, v] of Object.entries(x.inner)) E.inner[k] = (E.inner[k] || 0) + v; } if ((x.down || []).length) { E.innerDown = E.innerDown || {}; for (const k of x.down) E.innerDown[k] = (E.innerDown[k] || 0) + 1; } } else if (x.state === 'blocked' || x.state === 'paused' || x.state === 'quota') { E.blocked++; if (x.why === 'ratelimit') E.rate = (E.rate || 0) + 1; if (x.why === 'consent') E.consent = (E.consent || 0) + 1; if (x.why === 'down') E.down = (E.down || 0) + 1; } else { E.failed++; if (x.state === 'unrecognized') E.odd = (E.odd || 0) + 1; if (x.kind === 'network') E.net = (E.net || 0) + 1; if (x.kind === 'parser') E.parse = (E.parse || 0) + 1; engineErr++; }
       // (the last thing that went wrong, said as it was: «which error» — 28/11 «λέει σφάλμα Yahoo»)
       if (x.state !== 'ok' && x.state !== 'paused') E.last = { state: x.state, why: x.why || x.kind || '', error: String(x.error || '').slice(0, 140) }; }
     else if (!step.known && !step.shops) engineOk++;
@@ -761,7 +774,7 @@ async function lookUp(it, io) {
       if (tried.has(nu)) { rec.open = 'ήδη'; continue; }
       // our own sites, marketplaces and unrelated sites: recorded, not read
       if (cls === 'own' || cls === 'marketplace' || cls === 'irrelevant') { tried.add(nu); rec.open = cls; continue; }
-      if (NOT_PRODUCT.test(r.url)) { tried.add(nu); rec.open = 'όχι σελίδα προϊόντος'; continue; }
+      if (NOT_PRODUCT.test(r.url) || listingUrl(r.url)) { tried.add(nu); rec.open = 'όχι σελίδα προϊόντος'; continue; }
       // (1/12, pack 10:20: «Δεν βρέθηκε το go» ×5) an address without a real site name is never opened
       if (!host.includes('.') && !(process.env.SFK_ALLOW_PRIVATE === '1' && host === 'localhost')) { tried.add(nu); rec.open = 'όχι διεύθυνση site'; continue; }
       // (1/12: 60% of the pages opened were not a product, or blocked) a site LEARNED from earlier researches to give no
@@ -855,8 +868,8 @@ async function lookUp(it, io) {
         return;
       }
       // one «same» per site (a second page of the same site for the same variant: written, not counted twice)
-      if (sameHost.has(pg0.host)) { note(pg0, 'duplicate', 'το site έδειξε ήδη το ίδιο προϊόν σε άλλη σελίδα', { title }); return; }
-      sameHost.add(pg0.host);
+      if (sameHost.has(U.shopOf(pg0.host))) { note(pg0, 'duplicate', 'το κατάστημα έδειξε ήδη το ίδιο προϊόν σε άλλη σελίδα', { title }); return; }
+      sameHost.add(U.shopOf(pg0.host));
       sum.exact++;
       const im = imagesForVariant(pg, ourColours, it.sku);
       // a price counts only in euro (a Greek shop without a currency is in euro; any other is left out)
@@ -871,13 +884,14 @@ async function lookUp(it, io) {
         ...(ai ? { ai: aiNote(ai) } : {}) });
       note(pg0, 'same', (how === 'ean' ? 'ίδιο EAN' : how === 'code' ? 'ίδιος κωδικός' : 'ίδιο προϊόν') + (view.avail === 'in' ? ' · διαθέσιμο' : view.avail === 'out' ? ' · εξαντλημένο' : ' · διαθεσιμότητα άγνωστη') + (euro ? '' : ' · τιμή όχι σε ευρώ') + (im.images.length ? ` · φωτογραφίες: ${im.images.length} (${{ variant: 'της παραλλαγής', page: 'σελίδα ενός χρώματος', filename: 'όνομα αρχείου' }[im.how]})` : ' · καμία σίγουρη φωτογραφία'), Object.assign({ title, facts, imgs: im.images.length, imgHow: im.how }, ai ? { ai: aiNote(ai) } : {}));
     });
-    if (!step.known && !step.shops) dry = new Set(hits.map((h) => h.host)).size > hostsBefore ? 0 : dry + 1;
+    if (!step.known && !step.shops) dry = new Set(hits.map((h) => U.shopOf(h.host))).size > hostsBefore ? 0 : dry + 1;
   }
   if (!stop && !status) stop = 'plan';
   // the coverage: how many engines really answered (one engine with 0 results while the others failed is no proof)
-  const engs = Object.entries(sum.engines);
+  const engs = Object.entries(sum.engines).concat(Object.entries(sum.cachedEng || {}).filter(([id]) => !sum.engines[id] || !sum.engines[id].ok));
   // (the shops' own search is not a search engine: it never makes the coverage «enough» by itself)
-  const okEng = engs.filter(([id, e]) => id !== 'shop' && e.ok > 0).map(([id]) => id), badEng = engs.filter(([id, e]) => id !== 'shop' && !e.ok && (e.failed || e.blocked)).map(([id]) => id);
+  // (1/12 audit) the cache is never an engine: its answer carries the engines of back then (what answered, what failed)
+  const okEng = engs.filter(([id, e]) => id !== 'shop' && id !== 'cache' && e.ok > 0).map(([id]) => id), badEng = engs.filter(([id, e]) => id !== 'shop' && id !== 'cache' && !e.ok && (e.failed || e.blocked)).map(([id]) => id);
   const planned = steps.filter((x) => !x.known).length;
   const coverage = !engs.length ? 'unknown'
     : (okEng.length >= 2 || (okEng.length === 1 && !badEng.length)) && queries >= Math.min(L.minQueries, planned) ? 'adequate' : 'limited';
@@ -1273,4 +1287,4 @@ function status() {
   return { looked: all.filter((e) => !FAILED.has(e.status)).length, withCode: all.filter((e) => (e.hits || []).length).length, waiting: candidates(2000).length, byStatus: by, failed: all.filter((e) => FAILED.has(e.status)).length, sites: Object.keys(d.shops).length };
 }
 
-module.exports = { learnHosts, hostAdvice, HOSTS_KEY, backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };
+module.exports = { listingUrl, learnHosts, hostAdvice, HOSTS_KEY, backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };

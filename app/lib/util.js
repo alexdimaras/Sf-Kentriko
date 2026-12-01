@@ -431,6 +431,8 @@ function siteOf(h) {
 /** (30/11) ONE shop, whatever its domain or label: «allaboutarmy», «allaboutarmy.gr», «www.allaboutarmy.com» → «allaboutarmy».
  *  Independence of sources is counted with this (the same shop under two names is one witness). */
 function shopOf(h) {
+  // (an address by number is its own place: 127.0.0.1 and 127.0.0.2 are not one shop)
+  if (/^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(String(h || '').trim())) return String(h).trim().replace(/:\d+$/, '');
   const site = siteOf(h);
   const base = site.includes('.') ? site.split('.')[0] : site.split('(')[0];
   return foldKey(base).toLowerCase().replace(/[^a-z0-9α-ω]/g, '');
@@ -445,7 +447,20 @@ function normSku(s) { return String(s || '').toUpperCase().replace(/[\s\-_./]+/g
 function nowIso() { return new Date().toISOString(); }
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
-module.exports = { shopOf,
+/**
+ * (1/12 audit) ONE key for «the same page» across search engines: host without www, no scheme, no trailing slash, the
+ * query KEPT (OpenCart / PrestaShop products differ only there: product_id=111 / 222) minus tracking parameters.
+ */
+function urlKey(u) {
+  try {
+    const x = new URL(String(u || ''));
+    for (const k of [...x.searchParams.keys()]) if (/^(utm_|gclid|fbclid|srsltid|msclkid|ref$|_pos|_sid|_ss|sessionid|PHPSESSID)/i.test(k)) x.searchParams.delete(k);
+    x.searchParams.sort();
+    const q = x.searchParams.toString();
+    return (x.hostname.replace(/^www\./i, '') + x.pathname.replace(/\/+$/, '') + (q ? '?' + q : '')).toLowerCase();
+  } catch (_) { return String(u || '').replace(/^https?:\/\/(www\.)?/i, '').replace(/#.*$/, '').replace(/\/+$/, '').toLowerCase(); }
+}
+module.exports = { urlKey, shopOf,
   greekShare, stripTonos, collapse, greekUpper, foldKey, capsTitle, hasLowercase, spellSuggest, titleCase, learnAccents, accentMapFrom, greeklish, slugify, fixMixedScript, toGreekLetters,
   decodeEntities, repairEntities, untexturize, escapeHtml, stripTags, parseNumber, r2, money, roundPrice, roundDown, median,
   toCSV, parseCSV, decodeText, uid, hostOf, siteOf, junkSku, normUrl, normSku, nowIso, sleep, GREEK_ONLY, LATIN_ONLY,

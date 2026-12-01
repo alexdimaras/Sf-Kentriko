@@ -23,8 +23,11 @@ async function run(n, opts) {
   // a spread of kinds: every few-th product of the list (not only the first category)
   const pick = ours.filter((p) => p.type !== 'variation' && p.name).filter((_, i, a) => i % Math.max(1, Math.floor(a.length / N)) === 0).slice(0, N);
   log(`Μέτρηση της έρευνας internet σε ${pick.length} προϊόντα (ένα τη φορά, με τις πραγματικές μηχανές αναζήτησης)…`);
+  // (1/12 audit: the measurement gave 0% — it asked neither SearXNG nor the shops' own search, used the small plan, and
+  // after one refusal every later product failed) the same research as the real job of the computer
   const state = { blocked: new Set(), used: new Set() };
-  const io = { own: new Set(['specialforces.gr', 'stratiotikaeidi.gr']), compHosts: new Set(), supplierHosts: new Set(), search: (q) => sfind.searchWide(q, state), page: (url) => extract.fromUrl(url, { gap: 1500 }), parallel: 2, cancelled: o.cancelled };
+  try { state.apis = o.apis !== undefined ? o.apis : require('./searchkeys').config(); } catch (_) { state.apis = null; }
+  const io = { own: new Set(['specialforces.gr', 'stratiotikaeidi.gr']), compHosts: new Set(), supplierHosts: new Set(), limits: cf.profileLimits('local-full'), shopSearch: (host, q) => require('./shopsearch').find(host, q, {}), search: (q, so) => sfind.searchWide(q, state, so), page: (url) => extract.fromUrl(url, { gap: 1500 }), parallel: 2, cancelled: o.cancelled };
   const M = { at: new Date().toISOString(), products: 0, found: 0, sku: 0, ean: 0, price: 0, images: 0, family: 0, statuses: {}, engines: {}, wrongColour: 0, ms: 0, rows: [] };
   let k = 0;
   for (const p of pick) {
@@ -32,8 +35,10 @@ async function run(n, opts) {
     if (o.progress) o.progress(k++, pick.length, 'Μέτρηση: ' + p.name.slice(0, 60));
     const it = { k: 'sf:' + p.id, name: p.name, brand: p.brand || '', sku: p.sku || '', ean: p.ean || '', price: p.price, needs: ['sku', 'ean', 'images', 'price'], mode: 'auto', cat: (p.catNames || [])[0] || '' };
     const t0 = Date.now();
+    state.blocked.clear(); // (a refusal for one product is asked again for the next)
     let r;
-    try { r = await cf.lookUp(it, io); } catch (e) { log(`  ✗ ${p.name}: ${e.message}`); M.statuses.error = (M.statuses.error || 0) + 1; continue; }
+    // a product the research could not do counts in the measure (as «not found»), never left out of it
+    try { r = await cf.lookUp(it, io); } catch (e) { log(`  ✗ ${p.name}: ${e.message}`); M.statuses.error = (M.statuses.error || 0) + 1; M.products++; continue; }
     M.products++; M.ms += Date.now() - t0;
     M.statuses[r.status] = (M.statuses[r.status] || 0) + 1;
     for (const [id, e] of Object.entries(r.sum.engines || {})) { const x = M.engines[id] || (M.engines[id] = { ok: 0, failed: 0, blocked: 0, results: 0, odd: 0 }); x.ok += e.ok; x.failed += e.failed; x.blocked += e.blocked; x.results += e.results || 0; x.odd += e.odd || 0; }
