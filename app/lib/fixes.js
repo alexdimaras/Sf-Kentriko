@@ -554,8 +554,34 @@ const finish = (c) => {
     // «sure» only with ≥2 independent shops (or our other site / the supplier / a rule / a person)
     if (c.level === 'high' && !ind.strong && ind.n < 2) { c.level = 'medium'; c.why = String(c.why || '') + ` (Μία ανεξάρτητη πηγή: ${ind.same.length ? ind.same.join(', ') + ' είναι το ίδιο κατάστημα' : 'ένα κατάστημα'} — όχι «σίγουρο».)`; }
   }
-  c.confidence = confidenceOf(c); c.origin = originOf(c); calibrate(c); return c;
+  c.confidence = confidenceOf(c); c.origin = originOf(c); calibrate(c); shopTrust(c); return c;
 };
+/**
+ * (1/12 audit: the shops' own record — how often a person said no to what they gave — never lowered the certainty of a
+ * code, an EAN or a brand) when EVERY shop behind a proposal has a measured record for that field (≥10 decisions), the
+ * certainty is at most the best of them (upper bound of Wilson), and a shop known as unreliable for the field never
+ * makes it «sure». Only ever more careful (DECISIONS 24/11). Photos keep their own rule (C.photoTrust).
+ */
+const TRUST_FIELDS = new Set(['sku', 'varsku', 'gtin', 'brand']);
+let trustMemo = { at: 0, v: null };
+function fieldTrust() {
+  if (trustMemo.v && Date.now() - trustMemo.at < 60000) return trustMemo.v;
+  const m = new Map();
+  try { for (const s0 of require('./sources').view().sources) m.set(U.shopOf(s0.host), s0.fields || {}); } catch (_) { /* nothing measured */ }
+  trustMemo = { at: Date.now(), v: m };
+  return m;
+}
+function shopTrust(c) {
+  if (!TRUST_FIELDS.has(c.field)) return;
+  const kinds = [c.source].concat(c.sources || []).filter(Boolean);
+  if (!kinds.length || kinds.some((x) => STRONG_KIND.has(x.kind) || x.kind === 'rule' || x.kind === 'mirror' || x.kind === 'twin')) return;
+  const T = fieldTrust();
+  const recs = kinds.map((x) => { const k = srcKey(x); const shop = k.startsWith('shop:') ? k.slice(5) : ''; return shop ? (T.get(shop) || {})[c.field] : null; });
+  if (!recs.length || recs.some((r) => !r || !(r.n >= 10))) return; // (a shop without a record: nothing to say)
+  const best = Math.max(...recs.map((r) => Number(r.high) || 0));
+  if (best && c.confidence > best) { c.trustCap = { was: c.confidence, cap: Math.round(best) }; c.confidence = Math.max(1, Math.round(best)); }
+  if (c.level === 'high' && recs.every((r) => r.level === 'unreliable' || r.level === 'limited')) { c.level = 'medium'; c.why = String(c.why || '') + ' (Τα καταστήματα αυτής της πρότασης έχουν συχνά λάθη σε αυτό το πεδίο — για ματιά.)'; }
+}
 /**
  * The certainty said, corrected by what really happened (lib/accuracy.js): proposals of this kind given as this sure
  * were approved less often → the measured certainty; under 90% no longer «sure». Silent, by measurement only, and
@@ -620,7 +646,7 @@ function brandFixes() {
   try { A = require('./brands').audit(); } catch (e) { console.error('brands audit:', e.message); return out; }
   // what a person decided before on the same change
   const said = new Map();
-  try { for (const r of require('./decisionlog').recent({ field: 'brand', n: 2000 }) || []) { if (!r.from || !r.to) continue; const k = U.foldKey(r.from) + '→' + U.foldKey(r.to); const e = said.get(k) || said.set(k, { yes: 0, no: 0, pids: new Set() }).get(k); const pk = r.site + ':' + r.pid; if (e.pids.has(pk)) continue; e.pids.add(pk); if (['approved', 'exported'].includes(r.status)) e.yes++; else if (r.status === 'rejected') e.no++; } } catch (_) { /* no history yet */ }
+  try { for (const r of require('./decisionlog').recent({ field: 'brand', n: 2000, learn: true }) || []) { if (!r.from || !r.to) continue; const k = U.foldKey(r.from) + '→' + U.foldKey(r.to); const e = said.get(k) || said.set(k, { yes: 0, no: 0, pids: new Set() }).get(k); const pk = r.site + ':' + r.pid; if (e.pids.has(pk)) continue; e.pids.add(pk); if (['approved', 'exported'].includes(r.status)) e.yes++; else if (r.status === 'rejected') e.no++; } } catch (_) { /* no history yet */ }
   const learned = (from, to) => said.get(U.foldKey(from) + '→' + U.foldKey(to)) || { yes: 0, no: 0 };
   const put = (k, v) => { if (!out.has(k) || out.get(k).conf < v.conf) out.set(k, v); };
   for (const g of A.groups) {
@@ -630,18 +656,21 @@ function brandFixes() {
       if (!known && !x.title) continue;
       if (!known && g.likeness !== 'spelling') continue; // (a company name / a line: the person decides the group first)
       const L0 = learned(f.from, f.to);
-      if (L0.no) continue;
-      const conf = known ? (x.title ? 0.97 : 0.9) : 0.75;
+      // (1/12 audit: ONE refusal dropped the change for every product, against the comment above) a refusal → the rest
+      // «για ματιά» (with the refusals said); only ≥2 refusals and no approval leave it out
+      if (L0.no >= 2 && !L0.yes) continue;
+      const conf0 = known ? (x.title ? 0.97 : 0.9) : 0.75;
+      const conf = L0.no ? Math.min(conf0, 0.7) : L0.yes >= 2 ? Math.max(conf0, 0.95) : conf0;
       const rel = (g.rels.find((r) => r.name === f.from) || {}).rel || '';
-      put(x.k, { to: f.to, conf: L0.yes >= 2 ? Math.max(conf, 0.95) : conf, level: (known && x.title) || L0.yes >= 2 ? 'high' : 'medium', sources: g.sources || [],
+      put(x.k, { to: f.to, conf, level: L0.no ? 'medium' : (known && x.title) || L0.yes >= 2 ? 'high' : 'medium', sources: g.sources || [], ...(L0.no ? { refused: L0.no } : {}),
         why: `Η μάρκα γράφεται «${f.from}» σε ${f.n} προϊόντα, ενώ η σωστή γραφή είναι «${f.to}»` + (known ? ` (${g.status === 'merged' ? 'απόφασή σου' : 'μητρώο μαρκών: ' + ((require('./brands').REL[rel]) || 'ίδια μάρκα').toLowerCase()})` : ` (ομοιότητα γραφής: ${g.evidence[0] || ''})`) + (x.title ? ' · ο τίτλος του προϊόντος γράφει ' + f.to : '') + (g.note ? ' · ' + g.note : '') + (L0.yes ? ` · ενέκρινες ήδη την ίδια αλλαγή σε ${L0.yes} προϊόντα` : '') });
     }
   }
   for (const w of A.wrong) {
     const L0 = learned(w.filed, w.said);
-    if (L0.no) continue;
-    const conf = L0.yes >= 2 ? Math.max(w.conf, 0.95) : w.conf;
-    put(w.site + ':' + w.id, { to: w.said, conf, level: conf >= 0.9 && !w.fieldCat ? 'high' : 'medium', sources: [], why: (w.kind === 'maker' ? w.why + ' · ' : `Η μάρκα στο site (${w.filed}) δεν συμφωνεί με το προϊόν: `) + w.proofs.join(' · ') + (w.fieldCat ? ` · προσοχή: η κατηγορία του λέει ${w.filed}` : '') + (L0.yes ? ` · ενέκρινες ήδη την ίδια αλλαγή σε ${L0.yes} προϊόντα` : '') });
+    if (L0.no >= 2 && !L0.yes) continue;
+    const conf = L0.no ? Math.min(w.conf, 0.7) : L0.yes >= 2 ? Math.max(w.conf, 0.95) : w.conf;
+    put(w.site + ':' + w.id, { to: w.said, conf, level: conf >= 0.9 && !w.fieldCat && !L0.no ? 'high' : 'medium', ...(L0.no ? { refused: L0.no } : {}), sources: [], why: (w.kind === 'maker' ? w.why + ' · ' : `Η μάρκα στο site (${w.filed}) δεν συμφωνεί με το προϊόν: `) + w.proofs.join(' · ') + (w.fieldCat ? ` · προσοχή: η κατηγορία του λέει ${w.filed}` : '') + (L0.yes ? ` · ενέκρινες ήδη την ίδια αλλαγή σε ${L0.yes} προϊόντα` : '') });
   }
   return out;
 }
@@ -933,7 +962,7 @@ function proposalsFor0(site, p, C) {
     // (30/11 §2) a brand field proven wrong / misspelled → the right one (lib/brands.js), never from spelling alone
     else if (p.brand && C.brandFix && C.brandFix.has(key) && !ignoredIn(site + '-brandfix')) {
       const bf = C.brandFix.get(key);
-      if (U.foldKey(bf.to) !== U.foldKey(p.brand)) add(Object.assign({}, base, { field: 'brand', ign: [site + '-brandfix'], from: p.brand, to: bf.to, why: bf.why, source: { kind: 'rule', label: 'Μητρώο μαρκών + στοιχεία του ίδιου του προϊόντος', url: (bf.sources || [])[0] || '' }, sources: (bf.sources || []).slice(1, 4).map((u) => ({ kind: 'web', label: 'πηγή: ' + (U.siteOf(String(u).replace(/^https?:\/\//, '').split('/')[0]) || 'σύνδεσμος'), url: u })), level: bf.level, conf0: bf.conf, exportable: !attrBrands || (p.type === 'simple' && !(p.attrs || []).length) }));
+      if (U.foldKey(bf.to) !== U.foldKey(p.brand)) add(Object.assign({}, base, { field: 'brand', ign: [site + '-brandfix'], from: p.brand, to: bf.to, why: bf.why + (bf.refused ? ` · ΠΡΟΣΟΧΗ: την ίδια αλλαγή την απέρριψες ήδη σε ${bf.refused} προϊόν${bf.refused > 1 ? 'τα' : ''} — δες αν ισχύει εδώ` : ''), source: { kind: 'rule', label: 'Μητρώο μαρκών + στοιχεία του ίδιου του προϊόντος', url: (bf.sources || [])[0] || '' }, sources: (bf.sources || []).slice(1, 4).map((u) => ({ kind: 'web', label: 'πηγή: ' + (U.siteOf(String(u).replace(/^https?:\/\//, '').split('/')[0]) || 'σύνδεσμος'), url: u })), level: bf.level, conf0: bf.conf, exportable: !attrBrands || (p.type === 'simple' && !(p.attrs || []).length) }));
     }
     const copy = copiedFrom(C, site, p);
     const junk = junkSku(p.sku) || copy;
@@ -1918,4 +1947,4 @@ function summary() {
   } catch (e) { return { pending: 0, sure: 0, approved: 0, exported: 0, products: 0, error: e.message }; }
 }
 
-module.exports = { planOf, weakList, srcKey, independence, exportGate, descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };
+module.exports = { _shopTrust: shopTrust, _trustReset: () => { trustMemo = { at: 0, v: null }; }, planOf, weakList, srcKey, independence, exportGate, descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };

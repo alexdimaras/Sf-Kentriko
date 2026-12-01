@@ -218,5 +218,26 @@ section('«Λάθος μάρκα»: όχι υλικό, οργανισμός ή �
   ok(!w.includes(7), 'ο τίτλος γράφει ΚΑΙ τη μάρκα του πεδίου (MKA ARMS HUSAN): καμία αντίφαση');
   ok(w.includes(10), 'το πραγματικό λάθος μένει: ΣΟΥΓΙΑΣ SOG ESCAPE με μάρκα CRKT → SOG');
 }
+section('Μάθηση από αποφάσεις (ανεξάρτητος έλεγχος 1/12)');
+{
+  const DL = require(APP + '/lib/decisionlog'), CP = require(APP + '/lib/catpredict');
+  DL.append([{ id: 'sf:9001:cats', site: 'sf', pid: 9001, field: 'cats', name: 'X', status: 'rejected', from: [], to: { kind: 'ΣΑΚΙΔΙΟ', id: 77, path: 'ΑΞΕΣΟΥΑΡ' }, source: { kind: 'rule', label: 'κατηγορίες' } },
+    { id: 'sf:9002:cats', site: 'sf', pid: 9002, field: 'cats', name: 'Y', status: 'approved', from: [], to: { kind: 'ΣΑΚΙΔΙΟ', id: 77, path: 'ΑΞΕΣΟΥΑΡ' }, source: { kind: 'rule', label: 'κατηγορίες' } }]);
+  const fb = CP.feedback('sf').get('ΣΑΚΙΔΙΟ>77');
+  ok(fb && fb.no === 1 && fb.yes === 1, 'το ναι / όχι στις κατηγορίες φτάνει στη μάθηση (πριν: διαβαζόταν το σύντομο κείμενο — η μάθηση κατηγοριών ήταν «νεκρή»)', JSON.stringify(fb));
+  const store = require(APP + '/lib/store');
+  store.write('photo-checks', { items: { 'sf:1|https://shop-x.gr/a.jpg': { k: 'sf:1', url: 'https://shop-x.gr/a.jpg', host: 'shop-x.gr', verdict: 'no', category: 'rejected', fromFixes: true }, 'sf:1|https://shop-x.gr/b.jpg': { k: 'sf:1', url: 'https://shop-x.gr/b.jpg', host: 'shop-x.gr', verdict: 'no', category: 'rejected', fromFixes: true } } });
+  const sx = require(APP + '/lib/sources').view().sources.find((x) => x.host === 'shop-x.gr');
+  ok(!sx || !sx.fields.photo || !sx.fields.photo.n, 'μια απορριφθείσα ΟΜΑΔΑ φωτογραφιών δεν μετριέται ξανά ανά φωτογραφία κατά του καταστήματος');
+  store.write('photo-checks', { items: {} });
+  // the record of the shops for a field caps the certainty of what only they say
+  const FX = require(APP + '/lib/fixes');
+  const fx = {}; for (let i = 0; i < 12; i++) fx['sf:' + (8000 + i) + ':sku'] = { status: i < 3 ? 'approved' : 'rejected', src: 'badshop.gr', fd: 'sku', at: '2026-11-30T10:00:00Z' };
+  const keepF = store.read('fixes', null); store.write('fixes', Object.assign({}, keepF || {}, fx)); FX._trustReset();
+  const c = { field: 'sku', level: 'high', confidence: 94, why: '', source: { kind: 'competitor', label: 'badshop.gr', url: 'https://badshop.gr/p/1' } };
+  FX._shopTrust(c);
+  ok(c.confidence < 60 && c.level === 'medium' && c.trustCap, 'κωδικός μόνο από κατάστημα που απέρριψες 9 στα 12: Σιγουριά ≤ ό,τι δείχνει το ιστορικό του, όχι «σίγουρο» (πριν: 94%)', JSON.stringify([c.confidence, c.level]));
+  store.write('fixes', keepF || {}); FX._trustReset();
+}
 console.log(`\n${passes} ok, ${fails} failed`);
 process.exit(fails ? 1 : 0);

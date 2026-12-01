@@ -136,9 +136,11 @@ function feedback(site) {
   const out = new Map();
   try {
     const seen = new Set();
-    for (const r of require('./decisionlog').recent({ field: 'cats', n: 3000 }) || []) {
+    for (const r of require('./decisionlog').recent({ field: 'cats', n: 3000, learn: true }) || []) {
       if (site && r.site !== site) continue;
-      const to = r.to && typeof r.to === 'object' ? r.to : null;
+      // (1/12 audit: r.to is the SHORT text of the line — this read nothing, the learning of categories was dead) the
+      // proposal as it was kept (toRaw)
+      const to = r.toRaw && typeof r.toRaw === 'object' ? r.toRaw : r.to && typeof r.to === 'object' ? r.to : null;
       if (!to || !(to.kind || to.rule) || !to.id) continue;
       // (the person's answer is about «a product of this kind in this category» — it counts for the comparable products)
       const k = (to.kind || to.rule) + '>' + to.id, pk = k + '@' + r.pid;

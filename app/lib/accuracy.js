@@ -417,7 +417,9 @@ function domains() {
   const exactRows = human.filter((r) => r.prog.match === 'exact');
   const ai = Object.values(data().ai || {});
   const fx = Object.values(store.read('fixes', null) || {}).filter((d) => d && d.fd);
-  const photoChecks = Object.values((store.read('photo-checks', null) || {}).items || {});
+  // (1/12 audit) a whole photo set rejected in Διορθώσεις is written per photo (fromFixes) so it is not proposed again — it
+  // is ONE decision, not N checks of «the right colour»: those rows are left out of the colour / photo measures here
+  const photoChecks = Object.values((store.read('photo-checks', null) || {}).items || {}).filter((x) => x && !x.fromFixes);
   const isYes = (r) => r.verdict === 'yes';
   const tallyChecks = (rows) => tally(rows);
   const prod = productionCounts();

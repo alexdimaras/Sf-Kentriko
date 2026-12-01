@@ -90,7 +90,8 @@ function recent(o) {
   }
   out.sort((a, b) => (a.at < b.at ? 1 : -1));
   const rows = annotate(out);
-  return (q.open ? rows.filter((r) => r.canUndo) : rows).slice(0, Math.min(1000, q.n || 100));
+  // (1/12 audit: the readers that learn asked 2.000 / 3.000 and got 1.000) up to 5.000 for them, 1.000 for the screens
+  return (q.open ? rows.filter((r) => r.canUndo) : rows).slice(0, Math.min(q.learn ? 5000 : 1000, q.n || 100));
 }
 /**
  * What each line is NOW (asked 29/11: «να κοιτάω τι άλλαξα πρόσφατα … να μπορώ να το αναιρέσω εύκολα»): the newest line

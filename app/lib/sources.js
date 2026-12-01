@@ -46,7 +46,9 @@ function view() {
   }
   // the right photo?
   for (const x of Object.values((store.read('photo-checks', null) || {}).items || {})) {
-    if (!x || !x.host || x.verdict === 'unsure') continue;
+    // (1/12 audit: a rejected photo SET counted once as «images» above and again once per photo here — every shop's
+    // photos went toward «unreliable») only a person's look at ONE photo counts here
+    if (!x || !x.host || x.verdict === 'unsure' || x.fromFixes) continue;
     const c = cell(x.host, 'photo'); if (!c) continue;
     c.n++; if (x.verdict === 'yes') c.yes++;
   }
