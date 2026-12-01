@@ -4,10 +4,14 @@
 |---|---|
 | Έκδοση εφαρμογής | 1.6.0 |
 | Branch | `claude/friendly-sagan-bfjrkj` (κάθε push = deploy στο Render) |
-| Worker (υπολογιστές) | rev `2026-12-01e` — ενημερώνεται μόνος του (και το μενού `SF-Kentro-Worker.cmd`) |
+| Worker (υπολογιστές) | rev `2026-12-01f` — ενημερώνεται μόνος του (και το μενού `SF-Kentro-Worker.cmd`) |
 | CI | `.github/workflows/test.yml`: `npm test` + ουρά/workers/βάση σε PostgreSQL 16 |
-| Τεστ | run 98 · rules 179 · knowledge 56 · units 162 · brain 53 · images 21 · conn 29 · jobs 37 · integrity 46 · coord 85 · workers 55 · ai 102 · research 132 · variants 73 · db 13 (PG) |
+| Τεστ | run 98 · rules 179 · knowledge 56 · units 162 · brain 53 · images 21 · conn 29 · jobs 37 · integrity 46 · coord 85 · workers 55 · ai 104 · research 132 · variants 73 · db 13 (PG) |
 | Πώς βλέπω τι τρέχει | `https://sf-kentro.onrender.com/ping` → `sha`, `workerRev`, `ready`, `busy`, `step` |
+
+## 1/12/2026 (ζ) — διάγνωση όρασης
+- Κενή απάντηση του μοντέλου όρασης → `localai.visionProbe`: μία λέξη κειμένου, το χρώμα μιας μικρής κόκκινης εικόνας
+  (στέλνεται όπως είναι), η έκδοση του Ollama → «τι φταίει → τι να κάνεις» στη γραμμή «AI: φωτογραφίες» (μία φορά/ώρα).
 
 ## 1/12/2026 (στ) — «1 / 12 εργάτες», AI χωρίς απάντηση
 - Κατάλογος ανταγωνιστή: ένας εργάτης ανά κατάστημα (επίτηδες), αλλά **ρυθμός που ακολουθεί το site**: μετά από 25 γρήγορες

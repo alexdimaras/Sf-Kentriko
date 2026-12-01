@@ -199,6 +199,13 @@ function fakeOllama(state) {
       const v2 = await PC.visionCompare(base + '/a.jpg', base + '/b.png', { name: 'ΣΑΚΙΔΙΟ PENTAGON KYLER ΜΑΥΡΟ', title: 'Kyler Olive' });
       const fm = state.calls.map((c) => (c.format && typeof c.format === 'object' ? 'schema' : c.format || 'none'));
       ok(v2 && v2.category === 'other_colour' && fm.join(',') === 'schema,json,none' && state.calls.every((c) => c.options && c.options.num_ctx >= 8192), 'κενή απάντηση σε αυστηρό σχήμα με εικόνες: ξανά με απλό JSON, μετά χωρίς σχήμα — η απάντηση βγαίνει από το κείμενο (και περισσότερος χώρος για τις εικόνες)', JSON.stringify(fm));
+      // the diagnosis: text yes, a picture no → said with what to do (and the Ollama version)
+      state.answer = (j) => (Array.isArray(j.images) && j.images.length ? '' : 'εντάξει');
+      const dg = await localai.visionProbe('qwen2.5vl:3b');
+      ok(dg.text === true && dg.image === false && /ΟΧΙ όταν του δίνεται εικόνα/.test(dg.why) && /ollama/i.test(dg.fix), 'διάγνωση: απαντά σε κείμενο αλλά όχι με εικόνα → τι να κάνεις στο PC', JSON.stringify(dg));
+      state.answer = (j) => (Array.isArray(j.images) && j.images.length ? 'Κόκκινο' : 'εντάξει');
+      const dg2 = await localai.visionProbe('qwen2.5vl:3b');
+      ok(dg2.text && dg2.image && /Κόκκινο/.test(dg2.why), 'διάγνωση: βλέπει τη μικρή κόκκινη εικόνα → το πρόβλημα ήταν η μορφή της ερώτησης', JSON.stringify(dg2));
       state.answer = good;
     }
     const row = PC.withVision({ u: 'x', category: 'right', why: 'Ίδιο EAN, ίδιο χρώμα' }, v);

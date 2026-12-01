@@ -138,6 +138,8 @@ function registerAI() {
       let j;
       // (a question with pictures: the computer fetches them itself — only public addresses, JPEG / PNG)
       let send = path === '/api/show' ? { model: String(b.model || '').slice(0, 200) } : body;
+      // (1/12) a small picture sent as it is (the diagnosis of a model that gives nothing): at most 2, ≤ 300 KB each
+      if (path === '/api/generate' && Array.isArray(b.images) && b.images.length) send = Object.assign({}, send, { images: b.images.slice(0, 2).map(String).filter((x) => x.length < 400000 && /^[A-Za-z0-9+/=]+$/.test(x)) });
       if (path === '/api/generate' && Array.isArray(b.imageUrls) && b.imageUrls.length) {
         // (1/12: 184 «failed» AI jobs = photos gone from a shop, 404) a photo that cannot be read is an ANSWER about the
         // photo (gone / broken / not an image), not a failure of the AI: handed back as such, the job ends normally

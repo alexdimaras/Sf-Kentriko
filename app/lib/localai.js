@@ -251,7 +251,7 @@ async function ask(prompt, opts) {
   if (!c.enabled && !o.force) throw aiError('disabled', 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI: «Ενεργό»).');
   const model = o.model || (await modelFor(o.task || 'text'));
   const t0 = Date.now();
-  const body = require('./aimodels').bodyFor(model, Object.assign({ model, prompt, stream: false, keep_alive: '15m', options: { temperature: o.temperature == null ? 0.3 : o.temperature, num_ctx: o.numCtx || (Array.isArray(o.imageUrls) && o.imageUrls.length ? Math.max(NUM_CTX, 8192) : NUM_CTX), num_predict: o.maxTokens || 1200 } }, o.format ? { format: o.format } : {}, o.system ? { system: o.system } : {}, Array.isArray(o.imageUrls) && o.imageUrls.length ? { imageUrls: o.imageUrls.slice(0, 4) } : {}));
+  const body = require('./aimodels').bodyFor(model, Object.assign({ model, prompt, stream: false, keep_alive: '15m', options: { temperature: o.temperature == null ? 0.3 : o.temperature, num_ctx: o.numCtx || ((Array.isArray(o.imageUrls) && o.imageUrls.length) || (Array.isArray(o.images) && o.images.length) ? Math.max(NUM_CTX, 8192) : NUM_CTX), num_predict: o.maxTokens || 1200 } }, o.format ? { format: o.format } : {}, o.system ? { system: o.system } : {}, Array.isArray(o.imageUrls) && o.imageUrls.length ? { imageUrls: o.imageUrls.slice(0, 4) } : {}, Array.isArray(o.images) && o.images.length ? { images: o.images.slice(0, 2) } : {}));
   let r;
   try { r = await call('/api/generate', body, o.timeout || GEN_TIMEOUT, { model }); } catch (e) {
     // (into the program's log: which model, what went wrong — the test of «Σύστημα» says the same in words)
@@ -305,6 +305,26 @@ async function askJson(prompt, schema, validate, opts) {
     last = aiError('bad_json', 'Το AI δεν έδωσε έγκυρη δομημένη απάντηση.');
   }
   throw last || aiError('bad_json', 'Το AI δεν έδωσε έγκυρη δομημένη απάντηση.');
+}
+/**
+ * (1/12: «Το μοντέλο gemma3:4b δεν έδωσε απάντηση» again and again) WHY a model that sees gives nothing: asked the
+ * simplest things — a word of text; the colour of a small red picture (sent as it is, nothing to download) — and the
+ * Ollama version of the computer. → { model, version, text, image, why (in plain words), fix }
+ */
+const RED_JPG = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx4BBQUFBwYHDggIDh4UERQeHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHv/AABEIAGAAYAMBEQACEQEDEQH/xAGiAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgsQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+gEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoLEQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2gAMAwEAAhEDEQA/APPa+MP6YCgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoAKACgAoA//9k=';
+async function ollamaVersion() {
+  try { if (remote && remote.models) { const ws = await remote.models(); const v = ws.map((w) => w.version).find(Boolean); if (v) return v; } } catch (_) { /* the computer's word */ }
+  try { const j = await call('/api/version', null, 5000); return (j && j.version) || ''; } catch (_) { return ''; }
+}
+async function visionProbe(model) {
+  const out = { model, version: await ollamaVersion(), text: null, image: null, at: new Date().toISOString() };
+  try { const a = await ask('Γράψε μόνο τη λέξη: εντάξει', { model, maxTokens: 12, temperature: 0, quietLog: true, task: 'photo', timeout: 120000 }); out.text = !!a.text; } catch (e) { out.text = false; out.textErr = String(e.message || e).slice(0, 160); }
+  try { const a = await ask('Τι χρώμα έχει αυτή η εικόνα; Απάντησε με μία λέξη.', { model, maxTokens: 12, temperature: 0, quietLog: true, task: 'photo', images: [RED_JPG], timeout: 120000 }); out.image = !!a.text; out.imageAnswer = String(a.text || '').slice(0, 40); } catch (e) { out.image = false; out.imageErr = String(e.message || e).slice(0, 160); }
+  const old = out.version && /^0\.(\d+)\./.test(out.version) && Number(out.version.split('.')[1]) < 6;
+  if (out.text === false) { out.why = `Το ${model} δεν απαντά ούτε σε απλό κείμενο${out.textErr ? ' (' + out.textErr + ')' : ''}.`; out.fix = `Στο PC: κλείσε και άνοιξε το Ollama (εικονίδιο κάτω δεξιά). Αν συνεχίσει: «ollama pull ${model}» (ξανακατεβαίνει το μοντέλο).`; }
+  else if (out.image === false) { out.why = `Το ${model} απαντά σε κείμενο, αλλά ΟΧΙ όταν του δίνεται εικόνα${out.version ? ` (Ollama ${out.version})` : ''}.`; out.fix = old ? 'Το Ollama του PC είναι παλιό για εικόνες: κατέβασε το νέο από ollama.com → Download και εγκατάστησέ το από πάνω (τα μοντέλα μένουν).' : `Στο PC: ενημέρωσε το Ollama (ollama.com → Download) και ξανακατέβασε το μοντέλο: «ollama pull ${model}».`; }
+  else { out.why = `Το ${model} απαντά και με εικόνα («${out.imageAnswer}»)· η κενή απάντηση ήταν στη μορφή της ερώτησης.`; out.fix = 'Το πρόγραμμα ρωτά πλέον με τρεις τρόπους· αν το βλέπεις ακόμα, πάτα «Ενημέρωση τώρα» για τη νέα έκδοση.'; }
+  return out;
 }
 async function generate(prompt, opts) { return (await ask(prompt, opts)).text; }
 
@@ -452,4 +472,4 @@ async function translateFull(html) {
 }
 async function translate(html) { return (await translateFull(html)).html; }
 
-module.exports = { roles, modelFor, resetRoles: () => { rolesMemo = { at: 0, v: null }; }, NUM_CTX, cpuOnly, resetCpuOnly: () => { cpuOnlyUntil = 0; }, visionModels, withImages, askJson, logUse, setRemote, status, generate, ask, test, describe, describeFull, translate, translateFull, pickModel, modelsOf, resolveUrl, ollamaFetch, guardFacts, cleanAnswer, toHtml, DEFAULT_URL, where };
+module.exports = { visionProbe, ollamaVersion, roles, modelFor, resetRoles: () => { rolesMemo = { at: 0, v: null }; }, NUM_CTX, cpuOnly, resetCpuOnly: () => { cpuOnlyUntil = 0; }, visionModels, withImages, askJson, logUse, setRemote, status, generate, ask, test, describe, describeFull, translate, translateFull, pickModel, modelsOf, resolveUrl, ollamaFetch, guardFacts, cleanAnswer, toHtml, DEFAULT_URL, where };

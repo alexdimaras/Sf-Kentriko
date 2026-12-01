@@ -283,7 +283,18 @@ async function visionRound(n, opts) {
   }
   out.left = Math.max(0, pool.length - out.looked - out.skipped);
   if (out.looked) { try { require('./fixes').invalidate(); } catch (_) { /* not loaded */ } }
+  // (1/12 «Το μοντέλο gemma3:4b δεν έδωσε απάντηση» — again) an empty answer: WHY, asked once an hour (text? a picture?
+  // the Ollama version?) and said with what to do — instead of the same sentence every 5 minutes
+  if (out.error && !out.looked && /δεν έδωσε απάντηση|empty/i.test(out.error)) {
+    try {
+      const prev = store.read(DIAG_KEY, null);
+      const d = prev && prev.model === model && Date.now() - new Date(prev.at).getTime() < 3600e3 ? prev : await localai.visionProbe(model);
+      if (d !== prev) store.write(DIAG_KEY, d);
+      out.error = `${d.why} → ${d.fix}`; out.diag = d;
+    } catch (_) { /* the plain error stays */ }
+  }
   return out;
 }
 
-module.exports = { VKEY, visionFor, visionAll, visionRound, ourKeysOf, recordFromFixes, forgetFromFixes, KEY, VER, CATS, NEVER, classify, gallery, keyOf, sample, check, undo, checksFor, agreement, visionCompare, withVision, VISION_SCHEMA };
+const DIAG_KEY = 'ai-vision-diag';
+module.exports = { DIAG_KEY, VKEY, visionFor, visionAll, visionRound, ourKeysOf, recordFromFixes, forgetFromFixes, KEY, VER, CATS, NEVER, classify, gallery, keyOf, sample, check, undo, checksFor, agreement, visionCompare, withVision, VISION_SCHEMA };

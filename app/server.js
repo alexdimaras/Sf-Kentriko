@@ -1321,7 +1321,7 @@ function webPayload(items, run) {
  */
 async function aiWorkers() {
   if (!coordReady) return [];
-  return (await coord.workersView()).filter((w) => w.online && w.caps && (w.caps.types || []).includes('ai.call')).map((w) => ({ id: w.id, name: w.name, rev: String(w.caps.rev || ''), models: w.caps.ollama || [], details: w.caps.ollamaModels || null, gpu: w.caps.gpu || null, ramMB: w.caps.ramMB || 0, busy: w.jobs.some((j) => j.type === 'ai.call') }));
+  return (await coord.workersView()).filter((w) => w.online && w.caps && (w.caps.types || []).includes('ai.call')).map((w) => ({ id: w.id, name: w.name, rev: String(w.caps.rev || ''), models: w.caps.ollama || [], details: w.caps.ollamaModels || null, version: (w.caps.ollamaInfo || {}).version || '', gpu: w.caps.gpu || null, ramMB: w.caps.ramMB || 0, busy: w.jobs.some((j) => j.type === 'ai.call') }));
 }
 /** Why the AI of the computers can / cannot answer now → { ok, text } */
 async function aiWhy() {
