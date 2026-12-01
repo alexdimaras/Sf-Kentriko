@@ -662,6 +662,19 @@ function page(o) {
     ok(!R.shopsResting(Date.parse('2026-12-02T12:00:00Z')).has('trazeras'), 'μία επιτυχία: καθαρό');
   }
 
+  section('Χρώμα μέσα στο όνομα του μοντέλου (benchmark 1/12: BLACK EAGLE λαδί ⇄ μαύρο)');
+  {
+    const M = require(APP + '/lib/market');
+    const ours = { name: 'ΓΑΝΤΙΑ MIL-TEC BLACK EAGLE ΛΑΔΙ', brand: 'MIL-TEC' };
+    ok(M.score(ours, { name: 'MIL-TEC BLACK EAGLE Gloves Black' }).match === 'family', 'λαδί ⇄ «BLACK EAGLE … Black»: άλλη παραλλαγή (πριν: ίδιο, «ίδιο χρώμα»)');
+    ok(M.score(ours, { name: 'MIL-TEC Black Eagle Γάντια Μαύρα' }).match === 'family', 'λαδί ⇄ «Black Eagle … Μαύρα»: άλλη παραλλαγή');
+    ok(M.score(ours, { name: 'MIL-TEC BLACK EAGLE Gloves Olive' }).match === 'exact', 'λαδί ⇄ «… Olive»: το ίδιο');
+    const r = M.score(ours, { name: 'MIL-TEC BLACK EAGLE Gloves' });
+    ok(r.match === 'exact' && !r.ev.includes('ίδιο χρώμα'), 'χωρίς χρώμα στον τίτλο τους: όχι «ίδιο χρώμα» (το BLACK είναι του μοντέλου)', JSON.stringify(r.ev));
+    ok(M.score({ name: 'ΓΑΝΤΙΑ MIL-TEC BLACK EAGLE ΜΑΥΡΑ', brand: 'MIL-TEC' }, { name: 'MIL-TEC BLACK EAGLE Gloves Black' }).match === 'exact', 'μαύρα ⇄ «… Black»: το ίδιο');
+    ok(M.score({ name: 'ΑΡΒΥΛΑ HAIX URBAN LINE ΜΑΥΡΟ', brand: 'HAIX' }, { name: 'HAIX Urban Line Black' }).match === 'exact', 'URBAN LINE (μοτίβο μέσα στο όνομα): ίδιο');
+  }
+
   section('Κατάλογος καταστήματος: συνεχίζει μετά από ενημέρωση / push (1/12: optics-trade 344/2.500 → από την αρχή)');
   {
     const CC = require(APP + '/lib/compcat');

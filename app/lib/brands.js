@@ -308,6 +308,8 @@ function groupKey(ks) { return ks.slice().sort().join('|'); }
  * agrees with the title (the product's category is named after the title's brand · the same model's other products ·
  * the registry says the two are different companies). One sign alone is never enough. → [{ site, id, name, filed, said, why, conf, proofs }]
  */
+// materials and standards written in titles of MANY makers' products — never «the brand the title says»
+const MATERIALS = new Set(['KYDEX', 'CORDURA', 'KEVLAR', 'GORETEX', 'GORE TEX', 'MOLLE', 'RIPSTOP', 'NEOPRENE', 'POLYMER', 'G10', 'TITANIUM', 'NYLON', 'DYNEEMA', 'HOLOSPORT', 'THINSULATE', 'POLARTEC', 'SOFTSHELL', 'FLEECE']);
 function wrongBrands(L, lead) {
   const out = [];
   for (const { site, products, categories } of L) {
@@ -329,6 +331,13 @@ function wrongBrands(L, lead) {
       if (other.length !== 1) continue; // none, or two brands in the title (compatibility lists): not decided here
       const t = other[0];
       if (HOUSE.test(t)) continue;
+      // (1/12, real catalog: «KYDEX SPEC OPS HOLSTERS» · SPEC OPS HOLSTERS → KYDEX, «MKA ARMS HUSAN» → HUSAN, «CYBERGUN SWISS
+      // ARMS» · Swiss Arms → CYBERGUN) the title ALSO writes the brand of the field: the other word is a material, a model
+      // line or the distributor — not a contradiction of the field
+      if (inTitle(p.name, p.brand)) continue;
+      if (MATERIALS.has(t)) continue; // (KYDEX, CORDURA…: what it is made of, written in titles of many makers)
+      // («ΜΑΚΟ ΜΠΛΟΥΖΑΚΙ Ε.Κ.Α.Β» · JHK → E.K.A.B) letters with dots are an organisation (ΕΚΑΒ, Υ.Ε.Φ.Κ.Κ), never a maker
+      if ((U.foldKey(p.name).match(/(?:[A-ZΑ-Ω]\.){2,}[A-ZΑ-Ω]?\.?/g) || []).some((x) => x.replace(/\./g, '') === t)) continue;
       // the brand the title says must not be the FIELD brand written otherwise (TOKISU / TOKISHU is a misspelling, not another brand)
       if (lookAlike(t, p.brand)) continue;
       const proofs = [`ο τίτλος γράφει ${t}`];

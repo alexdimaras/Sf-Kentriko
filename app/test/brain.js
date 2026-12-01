@@ -204,5 +204,19 @@ section('Λύσεις από την έρευνα, όχι μόνο πηγές (κ
   const sol1 = E.solutionsOf('sf', { id: 999999 }, { brand: E.crossCheck('brand', 'X', []), sku: one, ean: E.crossCheck('ean', '', []) }, []);
   ok(sol1[0].kind === 'single' && /αβέβαιο/.test(sol1[0].why), 'μία πηγή → «αβέβαιο», μόνο αν το επιβεβαιώσει ο άνθρωπος');
 }
+section('«Λάθος μάρκα»: όχι υλικό, οργανισμός ή σειρά της ίδιας μάρκας (πραγματικός κατάλογος 1/12: 27 → 14)');
+{
+  const L = [{ site: 'sf', categories: [{ id: 9, name: 'SOG' }], products: [
+    { id: 1, name: 'ΜΟΝΗ ΘΗΚΗ ΓΕΜΙΣΤΗΡΑ KYDEX SPEC OPS HOLSTERS 9mm', brand: 'SPEC OPS HOLSTERS' },
+    { id: 2, name: 'ΘΗΚΗ ΠΙΣΤΟΛΙΟΥ KYDEX', brand: 'SPEC OPS HOLSTERS' }, { id: 3, name: 'ΠΟΡΤΟΦΟΛΙ KYDEX', brand: 'KYDEX' }, { id: 4, name: 'ΘΗΚΗ KYDEX ΜΑΥΡΗ', brand: 'KYDEX' },
+    { id: 5, name: 'ΜΑΚΟ ΜΠΛΟΥΖΑΚΙ Ε.Κ.Α.Β ΜΕ ΚΕΝΤΗΜΑ', brand: 'JHK' }, { id: 6, name: 'ΜΠΛΟΥΖΑ Ε.Κ.Α.Β', brand: 'Ε.Κ.Α.Β' },
+    { id: 7, name: 'ΚΑΡΑΜΠΙΝΑ MKA ARMS HUSAN 1919 MATCH', brand: 'MKA ARMS' }, { id: 8, name: 'ΚΑΡΑΜΠΙΝΑ HUSAN ARMS', brand: 'HUSAN' },
+    { id: 10, name: 'ΣΟΥΓΙΑΣ SOG ESCAPE', brand: 'CRKT', cats: [9] }, { id: 11, name: 'ΣΟΥΓΙΑΣ SOG FLASH', brand: 'SOG', cats: [9] }, { id: 12, name: 'ΣΟΥΓΙΑΣ CRKT M16', brand: 'CRKT' }] }];
+  const w = B.audit(L).wrong.map((x) => x.id);
+  ok(!w.includes(1) && !w.includes(2), 'KYDEX (υλικό) δεν προτείνεται ποτέ ως μάρκα', JSON.stringify(w));
+  ok(!w.includes(5), 'Ε.Κ.Α.Β (οργανισμός με τελείες) δεν είναι μάρκα');
+  ok(!w.includes(7), 'ο τίτλος γράφει ΚΑΙ τη μάρκα του πεδίου (MKA ARMS HUSAN): καμία αντίφαση');
+  ok(w.includes(10), 'το πραγματικό λάθος μένει: ΣΟΥΓΙΑΣ SOG ESCAPE με μάρκα CRKT → SOG');
+}
 console.log(`\n${passes} ok, ${fails} failed`);
 process.exit(fails ? 1 : 0);

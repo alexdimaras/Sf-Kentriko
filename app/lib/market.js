@@ -224,6 +224,29 @@ for (const k of Object.keys(COLOR_ALIAS)) COLORS.add(k);
 const GREEK_COLORS = [[/^ΜΑΥΡ/, 'BLACK'], [/^(ΛΕΥΚ|ΑΣΠΡ)/, 'WHITE'], [/^ΓΚΡΙ/, 'GREY'], [/^ΜΠΛΕ/, 'BLUE'], [/^ΚΟΚΚΙΝ/, 'RED'], [/^ΚΑΦΕ/, 'BROWN'], [/^ΠΡΑΣΙΝ/, 'GREEN'],
   [/^ΛΑΔΙ/, 'OLIVE'], [/^ΧΑΚΙ/, 'KHAKI'], [/^ΜΠΕΖ/, 'BEIGE'], [/^ΠΟΡΤΟΚΑΛ/, 'ORANGE'], [/^ΚΙΤΡΙΝ/, 'YELLOW'], [/^ΡΟΖ$/, 'PINK'], [/^ΜΩΒ$/, 'PURPLE'], [/^ΑΣΗΜ/, 'SILVER'],
   [/^ΧΡΥΣ/, 'GOLD'], [/^ΠΑΡΑΛΛΑΓ/, 'CAMO'], [/^ΕΡΗΜΟΥ$/, 'DESERT'], [/^ΑΜΜΟΥ$/, 'SAND'], [/^ΜΠΟΡΝΤΟ/, 'RED'], [/^ΔΙΑΦΑΝ/, 'CLEAR'], [/^ΦΙΜΕ$/, 'SMOKE']];
+/** The colour of ONE word (its alias, a pattern, a Greek colour word) or '' — the same reading as colorsOf. */
+function colourOfTok(n) {
+  if (COLORS.has(n) || PATTERNS.has(n)) return COLOR_ALIAS[n] || n;
+  if (/^[Α-Ω]+$/.test(n)) { const g = GREEK_COLORS.find(([re]) => re.test(n)); if (g) return g[1]; }
+  return '';
+}
+/**
+ * (1/12, the research benchmark: «ΓΑΝΤΙΑ MIL-TEC BLACK EAGLE ΛΑΔΙ» was taken as the same as «BLACK EAGLE Gloves Black»
+ * — «ίδιο χρώμα») a colour word that is part of the MODEL name both titles write (BLACK EAGLE, URBAN LINE, DESERT FOX:
+ * the colour word followed by the same model word on both sides) is the model, not the colour: one such word is left out
+ * on each side, and the colours are what is left. Without word order (an attribute colour) → the colours as they are.
+ */
+function variantColours(f, cf) {
+  const a = f.seq, b = cf.seq;
+  if (!a || !b) return [f.colors, cf.colors];
+  const pairs = (seq) => { const m = new Map(); for (let i = 0; i + 1 < seq.length; i++) if (colourOfTok(seq[i]) && !colourOfTok(seq[i + 1])) { const k = seq[i] + ' ' + seq[i + 1]; if (!m.has(k)) m.set(k, i); } return m; };
+  const pa = pairs(a), pb = pairs(b);
+  const skipA = new Set(), skipB = new Set();
+  for (const [k, i] of pa) if (pb.has(k) && !FILLER.has(k.split(' ')[1])) { skipA.add(i); skipB.add(pb.get(k)); }
+  if (!skipA.size) return [f.colors, cf.colors];
+  const left = (seq, skip) => { const out = new Set(); seq.forEach((t, i) => { if (skip.has(i)) return; const c = colourOfTok(t); if (c) out.add(c); }); return out; };
+  return [left(a, skipA), left(b, skipB)];
+}
 function colorsOf(toks) {
   const out = new Set();
   for (const t of toks) {
@@ -343,7 +366,7 @@ function features(p, extra) {
     group: (() => { const g = typeGroupsOf(toks.slice(0, 1)); return g.size ? [...g][0] : -1; })(),
     groups: typeGroupsOf(toks), colors, used: USED.test(up), flags: flagsOf(up),
     women: WOMEN.test(up), kids: KIDS.test(up),
-    src: p, extra: extra || null, tokSet: new Set(toks.map(ntok).filter(Boolean)),
+    src: p, extra: extra || null, tokSet: new Set(toks.map(ntok).filter(Boolean)), seq: toks.map(ntok),
   };
 }
 /**
@@ -370,7 +393,7 @@ function candFeatures(c) {
     codes: codeTokens(c.n, ''), flags: flagsOf(up),
     // proof beyond the words: the code (and the maker's part number), the EAN, what kind it says it is, sets, what comes with it
     code: codeBase(c.s), mpn: c.m ? codeBase(c.m) : null, gtin: gtinOf(c.g), gtins: c.gs && c.gs.length ? new Set(c.gs.map(gtinOf).filter(Boolean)) : null, kind: /^[Α-Ω]{4,}$/.test(first) ? first : '',
-    bundle: toks.some((t) => BUNDLE.test(ntok(t))), parts: partsOf(toks), img: imageKey(c.i),
+    bundle: toks.some((t) => BUNDLE.test(ntok(t))), parts: partsOf(toks), img: imageKey(c.i), seq: toks.map(ntok),
   };
 }
 
@@ -496,10 +519,11 @@ function compare(f, cand, cf) {
   // «URBAN LINE» on both sides proves nothing) → «the same family, another variant»: shown, never counted as the same
   // product (its price, code, EAN and photos are the other colour's) — unless the whole code or the EAN is the same
   let colour = 0;
-  if (f.colors.size && cf.colors.size) {
-    const onlyOurs = [...f.colors].filter((c) => !cf.colors.has(c)), onlyTheirs = [...cf.colors].filter((c) => !f.colors.has(c));
+  const [fCol, cCol] = variantColours(f, cf);
+  if (fCol.size && cCol.size) {
+    const onlyOurs = [...fCol].filter((c) => !cCol.has(c)), onlyTheirs = [...cCol].filter((c) => !fCol.has(c));
     const clash = onlyOurs.length > 0 && onlyTheirs.length > 0;
-    colour = clash ? -1 : [...f.colors].some((c) => cf.colors.has(c)) ? 1 : 0;
+    colour = clash ? -1 : [...fCol].some((c) => cCol.has(c)) ? 1 : 0;
     if (clash && match === 'exact' && !skuFull) { match = 'family'; why = `Ίδιο μοντέλο, άλλη παραλλαγή: εκείνοι ${onlyTheirs.join(' ')}, εμείς ${onlyOurs.join(' ')}`; }
   }
   if (match === 'exact' && !skuFull && f.price > 0 && cand.p > 0) {
@@ -1144,7 +1168,7 @@ async function run(targets, job, opts) {
 }
 const PROGRESS = 'market-progress';
 // bump when the rules of «the same product» change: every shop is then compared again once
-const MATCH_VERSION = 8; // 8: a competitor's product in several colours (Shopify, kept one by one): OUR colour's price / stock / code, or «another variant» when they lack it // 7: the same valid EAN is checked before «another brand» (MIL-TEC / Sturm / Mil Tec) // 6: another colour = the same family, another variant (not counted) // 5: 5: EANs of their variants count; same model code + another EAN = similar // 4: 4: a product without a brand takes theirs when our title names it // 3: pieces written as PCS / ΤΕΜ / ΤΜΧ are the same word
+const MATCH_VERSION = 9; // 9: a colour word inside the model name both titles write (BLACK EAGLE, URBAN LINE) is the model, not the colour // 8: a competitor's product in several colours (Shopify, kept one by one): OUR colour's price / stock / code, or «another variant» when they lack it // 7: the same valid EAN is checked before «another brand» (MIL-TEC / Sturm / Mil Tec) // 6: another colour = the same family, another variant (not counted) // 5: 5: EANs of their variants count; same model code + another EAN = similar // 4: 4: a product without a brand takes theirs when our title names it // 3: pieces written as PCS / ΤΕΜ / ΤΜΧ are the same word
 
 /** The date on this PC's calendar (not UTC), e.g. 2026-10-29. */
 function localDay(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
