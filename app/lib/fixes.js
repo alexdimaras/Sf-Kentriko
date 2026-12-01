@@ -555,6 +555,7 @@ const finish = (c) => {
     if (c.level === 'high' && !ind.strong && ind.n < 2) { c.level = 'medium'; c.why = String(c.why || '') + ` (Μία ανεξάρτητη πηγή: ${ind.same.length ? ind.same.join(', ') + ' είναι το ίδιο κατάστημα' : 'ένα κατάστημα'} — όχι «σίγουρο».)`; }
   }
   c.confidence = confidenceOf(c); c.origin = originOf(c); calibrate(c); shopTrust(c);
+  rejectedBefore(c);
   c.certainty = require('./certainty').ofFix(c); // (1/12 §4: one scale — confirmed / high / medium / low / conflicting / insufficient)
   return c;
 };
@@ -565,6 +566,38 @@ const finish = (c) => {
  * makes it «sure». Only ever more careful (DECISIONS 24/11). Photos keep their own rule (C.photoTrust).
  */
 const TRUST_FIELDS = new Set(['sku', 'varsku', 'gtin', 'brand']);
+/**
+ * (1/12 audit) the same VALUE already refused for other products (a code / EAN / brand a shop gives for many products,
+ * wrongly): the new proposal of it says so and is never «sure» — the person decides each time, the program does not hide it.
+ */
+let rejMemo = { at: 0, v: null };
+const normVal = (field, v) => (field === 'brand' ? U.foldKey(String(v || '')) : String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+function rejectedValues() {
+  if (rejMemo.v && Date.now() - rejMemo.at < 60000) return rejMemo.v;
+  const m = new Map();
+  try {
+    for (const r of require('./decisionlog').recent({ n: 5000, learn: true }) || []) {
+      if (r.status !== 'rejected' || !TRUST_FIELDS.has(r.field)) continue;
+      const v = normVal(r.field, typeof r.toRaw === 'string' ? r.toRaw : r.to);
+      if (v.length < 3) continue;
+      const k = r.field + '|' + v;
+      const e = m.get(k) || m.set(k, new Set()).get(k);
+      e.add(r.site + ':' + r.pid);
+    }
+  } catch (_) { /* no history */ }
+  rejMemo = { at: Date.now(), v: m };
+  return m;
+}
+function rejectedBefore(c) {
+  if (!TRUST_FIELDS.has(c.field) || typeof c.to !== 'string') return;
+  const pids = rejectedValues().get(c.field + '|' + normVal(c.field, c.to));
+  if (!pids) return;
+  const others = [...pids].filter((x) => x !== c.site + ':' + c.pid).length;
+  if (!others) return;
+  c.rejectedElsewhere = others;
+  if (c.level === 'high') c.level = 'medium';
+  c.why = String(c.why || '') + ` (ΠΡΟΣΟΧΗ: την ίδια τιμή «${c.to}» την απέρριψες ήδη σε ${others} άλλ${others === 1 ? 'ο προϊόν' : 'α προϊόντα'} — δες αν ισχύει εδώ.)`;
+}
 let trustMemo = { at: 0, v: null };
 function fieldTrust() {
   if (trustMemo.v && Date.now() - trustMemo.at < 60000) return trustMemo.v;
@@ -1949,4 +1982,4 @@ function summary() {
   } catch (e) { return { pending: 0, sure: 0, approved: 0, exported: 0, products: 0, error: e.message }; }
 }
 
-module.exports = { _shopTrust: shopTrust, _trustReset: () => { trustMemo = { at: 0, v: null }; }, planOf, weakList, srcKey, independence, exportGate, descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };
+module.exports = { _shopTrust: shopTrust, _trustReset: () => { trustMemo = { at: 0, v: null }; rejMemo = { at: 0, v: null }; }, _rejectedBefore: rejectedBefore, planOf, weakList, srcKey, independence, exportGate, descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };

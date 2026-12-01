@@ -238,6 +238,13 @@ section('Μάθηση από αποφάσεις (ανεξάρτητος έλεγ
   FX._shopTrust(c);
   ok(c.confidence < 60 && c.level === 'medium' && c.trustCap, 'κωδικός μόνο από κατάστημα που απέρριψες 9 στα 12: Σιγουριά ≤ ό,τι δείχνει το ιστορικό του, όχι «σίγουρο» (πριν: 94%)', JSON.stringify([c.confidence, c.level]));
   store.write('fixes', keepF || {}); FX._trustReset();
+  DL.append([{ id: 'sf:9101:gtin', site: 'sf', pid: 9101, field: 'gtin', name: 'A', status: 'rejected', from: '', to: '4046872358951', source: { kind: 'web', label: 'x.gr' } }]);
+  FX._trustReset();
+  const c2 = { site: 'sf', pid: 9102, field: 'gtin', to: '4046872358951', level: 'high', why: '' };
+  FX._rejectedBefore(c2);
+  const c3 = { site: 'sf', pid: 9101, field: 'gtin', to: '4046872358951', level: 'high', why: '' };
+  FX._rejectedBefore(c3);
+  ok(c2.level === 'medium' && c2.rejectedElsewhere === 1 && /απέρριψες ήδη/.test(c2.why) && c3.level === 'high', 'ίδιο EAN που απέρριψες σε άλλο προϊόν: η νέα πρόταση το λέει και δεν είναι «σίγουρη» (για το ίδιο προϊόν μετρά η δική του απόφαση)', JSON.stringify([c2.level, c3.level]));
 }
 section('Μία κλίμακα βεβαιότητας (master prompt 1/12 §4)');
 {
