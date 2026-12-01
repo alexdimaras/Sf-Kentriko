@@ -160,6 +160,8 @@
 
   function startRun(targets) {
     return POST('/api/market/run', { targets: targets || [] }).then((job) => {
+      // (1/12) the day's research is done: the button went on with the catalogs read in part
+      if (job && job.continued) { toast(job.queued ? `Η έρευνα τιμών έγινε σήμερα· συνεχίζουν οι κατάλογοι: ${job.shops.join(', ')} (μένουν ${fmt.num(job.left)} σελίδες).` : 'Η έρευνα τιμών έγινε σήμερα. ' + (job.why || '')); return; }
       toast(targets && targets.length ? 'Η έρευνα ξεκίνησε.' : 'Η έρευνα για όλα τα προϊόντα ξεκίνησε: πρώτα ενημερώνονται οι κατάλογοι των ανταγωνιστών, μετά η σύγκριση. Μπορείς να συνεχίσεις τη δουλειά σου.');
       watchJob(job, { done: (r) => { if (r) toast(`Έρευνα τιμών: ${fmt.num(r.withData)} από ${fmt.num(r.done)} προϊόντα έχουν σίγουρη τιμή αγοράς · ${fmt.num(r.similar)} θέλουν επιβεβαίωση · ${fmt.num(r.changes)} αλλαγές τιμών.`, { ms: 9000 }); if (App.parseHash().view === 'market') App.route(); App.refreshBadges(); } });
     }).catch(fail);

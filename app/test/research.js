@@ -621,6 +621,20 @@ function page(o) {
     ok(asked4.join('|') === 'PENTAGON KYLER 36L|PENTAGON KYLER' && r4.hits.some((h) => h.host === 'shop-x.gr'), 'nothing with «PENTAGON KYLER 36L» → «PENTAGON KYLER» finds the page', JSON.stringify(asked4));
   }
 
+  section('Ανακατευθύνσεις με cookie (tacticalshop: «πάρα πολλές ανακατευθύνσεις»)');
+  {
+    const srv = http.createServer((req, res) => {
+      if (!/sfk_ok=1/.test(req.headers.cookie || '')) { res.writeHead(302, { Location: '/page', 'Set-Cookie': 'sfk_ok=1; Path=/' }); return res.end(); }
+      res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<html><body>ok page</body></html>');
+    });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const H = require(APP + '/lib/http');
+    let txt = '', err = null;
+    try { const r = await H.get(`http://127.0.0.1:${srv.address().port}/page`, { retries: 0, timeout: 5000 }); txt = r.text; } catch (e) { err = e; }
+    srv.close();
+    ok(!err && /ok page/.test(txt), 'κατάστημα που βάζει cookie και ξαναστέλνει στην ίδια σελίδα: διαβάζεται (πριν: 8 ανακατευθύνσεις → σφάλμα)', err && err.message);
+  }
+
   section('Έρευνα internet: μαθαίνει ποια sites δεν δίνουν σελίδες προϊόντων ή μπλοκάρουν (πακέτο 1/12: 60% χαμένες σελίδες)');
   {
     const CF = require(APP + '/lib/codefind');

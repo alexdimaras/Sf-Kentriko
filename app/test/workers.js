@@ -210,6 +210,9 @@ function web() {
     ok(/στους υπολογιστές/.test(job.label || ''), 'with a computer paired, «Έρευνα τώρα» goes through the shared queue', job.label);
     let end = await until(async () => { const j = await get('/api/jobs/' + job.id); return j.status !== 'running' && j.status !== 'queued' ? j : null; }, 60000);
     ok(end && end.status === 'done' && end.result && end.result.distributed && end.result.complete, 'the research ends, the day is marked done', JSON.stringify(end && [end.status, end.result, end.error]));
+    // (1/12 «το κουμπί Έρευνα τιμών δεν κάνει τίποτα») the day's research done: the button answers what it did with the catalogs
+    const again = await post('/api/market/run', {});
+    ok(again && again.continued === true && typeof again.queued === 'number' && (again.queued > 0 || !!again.why), 'η έρευνα της μέρας έγινε: το κουμπί συνεχίζει τους καταλόγους ή λέει γιατί όχι (όχι σιωπή)', JSON.stringify(again));
     const mk = await get('/api/market?site=sf');
     // (the glove pouch is sold by no competitor: it is listed «Χωρίς στοιχεία», for the search on the internet)
     // (30/11: the internet research is fed at once after a finished job — the glove pouch may already have web offers)

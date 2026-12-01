@@ -111,8 +111,31 @@ async function probeOllama() {
     probeGpu();
     const v = await localai.ollamaFetch(ollama.url, '/api/version', null, { timeout: 3000 }).catch(() => null);
     ollama.version = v && v.version ? String(v.version).slice(0, 20) : '';
-  } catch (e) { ollama.ok = false; ollama.models = []; ollama.details = []; ollama.error = String(e.message || e).slice(0, 200); }
+  } catch (e) { ollama.ok = false; ollama.models = []; ollama.details = []; ollama.error = String(e.message || e).slice(0, 200); startOllama(); }
   ollama.at = Date.now();
+}
+/**
+ * (1/12 «η βάρδια του AI: δεν απαντά το Ollama στο 127.0.0.1:11434» — the AI stood still until a person opened it) the
+ * Ollama of THIS computer, installed but closed: started here («ollama serve», no window), at most once in 10′. Only
+ * the local one (an Ollama on another PC is that PC's), only when its program is found; never installed or changed.
+ */
+let ollamaStartAt = 0;
+function startOllama() {
+  try {
+    if (process.env.SFK_WORKER_OLLAMA_URL && !/127\.0\.0\.1|localhost/.test(process.env.SFK_WORKER_OLLAMA_URL)) return;
+    if (process.env.SFK_OLLAMA_AUTOSTART === '0' || Date.now() - ollamaStartAt < 10 * 60000) return;
+    ollamaStartAt = Date.now();
+    const path0 = require('path');
+    const cands = process.platform === 'win32'
+      ? [path0.join(process.env.LOCALAPPDATA || '', 'Programs', 'Ollama', 'ollama.exe'), path0.join(process.env.ProgramFiles || 'C:\\Program Files', 'Ollama', 'ollama.exe')]
+      : ['/usr/local/bin/ollama', '/usr/bin/ollama', '/opt/homebrew/bin/ollama'];
+    const exe = cands.find((f) => { try { return fs.existsSync(f); } catch (_) { return false; } });
+    if (!exe) return;
+    const ch = require('child_process').spawn(exe, ['serve'], { detached: true, stdio: 'ignore', windowsHide: true });
+    ch.on('error', () => {});
+    ch.unref();
+    console.log('Ollama: ήταν κλειστό — ξεκίνησε από τον worker (' + exe + ')');
+  } catch (_) { /* the AI waits; the research goes on */ }
 }
 function slotsOf() {
   if (Number(process.env.SFK_SLOTS) > 0) return Math.min(32, Math.floor(Number(process.env.SFK_SLOTS)));

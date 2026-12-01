@@ -88,7 +88,16 @@ async function tick() {
   if (deps && deps.allowed && !deps.allowed()) { waiting('Δουλεύεις στον υπολογιστή με το AI: συνεχίζει όταν είναι ελεύθερος ή τη νύχτα («Πότε στο φουλ» στην κάρτα του υπολογιστή).'); return { waiting: 'presence' }; }
   busy = true;
   try {
+    // (1/12: three «σφάλμα» and then «όλα ελεγμένα» — the real cause was ONE: the Ollama of the PC did not answer)
+    // the AI answers at all? If not: said once, plainly, and nothing is counted as done or failed
+    if (!(deps && deps.skipReach)) {
+      try { await Promise.race([require('./localai').status(), new Promise((_, rej) => setTimeout(() => rej(new Error('δεν απάντησε σε 15″')), 15000))]); } catch (e) {
+        waiting('Το AI δεν απαντά: ' + String(e.message || e).slice(0, 220) + ' — ο υπολογιστής ξανανοίγει το Ollama μόνος του· ξαναδοκιμάζει σε 5′.');
+        return { waiting: 'unreachable' };
+      }
+    }
     const d = data();
+    const errs = [];
     // the first kind that is not known to have nothing left (a «nothing left» is asked again after an hour)
     for (const k of KINDS) {
       if (k.id === 'photos' && s.localAI.vision === false) continue;
@@ -100,9 +109,14 @@ async function tick() {
       note(k.id, Object.assign({ at: U.nowIso() }, r, { total: (st.total || 0) + (r.did || 0) }));
       store.update(KEY, { kinds: {} }, (x) => { x.waiting = null; return x; });
       if (r.did && deps && deps.events) deps.events({ kind: k.id, label: k.label, r });
-      if (r.did || !r.error) return Object.assign({ kind: k.id }, r);
+      // (did something → that is this step's work · nothing to do here → the next kind · an error → said, the next kind)
+      if (r.did) return Object.assign({ kind: k.id }, r);
+      if (r.error) errs.push(k.label + ': ' + r.error);
     }
-    waiting('Τίποτα για το AI τώρα: όλα ελεγμένα. Ξανακοιτάζει κάθε ώρα.');
+    // an error is never «all checked»: said as it is
+    if (errs.length) { waiting('Δεν προχώρησε: ' + errs.join(' · ').slice(0, 400)); return { waiting: 'error', errors: errs }; }
+    const anyErr = KINDS.some((k) => ((data().kinds || {})[k.id] || {}).error);
+    waiting(anyErr ? 'Σε αναμονή: μία δουλειά απέτυχε πριν από λίγο και ξαναδοκιμάζεται σε 15′ (δες τις γραμμές της).' : 'Τίποτα για το AI τώρα: όλα ελεγμένα. Ξανακοιτάζει κάθε ώρα.');
     return { idle: true };
   } finally { busy = false; }
 }

@@ -181,6 +181,23 @@ W('settings', { firstRunDone: true });
     const LA = require(APP + '/lib/localai');
     const w0 = await SH.tick();
     ok(w0.waiting === 'off' && /κλειστό/.test(SH.view().waiting.why), 'AI κλειστό: η βάρδια περιμένει και λέει γιατί', JSON.stringify(w0));
+    {
+      // (1/12: «σφάλμα» ×3 and then «όλα ελεγμένα») the real reason, said once
+      const ST = require(APP + '/lib/settings');
+      const k0 = { st: LA.status, mf: LA.modelFor, aj: LA.askJson };
+      ST.save({ localAI: Object.assign({}, ST.all().localAI, { enabled: true }) });
+      LA.status = async () => { throw new Error('STUDIODESKTOP: Δεν απαντά το Ollama στη διεύθυνση http://127.0.0.1:11434'); };
+      const u1 = await SH.tick();
+      ok(u1.waiting === 'unreachable' && /Δεν απαντά το Ollama/.test(SH.view().waiting.why) && !/όλα ελεγμένα/.test(SH.view().waiting.why), 'Ollama κλειστό: «Το AI δεν απαντά …» — όχι «όλα ελεγμένα», όχι τρία σφάλματα', JSON.stringify(SH.view().waiting));
+      LA.status = async () => ({ ok: true, models: ['x'] });
+      LA.modelFor = async () => { throw new Error('μοντέλο λείπει'); };
+      LA.askJson = async () => { throw new Error('το μοντέλο δεν απάντησε'); };
+      const u2 = await SH.tick();
+      ok(u2.waiting === 'error' && /Δεν προχώρησε/.test(SH.view().waiting.why), 'όλες οι δουλειές με σφάλμα: «Δεν προχώρησε: …» με τους λόγους', JSON.stringify(SH.view().waiting));
+      LA.status = k0.st; LA.modelFor = k0.mf; LA.askJson = k0.aj;
+      ST.save({ localAI: Object.assign({}, ST.all().localAI, { enabled: false }) });
+      store.write(SH.KEY, { kinds: {} });
+    }
     const pv = byName('POWERBANK TRACER 30000MAH 2A ΜΑΥΡΟ');
     FX.setManual('sf', pv.id, 'name', 'ΜΠΟΥΦΑΝ TRACER 30000MAH 2A ΜΑΥΡΟ', 'alex'); // a slip: a power bank titled as a jacket
     const keep = { a: LA.askJson, m: LA.modelFor }; const asked = [];

@@ -145,6 +145,11 @@ async function get(url, opts) {
       const work = (async () => {
         // redirects one by one: each new address is checked like the first
         let at = url, r = null;
+        // (1/12 «tacticalshop: πάρα πολλές ανακατευθύνσεις») a shop that sets a cookie and sends to the same page again
+        // (consent / anti-bot / language) loops for ever without its cookie: the cookies of this chain are sent back,
+        // only to the same site, only for this one request (nothing is kept)
+        const jar = new Map();
+        const site = (u) => { try { return require('./util').siteOf(new URL(u).hostname); } catch (_) { return ''; } };
         for (let hop = 0; ; hop++) {
           await assertPublic(at);
           const dispatcher = await guardedDispatcher();
@@ -155,9 +160,10 @@ async function get(url, opts) {
               'User-Agent': UA,
               'Accept': o.accept || (o.json ? 'application/json, text/plain, */*' : 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'),
               'Accept-Language': 'el-GR,el;q=0.9,en;q=0.8',
-            }, o.headers || {}),
+            }, jar.size && site(at) === site(url) ? { Cookie: [...jar].map(([k, v]) => k + '=' + v).join('; ') } : {}, o.headers || {}),
           }));
           const loc = r.status >= 300 && r.status < 400 ? r.headers.get('location') : null;
+          if (loc) { try { for (const c of (r.headers.getSetCookie ? r.headers.getSetCookie() : [])) { const m = String(c).match(/^\s*([^=;\s]+)=([^;]*)/); if (m && m[2].length < 4000 && jar.size < 30) jar.set(m[1], m[2]); } } catch (_) { /* no cookies */ } }
           if (!loc) break;
           if (hop >= 8) throw new HttpError(`Πάρα πολλές ανακατευθύνσεις από το ${host}.`, { fatal: true });
           try { await r.body?.cancel(); } catch (_) { /* nothing to read */ }

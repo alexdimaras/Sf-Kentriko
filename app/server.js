@@ -450,6 +450,12 @@ const routes = {
   // research for every product (or only the given ones): refresh competitor catalogs, compare locally
   'POST /api/market/run': async (b, _q, ctx) => {
     const targets = (b.targets || []).filter((t) => t && catalog.SITES.includes(t.site));
+    // (1/12) the day's research done already: the button goes on with the catalogs read in part (it used to do nothing)
+    const dayDone = () => { const R = require('./lib/research'); const prog = R.progressNote(false); const rest = R.shopsResting(); return (store.read('market-meta', {}) || {}).lastRunDay === market.localDay(new Date()) && !market.readable().some((c) => prog.done[c.id] == null && !rest.has(String(c.id))); };
+    if (!targets.length && !b.skipDownload && await useWorkers() && dayDone()) {
+      const r = await continueCatalogs({ manual: true, by: ctx && ctx.user ? ctx.user.name : '' });
+      return { continued: true, queued: r.queued, shops: r.shops, why: r.why, left: r.left };
+    }
     if (!targets.length && !b.skipDownload && await useWorkers()) return jobs.start('market', 'Έρευνα τιμών για όλα τα προϊόντα (στους υπολογιστές)', (job) => heldWhile(() => distributedResearch(job, { by: ctx && ctx.user ? ctx.user.name : '' })), { heavy: true });
     return jobs.start('market', targets.length ? 'Έρευνα τιμών (' + targets.length + ')' : 'Έρευνα τιμών για όλα τα προϊόντα', (job) => heldWhile(() => market.run(targets.length ? targets : null, job, { skipDownload: !!b.skipDownload })), { heavy: !targets.length });
   },
@@ -1606,6 +1612,33 @@ async function feedWebResearch() {
   const per = Math.max(1, Math.min(20, Math.ceil(items.length / free)));
   for (let i = 0; i < items.length; i += per) await coord.enqueue('codes.web', webPayload(items.slice(i, i + per), { origin: 'automatic', kind: 'auto', reason: 'συνεχής έρευνα όσων μένουν' }), { dedupKey: 'codes.web:' + items[i].k + ':' + Date.now(), auto: true, priority: 0 });
 }
+/**
+ * (1/12 «δεν προχωράει τίποτα — 21/35 κατάλογοι, μένουν 84.102 σελίδες, η έρευνα τιμών έγινε σήμερα») the catalogs of the
+ * competitors read in part go on DURING the day, not once a day: each shop with pages left (not resting, not already in
+ * the queue) gets its next part on a computer (≤2.500 pages / 45′, the shop's polite pace). Its offers are merged as
+ * usual. o.manual: a person pressed the button (first in the queue).
+ */
+async function continueCatalogs(o) {
+  const opt = o || {};
+  if (!coordReady || !(await useWorkers())) return { queued: 0, why: 'Κανένας υπολογιστής: οι κατάλογοι διαβάζονται στον υπολογιστή.' };
+  const research = require('./lib/research');
+  const resting = research.shopsResting();
+  const comps = market.readable();
+  const cov = market.catalogCoverage(comps);
+  const live = await coord.liveOf('market.shop');
+  const busy = new Set(live.map((j) => String(((j.payload || {}).comp || {}).id)));
+  const budget = Math.max(20, Number(settings.all().sitemapPages) || 300);
+  const names = [];
+  for (const p of cov.partial) {
+    if (!(p.left > 0) || resting.has(String(p.id)) || busy.has(String(p.id))) continue;
+    const c = comps.find((x) => String(x.id) === String(p.id));
+    if (!c) continue;
+    await coord.enqueue('market.shop', { comp: { id: c.id, name: c.name, url: c.url, kind: c.kind, sitemaps: c.sitemaps || [], foreign: !!c.foreign }, budget, cont: true },
+      { dedupKey: `market.shop:${c.id}:cont:${Math.floor(Date.now() / 600000)}`, priority: opt.manual ? 5 : 0, auto: !opt.manual, by: opt.by || '', label: 'Κατάλογος (συνέχεια): ' + c.name });
+    names.push(c.name);
+  }
+  return { queued: names.length, shops: names, left: cov.partial.reduce((a, x) => a + (x.left || 0), 0), why: names.length ? '' : busy.size ? 'Οι κατάλογοι διαβάζονται ήδη (στη σειρά του υπολογιστή).' : resting.size ? 'Όσοι κατάλογοι μένουν είναι σε αναμονή (μπλοκάρουν).' : 'Όλοι οι κατάλογοι είναι ολόκληροι.' };
+}
 async function useWorkers() { return SERVER && coordReady && (await coord.workersView()).length > 0; }
 /**
  * The price research through the shared queue: one job per competitor (a shop's computer takes it; the cloud only
@@ -2033,6 +2066,7 @@ function afterStart() {
         if (busy) return;
         // once a week, after the daily research: look for suppliers of brands without one (for approval)
         if (!market.dailyDue()) {
+          if (settings.all().marketAuto !== false && Date.now() - (tickErr.contAt || 0) > 10 * 60000) { tickErr.contAt = Date.now(); continueCatalogs({}).catch((e) => console.error('catalogs:', e.message)); }
           if (settings.all().supplierFindAuto !== false && supplierfind.weeklyDue() && catalog.load('sf').products.length) jobs.start('supplierfind', 'Μηνιαία αναζήτηση αντιπροσώπων', (job) => supplierfind.run(job, { limit: 40, auto: true, yieldTo: 'supplierfind-one' }), { heavy: true, auto: true });
           return;
         }
