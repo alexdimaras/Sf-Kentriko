@@ -460,7 +460,10 @@ function normUrl(u) {
 // forum, a magazine, a search page) or that blocks every reading is left out of the next researches for 14 days, then
 // tried again (a site may change). The maker / supplier / known competitors are never left out (codefind loop).
 const HOSTS_KEY = 'research-hosts';
-const BLOCKED_RX = /cloudflare|just a moment|403|μπλόκαρε|δεν επιτρέπει|captcha|1015|429/i;
+// (1/12 audit) a 429 is «too fast» — our own pace — not a refusal of the shop: it never counts toward «blocked»
+const BLOCKED_RX = /cloudflare|just a moment|\b403\b|μπλόκαρε|δεν επιτρέπει|captcha|\b1015\b/i;
+// a host that does not resolve / whose certificate fails, again and again, gives nothing either (skipped like a block)
+const DEAD_RX = /ENOTFOUND|EAI_AGAIN|ECONNREFUSED|CERT_|certificate|self.signed|δεν βρέθηκε η διεύθυνση/i;
 function learnHosts(traces) {
   const add = new Map();
   for (const t of Object.values(traces || {})) for (const p of (t && t.pages) || []) {
@@ -468,7 +471,7 @@ function learnHosts(traces) {
     const e = add.get(p.host) || { product: 0, notProduct: 0, blocked: 0, failed: 0 };
     if (['same', 'other', 'similar', 'family'].includes(p.outcome)) e.product++;
     else if (p.outcome === 'not_product' || p.outcome === 'no_data') e.notProduct++;
-    else if (p.outcome === 'error') { if (BLOCKED_RX.test(p.why || '')) e.blocked++; else e.failed++; }
+    else if (p.outcome === 'error') { const w = String(p.why || '') + ' ' + String(p.code || ''); if (BLOCKED_RX.test(w)) e.blocked++; else if (DEAD_RX.test(w)) { e.dead = (e.dead || 0) + 1; e.failed++; } else e.failed++; }
     add.set(p.host, e);
   }
   if (!add.size) return 0;
@@ -481,7 +484,7 @@ function learnHosts(traces) {
       x.at = now;
       // a product page found: it gives products — nothing to hold against it
       if (e.product) { x.notProduct = Math.min(x.notProduct, 2); x.blocked = 0; delete x.skipUntil; }
-      const why = x.product ? '' : x.blocked >= 3 ? 'blocked' : x.notProduct >= 5 ? 'not_product' : '';
+      const why = x.product ? '' : x.blocked >= 3 ? 'blocked' : (x.dead || 0) >= 3 ? 'dead' : x.notProduct >= 5 ? 'not_product' : '';
       if (why && !x.skipUntil) { x.skipUntil = new Date(Date.now() + 14 * 864e5).toISOString(); x.why = why; }
     }
     // the oldest go when there are too many (the screen and the payload stay small)
@@ -807,7 +810,7 @@ async function lookUp(it, io) {
       act({ k: 'open', u: String(pg0.url).slice(0, 200) });
       // (another product by what its page says: its shop's extra data is not asked for — one request less per such page)
       const worth = (x) => !!x && (!!(ourEan && gtin(x.ean) === ourEan) || sameCodeOf(it, x) || market.score(our, { name: x.name || '', sku: x.sku || x.code || '', mpn: x.mpn || '', brand: x.brand || '', ean: x.ean || '' }).match !== 'none');
-      try { pg = await io.page(pg0.url, { worth }); read++; sum.read++; sfind.count('page'); } catch (e) { sum.errors++; reason('error'); note(pg0, 'error', e.message || e); return; }
+      try { pg = await io.page(pg0.url, { worth }); read++; sum.read++; sfind.count('page'); } catch (e) { sum.errors++; reason('error'); note(pg0, 'error', e.message || e, { code: String((e && (e.status || (e.cause && e.cause.code) || e.code)) || '').slice(0, 20) }); return; } // (1/12 audit: WHY a page failed — status / network code — so the failures can be told apart)
       if (!pg || !pg.name) { reason('no_data'); note(pg0, 'no_data', 'η σελίδα δεν έδωσε στοιχεία προϊόντος'); return; }
       if (pg.isProduct === false && !(Number(pg.price) > 0) && !pg.code && !pg.sku && !pg.ean) { reason('not_product'); note(pg0, 'not_product', 'δεν είναι σελίδα ενός προϊόντος', { title: String(pg.name).slice(0, 120) }); return; }
       const view = variantView(pg, ourColours, it.sku);

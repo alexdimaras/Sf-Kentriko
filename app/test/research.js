@@ -700,6 +700,12 @@ function page(o) {
     const two = [{ host: 'allaboutarmy.gr', sku: 'MT-1', code: 'MT-1' }, { host: 'allaboutarmy.com', sku: 'MT-1', code: 'MT-1' }];
     ok(CF.openNeeds(['sku'], two).includes('sku') && !CF.openNeeds(['sku'], [two[0], { host: 'military1st.co.uk', code: 'MT-1' }]).includes('sku'), 'ένα κατάστημα με δύο ονόματα = μία πηγή: ο κωδικός θέλει ακόμα δεύτερο κατάστημα (πριν: «έφτασε» και η έρευνα σταματούσε)');
     ok(CF.openNeeds(['ean'], [{ host: 'bestprice.gr', cls: 'compare', ean: '4046872358951' }, { host: 'a.gr', ean: '4046872358951' }]).includes('ean'), 'σύγκριση τιμών (BestPrice) δεν είναι μάρτυρας EAN');
+    const CF2 = require(APP + '/lib/codefind');
+    const st0 = require(APP + '/lib/store');
+    st0.write(CF2.HOSTS_KEY, { hosts: {} });
+    CF2.learnHosts({ a: { pages: [1, 2, 3].map((i) => ({ host: 'fast429.gr', url: 'https://fast429.gr/p' + i, outcome: 'error', why: 'HTTP 429' })).concat([1, 2, 3].map((i) => ({ host: 'gone-dns.gr', url: 'https://gone-dns.gr/p' + i, outcome: 'error', why: 'getaddrinfo', code: 'ENOTFOUND' }))) } });
+    const hh = (st0.read(CF2.HOSTS_KEY, null) || {}).hosts || {};
+    ok(!(hh['fast429.gr'] || {}).skipUntil && (hh['gone-dns.gr'] || {}).why === 'dead', '429 (δικός μας ρυθμός) δεν κάνει το κατάστημα «μπλοκαρισμένο» · διεύθυνση που δεν υπάρχει (DNS) ×3 → παραλείπεται', JSON.stringify([hh['fast429.gr'], hh['gone-dns.gr']]));
     ok(U2.shopOf('127.0.0.1') !== U2.shopOf('127.0.0.2') && U2.shopOf('www.allaboutarmy.gr') === U2.shopOf('allaboutarmy.com'), 'διευθύνσεις με αριθμούς δεν ενώνονται· ονόματα ενός καταστήματος ενώνονται');
   }
 
