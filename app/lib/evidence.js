@@ -59,6 +59,12 @@ function sourcesOf(site, p, ctx) {
 
 /** The values the INDEPENDENT exact sources give for a field → { level, value, agree: [...hosts], disagree: [{ value, hosts }], ours, oursAgrees } */
 function crossCheck(field, ours, sources) {
+  const r = crossCheck0(field, ours, sources);
+  // (1/12 §4) the one scale of the program, next to the research's own words
+  if (r && typeof r === 'object') r.certainty = require('./certainty').ofCheck(r.level, r.oursAgrees);
+  return r;
+}
+function crossCheck0(field, ours, sources) {
   const norm = { brand: (v) => (v ? require('./brands').coreKey(v) : ''), sku: (v) => U.normSku(v || ''), mpn: (v) => U.normSku(v || ''), ean: (v) => gtin(v), price: (v) => (Number(v) > 0 ? Math.round(Number(v)) : '') }[field];
   const by = new Map(); // value → { shown, sites: Set, hosts: [] }
   for (const s of sources) {

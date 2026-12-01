@@ -690,7 +690,8 @@ const routes = {
     const r = b.kind === 'translate' ? await localai.translateFull(d.descOfficial) : await localai.describeFull(d);
     return Object.assign(drafts.update(d.id, { descAI: r.html, descMode: 'ai' }), { aiNotes: r.notes || [], aiModel: r.model || '' });
   },
-  'GET /api/ai/status': () => localai.status(),
+  // (1/12: «AI closed / not reachable» is the STATE, said as such — not an error 400 on every opening of the AI page)
+  'GET /api/ai/status': async () => { try { return await localai.status(); } catch (e) { return { ok: false, error: e.message, code: e.code || '' }; } },
   // the real test: Ollama found, the models, the chosen model, and a real answer (step by step)
   'POST /api/ai/test': () => localai.test(),
   'POST /api/extract': async (b) => extract.fromUrl(b.url),

@@ -239,5 +239,15 @@ section('Μάθηση από αποφάσεις (ανεξάρτητος έλεγ
   ok(c.confidence < 60 && c.level === 'medium' && c.trustCap, 'κωδικός μόνο από κατάστημα που απέρριψες 9 στα 12: Σιγουριά ≤ ό,τι δείχνει το ιστορικό του, όχι «σίγουρο» (πριν: 94%)', JSON.stringify([c.confidence, c.level]));
   store.write('fixes', keepF || {}); FX._trustReset();
 }
+section('Μία κλίμακα βεβαιότητας (master prompt 1/12 §4)');
+{
+  const CT = require(APP + '/lib/certainty');
+  const S = (o) => CT.ofFix(Object.assign({ confidence: 92, level: 'high', indep: 2, source: { kind: 'competitor', label: 'a.gr' }, sources: [{ kind: 'web', label: 'b.gr' }] }, o));
+  ok(S({}) === 'high' && S({ source: { kind: 'rule', label: 'κανόνας' }, sources: [] }) === 'confirmed' && S({ level: 'medium', confidence: 78, indep: 1 }) === 'medium', 'δύο ανεξάρτητα καταστήματα = Υψηλή · κανόνας = Επιβεβαιωμένο · μία πηγή = Μέτρια');
+  ok(S({ aiDoubt: { why: 'x' } }) === 'conflicting' && S({ prior: { status: 'approved', to: 'Y' } }) === 'conflicting' && S({ confidence: 55, level: 'medium' }) === 'low' && S({ indep: 0 }) === 'insufficient', 'το AI διαφωνεί / αντίθετα με παλιότερη απόφαση = Αντιφατικά στοιχεία · <70% = Χαμηλή · καμία ανεξάρτητη πηγή = Ανεπαρκή');
+  ok(CT.ofCheck('conflict') === 'conflicting' && CT.ofCheck('strong') === 'high' && CT.ofCheck('single') === 'low' && CT.ofCheck('site') === 'insufficient' && CT.ofCheck('extensive') !== 'confirmed', 'έρευνα: ποτέ «Επιβεβαιωμένο» μόνο από καταστήματα (χρειάζεται άνθρωπος / προμηθευτής)');
+  const E = require(APP + '/lib/evidence');
+  ok(E.crossCheck('sku', '', []).certainty === 'insufficient', 'κάθε διασταύρωση της έρευνας λέει και τη βεβαιότητα στην ίδια κλίμακα');
+}
 console.log(`\n${passes} ok, ${fails} failed`);
 process.exit(fails ? 1 : 0);

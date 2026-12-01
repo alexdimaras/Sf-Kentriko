@@ -149,6 +149,7 @@
     return h('div', { class: 'fx-vars' }, show.map((v) => h('div', null, h('span', { class: 'faint' }, (v.label || '—').replace(/^[^:]*:\s*/, '') + ' → '), v.sku ? h('span', { class: 'mono' }, v.sku) : h('span', { class: 'faint' }, 'ο κωδικός του προϊόντος (ενιαίος)'))), vs.length > show.length ? h('div', { class: 'faint' }, `και ${vs.length - show.length} ακόμα`) : null);
   }
   // how sure a proposal is, in words, next to its source
+  const CERT = { confirmed: ['Επιβεβαιωμένο', 'Κανόνας του καταστήματος, το άλλο μας site, ο προμηθευτής ή εσύ.'], high: ['Υψηλή', '≥2 ανεξάρτητα καταστήματα λένε το ίδιο, χωρίς αμφιβολία.'], medium: ['Μέτρια', 'Μία ανεξάρτητη πηγή, ή κάτι κατέβασε τη βεβαιότητα — θέλει ματιά.'], low: ['Χαμηλή', 'Μόνο ένδειξη — έλεγξέ το πριν το εγκρίνεις.'], conflicting: ['Αντιφατικά στοιχεία', 'Οι πηγές διαφωνούν, με παλιότερη απόφασή σου ή με το AI — δες γιατί.'], insufficient: ['Ανεπαρκή στοιχεία', 'Καμία ανεξάρτητη πηγή ακόμα.'] };
   const SURE = { high: 'υψηλή — κανόνας ή ίδια ταυτότητα προϊόντος (κωδικός / EAN / το άλλο σας site)', medium: 'μέτρια — πιθανότατα σωστό, ρίξε μια ματιά' };
 
   App.views.fixes = {
@@ -525,7 +526,8 @@
             h('p', { class: 'fx-why' }, h('b', null, 'Γιατί: '), c.why),
             h('div', { class: 'fx-src' }, h('b', null, 'Πηγή: '), c.source && c.source.url ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(c.source.url); } }, c.source.label) : (c.source ? c.source.label : '—'),
               (c.sources || []).map((x) => h('span', { class: 'fx-also' }, '+ ', x.url ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(x.url); } }, x.label) : x.label)),
-              h('span', { class: 'fx-conf ' + (c.level === 'high' ? 'high' : 'medium'), title: SURE[c.level] || SURE.medium }, 'Σιγουριά ' + (c.confidence ? c.confidence + '%' : (c.level === 'high' ? 'υψηλή' : 'μέτρια'))),
+              // (1/12 §4) the % and, in words, WHAT KIND of certainty: confirmed / high / medium / low / conflicting / insufficient
+              h('span', { class: 'fx-conf ' + (c.certainty || (c.level === 'high' ? 'high' : 'medium')), title: (CERT[c.certainty] || [])[1] || SURE[c.level] || SURE.medium }, 'Σιγουριά ' + (c.confidence ? c.confidence + '%' : (c.level === 'high' ? 'υψηλή' : 'μέτρια')) + (CERT[c.certainty] ? ' · ' + CERT[c.certainty][0] : '')),
               c.field === 'desc' && c.english && v.ai ? btn('Μετάφραση με AI', { cls: 'sm ghost' }, () => { toast('Μετάφραση… (μπορεί να πάρει λίγο)'); POST('/api/fixes/translate', { site: cd.site, id: cd.pid }).then(() => { toast('Μεταφράστηκε: διάβασέ τη πριν την έγκριση.'); load(); }).catch(fail); }) : null,
               c.group === 'content' && status === 'pending' ? h('button', { type: 'button', class: 'linkish', onclick: () => pageSource(cd) }, 'άλλη σελίδα ως πηγή…') : null)));
         }

@@ -49,7 +49,7 @@
 }
 
 * { box-sizing: border-box; }
-html, body { height: 100%; }
+html { height: 100%; } body { min-height: 100%; } /* (1/12: «height: 100%» on body ended the sticky header / progress bar of phones one screen down) */
 body { margin: 0; background: var(--ground); color: var(--ink); font: 400 14px/1.5 "Commissioner", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
 button, input, select, textarea { font: inherit; color: inherit; }
 a { color: var(--info); }
@@ -780,7 +780,7 @@ main:focus-visible { outline: none; }
   .row.tight { gap: 6px; }
   /* tables that do not fit scroll inside their panel, never the whole page */
   .panel.flush { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  body { overflow-x: hidden; }
+  body { overflow-x: hidden; overflow-x: clip; } /* (1/12: «hidden» made the sticky header / progress bar scroll away on phones; «clip» does not) */
 }
 /* a quiet text button (it had no style at all: the browser's grey box) */
 .linkish { background: none; border: 0; padding: 4px 0; color: var(--coyote); font-weight: 560; font-size: 13px; cursor: pointer; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--coyote) 40%, transparent); text-underline-offset: 3px; text-align: left; }
@@ -1272,3 +1272,8 @@ html.lb-open, html.lb-open body { overflow: hidden; }
 @media (max-width: 600px) { .pl .pl-bar { display: none; } }
 
 @media (min-width: 901px) { .pulse-in { padding-right: 250px; } }
+
+/* (1/12 §4) the one certainty scale on the cards of Διορθώσεις */
+.fx-conf.confirmed { background: var(--ok-soft); color: var(--ok); }
+.fx-conf.low, .fx-conf.insufficient { background: var(--surface-2); color: var(--ink-2); }
+.fx-conf.conflicting { background: var(--signal-soft); color: var(--signal); font-weight: 700; }

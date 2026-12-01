@@ -554,7 +554,9 @@ const finish = (c) => {
     // «sure» only with ≥2 independent shops (or our other site / the supplier / a rule / a person)
     if (c.level === 'high' && !ind.strong && ind.n < 2) { c.level = 'medium'; c.why = String(c.why || '') + ` (Μία ανεξάρτητη πηγή: ${ind.same.length ? ind.same.join(', ') + ' είναι το ίδιο κατάστημα' : 'ένα κατάστημα'} — όχι «σίγουρο».)`; }
   }
-  c.confidence = confidenceOf(c); c.origin = originOf(c); calibrate(c); shopTrust(c); return c;
+  c.confidence = confidenceOf(c); c.origin = originOf(c); calibrate(c); shopTrust(c);
+  c.certainty = require('./certainty').ofFix(c); // (1/12 §4: one scale — confirmed / high / medium / low / conflicting / insufficient)
+  return c;
 };
 /**
  * (1/12 audit: the shops' own record — how often a person said no to what they gave — never lowered the certainty of a
