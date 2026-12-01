@@ -191,6 +191,16 @@ function fakeOllama(state) {
     const call = state.calls[state.calls.length - 1];
     ok(call.model === 'qwen2.5vl:3b' && Array.isArray(call.images) && call.images.length === 2 && call.format && call.format.properties.same_colour, 'our photo and the candidate go to the model that sees, with a fixed answer form (every part apart)', JSON.stringify([call.model, (call.images || []).length]));
     ok(v.same_colour === 'no' && v.category === 'other_colour' && v.model === 'qwen2.5vl:3b', 'its answer, part by part (model / colour / shape / text / same product or kind / edition)');
+    // (1/12, PC: «Το μοντέλο gemma3:4b δεν έδωσε απάντηση») empty to a strict schema with pictures → plain JSON → no format
+    {
+      const good = state.answer;
+      state.answer = (j) => (j.format && typeof j.format === 'object' ? '' : j.format === 'json' ? '' : 'Η απάντηση: ' + good + ' τέλος');
+      state.calls.length = 0;
+      const v2 = await PC.visionCompare(base + '/a.jpg', base + '/b.png', { name: 'ΣΑΚΙΔΙΟ PENTAGON KYLER ΜΑΥΡΟ', title: 'Kyler Olive' });
+      const fm = state.calls.map((c) => (c.format && typeof c.format === 'object' ? 'schema' : c.format || 'none'));
+      ok(v2 && v2.category === 'other_colour' && fm.join(',') === 'schema,json,none' && state.calls.every((c) => c.options && c.options.num_ctx >= 8192), 'κενή απάντηση σε αυστηρό σχήμα με εικόνες: ξανά με απλό JSON, μετά χωρίς σχήμα — η απάντηση βγαίνει από το κείμενο (και περισσότερος χώρος για τις εικόνες)', JSON.stringify(fm));
+      state.answer = good;
+    }
     const row = PC.withVision({ u: 'x', category: 'right', why: 'Ίδιο EAN, ίδιο χρώμα' }, v);
     const row2 = PC.withVision({ u: 'x', category: 'maybe', why: 'λέξεις' }, Object.assign({}, v, { same_colour: 'yes', category: 'right' }));
     ok(row.category === 'maybe' && /το AI είδε/.test(row.why) && row2.category === 'maybe', 'the AI can only add doubt: «right» → «confirm it» when it sees another colour; it never makes a photo «right» by itself');

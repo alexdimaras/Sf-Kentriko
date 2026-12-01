@@ -1656,13 +1656,17 @@ async function feedWebResearch() {
     if (keys.length) { weak = cf.itemsFor(keys, 'full').map((it) => Object.assign(it, { reason: 'δεύτερη πηγή για εγκεκριμένη αλλαγή' })); for (const k of keys) seen[k] = Date.now(); store.write('weak-research', seen); }
   } catch (e) { console.error('weak research:', e.message); }
   for (const it of weak) busy.add(it.k);
-  const items = weak.concat(cf.candidates(400).filter((x) => !busy.has(x.k))).slice(0, want * 20);
-  if (!items.length) return;
+  let items = weak.concat(cf.candidates(400).filter((x) => !busy.has(x.k))).slice(0, want * 20);
+
   // (30/11 «όταν τελειώνει μια σειρά περιμένουν· κάποιες φορές μένει σε έναν») a group of 20 is worked by ONE runner, one
   // product after the other: few products left → one group → one runner busy, eleven idle. The size of a group now
   // follows the free runners: enough groups for every free runner (1–20 products each); the next group goes in as soon as
   // one ends (not 30″ later)
   const free = Math.max(1, slots - runningJobs + Math.max(0, ws.length * 2 - queuedJobs));
+  // (1/12 «1 / 12 εργάτες — δεν θα ήταν πιο χρήσιμο να δουλεύουν όλοι;») nothing due now and runners free: the re-checks
+  // due in the next 48 hours are done now (they would come anyway — the free time of the computer is not lost)
+  if (items.length < free && runningJobs + queuedJobs < slots) { const seen = new Set(items.map((y) => y.k)); items = items.concat(cf.candidates(400, { ahead: 48 * 36e5 }).filter((x) => !busy.has(x.k) && !seen.has(x.k))).slice(0, Math.max(free, 1) * 5); }
+  if (!items.length) return;
   const per = Math.max(1, Math.min(20, Math.ceil(items.length / free)));
   for (let i = 0; i < items.length; i += per) await coord.enqueue('codes.web', webPayload(items.slice(i, i + per), { origin: 'automatic', kind: 'auto', reason: 'συνεχής έρευνα όσων μένουν' }), { dedupKey: 'codes.web:' + items[i].k + ':' + Date.now(), auto: true, priority: 0 });
 }

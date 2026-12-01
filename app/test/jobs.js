@@ -154,6 +154,28 @@ function shop(n, tag) {
     let saved = null, stop = false;
     const first = await sm.sync(c, null, { want, budget: 10, gap: 0, cancelled: () => stop, onProgress: (d) => { if (d >= 2) stop = true; }, save: async (x) => { saved = x; } });
     ok(first.opened >= 2 && first.opened < 6 && first.products.length === first.opened, 'stopped in the middle: the pages read so far are kept (the run can go on later)', JSON.stringify([first.opened, first.products.length]));
+    // (1/12 «optics-trade 606/2.500 σε 13′ με έναν εργάτη») a shop that answers fast and clean is read faster (up to 3
+    // pages in flight, a shorter gap); one 429 brings it back to one page at the polite gap — the run goes on
+    {
+      const many = Array.from({ length: 70 }, (_, i) => 'sakidio-test-' + i);
+      let tooMany = 0, inFlight = 0, peak = 0;
+      const fast = http.createServer((req, res) => {
+        const host = 'http://127.0.0.1:' + fast.address().port;
+        if (req.url === '/sitemap.xml') { res.writeHead(200, { 'Content-Type': 'application/xml' }); return res.end('<?xml version="1.0"?><urlset>' + many.map((n) => `<url><loc>${host}/el/${n}</loc></url>`).join('') + '</urlset>'); }
+        const slug = req.url.split('/').pop();
+        if (slug === 'sakidio-test-40' && !tooMany++) { res.writeHead(429); return res.end('slow down'); }
+        inFlight++; peak = Math.max(peak, inFlight);
+        setTimeout(() => { inFlight--; res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(page(slug)); }, 120);
+      });
+      await new Promise((r) => fast.listen(0, '127.0.0.1', r));
+      process.env.SFK_SITEMAP_MIN_GAP = '40';
+      const t0 = Date.now();
+      const sf = await sm.sync({ id: 'fast', name: 'fast', url: 'http://127.0.0.1:' + fast.address().port, kind: 'sitemap', sitemaps: ['http://127.0.0.1:' + fast.address().port + '/sitemap.xml'] }, null, { budget: 70, gap: 160 });
+      const ms = Date.now() - t0;
+      delete process.env.SFK_SITEMAP_MIN_GAP;
+      fast.close();
+      ok(sf.opened === 70 && peak >= 2 && sf.products.length >= 68, 'κατάστημα που απαντά γρήγορα: έως 3 σελίδες μαζί (όχι μία-μία) — και ένα 429 στη μέση δεν σταματά την ανάγνωση', JSON.stringify({ opened: sf.opened, peak, products: sf.products.length, ms }));
+    }
     // a product taken off the shop's site map leaves the catalog
     names.splice(names.indexOf('gantia-mechanix-m-pact'), 1);
     st = await sm.sync(c, st, { want, budget: 10, gap: 0 });

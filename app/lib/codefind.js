@@ -199,7 +199,8 @@ const RESEARCH_VERSION = 2;
 //  25–28/11 without «rv» already followed them: not «old» — seen 28/11: 4.826 «old» was nearly the whole catalog)
 const RULES_FROM = Date.parse('2026-11-25T00:00:00Z');
 const oldRules = (prev) => !!(prev && prev.status && (Number(prev.rv) || 1) < RESEARCH_VERSION && (Number(prev.rv) || 1) < 2 && new Date(prev.runAt || prev.at || 0).getTime() < RULES_FROM);
-function candidates(limit) {
+function candidates(limit, opts) {
+  const ahead = Math.max(0, Number((opts || {}).ahead) || 0); // (1/12) idle computer: what is due in the next hours, now
   const catalog = require('./catalog');
   const L = catalog.links();
   const d = data();
@@ -218,7 +219,7 @@ function candidates(limit) {
       const left = prev && prev.status ? openNeeds(needs, prev.hits) : needs;
       if (!left.length) continue;
       const old = oldRules(prev) && now - new Date(prev.at || 0).getTime() > 864e5;
-      if (dueAt(prev) > now && !old) continue;
+      if (dueAt(prev) > now + ahead && !old) continue;
       const score = left.reduce((a, n) => a + WEIGHT[n], 0) + (prev ? 0 : 3) + (p.inStock !== false ? 1 : 0) - (old && dueAt(prev) > now ? 1 : 0);
       out.push(Object.assign(itemOf(site, p, prev, left), { rank: Math.min(...left.map((x) => ORDER[x])), score }));
       if (limit && out.length > limit * 4) break; // enough to choose from (never the whole catalog in memory twice)

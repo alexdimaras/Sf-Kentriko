@@ -198,6 +198,7 @@ W('settings', { firstRunDone: true });
       ST.save({ localAI: Object.assign({}, ST.all().localAI, { enabled: false }) });
       store.write(SH.KEY, { kinds: {} });
     }
+    ok(SH.clean({ consistent: 'false', why: 'x' }).consistent === false && SH.clean({ 'συνεπής': 'ναι' }).consistent === true && SH.clean({ foo: { a: 1 } }) === null, 'απάντηση μικρού μοντέλου «"false"» / «ναι» / ελληνικό κλειδί: διαβάζεται (πριν: «δεν έδωσε έγκυρη δομημένη απάντηση»)');
     const pv = byName('POWERBANK TRACER 30000MAH 2A ΜΑΥΡΟ');
     FX.setManual('sf', pv.id, 'name', 'ΜΠΟΥΦΑΝ TRACER 30000MAH 2A ΜΑΥΡΟ', 'alex'); // a slip: a power bank titled as a jacket
     const keep = { a: LA.askJson, m: LA.modelFor }; const asked = [];

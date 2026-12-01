@@ -28,7 +28,14 @@ function waiting(why) { store.update(KEY, { kinds: {} }, (d) => { d.waiting = { 
 
 // ---------- 2. the approved titles against their product ----------
 const SCHEMA = { type: 'object', properties: { consistent: { type: 'boolean' }, why: { type: 'string' } }, required: ['consistent', 'why'] };
-const clean = (o) => (o && typeof o.consistent === 'boolean' ? { consistent: o.consistent, why: String(o.why || '').slice(0, 200) } : null);
+// (1/12 «δεν έδωσε έγκυρη δομημένη απάντηση») a small model may write "true" as text, «ναι» / «όχι», or name the key in Greek
+const yesNo = (v) => (typeof v === 'boolean' ? v : /^(true|yes|ναι|σωστ|συνεπ)/i.test(String(v || '').trim()) ? true : /^(false|no|όχι|οχι|λάθος|ασυνεπ)/i.test(String(v || '').trim()) ? false : null);
+const clean = (o) => {
+  if (!o || typeof o !== 'object') return null;
+  const key = ['consistent', 'συνεπής', 'συνεπες', 'ok', 'same', 'answer'].find((k) => k in o) || Object.keys(o).find((k) => yesNo(o[k]) !== null && typeof o[k] !== 'object');
+  const v = key ? yesNo(o[key]) : null;
+  return v === null ? null : { consistent: v, why: String(o.why || o.reason || o.αιτία || o.γιατί || '').slice(0, 200) };
+};
 function reviewPool() {
   const fixes = require('./fixes');
   const done = (store.read(REVIEW, null) || {}).items || {};
@@ -195,4 +202,4 @@ function view() {
     kinds: KINDS.map((k) => Object.assign({ id: k.id, label: k.label, what: k.what }, (d.kinds || {})[k.id] || {})) };
 }
 
-module.exports = { runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };
+module.exports = { clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };

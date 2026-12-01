@@ -251,7 +251,7 @@ async function ask(prompt, opts) {
   if (!c.enabled && !o.force) throw aiError('disabled', 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI: «Ενεργό»).');
   const model = o.model || (await modelFor(o.task || 'text'));
   const t0 = Date.now();
-  const body = require('./aimodels').bodyFor(model, Object.assign({ model, prompt, stream: false, keep_alive: '15m', options: { temperature: o.temperature == null ? 0.3 : o.temperature, num_ctx: NUM_CTX, num_predict: o.maxTokens || 1200 } }, o.format ? { format: o.format } : {}, o.system ? { system: o.system } : {}, Array.isArray(o.imageUrls) && o.imageUrls.length ? { imageUrls: o.imageUrls.slice(0, 4) } : {}));
+  const body = require('./aimodels').bodyFor(model, Object.assign({ model, prompt, stream: false, keep_alive: '15m', options: { temperature: o.temperature == null ? 0.3 : o.temperature, num_ctx: o.numCtx || (Array.isArray(o.imageUrls) && o.imageUrls.length ? Math.max(NUM_CTX, 8192) : NUM_CTX), num_predict: o.maxTokens || 1200 } }, o.format ? { format: o.format } : {}, o.system ? { system: o.system } : {}, Array.isArray(o.imageUrls) && o.imageUrls.length ? { imageUrls: o.imageUrls.slice(0, 4) } : {}));
   let r;
   try { r = await call('/api/generate', body, o.timeout || GEN_TIMEOUT, { model }); } catch (e) {
     // (into the program's log: which model, what went wrong — the test of «Σύστημα» says the same in words)
@@ -288,15 +288,18 @@ function logUse(task, a) {
 async function askJson(prompt, schema, validate, opts) {
   const o = Object.assign({ temperature: 0, maxTokens: 500 }, opts || {});
   let last = null, tries = 0;
-  for (const fmt of [schema, schema, 'json']) {
+  // (1/12: «gemma3:4b δεν έδωσε απάντηση» / «δεν έδωσε έγκυρη δομημένη απάντηση») a strict schema first; then plain
+  // JSON; then no format at all and the JSON taken out of the text — a model that answers empty or loosely to a schema
+  // (some do with images) still gives its answer
+  for (const fmt of [schema, 'json', '']) {
     tries++;
     let a;
-    try { a = await ask(prompt, Object.assign({}, o, { format: fmt })); } catch (e) {
-      if (/format|schema|invalid/i.test(e.message) && fmt !== 'json') { last = e; continue; }
+    try { a = await ask(prompt, Object.assign({}, o, { format: fmt || undefined, quietLog: fmt !== '' ? true : o.quietLog })); } catch (e) {
+      if ((/format|schema|invalid/i.test(e.message) || e.code === 'empty') && fmt !== '') { last = e; continue; }
       throw e;
     }
     let obj = null;
-    try { obj = JSON.parse(a.text.replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch (_) { obj = null; }
+    try { obj = JSON.parse(a.text.replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch (_) { const m = String(a.text).match(/\{[\s\S]*\}/); try { obj = m ? JSON.parse(m[0]) : null; } catch (__) { obj = null; } }
     const clean = obj && validate ? validate(obj) : obj;
     if (clean) return Object.assign({ data: clean, tries }, a);
     last = aiError('bad_json', 'Το AI δεν έδωσε έγκυρη δομημένη απάντηση.');

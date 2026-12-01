@@ -276,27 +276,53 @@ async function sync(c, prev, opts) {
     const products = [...byUrl.values()];
     return { products, pages, sitemaps: maps, mapUrls: seen, wanted: wanted.size, left: Math.max(0, queue.length - opened), opened, found, count: products.length, mapWhole: whole };
   }
-  for (const u of todo) {
-    if (stopped()) break;
-    // one shop never holds the research for long: what is left is read at the next run (nothing is lost)
-    if (Date.now() - t0 > o.maxMs) break;
-    o.onProgress && o.onProgress(opened, todo.length, '');
+  // (1/12 «optics-trade: 606/2.500 σε 13′ με έναν εργάτη — δεν θα ήταν πιο χρήσιμο να δουλεύουν όλοι;») ONE shop is read by
+  // one worker on purpose (two would double the hits on it), but at a pace that FOLLOWS the shop: it starts at the polite
+  // gap; while the shop answers fast and clean (25 pages in a row < 1,5″) it goes to 2, then 3 pages in flight and a
+  // shorter gap (never under 0,6″); the first sign of strain (429 / 503 / a slow answer) brings it back to one at the
+  // polite gap for the rest of this run. A second 429 ends the run as before (what was read is kept).
+  const baseGap = Math.max(0, Number(o.gap) || 0), minGap = Math.min(baseGap, Math.max(Number(process.env.SFK_SITEMAP_MIN_GAP) || 600, Math.round(baseGap / 2)));
+  const pace0 = { lanes: 1, gap: baseGap, good: 0, calm: false, strained: 0 };
+  let idx = 0, fatal = null, over = false;
+  const ended = () => over || !!fatal || idx >= todo.length || Date.now() - t0 > o.maxMs || stopped();
+  const strain = () => { pace0.lanes = 1; pace0.gap = baseGap; pace0.good = 0; pace0.calm = true; pace0.strained++; };
+  const one = async (u) => {
+    const t1 = Date.now();
     try {
-      const r = await http.get(u, { gap: o.gap, timeout: 40000, retries: 1, signal: o.signal, headers: o.headers });
+      const r = await http.get(u, { gap: pace0.gap, timeout: 40000, retries: 1, signal: o.signal, headers: o.headers });
+      const ms = Date.now() - t1;
       const p = productOf(r.text, u);
       const at = U.nowIso();
       pages[u] = { lm: wanted.get(u) || '', at, ok: !!p };
       if (p) { p.t = at; p.id = u; byUrl.set(u, JSON.parse(JSON.stringify(p))); found++; } else byUrl.delete(u);
       errors = 0;
+      if (ms > 4000) strain();
+      else if (!pace0.calm && ms < 1500 && ++pace0.good >= 25 && pace0.lanes < 3) { pace0.lanes++; pace0.gap = Math.max(minGap, Math.round(pace0.gap * 0.7)); pace0.good = 0; }
     } catch (e) {
-      if (e && e.cancelled) break;
+      if (e && e.cancelled) { fatal = fatal || 'cancelled'; return; }
       // a page that is gone is not asked for again until the shop changes it; a block ends this run (politely)
       if (e.status === 404 || e.status === 410) { pages[u] = { lm: wanted.get(u) || '', at: U.nowIso(), ok: false }; byUrl.delete(u); }
-      else if (++errors >= 5 || e.status === 403 || e.status === 429) { opened++; if (o.save) await o.save(state()); throw new Error(`${U.hostOf(base)}: σταμάτησε μετά από ${opened} σελίδες (${e.message})`); }
+      else if ((e.status === 429 || e.status === 503) && pace0.strained < 1) strain();
+      else if (++errors >= 5 || e.status === 403 || e.status === 429) { fatal = fatal || e; }
     }
-    opened++;
-    if (o.save && Date.now() - lastSave > 20000) { await o.save(state()); lastSave = Date.now(); }
-  }
+  };
+  const lane = async (n) => {
+    while (!ended()) {
+      if (n >= pace0.lanes) { await new Promise((x) => setTimeout(x, 300)); continue; }
+      if (stopped()) { fatal = fatal || 'cancelled'; break; }
+      // one shop never holds the research for long: what is left is read at the next run (nothing is lost)
+      if (Date.now() - t0 > o.maxMs) break;
+      const u = todo[idx++];
+      o.onProgress && o.onProgress(opened, todo.length, '');
+      await one(u);
+      opened++;
+      if (o.save && Date.now() - lastSave > 20000) { lastSave = Date.now(); await o.save(state()); }
+    }
+  };
+  // lane 0 always; lanes 1–2 wait until the shop has shown it can take them (and stop when it cannot)
+  const later = (n) => (async () => { while (!ended()) { if (pace0.lanes > n) return lane(n); await new Promise((x) => setTimeout(x, 500)); } })();
+  await Promise.all([lane(0).finally(() => { over = true; }), later(1), later(2)]);
+  if (fatal && fatal !== 'cancelled') { if (o.save) await o.save(state()); throw new Error(`${U.hostOf(base)}: σταμάτησε μετά από ${opened} σελίδες (${fatal.message || fatal}).`); }
   o.onProgress && o.onProgress(opened, todo.length, '');
   return state();
 }
