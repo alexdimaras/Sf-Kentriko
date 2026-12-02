@@ -70,35 +70,65 @@ function promptOf(c, p) {
 Απάντησε JSON: {"consistent": true|false, "why": "έως 12 λέξεις στα ελληνικά"}`;
 }
 async function reviewRound(n, onStep) {
+  rereadReviews();
   const pool = reviewPool();
   const out = { looked: 0, doubt: 0, left: pool.length, model: '' };
   if (!pool.length) return out;
   const localai = require('./localai');
   const catalog = require('./catalog');
+  const AP = require('./aipool');
   const model = await localai.modelFor('review').catch(() => '');
   out.model = model;
-  let fails = 0;
-  for (const c of pool.slice(0, n || 10)) {
-    if (!(cur && cur.by === 'button') && deps && deps.allowed && !deps.allowed()) break; // (a person pressed the button: it runs)
+  let fails = 0, seen = 0;
+  const batch = pool.slice(0, n || 10);
+  const share = AP.sharer();
+  // (2/12 «ταχύτητα») two questions at a time to Ollama; the SAME question (same title, categories, brand) asked once
+  await AP.pool(batch, async (c) => {
     const p = catalog.byId(c.site).get(Number(c.pid));
-    if (!p) continue;
-    if (onStep) onStep((out.looked || 0) + (out.unclear || 0), Math.min(pool.length, n || 10), c.to);
+    if (!p) return;
+    if (onStep) onStep(seen++, batch.length, c.to);
+    const prompt = promptOf(c, p);
     let r = null;
-    try { r = await localai.askJson(promptOf(c, p), SCHEMA, clean, { task: 'review', model: model || undefined, maxTokens: 400 }); fails = 0; } catch (e) {
+    try { r = await share.ask(prompt, () => localai.askJson(prompt, SCHEMA, clean, { task: 'review', model: model || undefined, maxTokens: 400 })); fails = 0; } catch (e) {
       // (1/12: 0 of 3.253 — ONE title the model could not answer stopped every batch, and came first again each time)
       // an unclear answer: that title is set aside as «unclear» and the batch goes on; the AI down / 3 in a row → stop
-      if (!(e && e.code === 'bad_json') || ++fails >= 3) { out.error = e.message; break; }
+      if (!(e && e.code === 'bad_json') || ++fails >= 3) { out.error = e.message; e.fatal = true; throw e; }
       out.unclear = (out.unclear || 0) + 1;
-      store.update(REVIEW, {}, (d) => { d.items = d.items || {}; d.items[c.id] = { hash: hashOf(c), ok: null, unclear: true, why: 'Το AI δεν απάντησε καθαρά.', model, at: U.nowIso() }; return d; });
-      continue;
+      store.update(REVIEW, {}, (d) => { d.items = d.items || {}; d.items[c.id] = Object.assign(AP.meta('review', { model, text: e.said || '' }, REVIEW_V), { hash: hashOf(c), ok: null, unclear: true, why: 'Το AI δεν απάντησε καθαρά.', at: U.nowIso() }); return d; });
+      return;
     }
     out.looked++;
     if (r && r.data && !r.data.consistent) out.doubt++;
-    store.update(REVIEW, {}, (d) => { d.items = d.items || {}; d.items[c.id] = { v: REVIEW_V, hash: hashOf(c), ok: r && r.data ? r.data.consistent : null, why: r && r.data ? r.data.why : '', model: r ? r.model || model : model, at: U.nowIso() }; const ks = Object.keys(d.items); if (ks.length > 20000) for (const k of ks.slice(0, ks.length - 20000)) delete d.items[k]; return d; });
-  }
+    store.update(REVIEW, {}, (d) => { d.items = d.items || {}; d.items[c.id] = Object.assign(AP.meta('review', r, REVIEW_V), { hash: hashOf(c), ok: r && r.data ? r.data.consistent : null, why: r && r.data ? r.data.why : '', model: r ? r.model || model : model, at: U.nowIso() }); const ks = Object.keys(d.items); if (ks.length > 20000) for (const k of ks.slice(0, ks.length - 20000)) delete d.items[k]; return d; });
+  }, { stop: () => !(cur && cur.by === 'button') && deps && deps.allowed && !deps.allowed() }); // (a person pressed the button: it runs)
+  AP.count('review', share.shared, 'shared');
+  out.shared = share.shared;
   out.left = Math.max(0, pool.length - out.looked - (out.unclear || 0));
   if (out.doubt) try { require('./fixes').invalidate(); } catch (_) { /* fine */ }
   return out;
+}
+/**
+ * (2/12 «αξιοποίηση των δεδομένων») an answer kept with its raw text but read with an older reading is read again from
+ * that text — the AI is not asked again. Returns how many were re-read.
+ */
+function rereadReviews() {
+  const d0 = store.read(REVIEW, null) || {};
+  const old = Object.entries(d0.items || {}).filter(([, x]) => x && x.raw && !(x.v >= REVIEW_V));
+  if (!old.length) return 0;
+  const localai = require('./localai');
+  let n = 0;
+  store.update(REVIEW, {}, (d) => {
+    for (const [id] of old) {
+      const x = d.items[id];
+      const r = clean(localai.parseLoose(x.raw));
+      if (!r) continue;
+      d.items[id] = Object.assign({}, x, { v: REVIEW_V, ok: r.consistent, why: r.why || x.why, unclear: undefined, reread: U.nowIso() });
+      n++;
+    }
+    return d;
+  });
+  require('./aipool').count('review', n, 'reread');
+  return n;
 }
 /** What the AI said about an approved title (for fixes.compute): { ok, why, model, at } when it is still the same title. */
 // (2/12: «ενώ συμφωνεί με το αποτέλεσμά μου δείχνει διαφωνία») answers read before 1/12 could be «Όχι αντίφαση» taken as
@@ -289,4 +319,4 @@ function view() {
     kinds: KINDS.map((k) => Object.assign({ id: k.id, label: k.label, what: k.what }, (d.kinds || {})[k.id] || {})) };
 }
 
-module.exports = { current, startKind, startAll, stopAll, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };
+module.exports = { rereadReviews, current, startKind, startAll, stopAll, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };

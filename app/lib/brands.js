@@ -51,6 +51,8 @@ const SEED = [
   { canon: 'MECHANIX WEAR', names: [['MECHANIX', 'alias']], conf: 0.99, sources: ['https://www.mechanix.com/'] },
   { canon: 'NITECORE', names: [['NITECORE USA', 'distributor'], ['NITE CORE', 'alias']], conf: 0.97, sources: ['https://flashlight.nitecore.com/'] },
   { canon: 'CONDOR', names: [['CONDOR OUTDOOR', 'alias']], conf: 0.95, sources: ['https://www.condoroutdoor.com/'] },
+  // (2/12) a brand of many of our products (K-codes): known by name only — the relation to any other brand is NOT assumed
+  { canon: 'PENTAGON', names: [['PENTAGON TACTICAL', 'alias']], conf: 0.85, sources: [], note: 'Μάρκα πολλών προϊόντων των δύο καταλόγων (κωδικοί K/D). Καμία σχέση με CONDOR ή άλλη μάρκα.' },
   { canon: 'HECKLER & KOCH', names: [['H&K', 'abbr'], ['HK', 'abbr']], conf: 0.97, sources: ['https://www.heckler-koch.com/'] },
   { canon: 'TASMANIAN TIGER', names: [['TT', 'abbr']], conf: 0.9, sources: ['https://www.tasmaniantiger.info/'] },
   { canon: 'SMITH & WESSON', names: [['S&W', 'abbr']], conf: 0.97, sources: ['https://www.smith-wesson.com/'] },

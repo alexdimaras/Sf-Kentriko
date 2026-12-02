@@ -1285,3 +1285,23 @@ html.lb-open, html.lb-open body { overflow: hidden; }
 .dis-side.ai { background: var(--signal-soft); }
 .dis-ask { grid-column: 1 / -1; font-size: 13px; color: var(--ink-2); }
 @media (max-width: 520px) { .dis-box { grid-template-columns: 1fr; } }
+
+/* (2/12) Κατανόηση Καταστημάτων */
+.si-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+@media (max-width: 520px) { .si-grid { grid-template-columns: 1fr 1fr; } .si-kv b { font-size: 15.5px; } }
+.si-kv { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: var(--r-s); background: var(--surface); min-width: 0; }
+.si-kv span { font-size: 12.5px; } .si-kv b { font-size: 17px; overflow-wrap: anywhere; }
+.si-kv.warn b { color: var(--amber); } .si-kv.crit b { color: var(--signal); }
+.si-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 10px; align-items: start; }
+.si-treebox { max-height: 70vh; overflow: auto; }
+.si-tree > summary { cursor: pointer; padding: 2px 0; }
+.si-leaf { padding: 2px 0 2px 16px; }
+.si-node.empty { color: var(--ink-3); }
+.si-dims { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; }
+.si-dim { display: flex; gap: 8px; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: var(--r-s); }
+.si-dim.ok { border-color: color-mix(in srgb, var(--ok) 40%, var(--line-2)); } .si-dim.crit { border-color: color-mix(in srgb, var(--signal) 45%, var(--line-2)); background: color-mix(in srgb, var(--signal-soft) 50%, transparent); } .si-dim.warn { border-color: color-mix(in srgb, var(--amber) 40%, var(--line-2)); }
+.si-mark { font-weight: 800; width: 16px; flex: none; }
+.si-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px; }
+.si-fact { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: var(--r-s); min-width: 0; }
+.si-fact-h { display: flex; justify-content: space-between; gap: 6px; align-items: center; font-size: 12.5px; }
+@media (max-width: 900px) { .si-split { grid-template-columns: 1fr; } .si-treebox { max-height: 50vh; } }

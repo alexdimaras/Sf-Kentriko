@@ -137,6 +137,8 @@
           h('td', null, c.inStock === false ? h('span', { class: 'faint' }, 'εξαντλημένο') : c.inStock === true || c.manual ? 'διαθέσιμο' : h('span', { class: 'faint' }, 'άγνωστο')),
           h('td', null, h('span', { class: 'pill ' + FLAG[f][1] }, FLAG[f][0]), confPill(c), c.note && f !== 'used' ? h('div', { class: 'hint', style: { margin: '2px 0 0' } }, c.note) : null),
           h('td', null, h('div', { class: 'row tight', style: { flexWrap: 'nowrap', justifyContent: 'flex-end' } }, c.url ? h('button', { class: 'x', title: 'Άνοιγμα της σελίδας τους', onclick: () => App.openUrl(c.url) }, icon('ext')) : null,
+            // (2/12) «Γιατί το αναγνώρισα»: μάρκα, μοντέλο, κωδικός, EAN, είδος, χρώμα, μέγεθος, ποσότητα — ένα-ένα
+            ctx && ctx.id && c.url && !c.manual && App.explainMatch ? h('button', { class: 'btn sm ghost', title: 'Γιατί το αναγνώρισα (ή όχι): κάθε στοιχείο χωριστά', onclick: () => App.explainMatch(ctx.site + ':' + ctx.id, c.url) }, 'Γιατί;') : null,
             ctx && !c.manual && c.match !== 'exact' && !c.ignored ? h('button', { class: 'btn sm', title: 'Είναι το ίδιο προϊόν: να μετράει στην τιμή', onclick: () => decide(ctx, c.url, 'yes') }, icon('check'), 'Ίδιο') : null,
             ctx && c.flag === 'newshop' ? h('button', { class: 'btn sm', title: 'Είναι πραγματικό κατάστημα: οι τιμές του να μετράνε (για όλα τα προϊόντα)', onclick: () => App.POST('/api/codes/shop', { host: c.shop, answer: 'approve' }).then(() => ctx.refresh && ctx.refresh()).catch(App.fail) }, icon('check'), 'Έγκριση καταστήματος') : null,
             ctx && !c.ignored ? h('button', { class: 'btn sm ghost', title: 'Δεν είναι το ίδιο προϊόν / να μη μετράει', onclick: () => decide(ctx, c.url, 'no') }, icon('x'), 'Όχι') : null,
@@ -342,7 +344,8 @@
         h('div', { class: 'row tight', style: { marginTop: '10px' } },
           btn('Ίδιο προϊόν', { cls: 'primary', icon: 'check' }, () => answer('yes')),
           btn('Όχι, άλλο', { icon: 'x' }, () => answer('no')),
-          c.url ? btn('Η σελίδα τους', { cls: 'ghost', icon: 'ext' }, () => App.openUrl(c.url)) : null));
+          c.url ? btn('Η σελίδα τους', { cls: 'ghost', icon: 'ext' }, () => App.openUrl(c.url)) : null,
+          c.url && App.explainMatch ? btn('Γιατί;', { cls: 'ghost' }, () => App.explainMatch(site + ':' + r.id, c.url)) : null));
       function answer(a) { POST('/api/market/decide', { site, id: r.id, url: c.url, answer: a }).then(() => { el.classList.add('done'); setTimeout(() => el.remove(), 180); }).catch(fail); }
       el.answer = answer;
       return el;

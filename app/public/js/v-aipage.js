@@ -130,6 +130,18 @@
         if ((log.items || []).length) c.appendChild(h('details', { class: 'lv-more' }, h('summary', null, `Οι τελευταίες ${log.items.length} ερωτήσεις`),
           h('ul', { class: 'lv-steps' }, log.items.slice(0, 30).map((x) => h('li', { class: 'lv-st ai' }, h('span', { class: 'lv-st-t' }, h('b', null, TASK[x.task] || x.task), ` · ${x.model || ''} · ${sec(x.ms || 0)}${x.ok === false ? ' · απέτυχε' : ''} · `, h('span', { class: 'faint' }, fmt.ago(x.at))))))));
         results.appendChild(c);
+        // (2/12 «διασφάλισε την αποθήκευση και αξιοποίηση των δεδομένων από τα AI με ρόλους») what is kept, by whom
+        const mem = h('div', { class: 'panel' }, h('h2', { style: { margin: '0 0 6px' } }, 'Τι κρατά το AI (μνήμη)'));
+        results.appendChild(mem);
+        GET('/api/ai/memory').then((m) => {
+          if (!mem.isConnected) return;
+          mem.appendChild(h('p', { class: 'faint', style: { margin: '0 0 6px' } }, m.text));
+          if (!m.db.enabled) mem.appendChild(h('div', { class: 'note warn' }, 'Η βάση δεδομένων δεν είναι ρυθμισμένη εδώ: οι απαντήσεις μένουν στον φάκελο του προγράμματος (και στα αντίγραφα).'));
+          mem.appendChild(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['Περιοχή', 'Απαντήσεις', 'Σε χρήση', 'Ποιος απάντησε (ρόλος · μοντέλο)', 'Μέγεθος', 'Τελευταία'].map((x) => h('th', null, x)))),
+            h('tbody', null, m.areas.map((a) => h('tr', null, h('td', null, a.label), h('td', null, fmt.num(a.n)), h('td', null, fmt.num(a.used), a.errors ? h('span', { class: 'faint' }, ` · ${fmt.num(a.errors)} ασαφείς`) : null),
+              h('td', { class: 'faint', style: { fontSize: '12.5px' } }, a.by.slice(0, 3).map((x) => `${x.roleLabel} · ${x.model} (${fmt.num(x.n)})`).join(', ') || '—'), h('td', null, a.kb + ' KB'), h('td', null, a.last ? fmt.ago(a.last) : '—')))))));
+          mem.appendChild(h('p', { class: 'faint', style: { margin: '6px 0 0', fontSize: '12.5px' } }, 'Κάθε απάντηση κρατά τον ρόλο, το μοντέλο και το κείμενό της: αν αλλάξει ο τρόπος ανάγνωσης, ξαναδιαβάζεται χωρίς νέα ερώτηση. Η ίδια ερώτηση δεν γίνεται δύο φορές. Το AI ποτέ δεν εγκρίνει μόνο του.'));
+        }).catch((e) => mem.appendChild(h('p', { class: 'faint' }, e.message)));
       };
       await drawResults();
 

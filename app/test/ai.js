@@ -598,6 +598,37 @@ function fakeOllama(state) {
     ok(/presence\.setWhen\(h\.when\)/.test(wsrc) && /getWhen\(\)\.full \? 'boost'/.test(wsrc), 'the computer takes them every 15″; «always full» = the strongest profile');
   }
 
+  section('(2/12) Ταχύτητα και μνήμη του AI: δύο-δύο, ίδια ερώτηση μία φορά, ξαναδιάβασμα χωρίς ερώτηση');
+  {
+    const AP = require(APP + '/lib/aipool');
+    let live = 0, peak = 0;
+    const t0 = Date.now();
+    const res = await AP.pool([1, 2, 3, 4, 5, 6], async (x) => { live++; peak = Math.max(peak, live); await new Promise((r) => setTimeout(r, 60)); live--; return x * 2; }, { parallel: 2 });
+    ok(peak === 2 && res.join() === '2,4,6,8,10,12' && Date.now() - t0 < 330, 'δύο ερωτήσεις ταυτόχρονα, οι απαντήσεις στη σειρά τους (6 × 60 ms σε ~180 ms)', `${peak} ${Date.now() - t0}`);
+    let started = 0;
+    await AP.pool([1, 2, 3, 4, 5], async (x) => { started++; if (x === 2) throw Object.assign(new Error('AI κάτω'), { fatal: true }); await new Promise((r) => setTimeout(r, 20)); }, { parallel: 2 });
+    ok(started <= 3, 'σφάλμα «το AI δεν απαντά»: καμία νέα ερώτηση δεν ξεκινά', String(started));
+    let stops = 0;
+    await AP.pool([1, 2, 3, 4], async () => { stops++; }, { parallel: 1, stop: () => stops >= 2 });
+    ok(stops === 2, 'σταματά όταν πρέπει (π.χ. ο χρήστης δουλεύει στο PC)');
+    const sh = AP.sharer(); let asked = 0;
+    const q = () => sh.ask('ίδιο κείμενο', async () => { asked++; return { data: 1 }; });
+    await Promise.all([q(), q(), q()]);
+    ok(asked === 1 && sh.shared === 2, 'η ίδια ερώτηση σε μία παρτίδα ρωτιέται ΜΙΑ φορά', `${asked} ${sh.shared}`);
+    const m = AP.meta('review', { model: 'qwen2.5:3b', text: '{"consistent": true,   "why": "οκ"}', ms: 900 }, 2);
+    ok(m.role === 'fast' && m.model === 'qwen2.5:3b' && m.v === 2 && m.raw === '{"consistent": true, "why": "οκ"}', 'κάθε απάντηση κρατά ρόλο, μοντέλο, έκδοση ανάγνωσης και το κείμενό της', JSON.stringify(m));
+    const SH = require(APP + '/lib/aishift');
+    const store = require(APP + '/lib/store');
+    store.write(SH.REVIEW, { items: { 'x:1': { hash: 'a', ok: false, raw: '{"answer": "Όχι, δεν υπάρχει αντίφαση"}', model: 'qwen2.5:3b', at: '2026-12-01T00:00:00Z' }, 'x:2': { hash: 'b', ok: false, model: 'm', at: '2026-12-01T00:00:00Z' } } });
+    const n = SH.rereadReviews();
+    const it = store.read(SH.REVIEW).items;
+    ok(n === 1 && it['x:1'].ok === true && it['x:1'].v === 2 && !(it['x:2'].v >= 2), 'παλιά απάντηση με το κείμενό της: ξαναδιαβάζεται σωστά ΧΩΡΙΣ νέα ερώτηση· χωρίς κείμενο → θα ξαναρωτηθεί', JSON.stringify(it));
+    const mem = AP.memory();
+    const rv = mem.areas.find((a) => a.id === 'review');
+    ok(rv && rv.n === 2 && rv.raw === 1 && rv.used === 1 && rv.by[0].roleLabel && mem.saved >= 1 && /απαντήσεις του AI φυλαγμένες/.test(mem.text), '«Τι κρατά το AI»: πόσες, ποιος ρόλος/μοντέλο, πόσες σε χρήση, πόσες ερωτήσεις γλιτώθηκαν', JSON.stringify(rv));
+    store.write(SH.REVIEW, { items: {} });
+  }
+
   ol.srv.close();
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }

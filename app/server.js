@@ -972,6 +972,30 @@ const routes = {
   },
   'GET /api/research/learned-sites': () => require('./lib/codefind').hostAdvice().view.slice(0, 300),
   // (1/12) in the background: the screen follows it in the bar (never a page that waits minutes)
+  // ---- (2/12) Κατανόηση Καταστημάτων + Product Intelligence: read only, nothing is written to the shops ----
+  'GET /api/sites/profile': (q) => { const site = q.site === 'st' ? 'st' : 'sf'; return require('./lib/siteprofile').view(site); },
+  'POST /api/sites/analyze': (b) => { const site = b.site === 'st' ? 'st' : 'sf'; return jobs.start('siteprofile-' + site, 'Ανάλυση ιστοσελίδας ' + (settings.all().sites[site] || {}).name, (job) => require('./lib/siteprofile').analyze(site, job)); },
+  'GET /api/sites/tree': (q) => require('./lib/siteprofile').tree(q.site === 'st' ? 'st' : 'sf'),
+  'GET /api/sites/category': (q) => require('./lib/siteprofile').category(q.site === 'st' ? 'st' : 'sf', q.id) || { none: true },
+  'GET /api/sites/brands': (q) => require('./lib/siteprofile').brands(q.site === 'st' ? 'st' : 'sf', q.q),
+  'GET /api/identity/product': (q) => {
+    const site = q.site === 'st' ? 'st' : 'sf';
+    const p = catalog.byId(site).get(Number(q.id));
+    if (!p) throw new Error('Δεν βρέθηκε το προϊόν.');
+    return require('./lib/identity').identityOf(p, site);
+  },
+  // «Γιατί το αναγνώρισα»: our product ⇄ one offer of the price research (by its address)
+  'GET /api/identity/match': (q) => {
+    const k = String(q.k || ''), [site, id] = k.split(':');
+    const p = catalog.byId(site === 'st' ? 'st' : 'sf').get(Number(id));
+    if (!p) throw new Error('Δεν βρέθηκε το προϊόν.');
+    const e = market.results()[k];
+    const c = e && (e.competitors || []).find((x) => x.url === q.url);
+    if (!c) throw new Error('Δεν βρέθηκε η προσφορά.');
+    return Object.assign(require('./lib/identity').explainMatch(p, { name: c.name || c.title || '', brand: c.brand || '', sku: c.sku || '', mpn: c.mpn || '', ean: c.ean || '', price: c.price, img: c.img || '', url: c.url }), { offer: { shop: c.shop, url: c.url, name: c.name || c.title || '', price: c.price } });
+  },
+  // (2/12) «Τι κρατά το AI»: οι φυλαγμένες απαντήσεις ανά ρόλο / μοντέλο, τι γλιτώθηκε, αν είναι στη βάση
+  'GET /api/ai/memory': () => require('./lib/aipool').memory(),
   'POST /api/ai/stop': () => { pulseCache.at = 0; return require('./lib/aishift').stopAll(); },
   'POST /api/ai/shift/now': async () => { const sh = require('./lib/aishift'); const c = sh.current(); if (c) return { running: true, text: `Το AI δουλεύει ήδη: ${c.label}` }; sh.tick().catch(() => {}); return { started: true, text: 'Ξεκίνησε μία παρτίδα της βάρδιας.' }; },
   'GET /api/assistant': (q) => require('./lib/assistant').history(q.n),

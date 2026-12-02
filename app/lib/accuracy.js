@@ -251,8 +251,8 @@ const sameOf = (v) => {
   return null;
 };
 async function aiJudge(r) {
-  const a = await require('./localai').askJson(aiPrompt(r), AI_SCHEMA, (o) => { const v = o && sameOf(o.same != null ? o.same : o.answer); return v ? { same: v, why: String(o.why || o.reason || o.γιατί || '').slice(0, 200) } : null; }, { maxTokens: 400 });
-  return { verdict: a.data.same, why: a.data.why, model: a.model || '' };
+  const a = await require('./localai').askJson(aiPrompt(r), AI_SCHEMA, (o) => { const v = o && sameOf(o.same != null ? o.same : o.answer); return v ? { same: v, why: String(o.why || o.reason || o.γιατί || '').slice(0, 200) } : null; }, { maxTokens: 400, task: 'learn' });
+  return { verdict: a.data.same, why: a.data.why, model: a.model || '', text: a.text || '', ms: a.ms };
 }
 /** One silent round: n random matches nobody (person or AI) judged → the AI's answers. Stops at the first AI error. */
 const AI_V = 2; // (2/12) answers read with the corrected reading
@@ -266,20 +266,23 @@ async function aiRound(n, opts) {
   const stale = (a) => a && a.verdict === 'no' && !(a.v >= AI_V);
   const pool = automatic().filter(({ k, c }) => (!ai0[k + '|' + c.url] || stale(ai0[k + '|' + c.url])) && !d0.items[k + '|' + c.url]);
   for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
-  let judged = 0, error = '', fails = 0;
+  let judged = 0, error = '', fails = 0, seen = 0;
   const batch = pool.slice(0, Math.max(1, Math.min(50, Number(n) || 15)));
-  for (const { k, c } of batch) {
-    if (o.onStep) o.onStep(judged, batch.length, c.name || c.url);
+  const AP = require('./aipool');
+  // (2/12 «ταχύτητα») two questions at a time to Ollama (it queues them if the card fits one)
+  await AP.pool(batch, async ({ k, c }) => {
+    if (o.onStep) o.onStep(seen++, batch.length, c.name || c.url);
     const [site, id] = k.split(':');
     const p = catalog.byId(site).get(Number(id));
-    if (!p) continue;
+    if (!p) return;
     let v;
     // (1/12) an unclear answer about ONE match: that one waits for a later round, the batch goes on; 3 in a row → stop
-    try { v = await judge(view(k, p, c)); fails = 0; } catch (e) { error = e.message || String(e); if (e && e.code === 'bad_json' && ++fails < 3) { error = ''; continue; } break; }
+    try { v = await judge(view(k, p, c)); fails = 0; } catch (e) { error = e.message || String(e); if (e && e.code === 'bad_json' && ++fails < 3) { error = ''; return; } e.fatal = true; throw e; }
     const id2 = k + '|' + c.url;
-    store.update(KEY, {}, (d) => { d.ai = d.ai || {}; d.ai[id2] = { v: AI_V, k, url: c.url, host: U.hostOf(c.url), verdict: v.verdict, why: v.why, model: v.model, at: U.nowIso(), prog: { match: c.match, how: c.how || '' } }; const ks = Object.keys(d.ai); if (ks.length > MAX) for (const x of ks.slice(0, ks.length - MAX)) delete d.ai[x]; return d; });
+    // (2/12) with the role, the model and the raw answer: a better reading later re-reads it, without asking again
+    store.update(KEY, {}, (d) => { d.ai = d.ai || {}; d.ai[id2] = Object.assign(AP.meta('learn', v, AI_V), { k, url: c.url, host: U.hostOf(c.url), verdict: v.verdict, why: v.why, model: v.model, at: U.nowIso(), prog: { match: c.match, how: c.how || '' } }); const ks = Object.keys(d.ai); if (ks.length > MAX) for (const x of ks.slice(0, ks.length - MAX)) delete d.ai[x]; return d; });
     judged++;
-  }
+  });
   changed();
   return { judged, error, left: Math.max(0, pool.length - judged) };
 }

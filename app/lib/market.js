@@ -121,12 +121,17 @@ const BRAND_SAME = { STURM: 'MILTEC', STURMMILTEC: 'MILTEC', MORA: 'MORAKNIV', '
 // (30/11) the brand registry first (lib/brands.js: aliases, abbreviations, misspellings, the maker of the brand)
 function brandCore(k) { const c = U.foldKey(k || '').replace(/[^A-Z0-9Α-Ω]/g, ''); const r = c && require('./brands').resolve(k); if (r && r.rel !== 'distributor') return r.key; return BRAND_SAME[c] || c; }
 /** MIL-TEC = Mil Tec = Miltec = Sturm Mil-Tec · MORAKNIV = Mora · 5.11 = 5.11 Tactical */
+const EMB = / (ΚΕΝΤΗΜΑ|ΚΕΝΤΗΜΕΝΟ|ΤΥΠΩΜΑ|ΤΥΠΩΜΕΝΟ|ΣΤΑΜΠΑ|ΛΟΓΟΤΥΠΟ|ΣΗΜΑ) /;
+const EMB_COMMON = new Set(['ΚΕΝΤΗΜΑ', 'ΚΕΝΤΗΜΕΝΟ', 'ΤΥΠΩΜΑ', 'ΤΥΠΩΜΕΝΟ', 'ΣΤΑΜΠΑ', 'ΛΟΓΟΤΥΠΟ', 'ΣΗΜΑ', 'ΖΑΚΕΤΑ', 'ΜΠΛΟΥΖΑ', 'ΜΠΛΟΥΖΑΚΙ', 'ΜΑΚΟ', 'ΚΑΠΕΛΟ', 'ΜΠΟΥΦΑΝ', 'ΦΟΥΤΕΡ', 'ΠΑΝΤΕΛΟΝΙ', 'ΓΙΛΕΚΟ', 'ΜΑΥΡΟ', 'ΜΑΥΡΗ', 'ΜΠΛΕ', 'ΧΑΚΙ', 'ΛΑΔΙ', 'ΓΚΡΙ', 'ΑΣΠΡΟ', 'ΛΕΥΚΟ', 'ΚΟΝΤΟΜΑΝΙΚΟ', 'ΜΑΚΡΥΜΑΝΙΚΟ', 'FLEECE']);
 function sameBrand(a, b) {
   const x = brandCore(a), y = brandCore(b);
   if (!x || !y) return false;
   // verified different companies (AMOMAX / EARMOR) are never «the same brand», whatever the spelling
   if (x !== y && require('./brands').distinct(a, b)) return false;
   if (x === y) return true;
+  // (2/12) two brands the registry knows as two DIFFERENT entries are never joined by spelling
+  const B = require('./brands'), ra = B.resolve(a), rb = B.resolve(b);
+  if (ra && rb && ra.canon !== rb.canon && !B.same(a, b, { maker: true })) return false;
   // one written inside the other (STURMMILTEC / MILTEC), long enough not to be a chance
   return Math.min(x.length, y.length) >= 4 && (x.includes(y) || y.includes(x));
 }
@@ -420,6 +425,25 @@ function compare(f, cand, cf) {
     const g = withTheirBrand(f, cand.b);
     if (g) { const r = compare(g, cand, cf); if (r && r.ev && r.match !== 'none') r.ev = r.ev.concat(['μάρκα στον τίτλο μας: ' + g.brandFromTitle]); return r; }
   }
+  // ---- (2/12 Product Intelligence) the BRAND FIELDS of the two sides, before any word of a title ----
+  // Two different brands in the fields (not one brand written two ways, not maker / distributor / line of the other in
+  // the registry, not a shop's own house name) are two products — a similar title never makes them one. With the same
+  // EAN or the same whole code, or with their TITLE naming our brand, it is a CONFLICT for a person: never chosen alone.
+  {
+    const Bx = require('./brands');
+    const theirField = cand && cand.b ? String(cand.b) : '';
+    const house = (v) => Bx.HOUSE.test(Bx.sq(v));
+    const differ = !!(f.brand && theirField && !house(f.brand) && !house(theirField) && f.brandKey !== cf.brandKey && !sameBrand(f.brand, theirField) && !Bx.same(f.brand, theirField, { maker: true }) && Bx.coreKey(f.brand) !== Bx.coreKey(theirField));
+    if (differ) {
+      const gtinSame = !!(f.gtin && ((cf.gtin && f.gtin === cf.gtin) || (cf.gtins && cf.gtins.has(f.gtin))));
+      const skuSame = !!(f.sku && cf.sku && f.sku === cf.sku);
+      const titleOurs = f.bt.length > 0 && f.bt.every((b) => cf.set.has(b));
+      if (gtinSame) return { match: 'similar', conflict: 'ean-brand', score: 0.6, how: 'ean', why: `Ίδιο EAN (${f.gtin}) αλλά άλλη μάρκα: εμείς ${f.brand}, εκείνοι ${theirField} — σύγκρουση, θέλει έλεγχο (ένα κατάστημα μπορεί να έχει λάθος EAN ή λάθος μάρκα)`, ev: ['ίδιο EAN ' + f.gtin, `άλλη μάρκα στο πεδίο («${theirField}»)`] };
+      if (skuSame) return { match: 'similar', conflict: 'sku-brand', score: 0.5, how: 'sku', why: `Ίδιος κωδικός (${f.sku}) αλλά άλλη μάρκα: εμείς ${f.brand}, εκείνοι ${theirField} — σύγκρουση, θέλει έλεγχο`, ev: ['ίδιος κωδικός', `άλλη μάρκα στο πεδίο («${theirField}»)`] };
+      if (titleOurs) return { match: 'similar', conflict: 'brand-field', score: 0.4, how: 'words', why: `Αντίφαση στη μάρκα τους: το πεδίο λέει ${theirField}, ο τίτλος γράφει ${f.brand} — δεν διαλέγω μόνος μου`, ev: [`πεδίο μάρκας: ${theirField}`, `τίτλος: ${f.brand}`] };
+      return { match: 'none', score: 0, why: `Άλλη μάρκα: εμείς ${f.brand}, εκείνοι ${theirField}`, ev: [`άλλη μάρκα στο πεδίο («${theirField}»)`] };
+    }
+  }
   const brandOk = f.bt.length ? (f.bt.some((b) => cf.set.has(b)) || (f.brandKey && (cf.brandKey === f.brandKey || cf.nameKey.includes(' ' + f.brandKey + ' '))) || sameBrand(f.brandKey, cf.brandKey)) : false;
   const sameGtin = !!(f.gtin && ((cf.gtin && f.gtin === cf.gtin) || (cf.gtins && cf.gtins.has(f.gtin))));
   if (f.bt.length && cf.brandKey && !brandOk) {
@@ -543,6 +567,15 @@ function compare(f, cand, cf) {
       const several = (x) => (x.seq || []).some((t) => /^(SET|ΣΕΤ|ΠΑΚΕΤΟ|COMBO|BUNDLE|\dPACK)$/.test(t)); // (3X / X300 = magnification / a model: no)
       if (several(f) !== several(cf)) { match = 'similar'; why = several(cf) ? 'Ίδιος κωδικός μοντέλου, εκείνοι πουλάνε σετ / πακέτο' : 'Ίδιος κωδικός μοντέλου, εμείς πουλάμε σετ / πακέτο'; }
     }
+  }
+  // (2/12, real catalogs: «ΖΑΚΕΤΑ PORTWEST F205 ΛΙΜΕΝΙΚΟ ΣΩΜΑ ΜΕ ΚΕΝΤΗΜΑ» was «exact» with «… ΣΩΦΡΟΝΙΣΤΙΚΗΣ ΥΠΗΡΕΣΙΑΣ ΜΕ
+  // ΚΕΝΤΗΜΑ») an embroidery / print names WHOSE it is: another organisation on each side = another product
+  const seqStr = (x) => ' ' + (x.seq || []).join(' ') + ' ';
+  if (match === 'exact' && !skuFull && (EMB.test(seqStr(f)) || EMB.test(seqStr(cf)))) {
+    const gw = (x) => new Set((x.seq || []).filter((w) => /^[Α-Ω]{4,}$/.test(w) && !EMB_COMMON.has(w)));
+    const a = gw(f), b = gw(cf);
+    const onlyA = [...a].filter((w) => !b.has(w)), onlyB = [...b].filter((w) => !a.has(w));
+    if (onlyA.length && onlyB.length && b.size) { match = 'similar'; why = `Άλλο κέντημα / τύπωμα: εμείς «${onlyA.slice(0, 3).join(' ')}», εκείνοι «${onlyB.slice(0, 3).join(' ')}»`; }
   }
   if (f.used || cf.used) { if (f.used !== cf.used) { match = 'similar'; why = 'Μεταχειρισμένο / καινούργιο'; } }
   if (match === 'exact' && (f.women !== cf.women || f.kids !== cf.kids)) { match = 'similar'; why = f.women !== cf.women ? 'Γυναικείο / ανδρικό;' : 'Παιδικό;'; }
@@ -1213,7 +1246,7 @@ async function run(targets, job, opts) {
 }
 const PROGRESS = 'market-progress';
 // bump when the rules of «the same product» change: every shop is then compared again once
-const MATCH_VERSION = 10; // 10: a number after the model code is the variant (K13079-01 ≠ -06), more colour words, sizes S/M/L, one letter is no model word // 9: a colour word inside the model name both titles write (BLACK EAGLE, URBAN LINE) is the model, not the colour // 8: a competitor's product in several colours (Shopify, kept one by one): OUR colour's price / stock / code, or «another variant» when they lack it // 7: the same valid EAN is checked before «another brand» (MIL-TEC / Sturm / Mil Tec) // 6: another colour = the same family, another variant (not counted) // 5: 5: EANs of their variants count; same model code + another EAN = similar // 4: 4: a product without a brand takes theirs when our title names it // 3: pieces written as PCS / ΤΕΜ / ΤΜΧ are the same word
+const MATCH_VERSION = 11; // 11: brand FIELDS first (two brands = two products; same EAN / code / our brand in their title with another field = conflict), another embroidery = another product // 10: a number after the model code is the variant (K13079-01 ≠ -06), more colour words, sizes S/M/L, one letter is no model word // 9: a colour word inside the model name both titles write (BLACK EAGLE, URBAN LINE) is the model, not the colour // 8: a competitor's product in several colours (Shopify, kept one by one): OUR colour's price / stock / code, or «another variant» when they lack it // 7: the same valid EAN is checked before «another brand» (MIL-TEC / Sturm / Mil Tec) // 6: another colour = the same family, another variant (not counted) // 5: 5: EANs of their variants count; same model code + another EAN = similar // 4: 4: a product without a brand takes theirs when our title names it // 3: pieces written as PCS / ΤΕΜ / ΤΜΧ are the same word
 
 /** The date on this PC's calendar (not UTC), e.g. 2026-10-29. */
 function localDay(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
@@ -1487,7 +1520,7 @@ function setCost(site, id, cost, source, rrp) {
   });
 }
 
-module.exports = { addCompetitors, variantOf, catalogCoverage, manualExpired, MANUAL_DAYS, sameBrand, MODIFIERS, setQueuedWeb, mergeWeb, WEB_DAYS, LOGIC_VERSION, ACTIONS, costInfo, decision, localDay, setCosts,
+module.exports = { _id: { SIZES, WEAK, MODIFIERS, USED, WOMEN, KIDS, BUNDLE, tokensOf, ntok, colorsOf, colourOfTok, variantColours, sameBrand, brandTokens, FLAGS, EMB },  addCompetitors, variantOf, catalogCoverage, manualExpired, MANUAL_DAYS, sameBrand, MODIFIERS, setQueuedWeb, mergeWeb, WEB_DAYS, LOGIC_VERSION, ACTIONS, costInfo, decision, localDay, setCosts,
   quickCounts, competitors, competitorsView, saveCompetitor, removeCompetitor, detect, detectAll, searchUrlFor, run, dailyDue, addManual, decide, toggleIgnore, recompute, recomputeAsync, overview,
   wantedPages, coloursOf: (name) => colorsOf(tokensOf(name)), bestIn, indexGen, compute, decisions, PROGRESS, MATCH_VERSION, clearIndexes: () => idxCache.clear(),
   resultFor, results, suggest, stats, score, compare, features, candFeatures, codeBase, codeSame, codeClash, gtinOf, imageKey, queriesFor, keyTokens, setCost, floorFor, researchOne, targetsAll, readable,

@@ -116,6 +116,8 @@
     const body = h('div');
     const imgs = p.images || [];
     body.appendChild(dlgHead(p.name, null, drawer));
+    // (2/12) πώς «διαβάζει» το πρόγραμμα αυτό το προϊόν: μάρκα, μοντέλο, κωδικοί, πηγή κάθε πληροφορίας, τι δεν ξέρει
+    if (App.explainProduct) body.appendChild(h('div', { class: 'row tight', style: { margin: '-4px 0 8px' } }, btn('Πώς καταλαβαίνω αυτό το προϊόν', { cls: 'sm ghost', icon: 'search' }, () => App.explainProduct(site, p.id))));
     // ONE box: what this product needs — the flow, the internet research, the SEO; every ready change with before /
     // after, approvable or written by hand right here (nothing goes to the site by itself: Διορθώσεις → file)
     body.appendChild(needsPanel(site, p.id, () => openProduct(site, id)));

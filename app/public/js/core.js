@@ -878,7 +878,7 @@ function startSync(sites, full) {
 // ---------- router & shell ----------
 const NAV = [
   ['today', 'Σήμερα', 'today'], ['work', 'Κέντρο εργασιών', 'sync'], ['flow', 'Ροή εργασίας', 'bolt'], ['fixes', 'Διορθώσεις', 'fixes'], ['products', 'Προϊόντα', 'products'], ['checks', 'Έλεγχοι καταλόγου', 'checks'], ['health', 'Υγεία καταλόγου', 'checks'], ['new', 'Νέα προϊόντα', 'new'],
-  ['suppliers', 'Αντιπρόσωποι', 'suppliers'], ['market', 'Τιμές αγοράς', 'market'], ['learn', 'Ακρίβεια & εκμάθηση', 'check'], ['ai', 'AI: μίλα, τι κάνει & βρίσκει', 'bolt'], ['settings', 'Ρυθμίσεις', 'settings'],
+  ['suppliers', 'Αντιπρόσωποι', 'suppliers'], ['market', 'Τιμές αγοράς', 'market'], ['sites', 'Κατανόηση Καταστημάτων', 'search'], ['learn', 'Ακρίβεια & εκμάθηση', 'check'], ['ai', 'AI: μίλα, τι κάνει & βρίσκει', 'bolt'], ['settings', 'Ρυθμίσεις', 'settings'],
 ];
 function parseHash() {
   const raw = location.hash.replace(/^#\/?/, '');
@@ -896,7 +896,7 @@ const SHORT = { today: 'Σήμερα', work: 'Εργασίες', flow: 'Ροή',
 // the menu in four parts, by the kind of work (audit 23/11, phase 4) — every screen is still there
 const GROUPS = [
   ['Σήμερα', ['today']],
-  ['Εργασίες & Προϊόντα', ['work', 'flow', 'fixes', 'products', 'checks', 'health', 'new']],
+  ['Εργασίες & Προϊόντα', ['work', 'flow', 'fixes', 'products', 'sites', 'checks', 'health', 'new']],
   ['Αγορά', ['market', 'learn', 'suppliers', 'ai']],
   ['Σύστημα', ['system', 'settings']],
 ];
