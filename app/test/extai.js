@@ -58,6 +58,18 @@ const H = (id) => X.inputHash(P(id));
   ok(/11: ΣΑΚΙΔΙΑ > ΣΑΚΟΙ ΣΤΕΓΑΝΟΙ/.test(cp.text) && !/^1: Uncategorized/m.test(cp.text), 'οι κατηγορίες με id και διαδρομή, χωρίς τη γενική');
   ok(X.issue('leads').empty && /Τίποτα ανοιχτό/.test(X.issue('leads').message), 'χωρίς ανοιχτά: δεν φτιάχνει άδειο πακέτο');
 
+  section('(2/12 «υπάρχει μια \\ σε ό,τι δίνει το GPT») ανάποδες κάθετοι: ούτε στο πακέτο ούτε στις απαντήσεις');
+  {
+    const bp2 = X.issue('brands', { n: 5 });
+    ok(!/\\["tn]/.test(bp2.text) && /^B1 · τίτλος: /m.test(bp2.text) && /πλαίσιο κώδικα/.test(bp2.text), 'τα δεδομένα ως απλές γραμμές (όχι JSON με \\" \\t) · η απάντηση ζητείται σε πλαίσιο κώδικα, χωρίς μορφοποίηση');
+    const L = X.parseLines('```text\nPACK PABCDEF12\nT1 \\| ΖΩΝΗ 5\\.11 TACTICAL MAVERICK \\| είδος\nB2 | MIL\\-TEC\n```');
+    ok(L[0].lines[0].parts[0] === 'ΖΩΝΗ 5.11 TACTICAL MAVERICK' && L[0].lines[0].parts[1] === 'είδος' && L[0].lines[1].parts[0] === 'MIL-TEC', 'απάντηση του ChatGPT με «\\|», «5\\.11», «MIL\\-TEC»: διαβάζεται καθαρά', JSON.stringify(L));
+    const U = require('../lib/util');
+    ok(U.deslash('ΜΑΧΑΙΡΙ \\"STING\\"') === 'ΜΑΧΑΙΡΙ "STING"' && U.deslash('A\\tB') === 'A B' && U.deslash('κανονικό') === 'κανονικό', 'καθάρισμα: \\" \\t και markdown escapes — το υπόλοιπο κείμενο ίδιο');
+    const LA = require('../lib/localai');
+    ok(LA.parseLoose('{"consistent": false, "why": "Η μάρκα \\\\\\"5\\\\.11\\\\\\" δεν ταιριάζει"}').why === 'Η μάρκα "5.11" δεν ταιριάζει', 'και το τοπικό AI: οι εξηγήσεις του χωρίς ανάποδες καθέτους');
+  }
+
   section('Απάντηση: ανεκτική στη μορφή, αυστηρή στο περιεχόμενο');
   ok(X.parseAnswer('Ορίστε:\n```json\n{"pack":"P1","answers":[{"id":"T1"}]}\n```\nΕλπίζω να βοήθησα').answers.length === 1, 'κείμενο γύρω από το JSON και ```json — διαβάζεται');
   ok(X.parseAnswer('[{"id":"T1","title":"X"}]').answers.length === 1, 'σκέτος πίνακας — διαβάζεται');

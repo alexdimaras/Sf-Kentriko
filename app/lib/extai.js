@@ -215,12 +215,21 @@ function categoryList(sites) {
 }
 const isDefaultCat = (c) => !c || /^(uncategorized|xoris-kathgoria)$/i.test(String(c.slug || '')) || /^(uncategorized|χωρις κατηγορια)$/i.test(U.stripTonos(String(c.name || '')).toLowerCase());
 
+const LABELS = { title: 'τίτλος', brand: 'μάρκα', categories: 'κατηγορίες', attributes: 'ιδιότητες', problem: 'πρόβλημα', sku_not_in_title: 'κωδικός (ΟΧΙ στον τίτλο)', our_sku: 'κωδικός μας', missing: 'λείπει', our: 'δικό μας', page: 'σελίδα', local_ai: 'τοπικά AI', name: 'όνομα', url: 'url', code: 'κωδικός', colour: 'χρώμα', sku: 'κωδικός', ean: 'EAN' };
+const plain = (v) => String(v == null ? '' : v).replace(/[|\t\r\n]+/g, ' / ').replace(/\s+/g, ' ').trim();
+/** One product as one plain line: «T1 · τίτλος: … · μάρκα: … · κατηγορίες: A; B» (no JSON, no escapes). */
+function rowText(r) {
+  const val = (v) => (Array.isArray(v) ? v.map(val).join('; ') : v && typeof v === 'object' ? Object.entries(v).filter(([, x]) => x != null && x !== '').map(([k, x]) => `${LABELS[k] || k} ${val(x)}`).join(', ') : plain(v));
+  return [r.id].concat(Object.entries(r).filter(([k, v]) => k !== 'id' && v != null && v !== '' && !(Array.isArray(v) && !v.length)).map(([k, v]) => `${LABELS[k] || k}: ${val(v)}`)).join(' · ');
+}
 function packText(kind, id, rows, catList, ctx, ser) {
   const head = `Είσαι ελεγκτής δεδομένων για ${SHOP} (SF Κέντρο). Κωδικός πακέτου: ${id}${ser ? ` (μέρος ${ser.part} από ${ser.parts})` : ''}.\n`;
-  const data = `Δεδομένα (${rows.length}):\n` + rows.map((r) => JSON.stringify(r)).join('\n');
+  // (2/12) the data as plain text — JSON showed \" \t to the AI, and it wrote them back
+  const data = `Δεδομένα (${rows.length}, ένα προϊόν ανά γραμμή):\n` + rows.map(rowText).join('\n');
   const how = ctx ? `\nΠΩΣ ΔΟΥΛΕΥΕΙ ΤΟ ΚΑΤΑΣΤΗΜΑ (από τα δικά του δεδομένα):\n${ctx}\n` : '';
   // (2/12) one short line per product: an answer of 100+ products fits one message of a free chat
   const form = (ex) => `ΜΟΡΦΗ ΑΠΑΝΤΗΣΗΣ (υποχρεωτική, σύντομη — για να χωρέσουν ΟΛΑ):
+Γράψε την απάντηση ΜΕΣΑ σε ΕΝΑ πλαίσιο κώδικα (\`\`\`text … \`\`\`), σε απλό κείμενο: χωρίς μορφοποίηση, χωρίς πίνακες, χωρίς ανάποδες καθέτους (\\).
 Πρώτη γραμμή: PACK ${id}
 Μετά ΜΙΑ γραμμή για ΚΑΘΕ id, με τη σειρά, χωρίς τίποτα άλλο (χωρίς εξηγήσεις, χωρίς πίνακες):
 ${ex}
@@ -305,6 +314,7 @@ function parseAnswer(raw) {
   if (!obj || !Array.isArray(obj.answers)) { const c = t.indexOf('['), d = t.lastIndexOf(']'); if (c >= 0 && d > c) { const arr = tryParse(t.slice(c, d + 1)); if (Array.isArray(arr)) obj = { answers: arr }; } }
   if ((!obj || !Array.isArray(obj.answers)) && t.trim()) { try { const l = require('./localai').parseLoose(t); if (l) obj = l; } catch (_) { /* as it is */ } }
   if (obj && Array.isArray(obj)) obj = { answers: obj };
+  if (obj && Array.isArray(obj.answers)) obj = U.deslashDeep(obj);
   if (!obj || !Array.isArray(obj.answers)) throw Object.assign(new Error('Δεν βρέθηκε η απάντηση σε μορφή JSON ({"pack": …, "answers": […]}). Επικόλλησε ΟΛΗ την απάντηση του AI.'), { status: 400 });
   return obj;
 }
@@ -324,10 +334,11 @@ function parseLines(raw) {
   for (const line of t.split(/\r?\n/)) {
     const h = line.match(/\bPACK\s*[:#]?\s*(P[0-9A-Z]{6,})/i);
     if (h) { cur = h[1].toUpperCase(); if (!groups.has(cur)) groups.set(cur, []); continue; }
-    const m = line.match(LINE);
+    // (2/12 «υπάρχει μια \ σε ό,τι δίνει το GPT») a chat writes «T1 \| 5\.11 TACTICAL»: the escapes go, the text stays
+    const m = line.replace(/\\\|/g, '|').match(LINE);
     if (!m) continue;
     if (!groups.has(cur)) groups.set(cur, []);
-    groups.get(cur).push({ id: m[1].toUpperCase(), parts: m[2].split('|').map((x) => x.trim()) });
+    groups.get(cur).push({ id: m[1].toUpperCase(), parts: m[2].split('|').map((x) => U.deslash(x)) });
   }
   return [...groups].filter(([, l]) => l.length).map(([pack, lines]) => ({ pack, lines }));
 }

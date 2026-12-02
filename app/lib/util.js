@@ -17,6 +17,24 @@ function greekShare(text) {
   return all ? gr / all : 1;
 }
 function collapse(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
+/**
+ * (2/12 «υπάρχει μια \ σε ό,τι δίνει το GPT πίσω και το AI γενικά») the backslashes an AI writes that are not part of
+ * the text: JSON escapes copied as they look (\" \t \n \u00e9) and markdown escapes of a chat (5\.11, MIL\-TEC, \|, \*).
+ */
+function deslash(s) {
+  return collapse(String(s == null ? '' : s)
+    .replace(/\\u([0-9a-fA-F]{4})/g, (m, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\\[nrt]/g, ' ')
+    .replace(/\\+([^\w\s]|$)/g, '$1')
+    .replace(/(^|\s)\\+(?=\s|$)/g, '$1'));
+}
+/** The same for every text inside an answer (objects / lists). */
+function deslashDeep(v) {
+  if (typeof v === 'string') return deslash(v);
+  if (Array.isArray(v)) return v.map(deslashDeep);
+  if (v && typeof v === 'object') { const o = {}; for (const [k, x] of Object.entries(v)) o[k] = deslashDeep(x); return o; }
+  return v;
+}
 
 /** Store title style: capitals without accents, single spaces. */
 function greekUpper(s) { return collapse(stripTonos(s).toUpperCase()); }
@@ -461,7 +479,7 @@ function urlKey(u) {
   } catch (_) { return String(u || '').replace(/^https?:\/\/(www\.)?/i, '').replace(/#.*$/, '').replace(/\/+$/, '').toLowerCase(); }
 }
 module.exports = { urlKey, shopOf,
-  greekShare, stripTonos, collapse, greekUpper, foldKey, capsTitle, hasLowercase, spellSuggest, titleCase, learnAccents, accentMapFrom, greeklish, slugify, fixMixedScript, toGreekLetters,
+  greekShare, stripTonos, collapse, deslash, deslashDeep, greekUpper, foldKey, capsTitle, hasLowercase, spellSuggest, titleCase, learnAccents, accentMapFrom, greeklish, slugify, fixMixedScript, toGreekLetters,
   decodeEntities, repairEntities, untexturize, escapeHtml, stripTags, parseNumber, r2, money, roundPrice, roundDown, median,
   toCSV, parseCSV, decodeText, uid, hostOf, siteOf, junkSku, normUrl, normSku, nowIso, sleep, GREEK_ONLY, LATIN_ONLY,
 };

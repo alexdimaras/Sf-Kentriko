@@ -315,7 +315,9 @@ function logUse(task, a) {
  * JSON out of a model's text, also when it is wrapped in ``` or words, or CUT at the end (a «why» that ran out of
  * tokens): the open string / object is closed, a half-written last field dropped. → object or null
  */
-function parseLoose(text) {
+// (2/12) every answer of the local AI read through here: the texts inside without stray backslashes (U.deslashDeep)
+function parseLoose(text) { const v = parseLoose0(text); return v ? require('./util').deslashDeep(v) : v; }
+function parseLoose0(text) {
   const t0 = String(text || '').replace(/^```(?:json)?\s*|\s*```$/g, '').trim();
   const tryP = (x) => { try { const v = JSON.parse(x); return v && typeof v === 'object' ? v : null; } catch (_) { return null; } };
   let v = tryP(t0);
