@@ -40,8 +40,10 @@ function build(o) {
     let lane;
     if (!o.aiOn) lane = { state: 'off', text: 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI).' };
     else if (cur) {
-      lane = { state: 'working', text: `${cur.label}${cur.of ? ' ' + frac(cur.did, cur.of) : ''}${cur.item ? ` · «${shortName(cur.item, 48)}»` : ''}`, done: cur.did, total: cur.of, by: cur.by };
-      busy['ai-' + cur.kind] = { done: cur.did, total: cur.of, text: cur.of ? `Τρέχει ${frac(cur.did, cur.of)}` : 'Τρέχει…' };
+      // (2/12) a run to the end: «done of ALL» (not of the small batch)
+      const d0 = cur.all ? cur.all.done + (cur.did || 0) : cur.did, t0 = cur.all ? cur.all.total : cur.of;
+      lane = { state: 'working', text: `${cur.label}${t0 ? ' ' + frac(d0, t0) : ''}${cur.item ? ` · «${shortName(cur.item, 48)}»` : ''}`, done: d0, total: t0, by: cur.by, all: !!cur.all };
+      busy['ai-' + cur.kind] = { done: d0, total: t0, text: t0 ? `Τρέχει ${frac(d0, t0)}` : 'Τρέχει…', all: !!cur.all };
     } else if ((o.program || []).some((j) => j.type === 'ai-vision' || j.type === 'learn-ai')) {
       const j = o.program.find((x) => x.type === 'ai-vision' || x.type === 'learn-ai');
       lane = { state: 'working', text: `${j.label}${j.total ? ' ' + frac(j.done, j.total) : ''}`, done: j.done, total: j.total };

@@ -235,6 +235,21 @@ W('settings', { firstRunDone: true });
       FX.setManual('sf', byName('ΣΗΜΑ ΡΑΦΤΟ ΠΥΡΟΣΒΕΣΤΙΚΗΣ 8').id, 'name', 'ΣΗΜΑ ΡΑΦΤΟ ΠΥΡΟΣΒΕΣΤΙΚΗΣ Γ', 'alex'); FX.invalidate();
       const r3 = await SH.reviewRound(20);
       ok(r3.error && r3.unclear === 2, 'τρεις ασαφείς στη σειρά: σταματά και λέει γιατί (το μοντέλο μάλλον δεν κάνει)', JSON.stringify(r3));
+      // (2/12 «θέλω να πατάω και να περιμένω να τελειώσει») one button: ALL the titles, batch after batch, to the end
+      const ST2 = require(APP + '/lib/settings');
+      ST2.save({ localAI: Object.assign({}, ST2.all().localAI, { enabled: true }) });
+      const k2 = { st: LA.status };
+      LA.status = async () => ({ ok: true, models: ['x'] });
+      LA.askJson = async () => ({ data: { consistent: true, why: '' }, model: 'qwen2.5:3b' });
+      for (let i = 0; i < 14; i++) { const pp = byName('ΣΗΜΑ ΡΑΦΤΟ ΠΥΡΟΣΒΕΣΤΙΚΗΣ ' + (i % 2 ? 'Α' : 'Β')); void pp; }
+      const left0 = SH.reviewPool().length;
+      const st = SH.startAll('review');
+      for (let w = 0; w < 100 && SH.runAll(); w++) await new Promise((r) => setTimeout(r, 50));
+      const fin = ((store.read(SH.KEY, null) || {}).kinds || {}).review || {};
+      ok(st.started && !SH.runAll() && fin.finished && fin.finished.done === left0 && SH.reviewPool().length === 0, '«Κάνε τα όλα»: όλοι οι τίτλοι, παρτίδα-παρτίδα, ως το τέλος — και γράφει «τελείωσε» (πριν: μία παρτίδα ανά πάτημα)', JSON.stringify([st, fin.finished, left0]));
+      ok(/τίποτα δεν μένει/.test(SH.startAll('review').text), 'όταν δεν μένει τίποτα: το λέει, δεν ξεκινά');
+      LA.status = k2.st;
+      ST2.save({ localAI: Object.assign({}, ST2.all().localAI, { enabled: false }) });
       LA.askJson = k1.a; LA.modelFor = k1.m;
     }
   }

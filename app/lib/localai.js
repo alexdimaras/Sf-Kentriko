@@ -142,15 +142,18 @@ async function withImages(body) {
   }
   const imgs = [];
   const list = [].concat(body.imageUrls || []).slice(0, 4);
+  const meta = { prepared: 0, passed: 0, converted: 0, cached: 0, failed: 0, byType: {} };
   for (let i = 0; i < list.length; i++) {
     const u = list[i];
-    try { imgs.push((await prep.prepare(String(u), body.imageSide ? { maxSide: body.imageSide } : undefined)).b64); } catch (e) {
+    try { const v = await prep.prepare(String(u), body.imageSide ? { maxSide: body.imageSide } : undefined); imgs.push(v.b64); meta.prepared++; meta[v.cached ? 'cached' : /όπως είναι/.test((v.how || [])[0] || '') ? 'passed' : 'converted']++; meta.byType[v.type || 'unknown'] = (meta.byType[v.type || 'unknown'] || 0) + 1; } catch (e) {
+      meta.failed++;
       const code = e && e.code ? e.code : 'image_download';
       // (1/12 audit: OUR photo gone (404) marked every candidate «gone») which picture failed travels with the error
       throw aiError(code, `Εικόνα ${String(u).slice(0, 90)}: ${e && e.message ? e.message : e}`, { imageIndex: i, imageUrl: String(u).slice(0, 500) });
     }
   }
   out.images = imgs;
+  Object.defineProperty(out, 'imgMeta', { value: meta, enumerable: false }); // (not sent to Ollama; reported back)
   return out;
 }
 // what a model can do, as Ollama says (/api/show «capabilities»), kept 10 minutes
@@ -278,6 +281,18 @@ async function ask(prompt, opts) {
     loadMs: ns(r.load_duration), promptMs: ns(r.prompt_eval_duration), evalMs: ns(r.eval_duration), totalMs: ns(r.total_duration) };
   logUse(o.task || 'text', out);
   return out;
+}
+/** (2/12) the questions a computer asked during one job, written as one line: { model, calls, ms, tokens, failed } */
+function logBatch(task, a) {
+  if (!a || !(a.calls || a.failed)) return;
+  try {
+    require('./store').update('ai-log', {}, (d) => {
+      d.items = (d.items || []).concat([{ at: new Date().toISOString(), task: String(task).slice(0, 20), model: a.model, ms: a.ms, tokens: a.tokens, calls: a.calls, failed: a.failed || 0, where: a.where || '', ok: !(a.failed && !a.calls) }]).slice(-300);
+      const t = (d.totals = d.totals || {})[task] || { calls: 0, ms: 0, tokens: 0 };
+      t.calls += a.calls; t.ms += a.ms || 0; t.tokens += a.tokens || 0; d.totals[task] = t;
+      return d;
+    });
+  } catch (_) { /* never in the way */ }
 }
 /** Every question to the AI written down (task, model, time, tokens): the screen shows what the AI costs. */
 function logUse(task, a) {
@@ -523,4 +538,4 @@ async function translateFull(html) {
 }
 async function translate(html) { return (await translateFull(html)).html; }
 
-module.exports = { parseLoose, visionProbe, ollamaVersion, roles, modelFor, resetRoles: () => { rolesMemo = { at: 0, v: null }; }, NUM_CTX, cpuOnly, resetCpuOnly: () => { cpuOnlyUntil = 0; }, visionModels, withImages, askJson, logUse, setRemote, status, generate, ask, test, describe, describeFull, translate, translateFull, pickModel, modelsOf, resolveUrl, ollamaFetch, guardFacts, cleanAnswer, toHtml, DEFAULT_URL, where };
+module.exports = { logBatch, parseLoose, visionProbe, ollamaVersion, roles, modelFor, resetRoles: () => { rolesMemo = { at: 0, v: null }; }, NUM_CTX, cpuOnly, resetCpuOnly: () => { cpuOnlyUntil = 0; }, visionModels, withImages, askJson, logUse, setRemote, status, generate, ask, test, describe, describeFull, translate, translateFull, pickModel, modelsOf, resolveUrl, ollamaFetch, guardFacts, cleanAnswer, toHtml, DEFAULT_URL, where };

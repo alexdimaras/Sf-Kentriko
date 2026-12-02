@@ -450,7 +450,9 @@ async function supervise() {
     lastBy[key] = Math.max(lastBy[key] || 0, ...list.map((x) => x.at));
   };
   const start = (i, lane) => {
-    const p = fork(__filename, [], { env: Object.assign({}, process.env, { SFK_RUNNER: '1', SFK_RUNNER_ID: String(i), SFK_RUNNER_LANE: lane || '' }), stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+    // (2/12: «πετάει πολλά cmd flash») a runner is a console program: without windowsHide every start / restart of one
+    // opened a black window for a moment on Windows
+    const p = fork(__filename, [], { env: Object.assign({}, process.env, { SFK_RUNNER: '1', SFK_RUNNER_ID: String(i), SFK_RUNNER_LANE: lane || '' }), stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true });
     const r = { p, rss: 0, job: null, lane: lane || '', jobAt: 0, paused: false };
     runners.set(i, r);
     p.on('message', (m) => {

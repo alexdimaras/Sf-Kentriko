@@ -373,6 +373,12 @@ function fakeOllama(state) {
   ok(me && /δεν είναι εγκατεστημένο/.test(me.message) && me.fatal, 'a missing model on the computer: the reason travels back (not «error 404»), no second try', me && me.message);
   state.answer = () => ({ status: 500, error: 'prediction aborted, token repeat limit reached' });
   const rep = await h.run({ path: '/api/generate', body: { model: 'qwen2.5:7b', prompt: 'x' } }, api);
+  const repA = await h.apply({}, rep);
+  const imgA = await h.apply({}, { imageError: { code: 'image_gone', message: 'Η φωτογραφία δεν υπάρχει πια (404).', index: 1, url: 'https://x.gr/a.jpg' } });
+  const okA = await h.apply({}, { response: 'ok', model: 'm', imgMeta: { prepared: 2, converted: 1, passed: 1, cached: 0, failed: 0, byType: { webp: 1, jpeg: 1 } } });
+  ok(repA.modelError && repA.modelError.code === 'repeat' && imgA.imageError && imgA.imageError.code === 'image_gone' && imgA.imageError.index === 1 && okA.imgMeta && okA.imgMeta.converted === 1, '(2/12) η ΑΙΤΙΑ (εικόνα 404 / κόλλημα) και ο μετρητής εικόνων περνούν τον καθαρισμό του αποτελέσματος (πριν: έμενε «κενή απάντηση»)', JSON.stringify([repA, imgA]));
+  const IP = require(APP + '/lib/imageprep'); const before = IP.view().converted; IP.addRemote(okA.imgMeta);
+  ok(IP.view().converted === before + 1, 'οι εικόνες που ετοίμασε ο υπολογιστής μετρούν στην οθόνη («Εικόνες για το AI»)');
   ok(rep && rep.modelError && rep.modelError.code === 'repeat', '(1/12) «token repeat limit reached» στον υπολογιστή: απάντηση «ασαφές» που γυρνά πίσω — όχι αποτυχημένη εργασία (ήταν 182 στα συμβάντα)', JSON.stringify(rep));
   state.answer = 'Εντάξει.';
   state.delay = 3000;

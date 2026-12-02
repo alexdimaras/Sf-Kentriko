@@ -132,7 +132,7 @@ function usage(log) {
     const r = roleOf(x.task);
     const k = r + '|' + (x.model || '');
     const b = by[k] || (by[k] = { role: r, model: x.model || '', calls: 0, ms: 0, tokens: 0, failed: 0 });
-    b.calls++; b.ms += Number(x.ms) || 0; b.tokens += (Number(x.tokens) || 0) + (Number(x.promptTokens) || 0); if (x.ok === false) b.failed++;
+    b.calls += Number(x.calls) || 1; b.ms += Number(x.ms) || 0; b.tokens += (Number(x.tokens) || 0) + (Number(x.promptTokens) || 0); b.failed += x.calls != null ? Number(x.failed) || 0 : x.ok === false ? 1 : 0; // (a line of a job counts all its questions)
   }
   return Object.values(by).map((b) => Object.assign(b, { avgMs: b.calls ? Math.round(b.ms / b.calls) : 0 })).sort((a, b) => b.calls - a.calls);
 }

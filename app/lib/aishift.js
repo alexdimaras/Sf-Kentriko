@@ -52,7 +52,7 @@ function reviewPool() {
   const fixes = require('./fixes');
   const done = (store.read(REVIEW, null) || {}).items || {};
   // (1/12 audit) a title the AI answered unclearly is asked again after a week (another model / version may answer it)
-  const settled = (x, c) => x && x.hash === hashOf(c) && !(x.unclear && Date.now() - new Date(x.at).getTime() > 7 * 864e5);
+  const settled = (x, c) => x && x.hash === hashOf(c) && believed(x) && !(x.unclear && Date.now() - new Date(x.at).getTime() > 7 * 864e5);
   return fixes.compute().items.filter((c) => c.field === 'name' && (c.status === 'approved' || c.status === 'exported') && typeof c.to === 'string' && !settled(done[c.id], c));
 }
 const hashOf = (c) => U.foldKey(String(c.to || '')).slice(0, 200);
@@ -79,7 +79,7 @@ async function reviewRound(n, onStep) {
   out.model = model;
   let fails = 0;
   for (const c of pool.slice(0, n || 10)) {
-    if (deps && deps.allowed && !deps.allowed()) break;
+    if (!(cur && cur.by === 'button') && deps && deps.allowed && !deps.allowed()) break; // (a person pressed the button: it runs)
     const p = catalog.byId(c.site).get(Number(c.pid));
     if (!p) continue;
     if (onStep) onStep((out.looked || 0) + (out.unclear || 0), Math.min(pool.length, n || 10), c.to);
@@ -94,14 +94,18 @@ async function reviewRound(n, onStep) {
     }
     out.looked++;
     if (r && r.data && !r.data.consistent) out.doubt++;
-    store.update(REVIEW, {}, (d) => { d.items = d.items || {}; d.items[c.id] = { hash: hashOf(c), ok: r && r.data ? r.data.consistent : null, why: r && r.data ? r.data.why : '', model: r ? r.model || model : model, at: U.nowIso() }; const ks = Object.keys(d.items); if (ks.length > 20000) for (const k of ks.slice(0, ks.length - 20000)) delete d.items[k]; return d; });
+    store.update(REVIEW, {}, (d) => { d.items = d.items || {}; d.items[c.id] = { v: REVIEW_V, hash: hashOf(c), ok: r && r.data ? r.data.consistent : null, why: r && r.data ? r.data.why : '', model: r ? r.model || model : model, at: U.nowIso() }; const ks = Object.keys(d.items); if (ks.length > 20000) for (const k of ks.slice(0, ks.length - 20000)) delete d.items[k]; return d; });
   }
   out.left = Math.max(0, pool.length - out.looked - (out.unclear || 0));
   if (out.doubt) try { require('./fixes').invalidate(); } catch (_) { /* fine */ }
   return out;
 }
 /** What the AI said about an approved title (for fixes.compute): { ok, why, model, at } when it is still the same title. */
-function reviewOf(c) { const x = ((store.read(REVIEW, null) || {}).items || {})[c.id]; return x && x.hash === hashOf(c) ? x : null; }
+// (2/12: «ενώ συμφωνεί με το αποτέλεσμά μου δείχνει διαφωνία») answers read before 1/12 could be «Όχι αντίφαση» taken as
+// a contradiction: an old «disagrees» is not believed — the title is asked again with the right reading (v2)
+const REVIEW_V = 2;
+const believed = (x) => x && !(x.ok === false && !(x.v >= REVIEW_V));
+function reviewOf(c) { const x = ((store.read(REVIEW, null) || {}).items || {})[c.id]; return x && x.hash === hashOf(c) && believed(x) ? x : null; }
 
 // ---------- the shift ----------
 // (1/12 «να βλέπω οπτικά την πρόοδο του AI … να φαίνεται στο κουμπί») what the AI does THIS moment: which work, item i
@@ -109,12 +113,12 @@ function reviewOf(c) { const x = ((store.read(REVIEW, null) || {}).items || {})[
 let cur = null;
 const step = (i, of, item) => { if (cur) { cur.did = i; cur.of = of || cur.of; cur.item = String(item || '').slice(0, 90); cur.stepAt = Date.now(); } };
 const RUN = {
-  photos: async () => { const r = await require('./photocheck').visionRound(Number(process.env.SFK_VISION_ROUND_N) || 12, { allowed: deps && deps.allowed, onStep: step }); return { did: r.looked || 0, left: r.left != null ? r.left : null /* (1/12 audit: visionRound's «left» already leaves out what it looked at) */, doubt: r.doubt || 0, error: r.error || '', model: r.model || '' }; },
+  photos: async () => { const r = await require('./photocheck').visionRound(Number(process.env.SFK_VISION_ROUND_N) || 12, { allowed: cur && cur.by === 'button' ? () => true : deps && deps.allowed, onStep: step }); return { did: r.looked || 0, left: r.left != null ? r.left : null /* (1/12 audit: visionRound's «left» already leaves out what it looked at) */, doubt: r.doubt || 0, error: r.error || '', model: r.model || '' }; },
   review: async () => { const r = await reviewRound(10, step); return { did: r.looked, left: r.left, doubt: r.doubt, error: r.error || '', model: r.model }; },
   matches: async () => { const r = await require('./accuracy').aiRound(Number(process.env.SFK_AI_ROUND_N) || 15, { onStep: step }); return { did: r.judged || 0, left: r.left != null ? r.left : null, error: r.error || '', model: '' }; },
 };
 async function runTracked(k, by) {
-  cur = { kind: k.id, label: k.label, by, did: 0, of: 0, item: '', startedAt: Date.now(), stepAt: Date.now() };
+  cur = { kind: k.id, label: k.label, by, did: 0, of: 0, item: '', startedAt: Date.now(), stepAt: Date.now(), ...(all && all.kind === k.id ? { all: { done: all.done, total: all.total } } : {}) };
   try { return await RUN[k.id](); } finally { cur = null; }
 }
 /** What the AI does now (null = nothing): { kind, label, by, did, of, item, startedAt, stepAt } */
@@ -123,6 +127,41 @@ function current() { return cur ? Object.assign({}, cur) : null; }
  * The button of a kind: started in the background (the screen follows it in the bar and on the button) — never a page that
  * waits minutes for an answer. → { started, text } or { running, text } (already busy: WHAT it does, how far)
  */
+/**
+ * (2/12: «δεν με ενδιαφέρει να πατάω το κουμπί κάθε φορά ή να κάνει ανά 5 λεπτά — θέλω να πατάω και να περιμένω να
+ * τελειώσει») the button runs the WHOLE work, batch after batch, until nothing is left (or «Σταμάτα», or the AI stops
+ * answering) — the bar and the button show «done / all».
+ */
+let all = null; // { kind, done, total, stop, startedAt }
+function runAll() { return all ? Object.assign({}, all) : null; }
+function stopAll() { if (all) { all.stop = true; return { stopping: true, text: 'Σταματά μόλις τελειώσει η τρέχουσα μικρή παρτίδα.' }; } return { text: 'Τίποτα δεν τρέχει.' }; }
+function startAll(id) {
+  if (!RUN[id]) throw new Error('Άγνωστη δουλειά του AI.');
+  if (all) return { running: true, text: `Τρέχει ήδη: ${(KINDS.find((x) => x.id === all.kind) || {}).label} ${all.done}/${all.total}. Η πρόοδος φαίνεται στο κουμπί.` };
+  if (busy || cur) return { running: true, text: 'Το AI τελειώνει μια μικρή παρτίδα της βάρδιας· πάτα ξανά σε λίγα δευτερόλεπτα.' };
+  const s = require('./settings').all();
+  if (!(s.localAI && s.localAI.enabled)) return { error: true, text: 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI).' };
+  const k = KINDS.find((x) => x.id === id);
+  // (what can be done NOW: titles answered unclearly wait a week — they are not counted as work for the button)
+  let total = 0; try { total = id === 'review' ? reviewPool().length : (coverage().areas.find((x) => x.id === id) || {}).left || 0; } catch (_) { total = 0; }
+  if (!total) return { text: `${k.label}: τίποτα δεν μένει — όλα ελεγμένα.` };
+  all = { kind: id, done: 0, total, stop: false, startedAt: Date.now() };
+  (async () => {
+    let why = '';
+    try {
+      for (let rounds = 0; rounds < 2000 && !all.stop; rounds++) {
+        const r = await runKind(id);
+        all.done += r.did || 0;
+        if (r.did && deps && deps.events) deps.events({ kind: id, label: k.label, r });
+        if (r.error && !r.did) { why = r.error; note(id, { at: U.nowIso(), did: 0, error: r.error }); break; }
+        if (!r.did || r.left === 0) break;
+      }
+    } catch (e) { why = String((e && e.message) || e); }
+    note(id, { at: U.nowIso(), finished: { done: all.done, total: all.total, stopped: !!all.stop, why, at: U.nowIso() } });
+    all = null;
+  })();
+  return { started: true, text: `Ξεκίνησε: ${k.label} — όλα (${total}). Η πρόοδος φαίνεται στο κουμπί· τελειώνει μόνο του.` };
+}
 function startKind(id) {
   if (!RUN[id]) throw new Error('Άγνωστη δουλειά του AI.');
   if (busy && !cur) return { running: true, text: 'Το AI ετοιμάζει μια παρτίδα της βάρδιας (έλεγχος ότι απαντά): η πρόοδος φαίνεται σε λίγα δευτερόλεπτα στη γραμμή πάνω.' };
@@ -250,4 +289,4 @@ function view() {
     kinds: KINDS.map((k) => Object.assign({ id: k.id, label: k.label, what: k.what }, (d.kinds || {})[k.id] || {})) };
 }
 
-module.exports = { current, startKind, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };
+module.exports = { current, startKind, startAll, stopAll, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };

@@ -895,7 +895,7 @@ const routes = {
       for (const a of cov.areas) {
         const k = (v.kinds || []).find((x) => x.id === a.id) || {};
         out.steps.push({ id: 'ai-' + a.id, title: T[a.id] || a.label, left: a.left ? `${a.left.toLocaleString('el-GR')} από ${a.total.toLocaleString('el-GR')}` : '', note: a.total ? `${a.pct}% ελεγμένα${k.at ? ` · τελευταία παρτίδα ${ago(k.at)}: ${k.did || 0}` : ''}` : 'Τίποτα να ελεγχθεί',
-          why: !on ? 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI).' : k.error ? `${k.error} (τελευταία προσπάθεια ${ago(k.at)} — ξαναδοκιμάζει μόνο του, ή πάτα το κουμπί)` : '', auto: `βάρδια AI: κάθε ${cov.everyMin}′ όταν το PC είναι ελεύθερο ή νύχτα`, state: !a.left ? 'done' : (!on || k.error) ? 'waiting' : 'todo', button: 'Μία παρτίδα τώρα' });
+          why: !on ? 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI).' : k.error ? `${k.error} (τελευταία προσπάθεια ${ago(k.at)} — ξαναδοκιμάζει μόνο του, ή πάτα το κουμπί)` : '', auto: `βάρδια AI (μικρές παρτίδες όταν το PC είναι ελεύθερο ή νύχτα) — ή «Κάνε τα όλα» για όλα μαζί ως το τέλος`, state: !a.left ? 'done' : (!on || k.error) ? 'waiting' : 'todo', button: 'Κάνε τα όλα' });
       }
     } catch (_) { /* no AI */ }
     try {
@@ -931,7 +931,8 @@ const routes = {
     if (id === 'sync') return Object.assign({ started: true }, await routes['POST /api/sync']({ sites: ['sf', 'st'] }, null, ctx));
     if (id === 'market') { const r = await routes['POST /api/market/run']({}, null, ctx); return r && r.continued ? { text: r.queued ? `Συνεχίζουν οι κατάλογοι: ${r.shops.join(', ')}` : r.why || 'Τίποτα να συνεχίσει.' } : { job: r, text: 'Η έρευνα τιμών ξεκίνησε.' }; }
     if (id === 'web') { const r = await routes['POST /api/research/web-now'](); return { text: r.why ? r.why : r.added ? `Μπήκαν ${r.added} ομάδες στη σειρά του υπολογιστή.` : 'Ήδη στη σειρά: ο υπολογιστής δουλεύει όσα μένουν.', error: !!r.why }; }
-    if (/^ai-(photos|review|matches)$/.test(id)) { const r = require('./lib/aishift').startKind(id.slice(3)); return { text: r.text, error: !!r.error, running: !!(r.started || r.running) }; }
+    // (2/12) the button does the WHOLE work, to the end (Σταμάτα: POST /api/ai/stop)
+    if (/^ai-(photos|review|matches)$/.test(id)) { const r = require('./lib/aishift').startAll(id.slice(3)); return { text: r.text, error: !!r.error, running: !!(r.started || r.running) }; }
     throw new Error('Άγνωστη εργασία.');
   },
   'GET /api/research/left': async () => {
@@ -971,6 +972,7 @@ const routes = {
   },
   'GET /api/research/learned-sites': () => require('./lib/codefind').hostAdvice().view.slice(0, 300),
   // (1/12) in the background: the screen follows it in the bar (never a page that waits minutes)
+  'POST /api/ai/stop': () => { pulseCache.at = 0; return require('./lib/aishift').stopAll(); },
   'POST /api/ai/shift/now': async () => { const sh = require('./lib/aishift'); const c = sh.current(); if (c) return { running: true, text: `Το AI δουλεύει ήδη: ${c.label}` }; sh.tick().catch(() => {}); return { started: true, text: 'Ξεκίνησε μία παρτίδα της βάρδιας.' }; },
   'GET /api/assistant': (q) => require('./lib/assistant').history(q.n),
   'POST /api/assistant/say': (b, _, ctx) => require('./lib/assistant').say(String(b.text || ''), ctx.user ? ctx.user.name : ''),
@@ -1638,7 +1640,7 @@ async function askComputerAI(pathName, body, timeout, meta) {
   const until = Date.now() + wait + 60000;
   for (;;) {
     const v = await coord.job(j.id);
-    if (v && v.status === 'completed') { const r = v.result || {}; if (r.imageError) throw Object.assign(new Error(r.imageError.message || 'Η εικόνα δεν διαβάστηκε.'), { code: r.imageError.code, imageIndex: r.imageError.index, imageUrl: r.imageError.url || '' }); if (r.modelError) throw Object.assign(new Error(r.modelError.message || 'Το AI δεν απάντησε καθαρά.'), { code: r.modelError.code, ai: true }); return r; }
+    if (v && v.status === 'completed') { const r = v.result || {}; if (r.imgMeta) { try { require('./lib/imageprep').addRemote(r.imgMeta); } catch (_) { /* a counter only */ } } if (r.imageError) { try { require('./lib/imageprep').addRemote({ failed: 1 }); } catch (_) { /* a counter */ } throw Object.assign(new Error(r.imageError.message || 'Η εικόνα δεν διαβάστηκε.'), { code: r.imageError.code, imageIndex: r.imageError.index, imageUrl: r.imageError.url || '' }); } if (r.modelError) throw Object.assign(new Error(r.modelError.message || 'Το AI δεν απάντησε καθαρά.'), { code: r.modelError.code, ai: true }); return r; }
     if (v && (v.status === 'failed' || v.status === 'cancelled')) throw new Error(v.error || 'Το AI του υπολογιστή δεν απάντησε.');
     if (v && v.queued && Date.now() > takeBy) { await coord.cancel(j.id).catch(() => {}); throw new Error(`Ο υπολογιστής ${target.name} δεν πήρε την ερώτηση σε 45″ (παλιά έκδοση του φακέλου SF-Kentro-Worker, ή κλειστή η λωρίδα του AI). Ξεκίνα ξανά τον worker.`); }
     if (Date.now() > until) { await coord.cancel(j.id).catch(() => {}); throw Object.assign(new Error('Το AI του υπολογιστή άργησε πολύ. Δοκίμασε ξανά ή διάλεξε μικρότερο μοντέλο.'), { code: 'timeout' }); }

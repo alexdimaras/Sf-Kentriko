@@ -5,7 +5,7 @@
 'use strict';
 (function () {
   const { h, clear, btn, fmt, GET, POST, toast, fail, pageHead, siteName, debounce, watchJob } = App;
-  const TASK = { judge: 'Κρίση σελίδας («ίδιο;»)', match: 'Έλεγχος αντιστοιχίας τιμών', vision: 'Όραση (φωτογραφίες)', suggest: 'Πρόταση τίτλου', desc: 'Περιγραφή', text: 'Κείμενο', test: 'Δοκιμή' };
+  const TASK = { research: 'Έρευνα internet (κρίση σελίδων, στο PC)', judge: 'Κρίση σελίδας («ίδιο;»)', match: 'Έλεγχος αντιστοιχίας τιμών', vision: 'Όραση (φωτογραφίες)', suggest: 'Πρόταση τίτλου', desc: 'Περιγραφή', text: 'Κείμενο', test: 'Δοκιμή' };
   const sec = (ms) => (ms >= 60000 ? `${Math.round(ms / 6000) / 10}′` : `${Math.round(ms / 100) / 10}″`);
 
   App.views.ai = {
@@ -69,7 +69,7 @@
             h('span', { class: 'row tight', style: { gap: '6px', flexWrap: 'wrap' } },
               h('span', { class: 'pill sm ' + (k.error ? 'warn' : k.left === 0 ? 'ok' : '') }, k.error ? 'σφάλμα' : k.left === 0 ? 'όλα ελεγμένα' : k.left != null ? `μένουν ${fmt.num(k.left)}` : 'δεν έχει ξεκινήσει'),
               // (1/12 «αν είναι φωτο AI να φαίνεται στο κουμπί») one button per work: started in the background, its progress on it
-              App.pulse.busyButton(btn('Τώρα', { cls: 'sm', icon: 'bolt' }, (e) => { const b = e.currentTarget; b.disabled = true; POST('/api/work/run', { id: 'ai-' + k.id }).then((r) => { b.disabled = false; toast(r.text || 'Ξεκίνησε.', r.error ? { err: true } : undefined); App.pulse.now(); setTimeout(drawShift, 1500); }).catch((err) => { b.disabled = false; fail(err); }); }), 'ai-' + k.id))),
+              App.pulse.busyButton(btn('Κάνε τα όλα', { cls: 'sm', icon: 'bolt' }, (e) => { const b = e.currentTarget; b.disabled = true; POST('/api/work/run', { id: 'ai-' + k.id }).then((r) => { b.disabled = false; toast(r.text || 'Ξεκίνησε.', r.error ? { err: true } : undefined); App.pulse.now(); setTimeout(drawShift, 1500); }).catch((err) => { b.disabled = false; fail(err); }); }), 'ai-' + k.id))),
           h('div', { class: 'faint' }, k.what),
           k.at ? h('div', { class: 'faint', style: { fontSize: '12px' } }, `Τελευταία: ${fmt.ago(k.at)} · έκανε ${fmt.num(k.did || 0)}${k.doubt ? ` · αμφιβολία σε ${fmt.num(k.doubt)}` : ''} · σύνολο ${fmt.num(k.total || 0)}${k.model ? ' · ' + k.model : ''}${k.error ? ' · ' + k.error : ''}`) : null)));
         shift.appendChild(p);
@@ -116,7 +116,7 @@
         if (!d.rows.length) p.appendChild(h('p', { class: 'faint', style: { margin: 0 } }, 'Καμία διαφωνία που περιμένει: όπου έλεγξε, συμφωνεί με το πρόγραμμα (ή δεν έχει ελέγξει ακόμα — «Έλεγχος αντιστοιχιών τιμών»).'));
         for (const r of d.rows) p.appendChild(h('div', { class: 'fx-mini' },
           h('div', { style: { overflowWrap: 'anywhere' } }, h('b', null, r.ours.name || ''), ' ↔ ', h('a', { href: r.theirs.url, target: '_blank', rel: 'noopener noreferrer' }, r.theirs.shop || 'σελίδα'), r.theirs.name ? h('span', { class: 'faint' }, ' («' + r.theirs.name + '»)') : null),
-          h('div', { class: 'faint', style: { overflowWrap: 'anywhere' } }, `Το πρόγραμμα: «ίδιο» · το AI: «όχι»${r.ai && r.ai.why ? ' — ' + r.ai.why : ''}${r.ai && r.ai.model ? ' · ' + r.ai.model : ''}`)));
+          h('div', { class: 'faint', style: { overflowWrap: 'anywhere' } }, `Πρόγραμμα: ΙΔΙΟ${r.prog && (r.prog.why || (r.prog.ev || [])[0]) ? ' (' + (r.prog.why || r.prog.ev[0]) + ')' : ''} · AI: ΟΧΙ${r.ai && r.ai.why ? ' (' + r.ai.why + ')' : ''} — κρίνε εσύ στην Ακρίβεια`)));
         if (d.rows.length) p.appendChild(h('div', { class: 'row tight', style: { marginTop: '6px' } }, btn('Έλεγξέ τα εσύ (Ακρίβεια)', { cls: 'sm primary', icon: 'check' }, () => App.go('learn', { tab: 'sample', ai: '1' }))));
         results.appendChild(p);
         const t = Object.entries(log.totals || {});
@@ -124,6 +124,9 @@
         if (!t.length) c.appendChild(h('p', { class: 'faint', style: { margin: 0 } }, 'Καμία ερώτηση στο AI ακόμα.'));
         else c.appendChild(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['Δουλειά', 'Ερωτήσεις', 'Μέσος χρόνος'].map((x) => h('th', null, x)))),
           h('tbody', null, t.sort((a, b) => b[1].calls - a[1].calls).map(([k, x]) => h('tr', null, h('td', null, TASK[k] || k), h('td', null, fmt.num(x.calls)), h('td', null, x.calls ? sec(x.ms / x.calls) : '—')))))));
+        // (2/12 «δεν γράφονται επιδόσεις για AI») per model: questions, average time, failures — from what was written down
+        GET('/api/ai/roles').then((r) => { const u = (r && r.usage) || []; if (!u.length || !c.isConnected) return; c.appendChild(h('div', { class: 'tbl-wrap', style: { marginTop: '8px' } }, h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['Μοντέλο', 'Ρόλος', 'Ερωτήσεις', 'Μέσος χρόνος', 'Απέτυχαν'].map((x) => h('th', null, x)))),
+          h('tbody', null, u.slice(0, 8).map((x) => h('tr', null, h('td', null, x.model || '—'), h('td', null, { fast: 'γρήγορο', strong: 'δυνατό', vision: 'όραση' }[x.role] || x.role), h('td', null, fmt.num(x.calls)), h('td', null, x.calls ? sec(x.ms / x.calls) : '—'), h('td', null, x.failed ? fmt.num(x.failed) : '0'))))))); }).catch(() => {});
         if ((log.items || []).length) c.appendChild(h('details', { class: 'lv-more' }, h('summary', null, `Οι τελευταίες ${log.items.length} ερωτήσεις`),
           h('ul', { class: 'lv-steps' }, log.items.slice(0, 30).map((x) => h('li', { class: 'lv-st ai' }, h('span', { class: 'lv-st-t' }, h('b', null, TASK[x.task] || x.task), ` · ${x.model || ''} · ${sec(x.ms || 0)}${x.ok === false ? ' · απέτυχε' : ''} · `, h('span', { class: 'faint' }, fmt.ago(x.at))))))));
         results.appendChild(c);

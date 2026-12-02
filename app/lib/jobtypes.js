@@ -141,7 +141,7 @@ function registerAI() {
       const fmt = b.format === 'json' ? 'json' : b.format && typeof b.format === 'object' && JSON.stringify(b.format).length < 8000 ? b.format : undefined;
       const body = path === '/api/generate' ? Object.assign({ model: String(b.model || ''), prompt: String(b.prompt || '').slice(0, 60000), stream: false, keep_alive: b.keep_alive || '15m', options: b.options && typeof b.options === 'object' ? b.options : {} }, fmt ? { format: fmt } : {}, b.system ? { system: String(b.system).slice(0, 4000) } : {}, b.think === false ? { think: false } : {}) : null;
       const t0 = Date.now();
-      let j;
+      let j, imgMeta = null;
       // (a question with pictures: the computer fetches them itself — only public addresses, JPEG / PNG)
       let send = path === '/api/show' ? { model: String(b.model || '').slice(0, 200) } : body;
       // (1/12) a small picture sent as it is (the diagnosis of a model that gives nothing): at most 2, ≤ 300 KB each
@@ -149,7 +149,7 @@ function registerAI() {
       if (path === '/api/generate' && Array.isArray(b.imageUrls) && b.imageUrls.length) {
         // (1/12: 184 «failed» AI jobs = photos gone from a shop, 404) a photo that cannot be read is an ANSWER about the
         // photo (gone / broken / not an image), not a failure of the AI: handed back as such, the job ends normally
-        try { send = await localai.withImages(Object.assign({}, body, { imageUrls: b.imageUrls.slice(0, 4).map(String) }, Number(b.imageSide) >= 256 && Number(b.imageSide) <= 1344 ? { imageSide: Number(b.imageSide) } : {})); } catch (e) { if (e && /^image_/.test(String(e.code || ''))) return { imageError: { code: e.code, message: String(e.message || '').slice(0, 300), index: Number.isInteger(e.imageIndex) ? e.imageIndex : null, url: String(e.imageUrl || '').slice(0, 500) } }; throw Object.assign(new Error(e.message), { fatal: true }); }
+        try { send = await localai.withImages(Object.assign({}, body, { imageUrls: b.imageUrls.slice(0, 4).map(String) }, Number(b.imageSide) >= 256 && Number(b.imageSide) <= 1344 ? { imageSide: Number(b.imageSide) } : {})); imgMeta = send.imgMeta || null; } catch (e) { if (e && /^image_/.test(String(e.code || ''))) return { imageError: { code: e.code, message: String(e.message || '').slice(0, 300), index: Number.isInteger(e.imageIndex) ? e.imageIndex : null, url: String(e.imageUrl || '').slice(0, 500) } }; throw Object.assign(new Error(e.message), { fatal: true }); }
       }
       try { j = await localai.ollamaFetch(base, path, send, { timeout: path === '/api/tags' || path === '/api/show' ? 15000 : Number(payload.timeout) || 300000, signal: api.signal }); } catch (e) {
         // (1/12: 182 «failed» jobs) the model repeating itself is an unclear ANSWER: handed back as such, the job ends normally
@@ -159,14 +159,20 @@ function registerAI() {
       }
       if (path === '/api/show') return { capabilities: Array.isArray(j.capabilities) ? j.capabilities.map(String).slice(0, 10) : null, families: j.details && Array.isArray(j.details.families) ? j.details.families.map(String).slice(0, 10) : [] };
       if (path === '/api/tags') return { models: (j.models || []).map((x) => ({ name: x.name, size: x.size || 0, details: x.details ? { family: x.details.family || '', families: x.details.families || [], parameter_size: x.details.parameter_size || '' } : {} })) };
-      return { response: String(j.response || ''), model: String(j.model || body.model), eval_count: Number(j.eval_count) || 0, prompt_eval_count: Number(j.prompt_eval_count) || 0, done_reason: String(j.done_reason || ''), ms: Date.now() - t0,
+      return { ...(imgMeta ? { imgMeta } : {}), response: String(j.response || ''), model: String(j.model || body.model), eval_count: Number(j.eval_count) || 0, prompt_eval_count: Number(j.prompt_eval_count) || 0, done_reason: String(j.done_reason || ''), ms: Date.now() - t0,
         // Ollama's own times (nanoseconds): loading the model, reading the question, writing the answer, in all
         load_duration: Number(j.load_duration) || 0, prompt_eval_duration: Number(j.prompt_eval_duration) || 0, eval_duration: Number(j.eval_duration) || 0, total_duration: Number(j.total_duration) || 0 };
     },
     async apply(job, result) {
       const r = result || {};
+      // (2/12: the cause of a failed picture / a stuck model came back from the computer and was dropped HERE — what was
+      // left looked like an EMPTY answer: «το μοντέλο δεν έδωσε απάντηση» for a photo that was simply gone (404))
+      const str = (v, n) => String(v == null ? '' : v).slice(0, n);
+      if (r.imageError && typeof r.imageError === 'object') return { imageError: { code: /^image_[a-z_]{2,20}$/.test(String(r.imageError.code || '')) ? r.imageError.code : 'image_download', message: str(r.imageError.message, 300), index: Number.isInteger(r.imageError.index) ? r.imageError.index : null, url: /^https?:\/\//.test(String(r.imageError.url || '')) ? str(r.imageError.url, 500) : '' } };
+      if (r.modelError && typeof r.modelError === 'object') return { modelError: { code: r.modelError.code === 'repeat' ? 'repeat' : 'model', message: str(r.modelError.message, 300) } };
       if (r.models) return { models: r.models.slice(0, 50).map((x) => ({ name: String(x.name || '').slice(0, 100), size: Number(x.size) || 0, details: { family: String((x.details || {}).family || '').slice(0, 40), families: ((x.details || {}).families || []).slice(0, 6).map((f) => String(f).slice(0, 40)), parameter_size: String((x.details || {}).parameter_size || '').slice(0, 20) } })) };
-      return { response: String(r.response || '').slice(0, 40000), model: String(r.model || '').slice(0, 100), eval_count: Number(r.eval_count) || 0, prompt_eval_count: Number(r.prompt_eval_count) || 0, done_reason: String(r.done_reason || '').slice(0, 20), ms: Number(r.ms) || 0,
+      const im = r.imgMeta && typeof r.imgMeta === 'object' ? { imgMeta: { prepared: Number(r.imgMeta.prepared) || 0, passed: Number(r.imgMeta.passed) || 0, converted: Number(r.imgMeta.converted) || 0, cached: Number(r.imgMeta.cached) || 0, failed: Number(r.imgMeta.failed) || 0, byType: r.imgMeta.byType && typeof r.imgMeta.byType === 'object' ? r.imgMeta.byType : {} } } : {};
+      return { ...im, response: String(r.response || '').slice(0, 40000), model: String(r.model || '').slice(0, 100), eval_count: Number(r.eval_count) || 0, prompt_eval_count: Number(r.prompt_eval_count) || 0, done_reason: String(r.done_reason || '').slice(0, 20), ms: Number(r.ms) || 0,
         load_duration: Number(r.load_duration) || 0, prompt_eval_duration: Number(r.prompt_eval_duration) || 0, eval_duration: Number(r.eval_duration) || 0, total_duration: Number(r.total_duration) || 0 };
     },
   });
@@ -316,7 +322,11 @@ function registerCodes() {
       }
       if (api.partial && Object.keys(sent).length) await api.partial({ results: sent });
       if (aiTools && (aiTools.stats.calls || aiTools.stats.skipped || aiTools.stats.failed)) api.log(`AI του υπολογιστή: ${aiTools.stats.calls} ερωτήσεις, ${Math.round(aiTools.stats.ms / 1000)}″, ${aiTools.stats.tokens} tokens` + (aiTools.stats.skipped ? ` · ${aiTools.stats.skipped} χωρίς AI (περίμεναν πολύ τη σειρά τους· η σελίδα μένει «αμφίβολη»)` : '') + (aiTools.stats.failed ? ` · ${aiTools.stats.failed} απέτυχαν` : ''));
-      return { results };
+      // (2/12: «δεν γράφονται επιδόσεις για AI» — the questions of the research to the AI of the computer were never written
+      // down) what this job asked the AI, for the screen of performance
+      const ms0 = aiTools ? aiTools.models() : {};
+      const aiStats = aiTools && (aiTools.stats.calls || aiTools.stats.failed) ? { calls: aiTools.stats.calls || 0, ms: aiTools.stats.ms || 0, tokens: aiTools.stats.tokens || 0, failed: aiTools.stats.failed || 0, fast: aiTools.stats.fast || 0, strong: aiTools.stats.strong || 0, model: String(ms0.strong || ''), fastModel: String(ms0.fast || '') } : null;
+      return aiStats ? { results, aiStats } : { results };
     },
     async applyPartial(job, result) {
       const want = new Set((job.payload.items || []).map((x) => x.k));
@@ -335,6 +345,8 @@ function registerCodes() {
     },
     async apply(job, result) {
       await this.applyPartial(job, result);
+      const A = result && result.aiStats;
+      if (A && typeof A === 'object') { try { require('./localai').logBatch('research', { model: String(A.model || '').slice(0, 60), calls: Math.min(500, Number(A.calls) || 0), ms: Math.min(36e5, Number(A.ms) || 0), tokens: Math.min(5e6, Number(A.tokens) || 0), failed: Math.min(500, Number(A.failed) || 0), where: 'pc' }); } catch (_) { /* a counter only */ } }
       const res = (result && result.results) || {};
       const keys = Object.keys(res).filter((k) => KEY_RE.test(k) && res[k] && Array.isArray(res[k].hits));
       return { products: keys.length, withCode: keys.filter((k) => (res[k].hits || []).some((h) => h.code || h.ean)).length, failed: keys.filter((k) => require('./codefind').FAILED.has(res[k].status)).length };

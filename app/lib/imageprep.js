@@ -257,7 +257,25 @@ async function prepare(url, opts) {
     return v;
   } catch (e) { stats.failed++; throw e; }
 }
-function view() { return Object.assign({ cache: cache.size, cacheMB: Math.round(cacheBytes / 104857.6) / 10, maxSide: MAX_SIDE }, stats); }
+/**
+ * (2/12: «να φαίνεται πόσες εικόνες κάνει» — the pictures are prepared on the PC, so the program's own counter stayed at
+ * 0) what a computer did with the pictures of one question, added here: { prepared, passed, converted, cached, failed, byType }
+ */
+const remote = { prepared: 0, passed: 0, converted: 0, cached: 0, failed: 0, byType: {}, at: null };
+function addRemote(m) {
+  if (!m || typeof m !== 'object') return;
+  for (const k of ['prepared', 'passed', 'converted', 'cached', 'failed']) remote[k] += Math.max(0, Math.min(10, Number(m[k]) || 0));
+  for (const [t, n] of Object.entries(m.byType || {})) if (/^[a-z]{2,8}$/.test(t)) remote.byType[t] = (remote.byType[t] || 0) + Math.max(0, Math.min(10, Number(n) || 0));
+  remote.at = new Date().toISOString();
+}
+function view() {
+  const out = Object.assign({ cache: cache.size, cacheMB: Math.round(cacheBytes / 104857.6) / 10, maxSide: MAX_SIDE }, stats);
+  // this program's own + what the computers reported (the same words on the screen)
+  for (const k of ['prepared', 'passed', 'converted', 'cached', 'failed']) out[k] = (stats[k] || 0) + remote[k];
+  out.byType = Object.assign({}, stats.byType); for (const [t, n] of Object.entries(remote.byType)) out.byType[t] = (out.byType[t] || 0) + n;
+  out.remoteAt = remote.at;
+  return out;
+}
 function reset() { cache.clear(); cacheBytes = 0; }
 
-module.exports = { prepare, fromBuffer, sniff, headerOf, gifDecode, rotate, fit, view, reset, MAX_SIDE };
+module.exports = { addRemote, prepare, fromBuffer, sniff, headerOf, gifDecode, rotate, fit, view, reset, MAX_SIDE };

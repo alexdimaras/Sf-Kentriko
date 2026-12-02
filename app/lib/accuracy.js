@@ -255,13 +255,16 @@ async function aiJudge(r) {
   return { verdict: a.data.same, why: a.data.why, model: a.model || '' };
 }
 /** One silent round: n random matches nobody (person or AI) judged → the AI's answers. Stops at the first AI error. */
+const AI_V = 2; // (2/12) answers read with the corrected reading
 async function aiRound(n, opts) {
   const o = opts || {};
   const judge = o.judge || aiJudge;
   const catalog = require('./catalog');
   const d0 = data();
   const ai0 = d0.ai || {};
-  const pool = automatic().filter(({ k, c }) => !ai0[k + '|' + c.url] && !d0.items[k + '|' + c.url]);
+  // (2/12) an old «no» (read before 1/12: «not sure» / «ίδιο μοντέλο, άλλο χρώμα» were misread) is asked again
+  const stale = (a) => a && a.verdict === 'no' && !(a.v >= AI_V);
+  const pool = automatic().filter(({ k, c }) => (!ai0[k + '|' + c.url] || stale(ai0[k + '|' + c.url])) && !d0.items[k + '|' + c.url]);
   for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
   let judged = 0, error = '', fails = 0;
   const batch = pool.slice(0, Math.max(1, Math.min(50, Number(n) || 15)));
@@ -274,7 +277,7 @@ async function aiRound(n, opts) {
     // (1/12) an unclear answer about ONE match: that one waits for a later round, the batch goes on; 3 in a row → stop
     try { v = await judge(view(k, p, c)); fails = 0; } catch (e) { error = e.message || String(e); if (e && e.code === 'bad_json' && ++fails < 3) { error = ''; continue; } break; }
     const id2 = k + '|' + c.url;
-    store.update(KEY, {}, (d) => { d.ai = d.ai || {}; d.ai[id2] = { k, url: c.url, host: U.hostOf(c.url), verdict: v.verdict, why: v.why, model: v.model, at: U.nowIso(), prog: { match: c.match, how: c.how || '' } }; const ks = Object.keys(d.ai); if (ks.length > MAX) for (const x of ks.slice(0, ks.length - MAX)) delete d.ai[x]; return d; });
+    store.update(KEY, {}, (d) => { d.ai = d.ai || {}; d.ai[id2] = { v: AI_V, k, url: c.url, host: U.hostOf(c.url), verdict: v.verdict, why: v.why, model: v.model, at: U.nowIso(), prog: { match: c.match, how: c.how || '' } }; const ks = Object.keys(d.ai); if (ks.length > MAX) for (const x of ks.slice(0, ks.length - MAX)) delete d.ai[x]; return d; });
     judged++;
   }
   changed();
@@ -288,7 +291,7 @@ function aiDoubts(n) {
   const res = market.results();
   const out = [];
   for (const a of Object.values(d.ai || {})) {
-    if (a.verdict !== 'no' || d.items[a.k + '|' + a.url]) continue;
+    if (a.verdict !== 'no' || !(a.v >= AI_V) || d.items[a.k + '|' + a.url]) continue; // (an old misread «no» is not shown)
     const e = res[a.k]; const c = e && (e.competitors || []).find((x) => x.url === a.url);
     if (!c || c.confirmed || c.ignored) continue;
     const [site, id] = a.k.split(':');

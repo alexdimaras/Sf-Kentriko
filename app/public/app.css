@@ -1277,3 +1277,11 @@ html.lb-open, html.lb-open body { overflow: hidden; }
 .fx-conf.confirmed { background: var(--ok-soft); color: var(--ok); }
 .fx-conf.low, .fx-conf.insufficient { background: var(--surface-2); color: var(--ink-2); }
 .fx-conf.conflicting { background: var(--signal-soft); color: var(--signal); font-weight: 700; }
+
+/* (2/12) a disagreement in plain words: who says what */
+.dis-box { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
+.dis-side { border-radius: var(--r-s); padding: 6px 10px; }
+.dis-side.prog { background: var(--ok-soft); }
+.dis-side.ai { background: var(--signal-soft); }
+.dis-ask { grid-column: 1 / -1; font-size: 13px; color: var(--ink-2); }
+@media (max-width: 520px) { .dis-box { grid-template-columns: 1fr; } }

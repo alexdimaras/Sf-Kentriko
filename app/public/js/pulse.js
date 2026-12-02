@@ -59,7 +59,9 @@
       h('p', { class: 'faint', style: { margin: '4px 0 0', fontSize: '12.5px' } }, 'Δουλεύει τώρα = κάτι εκτελείται αυτή τη στιγμή · Περιμένει = έχει δουλειά, κάτι το κρατά (γράφει τι) · Τίποτα να κάνει = τελείωσε · Κλειστό = απενεργοποιημένο. Ενημερώνεται μόνο του.'),
       h('div', { class: 'row tight', style: { flexWrap: 'wrap', gap: '6px' } },
         btn('Κέντρο εργασιών (όλα τα κουμπιά)', { cls: 'primary', icon: 'arrow' }, () => { modal.close(); App.go('work'); }),
-        btn('Σελίδα AI', { icon: 'arrow' }, () => { modal.close(); App.go('ai'); })));
+        btn('Σελίδα AI', { icon: 'arrow' }, () => { modal.close(); App.go('ai'); }),
+        // (2/12) a run of the AI to the end can be stopped from here
+        (d.lanes || []).some((l) => l.id === 'ai' && l.all) ? btn('Σταμάτα το AI', { cls: 'danger' }, (e) => { e.currentTarget.disabled = true; App.POST('/api/ai/stop').then((r) => { App.toast(r.text || 'Σταματά.'); modal.close(); App.pulse.now(); }).catch(App.fail); }) : null));
     modal.open(h('div', null, dlgHead('Τι γίνεται τώρα', 'Ο υπολογιστής, το AI και οι έρευνες — ζωντανά'), body));
   }
   // ---- the buttons that start something: their progress on them ----

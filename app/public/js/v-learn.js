@@ -185,13 +185,22 @@
 
   // ---------- the matches the AI said are not the same (your answer here is not part of the random sample) ----------
   async function aiDoubts(box) {
-    box.appendChild(h('div', { class: 'note warn' }, 'Αντιστοιχίες που το πρόγραμμα μετράει ως «ίδιο», αλλά το AI λέει «όχι». Δες τις πρώτες: εδώ κρύβονται τα λάθη. (Δεν μπαίνουν στο τυχαίο δείγμα της μέτρησης, για να μείνει αντικειμενική.)'));
+    box.appendChild(h('div', { class: 'note warn' }, 'Εδώ είναι ΜΟΝΟ όσα δεν έχεις κρίνει εσύ: το πρόγραμμα λέει «ίδιο», το AI «όχι». Μόλις απαντήσεις, φεύγουν. Αντιστοιχίες που το πρόγραμμα μετράει ως «ίδιο», αλλά το AI λέει «όχι». Δες τις πρώτες: εδώ κρύβονται τα λάθη. (Δεν μπαίνουν στο τυχαίο δείγμα της μέτρησης, για να μείνει αντικειμενική.)'));
     const list = h('div', { class: 'stack' });
     box.appendChild(h('div', { class: 'toolbar' }, btn('Τυχαίο δείγμα', { cls: 'sm ghost' }, () => App.go('learn', { tab: 'sample' })))); box.appendChild(list);
     let r;
     try { r = await GET('/api/learn/ai-doubts', { n: 10 }); } catch (e) { list.appendChild(h('div', { class: 'note crit' }, e.message)); return; }
     if (!r.rows.length) { list.appendChild(h('div', { class: 'panel empty' }, h('h3', null, 'Καμία διαφωνία'), h('p', null, 'Το AI δεν βρήκε αντιστοιχία που να μη μοιάζει σωστή (ή δεν έχει ελέγξει ακόμα).'))); return; }
-    for (const x of r.rows) { const c = matchCard(x); c.insertBefore(h('div', { class: 'note warn', style: { margin: '6px 0' } }, h('b', null, 'AI: όχι ίδιο — '), x.ai.why || ''), c.children[1]); list.appendChild(c); }
+    // (2/12 «το διαφωνούν μου φαίνεται δυσνόητο») each disagreement in plain words: who says what, why, and what to press
+    for (const x of r.rows) {
+      const progWhy = [...new Set([x.prog.why || ''].concat(x.prog.ev || []).filter(Boolean))].slice(0, 3).join(' · ') || 'ίδιες λέξεις στον τίτλο';
+      const c = matchCard(x);
+      c.insertBefore(h('div', { class: 'dis-box' },
+        h('div', { class: 'dis-side prog' }, h('b', null, 'Το πρόγραμμα: ΙΔΙΟ'), h('div', { class: 'faint' }, 'γιατί: ' + progWhy)),
+        h('div', { class: 'dis-side ai' }, h('b', null, 'Το AI: ΟΧΙ ΙΔΙΟ'), h('div', { class: 'faint' }, 'γιατί: ' + ((x.ai && x.ai.why) || 'δεν είπε') + (x.ai && x.ai.model ? ' · ' + x.ai.model : ''))),
+        h('div', { class: 'dis-ask' }, 'Ποιος έχει δίκιο; Κοίτα τις δύο σελίδες και πάτα «Ίδιο» (δίκιο το πρόγραμμα), «Όχι» ή «Άλλο χρώμα / μέγεθος» (δίκιο το AI). Η απάντησή σου κλείνει τη διαφωνία.')), c.children[1]);
+      list.appendChild(c);
+    }
   }
 
   // ---------- the photos: each one on its own, with a category (a random sample of what is proposed now) ----------
