@@ -182,7 +182,7 @@ function supplierCounts() {
   supCounts = { key, counts };
   return counts;
 }
-async function stateView(ctx) { return { version: VERSION, mode: MODE, user: ctx.user || null, dataDir: SERVER ? '' : store.dir(), summary: catalog.summary(), settings: settings.all(), jobs: jobs.running().concat(coordReady ? (await coord.live()).filter((j) => j.type !== 'codes.web' && j.type !== 'market.shop').map((j) => Object.assign({}, j, { log: (j.log || []).slice(-3), result: undefined })) : []), workers: coordReady && SERVER ? await coord.stats() : null, strategies: settings.STRATEGIES, platform: process.platform, instances: SERVER ? [] : otherInstances(), cloud: cloudsave.status(), engine: engine.status() }; }
+async function stateView(ctx) { return { version: VERSION, mode: MODE, user: ctx.user || null, dataDir: SERVER ? '' : store.dir(), summary: catalog.summary(), settings: settings.all(), jobs: jobs.running().concat(coordReady ? (await coord.live()).filter((j) => j.type !== 'codes.web' && j.type !== 'market.shop' && j.type !== 'ai.call').map((j) => Object.assign({}, j, { log: (j.log || []).slice(-3), result: undefined })) : []), workers: coordReady && SERVER ? await coord.stats() : null, strategies: settings.STRATEGIES, platform: process.platform, instances: SERVER ? [] : otherInstances(), cloud: cloudsave.status(), engine: engine.status() }; }
 
 // ---------- API ----------
 const routes = {
@@ -1684,7 +1684,19 @@ async function askComputerAI(pathName, body, timeout, meta) {
     await new Promise((x) => setTimeout(x, 1000));
   }
 }
-if (SERVER) localai.setRemote({ call: askComputerAI, models: aiWorkers, why: aiWhy });
+const remoteAI = { call: askComputerAI, models: aiWorkers, why: aiWhy };
+if (SERVER) localai.setRemote(remoteAI);
+// (2/12 «γεμίζει η στήλη με "Τοπικό AI (Ollama) — Στη σειρά"» · 183 «κανένας εργάτης δεν δουλεύει πια αυτή την εργασία»)
+// the program on the SAME computer as Ollama (the shop's PC, SFK_LOCAL=1) sent every question of its AI (photos, titles,
+// matches) through the queue to that computer's worker — a job each, some lost between the two. Now it asks its Ollama
+// DIRECTLY when it answers here (checked every 2′); otherwise, as before, through the computer that has it.
+if (SERVER && process.env.SFK_LOCAL === '1' && process.env.SFK_AI_DIRECT !== '0') {
+  const pickAI = async () => {
+    try { await localai.ollamaFetch(localai.resolveUrl(((settings.all().localAI) || {}).url || ''), '/api/version', null, { timeout: 3000 }); if (localai.where() !== 'local') { localai.setRemote(null); console.log('AI: ερωτήσεις κατευθείαν στο Ollama αυτού του υπολογιστή'); } } catch (_) { if (localai.where() === 'local') localai.setRemote(remoteAI); }
+  };
+  pickAI();
+  setInterval(() => { pickAI().catch(() => {}); }, 120000).unref();
+}
 
 // (30/11) a group ended: the next ones go in at once (2″ to gather a few endings), not at the next 30″ round
 let feedT = null;

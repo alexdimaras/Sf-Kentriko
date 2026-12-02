@@ -645,6 +645,9 @@ function fakeOllama(state) {
     const ip = fs.readFileSync(path.join(APP, 'lib/imageprep.js'), 'utf8');
     ok(/WIN_PS = /.test(ip) && (ip.match(/spawn\('powershell\.exe'/g) || []).length === 1 && !/execFile\('powershell'/.test(ip), 'φωτογραφίες AVIF/HEIC: ΕΝΑ PowerShell που μένει ανοιχτό για όλες (πριν: ένα ανά φωτογραφία = ένα παράθυρο)');
     ok(/batteryNone = true/.test(wsrc2), 'υπολογιστής χωρίς μπαταρία: ρωτιέται μία φορά, ποτέ ξανά');
+    const ssrc = fs.readFileSync(path.join(APP, 'server.js'), 'utf8');
+    ok(/process\.env\.SFK_LOCAL === '1'[\s\S]{0,200}const pickAI[\s\S]{0,400}localai\.setRemote\(null\)[\s\S]{0,200}localai\.setRemote\(remoteAI\)/.test(ssrc), 'πρόγραμμα στον ίδιο υπολογιστή με το Ollama: οι ερωτήσεις του AI κατευθείαν (όχι μία εργασία ουράς η καθεμία) — αλλιώς όπως πριν');
+    ok(/j\.type !== 'ai\.call'\)/.test(ssrc), 'οι ερωτήσεις του AI δεν γεμίζουν τη λίστα εργασιών (φαίνονται στη γραμμή «AI»)');
     ok(/stdio: \['ignore', 'pipe', 'pipe'\], windowsHide: true/.test(fs.readFileSync(path.join(APP, 'lib/searxng.js'), 'utf8')), 'SearXNG: η έξοδος στο αρχείο μέσω σωλήνα (όχι κοινό αρχείο που δίνει παράθυρο)');
   }
 
