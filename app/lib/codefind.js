@@ -201,8 +201,23 @@ const RESEARCH_VERSION = 2;
 //  25–28/11 without «rv» already followed them: not «old» — seen 28/11: 4.826 «old» was nearly the whole catalog)
 const RULES_FROM = Date.parse('2026-11-25T00:00:00Z');
 const oldRules = (prev) => !!(prev && prev.status && (Number(prev.rv) || 1) < RESEARCH_VERSION && (Number(prev.rv) || 1) < 2 && new Date(prev.runAt || prev.at || 0).getTime() < RULES_FROM);
+/**
+ * (2/12 «δεν είμαστε σε cloud, στον υπολογιστή μου είμαστε — να μην περιορίζεται») a product the computer may take BEFORE
+ * its turn, when it has nothing else to do: something found and something still missing (a second shop, the EAN…) and
+ * researched ≥3 days ago (the remembered searches are 3 days old: the engines are asked afresh), or nothing found and
+ * researched ≥5 days ago. Never a failed one (it has its own pace) or one researched today.
+ */
+const PULL_PARTIAL_MS = 3 * 864e5, PULL_EMPTY_MS = 5 * 864e5;
+function pullable(prev, now) {
+  if (!prev || !prev.status || FAILED.has(prev.status)) return false;
+  const age = (now || Date.now()) - new Date(prev.at || 0).getTime();
+  if (prev.status === 'partial' || prev.status === 'family_only') return age >= PULL_PARTIAL_MS;
+  if (prev.status === 'not_found' || prev.status === 'no_results') return age >= PULL_EMPTY_MS;
+  return false;
+}
 function candidates(limit, opts) {
   const ahead = Math.max(0, Number((opts || {}).ahead) || 0); // (1/12) idle computer: what is due in the next hours, now
+  const pull = !!(opts || {}).pull;
   const catalog = require('./catalog');
   const L = catalog.links();
   const d = data();
@@ -221,8 +236,9 @@ function candidates(limit, opts) {
       const left = prev && prev.status ? openNeeds(needs, prev.hits) : needs;
       if (!left.length) continue;
       const old = oldRules(prev) && now - new Date(prev.at || 0).getTime() > 864e5;
-      if (dueAt(prev) > now + ahead && !old) continue;
-      const score = left.reduce((a, n) => a + WEIGHT[n], 0) + (prev ? 0 : 3) + (p.inStock !== false ? 1 : 0) - (old && dueAt(prev) > now ? 1 : 0);
+      const early = pull && dueAt(prev) > now + ahead && pullable(prev, now);
+      if (dueAt(prev) > now + ahead && !old && !early) continue;
+      const score = left.reduce((a, n) => a + WEIGHT[n], 0) + (prev ? 0 : 3) + (p.inStock !== false ? 1 : 0) - (old && dueAt(prev) > now ? 1 : 0) - (early ? (prev.status === 'partial' ? 2 : 4) : 0);
       out.push(Object.assign(itemOf(site, p, prev, left), { rank: Math.min(...left.map((x) => ORDER[x])), score }));
       if (limit && out.length > limit * 4) break; // enough to choose from (never the whole catalog in memory twice)
     }
@@ -1293,4 +1309,45 @@ function status() {
   return { looked: all.filter((e) => !FAILED.has(e.status)).length, withCode: all.filter((e) => (e.hits || []).length).length, waiting: candidates(2000).length, byStatus: by, failed: all.filter((e) => FAILED.has(e.status)).length, sites: Object.keys(d.shops).length };
 }
 
-module.exports = { listingUrl, learnHosts, hostAdvice, HOSTS_KEY, backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };
+/**
+ * (2/12 «να καταλαβαίνω οπτικά πόσα προϊόντα έχει καταλάβει πλήρως, πόσα θέλει ξανά») every product of the two sites in
+ * ONE of: complete (nothing missing) · partial (something found, something missing — when next) · empty (searched,
+ * nothing on the internet — when next) · failed (engines / pages failed — again soon) · never (not researched yet) ·
+ * running (in the queue now). + what comes in 24 h / 7 days and how many the free computer may take early.
+ */
+let undMemo = { at: 0, v: null };
+function understanding(o) {
+  if (!(o && o.fresh) && undMemo.v && Date.now() - undMemo.at < 60000) return undMemo.v;
+  const catalog = require('./catalog');
+  const L = catalog.links();
+  const d = data();
+  const now = Date.now();
+  const mk = require('./market').results();
+  const lim = limits();
+  const out = { total: 0, complete: 0, partial: 0, empty: 0, failed: 0, never: 0, next24h: 0, next7d: 0, pullable: 0, bySite: { sf: { total: 0, complete: 0 }, st: { total: 0, complete: 0 } }, researchedToday: 0, researched7d: 0 };
+  const day0 = new Date(); day0.setHours(0, 0, 0, 0);
+  for (const site of catalog.SITES) {
+    for (const p of catalog.load(site).products) {
+      if (p.type === 'variation' || p.status === 'draft' || p.status === 'private') continue;
+      if (site === 'st' && L.stToSf.has(p.id)) continue;
+      const k = site + ':' + p.id;
+      const prev = d.products[k];
+      const needs = needsOf(p, mk[k] || { stats: null }, lim);
+      const left = prev && prev.status ? openNeeds(needs, prev.hits) : needs;
+      out.total++; out.bySite[site].total++;
+      if (prev && prev.runAt) { const t = new Date(prev.runAt).getTime(); if (t >= day0.getTime()) out.researchedToday++; if (now - t < 7 * 864e5) out.researched7d++; }
+      if (!left.length) { out.complete++; out.bySite[site].complete++; continue; }
+      if (!prev || !prev.status) { out.never++; continue; }
+      if (FAILED.has(prev.status)) out.failed++;
+      else if (prev.status === 'not_found' || prev.status === 'no_results') out.empty++;
+      else out.partial++;
+      const due = dueAt(prev);
+      if (due <= now + 864e5) out.next24h++; else if (due <= now + 7 * 864e5) out.next7d++;
+      if (due > now + 864e5 && pullable(prev, now)) out.pullable++;
+    }
+  }
+  out.pct = out.total ? Math.round((100 * out.complete) / out.total) : 0;
+  undMemo = { at: Date.now(), v: out };
+  return out;
+}
+module.exports = { understanding, pullable, listingUrl, learnHosts, hostAdvice, HOSTS_KEY, backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };

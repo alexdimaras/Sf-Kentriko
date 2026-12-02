@@ -82,6 +82,16 @@ function register() {
       const m = await require('./research').mergeShop(comp.id, String(r.catAt || ''), offers);
       return { offers: Object.keys(offers).length, products: m.touched, changes: m.changes, read: r.read || null };
     },
+    // (2/12: «σταματάει στον έλεγχο τιμών» — trazeras.gr: 179 αποτυχίες) a shop that blocks the reading (Cloudflare) was
+    // put aside only by the DAILY research: the catalog's «συνέχεια» asked it again every 10′, 3 tries each, for ever,
+    // holding the computer. Now every way it fails puts it aside (1 → 2 → 4 → 7 days); a success brings it back.
+    async after(j) {
+      const id = j && j.payload && j.payload.comp && j.payload.comp.id;
+      if (!id) return;
+      const research = require('./research');
+      if (j.status === 'failed') research.shopFailed(String(id), j.error || '');
+      else if (j.status === 'completed') research.shopOk(String(id));
+    },
   });
 }
 

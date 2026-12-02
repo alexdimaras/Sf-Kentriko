@@ -66,13 +66,19 @@ function build(o) {
     const queued = live.filter((j) => !j.running && (j.type === 'codes.web' || j.type === 'codes.one')).length;
     const d = js.reduce((a, j) => a + (Number(j.done) || 0), 0), tt = js.reduce((a, j) => a + (Number(j.total) || 0), 0);
     let lane;
-    if (js.length) {
-      lane = { state: 'working', text: `${js.length === 1 ? '1 ομάδα' : js.length + ' ομάδες'} προϊόντων τώρα${tt ? ' · ' + frac(d, tt) : ''}${queued ? ` · ${queued} στη σειρά` : ''}`, done: d, total: tt };
+    // (2/12 «δεν έχει μια συνέχεια — μια μπαίνει μια βγαίνει») the research is ONE continuous work: the groups that come
+    // and go are counted together — today's products, now, in line — and a gap of a few seconds between two groups (the
+    // next one goes in at once) is not «finished»
+    const inLine = live.filter((j) => j.type === 'codes.web' || j.type === 'codes.one').reduce((a, j) => a + (Number(j.total) || 0) - (Number(j.done) || 0), 0);
+    const today = Number(w.today) || 0;
+    if (js.length || queued) {
+      const tot = today + Math.max(0, inLine);
+      lane = { state: 'working', text: `σήμερα ${nf(today)} προϊόντα · τώρα ${js.length === 1 ? '1 ομάδα' : js.length + ' ομάδες'}${tt ? ` (${frac(d, tt)})` : ''}${queued ? ` · ${queued === 1 ? '1 ομάδα' : queued + ' ομάδες'} στη σειρά` : ''}`, done: today, total: tot || tt };
       busy.web = { done: d, total: tt, text: tt ? `Τρέχει ${frac(d, tt)}` : 'Τρέχει…' };
     } else if (w.waiting && w.why) lane = { state: 'waiting', text: w.why };
     else if (w.waiting) lane = { state: 'waiting', text: queued ? `${queued} ομάδες στη σειρά: ξεκινούν μόλις ελευθερωθεί εργάτης` : 'Μπαίνουν στη σειρά σε λίγο (κάθε λεπτό).' };
     else lane = { state: 'idle', text: 'Κανένα προϊόν δεν περιμένει έρευνα τώρα.' };
-    lane.left = w.waiting ? `μένουν ${nf(w.waiting)}${w.perHour ? ` · ${nf(w.perHour)}/ώρα` : ''}` : '';
+    lane.left = [w.waiting ? `μένουν ${nf(w.waiting)}` : '', w.perHour ? `${nf(w.perHour)}/ώρα` : '', w.total ? `κατανόηση: ${w.pct}% πλήρως (${nf(w.complete)} από ${nf(w.total)})` : ''].filter(Boolean).join(' · ');
     lanes.push(Object.assign({ id: 'web', title: 'Έρευνα internet' }, lane));
   }
   // ---- price research (competitor catalogs) ----
@@ -86,9 +92,17 @@ function build(o) {
       const shop = String(j.msg || j.label || '').split(':')[0].replace(/^Τιμές\s*/, '').trim();
       lane = { state: 'working', text: `${shortName(shop || 'κατάστημα', 28)}${j.total ? ' ' + frac(j.done, j.total) : ''}${js.length > 1 ? ` · +${js.length - 1} ακόμα` : ''}`, done: j.done, total: j.total };
       busy.market = { done: j.done, total: j.total, text: j.total ? `Τρέχει ${frac(j.done, j.total)}` : 'Τρέχει…' };
-    } else if (m.resting && m.resting.length && m.of - m.done <= m.resting.length) lane = { state: 'waiting', text: `${m.resting.length} καταστήματα μπλοκάρουν: ξανά αργότερα` };
-    else if (m.of != null && m.of - m.done > 0) lane = { state: 'waiting', text: `${nf(m.of - m.done)} καταστήματα σήμερα: ξεκινούν μόνα τους` };
-    else lane = { state: 'idle', text: 'Η σημερινή έρευνα τιμών έγινε.' };
+    } else {
+      // (2/12 «σταματάει στον έλεγχο τιμών») a shop that blocks the reading is not «waiting» for ever: it rests (1 → 7 days)
+      // and is said apart; the day's research is «done» when every shop that CAN be read was read
+      const rest = (m.resting || []).length;
+      const open = m.of != null ? Math.max(0, m.of - m.done - rest) : 0;
+      const restTxt = rest ? ` · ${rest} ${rest === 1 ? 'κατάστημα μπλοκάρει' : 'καταστήματα μπλοκάρουν'} (ξανά αργότερα, μόνο του)` : '';
+      if (m.today && !open) lane = { state: 'idle', text: `Η σημερινή έρευνα τιμών έγινε: ${nf(m.done)} από ${nf(m.of)} καταστήματα${restTxt}.` };
+      else if (open) lane = { state: 'waiting', text: `${nf(open)} καταστήματα για σήμερα: ξεκινούν μόνα τους${restTxt}` };
+      else if (rest) lane = { state: 'idle', text: `Τίποτα να διαβαστεί τώρα${restTxt}.` };
+      else lane = { state: 'idle', text: 'Η σημερινή έρευνα τιμών έγινε.' };
+    }
     lane.left = m.catalogs && m.catalogs.pagesLeft ? `κατάλογοι: μένουν ${nf(m.catalogs.pagesLeft)} σελίδες` : '';
     lanes.push(Object.assign({ id: 'market', title: 'Έρευνα τιμών' }, lane));
   }

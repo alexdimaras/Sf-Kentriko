@@ -143,9 +143,10 @@ function reviewOf(c) { const x = ((store.read(REVIEW, null) || {}).items || {})[
 let cur = null;
 const step = (i, of, item) => { if (cur) { cur.did = i; cur.of = of || cur.of; cur.item = String(item || '').slice(0, 90); cur.stepAt = Date.now(); } };
 const RUN = {
-  photos: async () => { const r = await require('./photocheck').visionRound(Number(process.env.SFK_VISION_ROUND_N) || 12, { allowed: cur && cur.by === 'button' ? () => true : deps && deps.allowed, onStep: step }); return { did: r.looked || 0, left: r.left != null ? r.left : null /* (1/12 audit: visionRound's «left» already leaves out what it looked at) */, doubt: r.doubt || 0, error: r.error || '', model: r.model || '' }; },
-  review: async () => { const r = await reviewRound(10, step); return { did: r.looked, left: r.left, doubt: r.doubt, error: r.error || '', model: r.model }; },
-  matches: async () => { const r = await require('./accuracy').aiRound(Number(process.env.SFK_AI_ROUND_N) || 15, { onStep: step }); return { did: r.judged || 0, left: r.left != null ? r.left : null, error: r.error || '', model: '' }; },
+  photos: async () => { const r = await require('./photocheck').visionRound(all ? 30 : Number(process.env.SFK_VISION_ROUND_N) || 12, { allowed: cur && cur.by === 'button' ? () => true : deps && deps.allowed, onStep: step }); return { did: r.looked || 0, skipped: (r.skipped || 0) + (r.errors || 0), left: r.left != null ? r.left : null /* (1/12 audit: visionRound's «left» already leaves out what it looked at) */, doubt: r.doubt || 0, error: r.error || '', model: r.model || '' }; },
+  // (2/12 «να μην περιορίζεται σε τόσα τη φορά») a run to the end takes bigger batches (fewer pauses between them)
+  review: async () => { const r = await reviewRound(all ? 40 : 10, step); return { did: r.looked, unclear: r.unclear || 0, left: r.left, doubt: r.doubt, error: r.error || '', model: r.model }; },
+  matches: async () => { const r = await require('./accuracy').aiRound(all ? 40 : Number(process.env.SFK_AI_ROUND_N) || 15, { onStep: step }); return { did: r.judged || 0, left: r.left != null ? r.left : null, error: r.error || '', model: '' }; },
 };
 async function runTracked(k, by) {
   cur = { kind: k.id, label: k.label, by, did: 0, of: 0, item: '', startedAt: Date.now(), stepAt: Date.now(), ...(all && all.kind === k.id ? { all: { done: all.done, total: all.total } } : {}) };
@@ -201,12 +202,20 @@ function startAll(id, o) {
   (async () => {
     let why = '';
     try {
+      // (2/12 «σταματάει κάποιες διεργασίες και δεν τις ξαναξεκινά») a batch that moved nothing forward stopped the whole
+      // run — e.g. a batch of titles all answered unclearly, or a moment the AI was busy with the research. Now it goes on
+      // while ANYTHING moves (answered / set aside as unclear / skipped); only 3 batches in a row with nothing, an error
+      // with nothing done, «Σταμάτα», or nothing left end it — and the reason is written on the line of the work
+      let still = 0;
       for (let rounds = 0; rounds < 2000 && !all.stop; rounds++) {
         const r = await runKind(id);
         all.done += r.did || 0;
         if (r.did && deps && deps.events) deps.events({ kind: id, label: k.label, r });
-        if (r.error && !r.did) { why = r.error; note(id, { at: U.nowIso(), did: 0, error: r.error }); break; }
-        if (!r.did || r.left === 0) break;
+        const moved = (r.did || 0) + (r.unclear || 0) + (r.skipped || 0);
+        if (r.error && !moved) { if (/δουλεύει ήδη|ήδη μια παρτίδα/.test(r.error) && still < 20) { still++; await new Promise((x) => setTimeout(x, 5000)); continue; } why = r.error; note(id, { at: U.nowIso(), did: 0, error: r.error }); break; }
+        if (r.left === 0) break;
+        if (!moved) { if (++still >= 3) { why = 'Τρεις παρτίδες στη σειρά χωρίς πρόοδο: σταμάτησε (δες τον λόγο στη γραμμή της δουλειάς).'; break; } await new Promise((x) => setTimeout(x, 3000)); continue; }
+        still = 0;
       }
     } catch (e) { why = String((e && e.message) || e); }
     note(id, { at: U.nowIso(), finished: { done: all.done, total: all.total, stopped: !!all.stop, why, at: U.nowIso() } });

@@ -917,7 +917,8 @@ const routes = {
       const L = await routes['GET /api/research/left']().catch(() => ({}));
       let ai = [];
       try { ai = require('./lib/aishift').coverage().areas; } catch (_) { ai = []; }
-      pulseLeft.v = { web: L.web || {}, market: L.market || {}, ai }; pulseLeft.at = Date.now();
+      let und = null; try { und = require('./lib/codefind').understanding(); } catch (_) { und = null; }
+      pulseLeft.v = { web: Object.assign({}, L.web || {}, und ? { today: und.researchedToday, complete: und.complete, total: und.total, pct: und.pct } : {}), market: L.market || {}, ai }; pulseLeft.at = Date.now();
     }
     const ws = coordReady ? (await coord.workersView()).map((w) => { const l = workerLoad.get(w.id); const fresh = l && Date.now() - l.at < 20000; return { name: w.name, online: !!w.online, active: workerActive(w), jobs: live.filter((j) => j.worker === w.name && j.status !== 'queued' && j.type !== 'ai.call').length, aiBusy: !!(fresh && l.ai && l.ai.busy) }; }) : [];
     const sh = require('./lib/aishift');
@@ -996,6 +997,8 @@ const routes = {
   },
   // (2/12) ΕΞΩΤΕΡΙΚΟ AI: τα ενεργά προβλήματα → πακέτο για Claude / ChatGPT → απάντηση ελεγμένη από τους κανόνες → Διορθώσεις
   'GET /api/extai': () => require('./lib/extai').view(),
+  // (2/12) πόσα προϊόντα κατάλαβε πλήρως / μισά / τίποτα στο internet / απέτυχαν / όχι ακόμα (μικρή απάντηση, 60″ μνήμη)
+  'GET /api/research/understanding': () => require('./lib/codefind').understanding(),
   'POST /api/extai/pack': async (b, _q, ctx) => {
     const kind = String(b.kind || '');
     let diagnostics = '';
@@ -1724,6 +1727,10 @@ async function feedWebResearch() {
   // (1/12 «1 / 12 εργάτες — δεν θα ήταν πιο χρήσιμο να δουλεύουν όλοι;») nothing due now and runners free: the re-checks
   // due in the next 48 hours are done now (they would come anyway — the free time of the computer is not lost)
   if (items.length < free && runningJobs + queuedJobs < slots) { const seen = new Set(items.map((y) => y.k)); items = items.concat(cf.candidates(400, { ahead: 48 * 36e5 }).filter((x) => !busy.has(x.k) && !seen.has(x.k))).slice(0, Math.max(free, 1) * 5); }
+  // (2/12 «δεν είμαστε σε cloud, στον υπολογιστή μου είμαστε») still free runners: the products the computer may take
+  // early (something still missing, researched ≥3 days ago — the searches are asked afresh) — the computer is never idle
+  // while something is missing; the engines keep their own pace (the permits of the worker)
+  if (items.length < free && runningJobs + queuedJobs < slots && settings.all().webResearchPull !== false) { const seen = new Set(items.map((y) => y.k)); items = items.concat(cf.candidates(400, { ahead: 48 * 36e5, pull: true }).filter((x) => !busy.has(x.k) && !seen.has(x.k)).map((x) => Object.assign(x, { reason: 'ελεύθερος υπολογιστής: πριν τη σειρά του' }))).slice(0, Math.max(free, 1) * 5); }
   if (!items.length) return;
   const per = Math.max(1, Math.min(20, Math.ceil(items.length / free)));
   for (let i = 0; i < items.length; i += per) await coord.enqueue('codes.web', webPayload(items.slice(i, i + per), { origin: 'automatic', kind: 'auto', reason: 'συνεχής έρευνα όσων μένουν' }), { dedupKey: 'codes.web:' + items[i].k + ':' + Date.now(), auto: true, priority: 0 });

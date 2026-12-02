@@ -180,8 +180,9 @@ function packText(kind, id, rows, catList) {
 - Μορφή: ΕΙΔΟΣ ΜΑΡΚΑ ΜΟΝΤΕΛΟ [ΧΡΩΜΑ]. Το ΕΙΔΟΣ στην αρχή, στα ελληνικά (π.χ. ΜΠΟΥΦΑΝ, ΣΑΚΙΔΙΟ, ΦΑΚΟΣ, ΜΑΧΑΙΡΙ).
 - ΜΟΝΟ κεφαλαία, χωρίς τόνους. Μονάδες / μοντέλα όπως γράφονται (4.5MM, B12I).
 - ΚΑΝΕΝΑΣ κωδικός (SKU) στον τίτλο. Το μέγεθος ΔΕΝ μπαίνει στον τίτλο (είναι παραλλαγή).
-- Κράτα τη μάρκα (brand) όπως είναι. Κράτα το μοντέλο ΑΚΡΙΒΩΣ από τον τωρινό τίτλο. Μην προσθέσεις λέξη μοντέλου ή χαρακτηριστικό που δεν υπάρχει.
-- Ελληνικές λέξεις που γράφτηκαν με λατινικά γράμματα (ή ανάποδα) → σωστά γράμματα.
+- ΠΙΣΤΟΤΗΤΑ ΠΡΩΤΑ, ΟΧΙ ΟΜΟΡΦΙΑ: κράτα τη μάρκα και το μοντέλο ΑΚΡΙΒΩΣ όπως είναι στον τωρινό τίτλο — ίδιες λέξεις, ίδια σειρά, ίδια γραφή (μη μεταφράσεις, μη συντομεύσεις, μην «καθαρίσεις» ονόματα μοντέλων). Μην προσθέσεις λέξη ή χαρακτηριστικό που δεν υπάρχει.
+- Η μόνη δουλειά σου: το ΕΙΔΟΣ μπροστά (αν λείπει), κεφαλαία, σωστά γράμματα (ελληνικές λέξεις γραμμένες με λατινικά ή ανάποδα), αφαίρεση κωδικού.
+- Αν η διόρθωση θέλει ΟΤΙΔΗΠΟΤΕ άλλο ή δεν είσαι 100% βέβαιος για το είδος: "skip": true. Ένας λάθος τίτλος στο κατάστημα είναι χειρότερος από έναν άσχημο — θα διαλέξει ο άνθρωπος.
 ${RULES_COMMON}
 
 Σχήμα απάντησης:
@@ -358,6 +359,19 @@ const VALIDATE = {
       if (g && ((freq.freq && freq.freq.get(g)) || 0) < 2) fresh.push(w0);
     }
     if (fresh.length) return { error: `Πρόσθεσε λέξεις που δεν υπάρχουν στα δεδομένα του προϊόντος ούτε στους τίτλους του καταστήματος: ${fresh.slice(0, 4).join(', ')}.` };
+    // (2/12, the owner: «προτεραιότητα στην πιστότητα του αρχικού μοντέλου, όχι σε πιο όμορφο τίτλο») every model / code
+    // word of the old title (Latin letters or digits) stays, written the same, in the same order — only the kind word,
+    // capitals, letters and the shop's code may change
+    {
+      const sku1 = U.normSku(p.sku || '');
+      const mw = (x) => U.capsTitle(U.collapse(x)).split(/\s+/).filter((w) => /[A-Z0-9]/.test(w) && !/^[Α-Ω]+$/.test(w) && !(sku1 && U.normSku(w) === sku1));
+      const before = mw(p.name), after = mw(t);
+      const lost = before.filter((w) => !after.includes(w));
+      if (lost.length) return { error: `Άλλαξε ή έβγαλε λέξεις του μοντέλου: ${lost.slice(0, 4).join(', ')} — μόνο ο άνθρωπος αλλάζει το μοντέλο.` };
+      const kept = after.filter((w) => before.includes(w));
+      const order = before.filter((w) => kept.includes(w));
+      if (kept.join(' ') !== order.join(' ')) return { error: 'Άλλαξε τη σειρά των λέξεων του μοντέλου — μόνο ο άνθρωπος αλλάζει το μοντέλο.' };
+    }
     // the brand of the product stays in the title (if it was there)
     const B = require('./brands');
     if (p.brand && B.inTitle(p.name, p.brand) && !B.inTitle(t, p.brand)) return { error: `Έβγαλε τη μάρκα (${p.brand}) από τον τίτλο.` };

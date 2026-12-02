@@ -1314,3 +1314,12 @@ html.lb-open, html.lb-open body { overflow: hidden; }
 .ex-row:last-child { border-bottom: 0; }
 .ex-row.none b { color: var(--ink-3); }
 .ex-text { width: 100%; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize: vertical; box-sizing: border-box; }
+
+/* (2/12) Κατανόηση προϊόντων */
+.und-pct { font-size: 14px; } .und-pct b { font-size: 20px; color: var(--ok); }
+.und-bar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: var(--line-2); margin: 8px 0 6px; gap: 2px; }
+.und-bar i { display: block; min-width: 3px; }
+.u-ok { background: var(--ok); } .u-warn { background: var(--amber); } .u-mute { background: var(--ink-3); } .u-crit { background: var(--signal); } .u-none { background: var(--line); }
+.und-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+.und-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.und-legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }

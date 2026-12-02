@@ -69,7 +69,7 @@
             h('span', { class: 'row tight', style: { gap: '6px', flexWrap: 'wrap' } },
               h('span', { class: 'pill sm ' + (k.error ? 'warn' : k.left === 0 ? 'ok' : '') }, k.error ? 'σφάλμα' : k.left === 0 ? 'όλα ελεγμένα' : k.left != null ? `μένουν ${fmt.num(k.left)}` : 'δεν έχει ξεκινήσει'),
               // (1/12 «αν είναι φωτο AI να φαίνεται στο κουμπί») one button per work: started in the background, its progress on it
-              App.pulse.busyButton(btn('Κάνε τα όλα', { cls: 'sm', icon: 'bolt' }, (e) => { const b = e.currentTarget; b.disabled = true; POST('/api/work/run', { id: 'ai-' + k.id }).then((r) => { b.disabled = false; toast(r.text || 'Ξεκίνησε.', r.error ? { err: true } : undefined); App.pulse.now(); setTimeout(drawShift, 1500); }).catch((err) => { b.disabled = false; fail(err); }); }), 'ai-' + k.id))),
+              App.pulse.busyButton(btn('Κάνε τα όλα', { cls: 'sm', icon: 'bolt' }, (e) => { const b = e.currentTarget; b.disabled = true; POST('/api/work/run', { id: 'ai-' + k.id }).then((r) => { b.disabled = false; if (r.error || !(r.running || r.queued)) toast(r.text || 'Έγινε.', r.error ? { err: true } : undefined); App.pulse.now(); setTimeout(drawShift, 1500); }).catch((err) => { b.disabled = false; fail(err); }); }), 'ai-' + k.id))),
           h('div', { class: 'faint' }, k.what),
           k.at ? h('div', { class: 'faint', style: { fontSize: '12px' } }, `Τελευταία: ${fmt.ago(k.at)} · έκανε ${fmt.num(k.did || 0)}${k.doubt ? ` · αμφιβολία σε ${fmt.num(k.doubt)}` : ''} · σύνολο ${fmt.num(k.total || 0)}${k.model ? ' · ' + k.model : ''}${k.error ? ' · ' + k.error : ''}`) : null)));
         shift.appendChild(p);

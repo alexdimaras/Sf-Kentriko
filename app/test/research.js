@@ -736,6 +736,25 @@ function page(o) {
     ok(/mergeStaged\(mine, prev\)/.test(src) && !/if \(prev\) store\.write\('comp-' \+ comp\.id, prev\)/.test(src), 'η εργασία του καταστήματος ενώνει (δεν γράφει πάνω) όταν ξαναρχίζει');
   }
 
+  section('(2/12) Ο ελεύθερος υπολογιστής παίρνει μπροστά ό,τι λείπει · κατάστημα που μπλοκάρει σε αναμονή · κατανόηση');
+  {
+    const CF = require(APP + '/lib/codefind');
+    const D = (days) => new Date(Date.now() - days * 864e5).toISOString();
+    ok(CF.pullable({ status: 'partial', at: D(4) }) && !CF.pullable({ status: 'partial', at: D(1) }), 'κάτι λείπει: μπροστά μετά από 3 μέρες (φρέσκες αναζητήσεις), όχι νωρίτερα');
+    ok(CF.pullable({ status: 'not_found', at: D(6) }) && !CF.pullable({ status: 'not_found', at: D(3) }), 'τίποτα στο internet: μπροστά μετά από 5 μέρες');
+    ok(!CF.pullable({ status: 'pages_failed', at: D(10) }) && !CF.pullable(null) && !CF.pullable({ status: 'complete', at: D(30) }), 'ποτέ αποτυχημένη (έχει τον δικό της ρυθμό) ή πλήρης');
+    const u = CF.understanding({ fresh: true });
+    ok(u.total > 0 && u.complete + u.partial + u.empty + u.failed + u.never === u.total && u.pct >= 0 && u.pct <= 100, 'κατανόηση: κάθε προϊόν σε ΕΝΑ από πλήρως / μισά / τίποτα / απέτυχαν / όχι ακόμα', JSON.stringify(u));
+    const JT = fs.readFileSync(APP + '/lib/jobtypes.js', 'utf8');
+    ok(/async after\(j\)[\s\S]{0,600}shopFailed\(String\(id\), j\.error/.test(JT) && /shopOk\(String\(id\)\)/.test(JT), 'κατάστημα που μπλοκάρει (Cloudflare): σε αναμονή από ΚΑΘΕ αποτυχία (και τη «συνέχεια καταλόγου»), όχι κάθε 10′ για πάντα');
+    const R = require(APP + '/lib/research');
+    R.shopOk('zz'); R.shopFailed('zz', 'Cloudflare');
+    ok(R.shopsResting().has('zz'), '…και η «συνέχεια καταλόγου» το προσπερνά όσο είναι σε αναμονή');
+    R.shopOk('zz');
+    const SV = fs.readFileSync(APP + '/server.js', 'utf8');
+    ok(/candidates\(400, \{ ahead: 48 \* 36e5, pull: true \}\)/.test(SV), 'ο τροφοδότης: πρώτα όσα είναι η σειρά τους, μετά 48 ώρες μπροστά, μετά ό,τι λείπει ακόμα — ποτέ άδειοι εργάτες');
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);

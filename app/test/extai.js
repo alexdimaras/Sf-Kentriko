@@ -67,6 +67,13 @@ const H = (id) => X.inputHash(P(id));
   ok(/κωδικό/.test(rej('T3')), 'κωδικός μέσα στον τίτλο: απορρίπτεται', rej('T3'));
   ok(/ΜΑΥΡΗ|μάρκα/.test(rej('T4')), 'έβγαλε τη μάρκα / πρόσθεσε χρώμα που δεν υπάρχει: απορρίπτεται', rej('T4'));
   ok(/άλλαξε/.test(rej('T5')), 'το προϊόν άλλαξε από τότε: απορρίπτεται', rej('T5'));
+  {
+    const tq = SPACK('titles2', { T1: { k: 'sf:1', hash: H(1) }, T2: { k: 'sf:1', hash: H(1) } });
+    store.update(X.PACKS, {}, (d) => { d.items[tq].kind = 'titles'; return d; });
+    const rq = X.importAnswer(JSON.stringify({ pack: tq, answers: [{ id: 'T1', title: 'ΣΑΚΟΣ ΣΤΕΓΑΝΟΣ SEA TO SUMMIT ULTRASIL DRY SACK 20L' }, { id: 'T2', title: 'ΣΑΚΟΣ ΣΤΕΓΑΝΟΣ SEA TO SUMMIT DRY SACK ULTRA SIL 20L' }] }), {});
+    ok(rq.rejected.length === 2 && /μοντέλου/.test(rq.rejected.find((x) => x.id === 'T2').why), 'πιστότητα: «ULTRASIL» αντί «ULTRA SIL» ή άλλη σειρά λέξεων μοντέλου → απορρίπτεται (μόνο ο άνθρωπος αλλάζει το μοντέλο)', JSON.stringify(rq.rejected));
+    ok(/ΠΙΣΤΟΤΗΤΑ ΠΡΩΤΑ/.test(X.packText('titles', 'P1', [], null)) && /100% βέβαιος/.test(X.packText('titles', 'P1', [], null)), 'το πακέτο ζητά πιστότητα και «skip» αν δεν είναι 100% βέβαιο');
+  }
   ok(rt.skipped === 1 && rt.unknown === 1, '«skip» μετριέται ως «δεν ξέρω»· άγνωστο id αγνοείται', JSON.stringify([rt.skipped, rt.unknown]));
 
   section('Μάρκες: μόνο ό,τι γράφεται στον τίτλο · όχι το κατάστημα · όχι η συμβατότητα');

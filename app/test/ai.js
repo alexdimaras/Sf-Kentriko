@@ -271,7 +271,7 @@ function fakeOllama(state) {
     const L = Object.fromEntries(v.lanes.map((l) => [l.id, l]));
     ok(v.pc.state === 'working' && /STUDIODESKTOP: δουλεύει — 2 εργασίες \+ AI/.test(v.pc.text), 'ο υπολογιστής: «δουλεύει — 2 εργασίες + AI»', v.pc.text);
     ok(L.ai.state === 'working' && /Φωτογραφίες που περιμένουν 4\/12/.test(L.ai.text) && L.ai.word === 'Δουλεύει τώρα' && /μένουν 3\.256/.test(L.ai.left), 'AI: τι κάνει, 4/12, ποιο προϊόν, τι μένει', JSON.stringify(L.ai));
-    ok(L.market.state === 'working' && /optics-trade 344\/2\.500/.test(L.market.text) && L.web.state === 'working' && /1 στη σειρά/.test(L.web.text) && /μένουν 1\.234 · 80\/ώρα/.test(L.web.left), 'έρευνα τιμών: το κατάστημα και x/y · internet: ομάδες, στη σειρά, μένουν, ανά ώρα', JSON.stringify([L.market, L.web]));
+    ok(L.market.state === 'working' && /optics-trade 344\/2\.500/.test(L.market.text) && L.web.state === 'working' && /1 ομάδα στη σειρά/.test(L.web.text) && /σήμερα/.test(L.web.text) && /μένουν 1\.234 · 80\/ώρα/.test(L.web.left), 'έρευνα τιμών: το κατάστημα και x/y · internet: ΜΙΑ συνεχής δουλειά (σήμερα, τώρα, στη σειρά, μένουν, ανά ώρα)', JSON.stringify([L.market, L.web]));
     ok(v.busy['ai-photos'] && v.busy['ai-photos'].text === 'Τρέχει 4/12' && v.busy.market && v.busy.web && !v.busy['ai-review'], 'τα κουμπιά: «Τρέχει 4/12» στο κουμπί των φωτογραφιών — όχι στων τίτλων', JSON.stringify(v.busy));
     const idle = P.build({ live: [], program: [], workers: [{ name: 'PC', online: true, active: true, jobs: 0 }], aiOn: true, aiCurrent: null, aiWaiting: 'Δουλεύεις στον υπολογιστή με το AI: συνεχίζει όταν είναι ελεύθερος', left });
     const I = Object.fromEntries(idle.lanes.map((l) => [l.id, l]));

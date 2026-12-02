@@ -23,12 +23,30 @@
   App.views.work = {
     async render(main) {
       main.appendChild(pageHead('Κέντρο εργασιών', 'Όλα όσα κάνει ή περιμένει το πρόγραμμα, με τη σειρά τους. Κάθε γραμμή: τι μένει, αν γίνεται μόνο του, και κουμπί για να γίνει τώρα. Τίποτα δεν αλλάζει στα sites χωρίς την έγκρισή σου.'));
+      const undBox = h('div', { class: 'panel und', style: { padding: '10px 14px' } });
+      main.appendChild(undBox);
       const nowBox = h('div', { class: 'panel', style: { padding: '10px 14px' } });
       const stepsBox = h('div', { class: 'panel', style: { padding: '10px 14px' } });
       const oneBox = h('div', { class: 'panel', style: { padding: '10px 14px' } });
       main.appendChild(nowBox); main.appendChild(stepsBox); main.appendChild(oneBox);
 
+      // (2/12 «να καταλαβαίνω οπτικά πόσα προϊόντα έχει καταλάβει πλήρως, πόσα θέλει ξανά») one bar for the whole catalog
+      const PARTS = [['complete', 'Πλήρως', 'ok'], ['partial', 'Μισά (λείπει κάτι)', 'warn'], ['empty', 'Δεν βρέθηκαν στο internet', 'mute'], ['failed', 'Απέτυχαν (ξανά σύντομα)', 'crit'], ['never', 'Δεν ερευνήθηκαν ακόμα', 'none']];
+      const drawUnd = async () => {
+        let u; try { u = await GET('/api/research/understanding'); } catch (_) { return; }
+        if (!main.isConnected || !u || !u.total) return;
+        clear(undBox);
+        undBox.appendChild(h('div', { class: 'row', style: { justifyContent: 'space-between', alignItems: 'baseline', gap: '6px', flexWrap: 'wrap' } },
+          h('h2', { style: { margin: 0 } }, 'Κατανόηση προϊόντων'), h('span', { class: 'und-pct' }, h('b', null, u.pct + '%'), ' πλήρως · ', fmt.num(u.complete), ' από ', fmt.num(u.total))));
+        undBox.appendChild(h('div', { class: 'und-bar', role: 'img', 'aria-label': PARTS.map(([k, l]) => `${l}: ${u[k]}`).join(', ') }, ...PARTS.filter(([k]) => u[k]).map(([k, l, c]) => h('i', { class: 'u-' + c, style: { flexGrow: String(u[k]) }, title: `${l}: ${fmt.num(u[k])}` }))));
+        undBox.appendChild(h('div', { class: 'und-legend' }, ...PARTS.map(([k, l, c]) => h('span', null, h('i', { class: 'u-' + c }), `${l}: `, h('b', null, fmt.num(u[k]))))));
+        undBox.appendChild(h('div', { class: 'faint', style: { fontSize: '13px', marginTop: '4px' } },
+          `Σήμερα ερευνήθηκαν ${fmt.num(u.researchedToday)} · 7 ημέρες ${fmt.num(u.researched7d)} · ξανά στις επόμενες 24 ώρες: ${fmt.num(u.next24h)} · σε 7 ημέρες: ${fmt.num(u.next7d)}` +
+          (u.pullable ? ` · ο ελεύθερος υπολογιστής παίρνει μπροστά ${fmt.num(u.pullable)} (κάτι λείπει, πέρασαν ≥3 μέρες)` : '')));
+      };
+      drawUnd();
       const draw = async () => {
+        drawUnd();
         let v;
         try { v = await GET('/api/work'); } catch (e) { clear(stepsBox).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
         if (!main.isConnected) return;
@@ -54,7 +72,9 @@
               POST('/api/work/run', { id: x.id }).then((r) => {
                 b.disabled = false;
                 if (r && r.job && r.job.id) watchJob(r.job, { done: () => draw() });
-                toast((r && r.text) || (r && r.started ? 'Ξεκίνησε.' : 'Έγινε.'), r && r.error ? { err: true } : undefined);
+                // (2/12 «να μην λαμβάνω συνεχώς τόσα μηνύματα») what started / went in line shows on the button and the bar —
+                // a message only for an error, or when nothing could start (e.g. «τίποτα δεν μένει»)
+                if (r && (r.error || !(r.started || r.running || r.queued || r.job))) toast(r.text || 'Έγινε.', r.error ? { err: true } : undefined);
                 App.pulse.now(); // (1/12) the button and the bar show its progress at once
                 draw();
               }).catch((err) => { b.disabled = false; fail(err); });
