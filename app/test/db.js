@@ -45,6 +45,7 @@ const ok = (c, n, d) => { if (c) passes++; else fails++; console.log((c ? '  ok 
       const P = require(${JSON.stringify(APP + '/lib/pgsave')}), db = require(${JSON.stringify(APP + '/lib/db')});
       (async () => {
         const f = path.join(process.env.SFK_DATA, 'pgk-a.json');
+        fs.writeFileSync(f, '{"v":1}'); // (already here, the same file: the first start does not bring it again)
         const r1 = await P._restoreOnce();
         const m1 = fs.statSync(f).mtimeMs;
         await new Promise((x) => setTimeout(x, 50));
@@ -66,6 +67,7 @@ const ok = (c, n, d) => { if (c) passes++; else fails++; console.log((c ? '  ok 
     const out = require('child_process').spawnSync(process.execPath, ['-e', script], { env: Object.assign({}, process.env, { SFK_DATABASE_URL: process.env.COORD_PG, SFK_DATA: dir }), encoding: 'utf8', timeout: 120000 });
     let res = {}; try { res = JSON.parse(String(out.stdout).trim().split('\n').pop()); } catch (_) { res = { raw: out.stdout + out.stderr }; }
     ok(res.known && res.skipped2 >= 1 && res.skipped2 === res.files && res.same, 'δεύτερο ξεκίνημα: ΚΑΝΕΝΑ αρχείο δεν ξανακατεβαίνει (πριν: όλα, ~100 MB κάθε φορά)', JSON.stringify(res));
+    ok(res.skipped1 >= 1, 'πρώτο ξεκίνημα (χωρίς μνήμη εκδόσεων): ό,τι υπάρχει ήδη ίδιο εδώ δεν ξανακατεβαίνει', JSON.stringify(res));
     ok(res.got2 === '{"v":2}', 'ό,τι άλλαξε στη βάση (νέα έκδοση) κατεβαίνει', JSON.stringify(res));
     ok(res.got3 === '{"v":"mine"}', 'ανάκαμψη μετά από αποτυχία: ό,τι άλλαξε εδώ στο μεταξύ μένει (δεν το σβήνει το παλιό της βάσης)', JSON.stringify(res));
     await db.docDelete(pool, 'pgk-a.json');

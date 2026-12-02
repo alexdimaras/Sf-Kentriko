@@ -1947,7 +1947,7 @@ function serveStatic(req, res, url) {
 let GATEWAY = false;
 const BOOT_AT = Date.now();
 function bootStage() {
-  if (starting) return 'φέρνει τα δεδομένα από τη βάση';
+  if (starting) { let r = null; try { r = require('./lib/pgsave').status().restoring; } catch (_) { r = null; } return 'φέρνει τα δεδομένα από τη βάση' + (r && r.of ? ` (${r.done} / ${r.of} αρχεία· μόνο όσα άλλαξαν)` : ''); }
   try { const e = engine.status(); if (!e.ready) return 'ετοιμάζει τις οθόνες' + (e.step ? ' (' + e.step + ')' : ''); } catch (_) { /* not yet */ }
   return '';
 }

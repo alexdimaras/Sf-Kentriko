@@ -79,10 +79,15 @@ async function restoreOnce(o) {
   // (remembered in «.pg-known», next to the data); a file changed here since then keeps the local copy (it is written to
   // the database at the next save, over the version it was based on). Each file is asked up to 3 times.
   const pk = loadKnown();
-  let size = 0, skipped = 0;
+  let size = 0, skipped = 0, n = 0;
+  state.restoring = { done: 0, of: list.length };
   for (const d of list) {
+    state.restoring.done = n++;
     const was = pk[d.name], st0 = statOf(d.name);
     if (keepAfter && st0 && st0.mtimeMs >= keepAfter) { known.set(d.name, { version: d.version, size: -1, mtimeMs: -1 }); skipped++; continue; }
+    // (2/12 «κάνει ώρα όταν ανοίγω») the first start after this change has no «.pg-known» yet: a local file of exactly the
+    // size the database keeps for it is the same file (saved / brought here before) — not brought again
+    if (!was && st0 && Number(d.size) > 0 && st0.size === Number(d.size)) { known.set(d.name, { version: d.version, size: st0.size, mtimeMs: st0.mtimeMs }); skipped++; continue; }
     if (was && st0 && was.version === d.version) {
       known.set(d.name, (was.size === st0.size && was.mtimeMs === st0.mtimeMs) ? { version: d.version, size: st0.size, mtimeMs: st0.mtimeMs } : { version: d.version, size: -1, mtimeMs: -1 });
       skipped++;
@@ -101,7 +106,7 @@ async function restoreOnce(o) {
   }
   store.forgetAll();
   state.loadedAt = new Date().toISOString();
-  state.files = list.length; state.size = size;
+  state.files = list.length; state.size = size; state.restoring = null;
   saveKnown();
   return { files: list.length, size, skipped, ms: Date.now() - t0 };
 }
