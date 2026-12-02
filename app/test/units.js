@@ -281,11 +281,19 @@ const section = (t) => console.log('\n' + t);
       const fam = (host, o) => offer(host, 8, Object.assign({ match: 'family', why: 'άλλο χρώμα', name: 'Pentagon Model8 Olive' }, o));
       const e8 = market.compute('sf', p8, { at: new Date().toISOString(), competitors: [offer('good.gr', 8), fam('olive1.gr', { variantOk: true }), fam('olive2.gr', { vSame: true }), fam('olive3.gr'), fam('olive4.gr', { vSame: true, inStock: false })] });
       const f = (h) => e8.competitors.find((c) => c.url.includes(h));
-      ok(f('good.gr').flag === 'used' && f('olive1.gr').flag === 'variant' && f('olive2.gr').flag === 'variant' && f('olive3.gr').flag === 'family' && f('olive4.gr').flag === 'family',
-        'our colour at 1 shop: other colours count as a sign when evaluated (★ you said same model, ★★ one price for all colours), never without evaluation or out of stock', JSON.stringify(e8.competitors.map((c) => [c.shop, c.flag])));
-      ok(/★/.test(f('olive2.gr').note) && e8.stats.variants === 2 && e8.stats.count === 3, 'shown apart, with its evaluation, and counted in the market', JSON.stringify([f('olive2.gr').note, e8.stats.variants, e8.stats.count]));
+      // (2/12, the owner: «το ίδιο προϊόν σε άλλο χρώμα — δεν μας περιορίζει στην τιμή… μη βασιστείς στο stock») every
+      // other colour counts, evaluated or not; only a page that says «εξαντλημένο» stays out
+      ok(f('good.gr').flag === 'used' && f('olive1.gr').flag === 'variant' && f('olive2.gr').flag === 'variant' && f('olive3.gr').flag === 'variant' && f('olive4.gr').flag === 'family',
+        'άλλο χρώμα του ίδιου μοντέλου: μετράει στην τιμή (με ή χωρίς αξιολόγηση) — όχι αν η σελίδα λέει «εξαντλημένο»', JSON.stringify(e8.competitors.map((c) => [c.shop, c.flag])));
+      ok(/άλλο χρώμα/.test(f('olive2.gr').note) && e8.stats.variants === 3 && e8.stats.count === 4, 'φαίνεται χωριστά («άλλο χρώμα») και μετράει στην αγορά', JSON.stringify([f('olive2.gr').note, e8.stats.variants, e8.stats.count]));
       const e9 = market.compute('sf', p8, { at: new Date().toISOString(), competitors: [offer('good.gr', 8), offer('bad2.gr', 8), fam('olive2.gr', { vSame: true })] });
-      ok(e9.competitors.find((c) => c.url.includes('olive2')).flag === 'family', 'our own colour at 2 shops or more: the other colours stay information only');
+      ok(e9.competitors.find((c) => c.url.includes('olive2')).flag === 'variant', 'και με το δικό μας χρώμα σε 2+ καταστήματα, το άλλο χρώμα μετράει (ίδια τιμή)');
+      const ST0 = require(APP + '/lib/settings');
+      const keepVP = ST0.all().variantPrices;
+      ST0.save({ variantPrices: 'hint' });
+      const e10 = market.compute('sf', p8, { at: new Date().toISOString(), competitors: [offer('good.gr', 8), offer('bad2.gr', 8), fam('olive2.gr', { vSame: true })] });
+      ok(e10.competitors.find((c) => c.url.includes('olive2')).flag === 'family', 'ο παλιός τρόπος («μόνο ένδειξη») μένει ως επιλογή (variantPrices: hint)');
+      ST0.save({ variantPrices: keepVP || 'full' });
       // the answer «Άλλο χρώμα / μέγεθος» → evaluated (★), and an undo gives back what the program had said
       acc.check({ k: 'sf:107', url: 'https://good.gr/p7', verdict: 'no', reason: 'variant' }, 'alex');
       const c7 = store.read('market')['sf:107'].competitors.find((c) => c.url === 'https://good.gr/p7');

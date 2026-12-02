@@ -60,7 +60,17 @@ const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r('h
     { shop: 'a', price: 35, match: 'exact', inStock: true, seenAt: now, country: 'GR' },
     { shop: 'b', price: 29, match: 'family', inStock: true, seenAt: now, country: 'GR', why: 'άλλη παραλλαγή' },
     { shop: 'c', price: 31, match: 'family', confirmed: true, inStock: true, seenAt: now, country: 'GR' }], {});
-  ok(st.count === 1 && st.family === 2, 'the price of another colour does not count…', JSON.stringify(st));
+  // (2/12, the owner: «το προϊόν είναι το ίδιο αλλά άλλο χρώμα — δεν μας περιορίζει στην τιμή, εκτός αν έχει τρομερή
+  // διαφορά· μη βασιστείς στο stock») the same model in another colour counts for the price
+  ok(st.count === 3 && st.variants === 2, 'η τιμή του ίδιου μοντέλου σε άλλο χρώμα ΜΕΤΡΑΕΙ (29 και 31 δίπλα στο 35 του ίδιου χρώματος)', JSON.stringify(st));
+  const stF = market.stats([
+    { shop: 'a', price: 35, match: 'exact', inStock: true, seenAt: now, country: 'GR' },
+    { shop: 'b', price: 52, match: 'family', inStock: true, seenAt: now, country: 'GR' },
+    { shop: 'c', price: 34, match: 'family', seenAt: now, country: 'GR' },
+    { shop: 'd', price: 33, match: 'family', inStock: false, seenAt: now, country: 'GR' }], {});
+  ok(stF.count === 2 && stF.max === 35, 'εκτός: πολύ διαφορετική τιμή (52 έναντι 35, +49%) · σελίδα που γράφει «εξαντλημένο»· η άγνωστη διαθεσιμότητα ΔΕΝ το κρατά έξω (34)', JSON.stringify(stF));
+  const st3 = market.stats([{ shop: 'b', price: 40, match: 'family', seenAt: now, country: 'GR' }, { shop: 'c', price: 80, match: 'family', seenAt: now, country: 'GR' }], { ours: 42 });
+  ok(st3.count === 1 && st3.min === 40, 'χωρίς κατάστημα με το δικό μας χρώμα: σύγκριση με τη δική μας τιμή (40 κοντά στο 42 μετράει, 80 όχι)', JSON.stringify(st3));
   const st2 = market.stats([{ shop: 'c', price: 31, match: 'exact', confirmed: true, inStock: true, seenAt: now, country: 'GR' }], {});
   ok(st2.count === 1, '…until a person says «the same» (then it is that price for ours too)');
   {

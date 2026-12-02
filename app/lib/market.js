@@ -808,11 +808,26 @@ function stats(list, ctx) {
     if (!c.manual && c.seenAt && new Date(c.seenAt).getTime() < (c.web ? Date.now() - WEB_DAYS * 864e5 : weekAgo)) { c.flag = 'stale'; c.note = 'παλιά τιμή (το κατάστημα δεν διαβάστηκε)'; continue; }
     c.used = true; c.flag = 'used';
   }
-  // another colour of the same model (asked 24/11: «το άλλο χρώμα δεν σημαίνει ότι η τιμή του δεν μετράει — με
-  // σύστημα αξιολόγησης»): when our own colour is found at too few shops, the other colours whose price is reliable
-  // (the shop asks one price for every colour, or you said it is the same model) count as a sign — shown apart
+  // another colour of the same model (asked 24/11; 2/12, the owner: «πολλοί περνάνε τα χρώματα χωριστά, εγώ mix — το
+  // πρόγραμμα να καταλαβαίνει ότι είναι το ίδιο προϊόν σε άλλο χρώμα· δεν μας περιορίζει αυτό στην τιμή, εκτός αν έχει
+  // τρομερή διαφορά· μη βασιστείς στο stock, δεν το γράφουν όλοι»): the price of the same model in another colour counts
+  // like the same product — unless it is far from the price the same colour shows (or ours, when no shop has our colour);
+  // only a page that SAYS «εξαντλημένο» is left out (an unknown stock does not keep it out). Old way: variantPrices 'hint'.
   const minShops = Math.max(2, Math.round(Number(s.minShops) || 2));
-  if (s.variantPrices !== 'off' && list.filter((c) => c.used).length < minShops) {
+  const mode = s.variantPrices || 'full';
+  if (mode === 'full') {
+    const exactP = list.filter((c) => c.used).map((c) => c.price);
+    const ref = exactP.length ? U.median(exactP) : Number(ctx.ours) || 0;
+    const far = Number(s.variantFarPct) > 0 ? Number(s.variantFarPct) / 100 : 0.25;
+    for (const c of list) {
+      if (c.flag !== 'family' || c.ignored || c.inStock === false || !(c.price > 0)) continue;
+      if (s.marketGreekOnly && c.country === 'other') continue;
+      if (!c.confirmed && !c.manual && doubtOf(c.url)) continue;
+      if (c.seenAt && new Date(c.seenAt).getTime() < (c.web ? Date.now() - WEB_DAYS * 864e5 : weekAgo)) continue;
+      if (ref > 0 && Math.abs(c.price - ref) / ref > far) { c.flag = 'family'; c.note = `άλλο χρώμα του ίδιου μοντέλου με πολύ διαφορετική τιμή (${c.price > ref ? '+' : ''}${Math.round((100 * (c.price - ref)) / ref)}% από ${money(ref)}): δεν μετράει`; continue; }
+      c.used = true; c.flag = 'variant'; c.note = 'ίδιο μοντέλο σε άλλο χρώμα: μετράει στην τιμή (ίδια τιμή με το δικό μας χρώμα)';
+    }
+  } else if (mode !== 'off' && list.filter((c) => c.used).length < minShops) {
     for (const c of list) {
       if (c.flag !== 'family' || !c.vEval || c.ignored || c.inStock !== true) continue;
       if (s.marketGreekOnly && c.country === 'other') continue;
@@ -1373,7 +1388,7 @@ function addManual(site, id, input) {
 }
 
 /** Recalculate suggestions after settings or our prices change. */
-const LOGIC_VERSION = 6; // 6: a competitor's price written by hand counts 14 days (or with no end) // 5: a new shop of the internet counts after a yes for it // // bump when the rules of stats()/suggest()/decision() change // 4: unknown stock never counts
+const LOGIC_VERSION = 7; // 7: the same model in another colour counts for the price (unless far from it; unknown stock is no reason) // 6: a competitor's price written by hand counts 14 days (or with no end) // 5: a new shop of the internet counts after a yes for it // // bump when the rules of stats()/suggest()/decision() change // 4: unknown stock never counts
 /** A price written by hand whose time has come (it still counts in the saved results) → those results are worked out again. */
 function manualExpired() {
   const now = Date.now();
