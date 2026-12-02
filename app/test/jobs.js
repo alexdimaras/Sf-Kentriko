@@ -141,6 +141,14 @@ function shop(n, tag) {
     let before = pagesHit();
     st = await sm.sync(c, st, { want, budget: 10, gap: 0 });
     ok(st.products.length === 6 && st.left === 0 && pagesHit() - before === 3, 'the next run goes on with the pages that were left; nothing is opened twice', JSON.stringify([st.products.length, st.left, pagesHit() - before]));
+    // (2/12 «optics-trade το κάνει συνέχεια») pages read once but now old (> 6 days) are not «work left» for the
+    // catalog's continuation: only pages never read or changed by the shop count — the rest is the daily re-reading
+    {
+      const aged = JSON.parse(JSON.stringify(st));
+      for (const u of Object.keys(aged.pages)) aged.pages[u].at = new Date(Date.now() - 10 * 864e5).toISOString();
+      const st2 = await sm.sync(c, aged, { want, budget: 2, gap: 0 });
+      ok(st2.leftNew === 0 && st2.left > 0, 'μόνο παλιές σελίδες (>6 μέρες): «νέες που μένουν» 0 — ο κατάλογος είναι ολόκληρος, χωρίς ατέλειωτη «συνέχεια»', JSON.stringify([st2.leftNew, st2.left]));
+    }
     // nothing changed in the shop: nothing is opened
     before = pagesHit();
     st = await sm.sync(c, st, { want, budget: 10, gap: 0 });

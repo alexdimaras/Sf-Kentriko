@@ -1050,7 +1050,7 @@ function catalogCoverage(list) {
   for (const c of list) {
     const i = compcat.info(c.id);
     if (i.complete) whole++;
-    else partial.push({ id: c.id, name: c.name, left: i.left || 0, wanted: i.wanted || 0, limit: !!i.limitReached });
+    else partial.push({ id: c.id, name: c.name, left: (i.leftNew != null ? i.leftNew : i.left) || 0, wanted: i.wanted || 0, limit: !!i.limitReached }); // (only pages never read / changed: the rest is re-read by the daily research)
   }
   return { whole, of: list.length, partial };
 }

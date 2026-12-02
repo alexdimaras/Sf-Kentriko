@@ -274,7 +274,9 @@ async function sync(c, prev, opts) {
   let opened = 0, found = 0, errors = 0, lastSave = Date.now();
   function state() {
     const products = [...byUrl.values()];
-    return { products, pages, sitemaps: maps, mapUrls: seen, wanted: wanted.size, left: Math.max(0, queue.length - opened), opened, found, count: products.length, mapWhole: whole };
+    // (2/12 «optics-trade το κάνει συνέχεια») leftNew: pages never read or changed by the shop — the catalog is «whole» when
+    // they are done; the 6-day re-reading of the rest is the daily research's, not an endless «συνέχεια»
+    return { products, pages, sitemaps: maps, mapUrls: seen, wanted: wanted.size, left: Math.max(0, queue.length - opened), leftNew: Math.max(0, fresh.length + changed.length - opened), opened, found, count: products.length, mapWhole: whole };
   }
   // (1/12 «optics-trade: 606/2.500 σε 13′ με έναν εργάτη — δεν θα ήταν πιο χρήσιμο να δουλεύουν όλοι;») ONE shop is read by
   // one worker on purpose (two would double the hits on it), but at a pace that FOLLOWS the shop: it starts at the polite

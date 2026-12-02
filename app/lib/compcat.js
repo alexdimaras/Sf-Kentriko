@@ -248,7 +248,7 @@ async function syncSitemap(c, prev, o) {
         items.splice(0, items.length, ...m.products.filter((p) => p.n && p.p > 0 && (!p.c || p.c === 'EUR')));
       }
     } catch (_) { /* as it is */ }
-    store.write(file(c.id), { kind: 'sitemap', url: c.url, at: U.nowIso(), syncStartedAt: new Date(t0).toISOString(), mode: 'staged', seconds: Math.round((Date.now() - t0) / 1000), count: items.length, products: items, pages: st.pages, sitemaps: st.sitemaps, wanted: st.wanted, mapUrls: st.mapUrls, left: st.left, opened: st.opened, mapWhole: st.mapWhole !== false, complete: !!done && st.left === 0 && st.mapWhole !== false });
+    store.write(file(c.id), { kind: 'sitemap', url: c.url, at: U.nowIso(), syncStartedAt: new Date(t0).toISOString(), mode: 'staged', seconds: Math.round((Date.now() - t0) / 1000), count: items.length, products: items, pages: st.pages, sitemaps: st.sitemaps, wanted: st.wanted, mapUrls: st.mapUrls, left: st.left, leftNew: st.leftNew, opened: st.opened, mapWhole: st.mapWhole !== false, complete: !!done && (st.leftNew != null ? st.leftNew : st.left) === 0 && st.mapWhole !== false });
     return items.length;
   };
   let total = 0, shown = 0;
@@ -309,7 +309,7 @@ async function syncAll(comps, job, progress, extra) {
 
 function info(id) {
   const c = load(id);
-  return { at: c.at, count: c.count || (c.products || []).length, mode: c.mode, seconds: c.seconds, lastFullAt: c.lastFullAt, left: c.left, wanted: c.wanted, mapUrls: c.mapUrls, mapWhole: c.mapWhole !== false, limitReached: !!c.limitReached,
+  return { at: c.at, count: c.count || (c.products || []).length, mode: c.mode, seconds: c.seconds, lastFullAt: c.lastFullAt, left: c.left, leftNew: c.leftNew, wanted: c.wanted, mapUrls: c.mapUrls, mapWhole: c.mapWhole !== false, limitReached: !!c.limitReached,
     // the catalog of the shop read whole? (a site map still being read, or a shop over the page limit: in part)
     complete: c.kind === 'sitemap' ? !!c.complete : !c.limitReached };
 }
