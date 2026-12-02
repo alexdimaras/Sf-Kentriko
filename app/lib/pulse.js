@@ -51,6 +51,10 @@ function build(o) {
     else if (todo && o.aiWaiting && !/^Τίποτα/.test(o.aiWaiting)) lane = { state: 'waiting', text: o.aiWaiting };
     else if (todo) lane = { state: 'waiting', text: `Επόμενη παρτίδα σε λίγα λεπτά (βάρδια AI)` };
     else lane = { state: 'idle', text: 'Όλα ελεγμένα.' };
+    // (2/12) the AI buttons pressed while another runs: «Στη σειρά (2η)» on them, said in the lane too
+    const line = o.aiLine || [];
+    line.forEach((id, i) => { if (!busy['ai-' + id]) busy['ai-' + id] = { done: 0, total: 0, text: `Στη σειρά (${i + 1}η)`, queued: true }; });
+    if (line.length && lane.state === 'working') lane.text += ` · ${line.length} ακόμα στη σειρά`;
     lane.left = todo ? `μένουν ${nf(todo)}` : '';
     lane.areas = areas.map((x) => ({ id: x.id, label: x.label, left: x.left, total: x.total, pct: x.pct }));
     lanes.push(Object.assign({ id: 'ai', title: 'AI' }, lane));

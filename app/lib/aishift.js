@@ -163,12 +163,34 @@ function current() { return cur ? Object.assign({}, cur) : null; }
  * answering) — the bar and the button show «done / all».
  */
 let all = null; // { kind, done, total, stop, startedAt }
-function runAll() { return all ? Object.assign({}, all) : null; }
-function stopAll() { if (all) { all.stop = true; return { stopping: true, text: 'Σταματά μόλις τελειώσει η τρέχουσα μικρή παρτίδα.' }; } return { text: 'Τίποτα δεν τρέχει.' }; }
-function startAll(id) {
+// (2/12 «οι εργασίες προχωράνε μία-μία … πρέπει να πατάω ξανά») a second AI button while one runs: in LINE, and it starts
+// by itself when the first ends. The AI works one job at a time on purpose — one model in the card's memory; changing
+// model for every question (photos ⇄ titles) would make all of them slower. The research and the prices are not in
+// this line: they go on beside it.
+let line = []; // kinds waiting, in the order pressed
+let lineTimer = null;
+function runAll() { return all ? Object.assign({}, all, { line: line.slice() }) : (line.length ? { line: line.slice() } : null); }
+function queued() { return line.slice(); }
+function stopAll() { const had = line.length; line = []; if (all) { all.stop = true; return { stopping: true, text: 'Σταματά μόλις τελειώσει η τρέχουσα μικρή παρτίδα' + (had ? ` · ${had} στη σειρά ακυρώθηκαν.` : '.') }; } return { text: had ? `${had} στη σειρά ακυρώθηκαν.` : 'Τίποτα δεν τρέχει.' }; }
+function drainLine() {
+  clearTimeout(lineTimer); lineTimer = null;
+  if (!line.length || all) return;
+  if (busy || cur) { lineTimer = setTimeout(drainLine, 5000); if (lineTimer.unref) lineTimer.unref(); return; } // (a small batch of the shift ends first)
+  const id = line.shift();
+  const r = startAll(id, { fromLine: true });
+  if (r.error) note(id, { at: U.nowIso(), did: 0, error: r.text || '' });
+  if (!all && line.length) drainLine();
+}
+function startAll(id, o) {
   if (!RUN[id]) throw new Error('Άγνωστη δουλειά του AI.');
-  if (all) return { running: true, text: `Τρέχει ήδη: ${(KINDS.find((x) => x.id === all.kind) || {}).label} ${all.done}/${all.total}. Η πρόοδος φαίνεται στο κουμπί.` };
-  if (busy || cur) return { running: true, text: 'Το AI τελειώνει μια μικρή παρτίδα της βάρδιας· πάτα ξανά σε λίγα δευτερόλεπτα.' };
+  if (all && all.kind === id) return { running: true, text: `Τρέχει ήδη: ${(KINDS.find((x) => x.id === all.kind) || {}).label} ${all.done}/${all.total}. Η πρόοδος φαίνεται στο κουμπί.` };
+  if (all || busy || cur) {
+    const k0 = KINDS.find((x) => x.id === id) || {};
+    if (!line.includes(id)) line.push(id);
+    if (!all) drainLine();
+    return { queued: true, position: line.indexOf(id) + 1, text: `${k0.label}: μπήκε στη σειρά (${line.indexOf(id) + 1}η) — ξεκινά μόνο του μόλις τελειώσει ${all ? '«' + ((KINDS.find((x) => x.id === all.kind) || {}).label || '') + '»' : 'η μικρή παρτίδα που τρέχει'}. Η έρευνα και οι τιμές συνεχίζουν κανονικά.` };
+  }
+  void o;
   const s = require('./settings').all();
   if (!(s.localAI && s.localAI.enabled)) return { error: true, text: 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI).' };
   const k = KINDS.find((x) => x.id === id);
@@ -189,6 +211,7 @@ function startAll(id) {
     } catch (e) { why = String((e && e.message) || e); }
     note(id, { at: U.nowIso(), finished: { done: all.done, total: all.total, stopped: !!all.stop, why, at: U.nowIso() } });
     all = null;
+    drainLine(); // (the next one in line starts by itself)
   })();
   return { started: true, text: `Ξεκίνησε: ${k.label} — όλα (${total}). Η πρόοδος φαίνεται στο κουμπί· τελειώνει μόνο του.` };
 }
@@ -319,4 +342,4 @@ function view() {
     kinds: KINDS.map((k) => Object.assign({ id: k.id, label: k.label, what: k.what }, (d.kinds || {})[k.id] || {})) };
 }
 
-module.exports = { rereadReviews, current, startKind, startAll, stopAll, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };
+module.exports = { queued, rereadReviews, current, startKind, startAll, stopAll, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };

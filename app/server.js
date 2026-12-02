@@ -921,7 +921,7 @@ const routes = {
     }
     const ws = coordReady ? (await coord.workersView()).map((w) => { const l = workerLoad.get(w.id); const fresh = l && Date.now() - l.at < 20000; return { name: w.name, online: !!w.online, active: workerActive(w), jobs: live.filter((j) => j.worker === w.name && j.status !== 'queued' && j.type !== 'ai.call').length, aiBusy: !!(fresh && l.ai && l.ai.busy) }; }) : [];
     const sh = require('./lib/aishift');
-    pulseCache.v = require('./lib/pulse').build({ live, program: jobs.running(), workers: ws, aiOn: !!(settings.all().localAI || {}).enabled, aiCurrent: sh.current(), aiWaiting: ((sh.view().waiting) || {}).why || '', left: pulseLeft.v });
+    pulseCache.v = require('./lib/pulse').build({ live, program: jobs.running(), workers: ws, aiOn: !!(settings.all().localAI || {}).enabled, aiCurrent: sh.current(), aiLine: sh.queued ? sh.queued() : [], aiWaiting: ((sh.view().waiting) || {}).why || '', left: pulseLeft.v });
     pulseCache.at = Date.now();
     return pulseCache.v;
   },
@@ -932,7 +932,7 @@ const routes = {
     if (id === 'market') { const r = await routes['POST /api/market/run']({}, null, ctx); return r && r.continued ? { text: r.queued ? `Συνεχίζουν οι κατάλογοι: ${r.shops.join(', ')}` : r.why || 'Τίποτα να συνεχίσει.' } : { job: r, text: 'Η έρευνα τιμών ξεκίνησε.' }; }
     if (id === 'web') { const r = await routes['POST /api/research/web-now'](); return { text: r.why ? r.why : r.added ? `Μπήκαν ${r.added} ομάδες στη σειρά του υπολογιστή.` : 'Ήδη στη σειρά: ο υπολογιστής δουλεύει όσα μένουν.', error: !!r.why }; }
     // (2/12) the button does the WHOLE work, to the end (Σταμάτα: POST /api/ai/stop)
-    if (/^ai-(photos|review|matches)$/.test(id)) { const r = require('./lib/aishift').startAll(id.slice(3)); return { text: r.text, error: !!r.error, running: !!(r.started || r.running) }; }
+    if (/^ai-(photos|review|matches)$/.test(id)) { const r = require('./lib/aishift').startAll(id.slice(3)); pulseCache.at = 0; return { text: r.text, error: !!r.error, running: !!(r.started || r.running || r.queued), queued: !!r.queued }; }
     throw new Error('Άγνωστη εργασία.');
   },
   'GET /api/research/left': async () => {
@@ -2143,6 +2143,10 @@ function afterStart() {
   };
   // (1/12) the AI's shift: every 5′, whenever it may, a small batch of the first work that has something (photos →
   // approved titles → price matches) — no more «once every 3 hours» (lib/aishift.js; the old round stays for the button)
+  // (2/12) the research of the internet asks the computer's Ollama too: while it waits for an answer, the AI's own
+  // batches step aside before their next question (only when the program talks to the Ollama of THIS computer — in the
+  // cloud the AI's questions go through that same line of the worker, there is nothing to step aside from)
+  require('./lib/aipool').setYield(() => require('./lib/localai').where() === 'local' && [...workerLoad.values()].some((l) => Date.now() - l.at < 10000 && l.ai && (l.ai.busy || l.ai.waiting > 0)));
   require('./lib/aishift').start({ allowed: aiMayNow, heavy: () => jobs.heavyWorking(),
     events: (x) => events.record({ severity: 'info', service: 'ai', code: 'AI_SHIFT_' + x.kind.toUpperCase(), message: `Βάρδια AI · ${x.label}: ${x.r.did}${x.r.doubt ? ` · αμφιβολία σε ${x.r.doubt}` : ''}${x.r.left != null ? ` · μένουν ${x.r.left}` : ''}` }) });
   // (said at once in Συμβάντα when the update of the computers cannot be built here)

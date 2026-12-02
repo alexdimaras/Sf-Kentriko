@@ -627,6 +627,16 @@ function fakeOllama(state) {
     const rv = mem.areas.find((a) => a.id === 'review');
     ok(rv && rv.n === 2 && rv.raw === 1 && rv.used === 1 && rv.by[0].roleLabel && mem.saved >= 1 && /απαντήσεις του AI φυλαγμένες/.test(mem.text), '«Τι κρατά το AI»: πόσες, ποιος ρόλος/μοντέλο, πόσες σε χρήση, πόσες ερωτήσεις γλιτώθηκαν', JSON.stringify(rv));
     store.write(SH.REVIEW, { items: {} });
+    // the research waits for the same Ollama → the AI's batch steps aside before its next question
+    let researchWaits = true; setTimeout(() => { researchWaits = false; }, 120);
+    AP.setYield(() => researchWaits);
+    const tY = Date.now(); const order = [];
+    await AP.pool([1, 2], async (x) => { order.push([x, Date.now() - tY]); }, { parallel: 1 });
+    AP.setYield(null);
+    ok(order[0][1] >= 100, 'η έρευνα περιμένει το ίδιο Ollama: η παρτίδα του AI κάνει στην άκρη πριν την επόμενη ερώτηση', JSON.stringify(order));
+    const wsrc2 = fs.readFileSync(path.join(APP, 'worker.js'), 'utf8');
+    ok(!/spawn\(exe, \['serve'\], \{ detached: true/.test(wsrc2) && /ollama app\.exe/.test(wsrc2) && /3 \* 60000\) return \{ wait: 'boot' \}/.test(wsrc2), 'Ollama: ΟΧΙ «serve» αποκομμένο (ένα μαύρο παράθυρο σε κάθε φόρτωμα μοντέλου) — η εφαρμογή του Ollama, και 3′ αναμονή στο άνοιγμα του PC');
+    ok(/batteryAt < 5 \* 60000/.test(wsrc2), 'μπαταρία: ένα PowerShell κάθε 5′ (όχι κάθε λεπτό)');
   }
 
   ol.srv.close();

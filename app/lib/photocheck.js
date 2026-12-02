@@ -284,7 +284,7 @@ async function visionRound(n, opts) {
       pool.push({ id, k, name: c.name, ours: (c.from || [])[0] || '', url: ph.u, title: '' });
     }
   }
-  const t0 = Date.now(), budget = o.budgetMs || 20 * 60000;
+  let t0 = Date.now(); const budget = o.budgetMs || 20 * 60000;
   const out = { looked: 0, doubt: 0, skipped: 0, errors: 0, model, left: pool.length };
   const write = (id, row) => store.update(VKEY, {}, (d) => { d.items = d.items || {}; d.items[id] = row; const ks = Object.keys(d.items); if (ks.length > 6000) for (const x of ks.slice(0, ks.length - 6000)) delete d.items[x]; return d; });
   let errorsInRow = 0;
@@ -292,6 +292,8 @@ async function visionRound(n, opts) {
   for (const x of batch) {
     if (Date.now() - t0 > budget || (o.allowed && !o.allowed())) { out.stopped = Date.now() - t0 > budget ? 'χρόνος' : 'δουλεύεις στο PC'; break; }
     if (o.onStep) o.onStep(out.looked + out.skipped, batch.length, x.name);
+    // (2/12) the research waits for the same Ollama: a moment aside first (the time does not count against the batch)
+    { const w = await require('./aipool').yieldNow(); if (w) t0 += w; }
     try {
       const v = await visionCompare(x.ours, x.url, { name: x.name, title: x.title });
       const row = { model, at: U.nowIso(), category: v.category, same_model: v.same_model, same_colour: v.same_colour, other_version: v.other_version, kind: v.same_product_or_kind, why: String(v.why || '').slice(0, 200), alone: !!v.alone };

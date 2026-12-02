@@ -248,6 +248,17 @@ W('settings', { firstRunDone: true });
       const fin = ((store.read(SH.KEY, null) || {}).kinds || {}).review || {};
       ok(st.started && !SH.runAll() && fin.finished && fin.finished.done === left0 && SH.reviewPool().length === 0, '«Κάνε τα όλα»: όλοι οι τίτλοι, παρτίδα-παρτίδα, ως το τέλος — και γράφει «τελείωσε» (πριν: μία παρτίδα ανά πάτημα)', JSON.stringify([st, fin.finished, left0]));
       ok(/τίποτα δεν μένει/.test(SH.startAll('review').text), 'όταν δεν μένει τίποτα: το λέει, δεν ξεκινά');
+      // (2/12 «οι εργασίες προχωράνε μία-μία … να πατάω κουμπιά και να περιμένω») a second AI button while one runs: in line
+      FX.setManual('sf', t1.id, 'name', 'ΣΗΜΑ ΡΑΦΤΟ ΠΥΡΟΣΒΕΣΤΙΚΗΣ Δ', 'alex'); FX.setManual('sf', t2.id, 'name', 'ΣΗΜΑ ΡΑΦΤΟ ΠΥΡΟΣΒΕΣΤΙΚΗΣ Ε', 'alex'); FX.invalidate();
+      LA.askJson = async () => { await new Promise((r) => setTimeout(r, 40)); return { data: { consistent: true, why: '' }, model: 'qwen2.5:3b' }; };
+      const s1 = SH.startAll('review');
+      const s2 = SH.startAll('photos');
+      const pz = require(APP + '/lib/pulse').build({ aiOn: true, aiCurrent: SH.current(), aiLine: SH.queued(), left: {} });
+      ok(s1.started && s2.queued && s2.position === 1 && /στη σειρά/.test(s2.text) && SH.queued().join() === 'photos', 'δεύτερο κουμπί του AI ενώ τρέχει άλλο: «μπήκε στη σειρά», όχι «τρέχει ήδη, πάτα ξανά»', JSON.stringify([s1, s2]));
+      ok(pz.busy['ai-photos'] && /Στη σειρά \(1η\)/.test(pz.busy['ai-photos'].text), 'το κουμπί του δείχνει «Στη σειρά (1η)»', JSON.stringify(pz.busy));
+      for (let w = 0; w < 100 && (SH.runAll()); w++) await new Promise((r) => setTimeout(r, 50));
+      ok(!SH.queued().length && SH.reviewPool().length === 0, 'τελειώνει το πρώτο → ξεκινά μόνο του το επόμενο (εδώ: τίποτα να κάνει)', JSON.stringify(SH.queued()));
+      ok(/ακυρώθηκαν|Τίποτα/.test(SH.stopAll().text), '«Σταμάτα το AI» αδειάζει και τη σειρά');
       LA.status = k2.st;
       ST2.save({ localAI: Object.assign({}, ST2.all().localAI, { enabled: false }) });
       LA.askJson = k1.a; LA.modelFor = k1.m;

@@ -120,21 +120,46 @@ async function probeOllama() {
  * the local one (an Ollama on another PC is that PC's), only when its program is found; never installed or changed.
  */
 let ollamaStartAt = 0;
+const workerStartedAt = Date.now();
+/**
+ * (2/12 «ανοίγουν πολλά CMD από την ώρα που ανοίγω τον υπολογιστή … και όταν πατάω έρευνα για φωτογραφίες») the
+ * Ollama started here as «ollama serve» DETACHED had no console at all: every model it then loaded (vision ⇄ text,
+ * again and again with the photos) started its runner in a NEW black window for a moment. Now:
+ *   1. the first 3′ after the worker starts (= the computer just opened) it waits for Ollama's own app to open it;
+ *   2. it opens Ollama's own app («ollama app.exe»: no window, its icon by the clock) when it is there;
+ *   3. else «ollama serve» WITHOUT a window of its own (CREATE_NO_WINDOW): its runners use that hidden console.
+ */
+function ollamaPlan(o) {
+  const x = o || {};
+  const plat = x.platform || process.platform;
+  const has = x.exists || ((f) => { try { return fs.existsSync(f); } catch (_) { return false; } });
+  const now = x.now || Date.now();
+  if (now - (x.startedAt || workerStartedAt) < 3 * 60000) return { wait: 'boot' };
+  const path0 = require('path');
+  if (plat === 'win32') {
+    const dirs = [path0.join((x.env || process.env).LOCALAPPDATA || '', 'Programs', 'Ollama'), path0.join((x.env || process.env).ProgramFiles || 'C:\\Program Files', 'Ollama')];
+    for (const d of dirs) { const app = path0.join(d, 'ollama app.exe'); if (has(app)) return { exe: app, args: [], how: 'app' }; }
+    for (const d of dirs) { const exe = path0.join(d, 'ollama.exe'); if (has(exe)) return { exe, args: ['serve'], how: 'serve' }; }
+    return null;
+  }
+  const exe = ['/usr/local/bin/ollama', '/usr/bin/ollama', '/opt/homebrew/bin/ollama'].find(has);
+  return exe ? { exe, args: ['serve'], how: 'serve' } : null;
+}
 function startOllama() {
   try {
     if (process.env.SFK_WORKER_OLLAMA_URL && !/127\.0\.0\.1|localhost/.test(process.env.SFK_WORKER_OLLAMA_URL)) return;
     if (process.env.SFK_OLLAMA_AUTOSTART === '0' || Date.now() - ollamaStartAt < 10 * 60000) return;
+    const plan = ollamaPlan();
+    if (!plan || plan.wait) return;
     ollamaStartAt = Date.now();
-    const path0 = require('path');
-    const cands = process.platform === 'win32'
-      ? [path0.join(process.env.LOCALAPPDATA || '', 'Programs', 'Ollama', 'ollama.exe'), path0.join(process.env.ProgramFiles || 'C:\\Program Files', 'Ollama', 'ollama.exe')]
-      : ['/usr/local/bin/ollama', '/usr/bin/ollama', '/opt/homebrew/bin/ollama'];
-    const exe = cands.find((f) => { try { return fs.existsSync(f); } catch (_) { return false; } });
-    if (!exe) return;
-    const ch = require('child_process').spawn(exe, ['serve'], { detached: true, stdio: 'ignore', windowsHide: true });
+    // the app is a program with windows of its own (it hides itself): started apart, it outlives the worker.
+    // «serve» is a console program: NOT detached (detached = no console → a new window for every model it loads)
+    const ch = plan.how === 'app'
+      ? require('child_process').spawn(plan.exe, plan.args, { detached: true, stdio: 'ignore', windowsHide: true })
+      : require('child_process').spawn(plan.exe, plan.args, { stdio: 'ignore', windowsHide: true });
     ch.on('error', () => {});
     ch.unref();
-    console.log('Ollama: ήταν κλειστό — ξεκίνησε από τον worker (' + exe + ')');
+    console.log('Ollama: ήταν κλειστό — ξεκίνησε από τον worker (' + plan.exe + ')');
   } catch (_) { /* the AI waits; the research goes on */ }
 }
 function slotsOf() {
@@ -149,7 +174,7 @@ function canRead() { try { require('./lib/extract'); return true; } catch (_) { 
 let batteryAt = 0, batteryVal = false;
 /** On battery (a laptop unplugged): no new work. */
 function onBattery() {
-  if (Date.now() - batteryAt < 60000) return batteryVal;
+  if (Date.now() - batteryAt < 5 * 60000) return batteryVal; // (2/12: one PowerShell every 5′, not every minute)
   batteryAt = Date.now();
   try {
     if (process.platform === 'win32') {

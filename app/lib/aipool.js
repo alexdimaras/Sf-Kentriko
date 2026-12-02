@@ -20,6 +20,18 @@ const STATS = 'ai-reuse';
  * Run `work(item)` over `items`, `parallel` at a time, in order of start. `stop()` true → no new item starts.
  * work returns anything; a thrown error with `fatal` stops the others from starting. → results (same order).
  */
+// (2/12 «οι έρευνες δεν προχωράνε όλες μαζί») the research of the internet asks the SAME Ollama (one card, one model at a
+// time): while it waits for an answer, the AI's own batches (photos, titles, matches) step aside for a moment before
+// each next question — the research is never held behind a long batch. Set by the program (server.js).
+let yieldFn = null;
+function setYield(fn) { yieldFn = typeof fn === 'function' ? fn : null; }
+async function yieldNow(maxMs) {
+  if (!yieldFn) return 0;
+  const t0 = Date.now(), lim = maxMs || 120000;
+  let waited = false;
+  try { while (yieldFn() && Date.now() - t0 < lim) { waited = true; await new Promise((r) => setTimeout(r, 1500)); } } catch (_) { /* never stops the batch */ }
+  return waited ? Date.now() - t0 : 0;
+}
 async function pool(items, work, o) {
   const opt = o || {};
   const n = Math.max(1, Math.min(items.length || 1, opt.parallel || PARALLEL()));
@@ -30,6 +42,7 @@ async function pool(items, work, o) {
       const i = next++;
       if (i >= items.length) return;
       if (opt.stop && opt.stop()) { halted = true; return; }
+      if (!opt.noYield) await yieldNow();
       try { out[i] = await work(items[i], i); } catch (e) { out[i] = { error: e }; if (e && e.fatal) halted = true; }
     }
   }
@@ -92,4 +105,4 @@ function memory() {
     text: `${out.reduce((a, x) => a + x.n, 0).toLocaleString('el-GR')} απαντήσεις του AI φυλαγμένες${db.enabled ? ' στη βάση (μένουν σε κάθε ενημέρωση)' : ' στον φάκελο του προγράμματος'} · ${saved.toLocaleString('el-GR')} ερωτήσεις γλιτώθηκαν (ίδια ερώτηση / ξαναδιάβασμα) · ${PARALLEL()} ερωτήσεις ταυτόχρονα.` };
 }
 
-module.exports = { pool, sharer, meta, count, stats, memory, PARALLEL, STATS };
+module.exports = { pool, sharer, meta, count, stats, memory, setYield, yieldNow, PARALLEL, STATS };
