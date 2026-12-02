@@ -755,6 +755,19 @@ function page(o) {
     ok(/candidates\(400, \{ ahead: 48 \* 36e5, pull: true \}\)/.test(SV), 'ο τροφοδότης: πρώτα όσα είναι η σειρά τους, μετά 48 ώρες μπροστά, μετά ό,τι λείπει ακόμα — ποτέ άδειοι εργάτες');
   }
 
+  section('(2/12 «κόλλησε στο optics-trade: διαβάζει συνεχώς και δεν αποθηκεύει») ένα κατάστημα, μία εργασία · η πρόοδος ενώνεται');
+  {
+    const CC = require(APP + '/lib/compcat');
+    const A = { kind: 'sitemap', at: '2026-12-02T10:00:00Z', pages: { 'u1': { at: '2026-12-02T09:00:00Z', ok: true }, 'u2': { at: '2026-12-02T09:01:00Z', ok: true } }, products: [{ u: 'u1', n: 'A', p: 10 }, { u: 'u2', n: 'B', p: 20 }] };
+    const B = { kind: 'sitemap', at: '2026-12-02T09:30:00Z', pages: { 'u3': { at: '2026-12-02T09:20:00Z', ok: true } }, products: [{ u: 'u3', n: 'C', p: 30 }] };
+    const m = CC.mergeStaged(A, B);
+    ok(Object.keys(m.pages).length === 3 && m.products.length === 3, 'δύο αναγνώσεις του ίδιου καταλόγου: ΚΑΙ οι δύο κρατιούνται (πριν: η τελευταία έσβηνε την άλλη)', JSON.stringify([Object.keys(m.pages), m.products.length]));
+    const SV2 = fs.readFileSync(APP + '/server.js', 'utf8');
+    ok(/liveShop\.has\(String\(c\.id\)\)\) \{ job\.log\(`\$\{c\.name\}: διαβάζεται ήδη/.test(SV2), 'η ημερήσια έρευνα δεν βάζει δεύτερη εργασία σε κατάστημα που διαβάζεται ήδη');
+    const JT2 = fs.readFileSync(APP + '/lib/jobtypes.js', 'utf8'), CS = fs.readFileSync(APP + '/lib/compcat.js', 'utf8');
+    ok(/mergeStaged\(keptCat, cat\)/.test(JT2) && /mergeStaged\(onDisk, \{ kind: 'sitemap'/.test(CS), 'το αποτέλεσμα και η αποθήκευση κάθε 20″ ενώνονται με ό,τι υπάρχει — ποτέ πάνω από αυτό');
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);

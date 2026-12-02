@@ -237,6 +237,17 @@ async function syncSitemap(c, prev, o) {
   const t0 = Date.now();
   const keep = (st, done) => {
     const items = st.products.filter((p) => p.n && p.p > 0 && (!p.c || p.c === 'EUR'));
+    // (2/12 optics-trade «δεν αποθηκεύει») what is on disk now is joined, never written over: another run (another
+    // worker, an older job) may have kept pages meanwhile — each page keeps its newest reading
+    try {
+      store.forget(file(c.id));
+      const onDisk = store.read(file(c.id), null);
+      if (onDisk && onDisk.kind === 'sitemap' && onDisk.pages) {
+        const m = mergeStaged(onDisk, { kind: 'sitemap', at: U.nowIso(), pages: st.pages, products: items });
+        for (const [u, pg] of Object.entries(m.pages)) st.pages[u] = pg;
+        items.splice(0, items.length, ...m.products.filter((p) => p.n && p.p > 0 && (!p.c || p.c === 'EUR')));
+      }
+    } catch (_) { /* as it is */ }
     store.write(file(c.id), { kind: 'sitemap', url: c.url, at: U.nowIso(), syncStartedAt: new Date(t0).toISOString(), mode: 'staged', seconds: Math.round((Date.now() - t0) / 1000), count: items.length, products: items, pages: st.pages, sitemaps: st.sitemaps, wanted: st.wanted, mapUrls: st.mapUrls, left: st.left, opened: st.opened, mapWhole: st.mapWhole !== false, complete: !!done && st.left === 0 && st.mapWhole !== false });
     return items.length;
   };

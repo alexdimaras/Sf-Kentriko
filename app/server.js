@@ -1794,9 +1794,14 @@ async function distributedResearch(job, opts) {
   const resting = research.shopsResting();
   const rested = comps.filter((c) => resting.has(String(c.id)));
   if (rested.length) job.log('Σε αναμονή (απέτυχαν πρόσφατα, ξαναδοκιμάζονται αργότερα): ' + rested.map((c) => `${c.name} ως ${new Date(resting.get(String(c.id)).until).toLocaleDateString('el-GR')}`).join(', '));
+  // (2/12 «κόλλησε στο optics-trade: διαβάζει συνεχώς και δεν αποθηκεύει») a shop whose catalog is being read right now
+  // (the «συνέχεια καταλόγου») is not queued a second time: two jobs on one shop read the same pages and each wrote its
+  // progress over the other's — the running one compares and merges its prices as well
+  const liveShop = new Set((await coord.liveOf('market.shop')).map((j) => String(((j.payload || {}).comp || {}).id)));
   for (const c of comps) {
     if (prog.done[c.id] != null) continue; // already in today (a stop or a restart loses nothing)
     if (resting.has(String(c.id))) continue;
+    if (liveShop.has(String(c.id))) { job.log(`${c.name}: διαβάζεται ήδη (συνέχεια καταλόγου) — οι τιμές του μπαίνουν από εκείνη`); continue; }
     const j = await coord.enqueue('market.shop', { comp: { id: c.id, name: c.name, url: c.url, kind: c.kind, sitemaps: c.sitemaps || [], foreign: !!c.foreign }, budget },
       { dedupKey: `market.shop:${c.id}:${day}`, priority: o.auto ? 0 : 5, auto: !!o.auto, by: o.by || '', label: 'Τιμές: ' + c.name });
     ids.push(j.id); compOf.set(j.id, String(c.id));

@@ -70,7 +70,11 @@ function register() {
         const cat = JSON.parse(raw.toString('utf8'));
         if (!cat || !Array.isArray(cat.products) || cat.products.length > 200000) throw new Error('Λάθος κατάλογος.');
         if (!cat || !Array.isArray(cat.products)) throw new Error('Λάθος κατάλογος.');
-        store.write('comp-' + comp.id, cat);
+        // (2/12 optics-trade) joined with what is kept — a job that started earlier and ends later never writes its older
+        // reading over pages another run read meanwhile (each page: the newer reading wins)
+        store.forget('comp-' + comp.id);
+        const keptCat = store.read('comp-' + comp.id, null);
+        store.write('comp-' + comp.id, require('./compcat').mergeStaged(keptCat, cat) || cat);
         store.forget('comp-' + comp.id);
       }
       // only offers for our products, from this competitor (a result never writes anything else)
