@@ -151,6 +151,28 @@ function buildDesc(p, data, own, fixedName) {
   return html;
 }
 /** The heading the description starts with (<h1-6> or <p><strong>) → { text, before, after } (the html around its text), or null. */
+/**
+ * (2/12) Do the heading of the description and the title say the SAME product? The words with Latin letters or digits
+ * (brand, model, version, variant: LOW / MID, V2, 20L) must be the same; Greek words (the kind) may differ. → null when
+ * they agree, else { onlyHeading, onlyTitle, typos: [[title word, heading word]] } (a misspelling: same letters / one apart)
+ */
+function headingClash(heading, title) {
+  const words = (t) => [...new Set(U.capsTitle(U.stripTonos(U.collapse(String(t || '')))).split(/[\s,()/]+/).map((w) => w.replace(/[^A-Z0-9.\-]/g, '')).filter((w) => w && /[A-Z0-9]/.test(w)))];
+  const a = words(heading), b = words(title);
+  const onlyHeading = a.filter((w) => !b.includes(w)), onlyTitle = b.filter((w) => !a.includes(w));
+  // a generic heading (no brand / model words: «Χαρακτηριστικά») is not about the product: nothing to compare — and it
+  // is not replaced by a rule either; a heading that only says LESS than the title (a subset) follows it safely
+  if (!a.length) return { generic: true, onlyHeading: [], onlyTitle: [], typos: [] };
+  if (!onlyHeading.length) return null;
+  const near = (x, y) => {
+    if (x.length !== y.length || x.length < 4) return false;
+    if ([...x].sort().join('') === [...y].sort().join('')) return true; // letters swapped (ATHELTIC / ATHLETIC)
+    let d = 0; for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) d++; return d === 1;
+  };
+  const typos = [];
+  for (const t of onlyTitle) { const h = onlyHeading.find((x) => near(t, x)); if (h) typos.push([t, h]); }
+  return { onlyHeading, onlyTitle, typos };
+}
 function descHeading(html0) {
   const html = String(html0 || '');
   const m = html.match(/^(\s*<(h[1-6])\b[^>]*>\s*)([^<]{2,200}?)(\s*<\/\2>)/i) || html.match(/^(\s*<p\b[^>]*>\s*<strong>\s*)([^<]{2,200}?)(\s*<\/strong>\s*<\/p>)/i);
@@ -731,6 +753,15 @@ function proposalsFor(site, p, C) {
     const have = new Set(list.map((c) => c.field));
     for (const x of require('./extai').proposalsOf(site, p, have)) list.push(finish(Object.assign({ site, pid: p.id, name: p.name, img: p.thumb || (p.images || [])[0] || '', url: p.url, sku: p.sku, type: p.type }, x)));
   } catch (_) { /* none */ }
+  // (2/12) the description and the title disagree on the product (LOW ⇄ MID, a misspelling): every title proposal says
+  // it — «Αντιφατικά» — so the title is checked before it is approved (and the heading is not copied over by a rule)
+  const hc = C.headClash && C.headClash.get(site + ':' + p.id);
+  if (hc) for (const c of list) if (c.field === 'name') {
+    const typo = hc.typos.length ? ` Πιθανό ορθογραφικό στον τίτλο: ${hc.typos.map(([t, h]) => `${t} → ${h}`).join(', ')} (όπως γράφει η περιγραφή).` : '';
+    c.descClash = { heading: hc.heading, onlyHeading: hc.onlyHeading, onlyTitle: hc.onlyTitle, typos: hc.typos };
+    c.why = String(c.why || '') + ` · ΠΡΟΣΟΧΗ: η περιγραφή λέει «${hc.heading}» — διαφέρει στα: ${[hc.onlyTitle.join(' '), hc.onlyHeading.join(' ')].filter(Boolean).join(' ⇄ ')}.${typo} Έλεγξε ποιο ισχύει πριν εγκρίνεις.`;
+    c.certainty = require('./certainty').ofFix(c);
+  }
   const man = (C.manual || {})[site + ':' + p.id];
   if (!man) return list;
   const out = list.filter((c) => !(man[c.field] && MANUAL_FIELDS.includes(c.field)));
@@ -870,11 +901,20 @@ function proposalsFor0(site, p, C) {
     // changes — or the heading says something else — the heading follows it; the rest of the description stays as it is
     if (!list.some((c) => c.field === 'desc')) {
       const hd = descHeading(p.desc);
-      const target = U.titleCase(fixedName || p.name, require('./catalog').accents());
-      if (hd && U.foldKey(hd.text) !== U.foldKey(target) && hd.text.length < 200) {
+      // (2/12, HAIX BLACK EAGLE 331018: the rule copied a WRONG title — «ATHELTIC … MID» — over a right heading «Athletic …
+      // Low») the heading follows the title that is being proposed (the rules', or an external AI's checked one), and
+      // only when the two say the same product: a model / variant word that differs (LOW ⇄ MID, a misspelling) is a
+      // contradiction for a person — never copied by a rule; it is said on the title's proposal
+      let extTitle = '';
+      try { const ex = require('./extai').proposalsOf(site, p, new Set()).find((x) => x.field === 'name'); if (ex) extTitle = ex.to; } catch (_) { /* none */ }
+      const goal = fixedName || extTitle || p.name;
+      const target = U.titleCase(goal, require('./catalog').accents());
+      const clash = hd ? headingClash(hd.text, goal) : null;
+      if (clash && !clash.generic) { C.headClash = C.headClash || new Map(); C.headClash.set(key, Object.assign({ heading: hd.text }, clash)); }
+      if (hd && !clash && U.foldKey(hd.text) !== U.foldKey(target) && hd.text.length < 200) {
         const html = hd.before + U.escapeHtml(target) + hd.after;
         add(Object.assign({}, base, { field: 'desc', lazyFrom: true, to: { html, meta: seo ? metaOf(html) : '' }, headingOnly: true,
-          why: `Η επικεφαλίδα της περιγραφής λέει «${hd.text}»· ακολουθεί τον τίτλο${fixedName ? ' (που διορθώνεται)' : ''}: «${target}». Το υπόλοιπο κείμενο μένει ίδιο.`,
+          why: `Η επικεφαλίδα της περιγραφής λέει «${hd.text}»· ακολουθεί τον τίτλο${fixedName || extTitle ? ' (όπως προτείνεται να γίνει — εγκρίνεται μαζί του)' : ''}: «${target}». Το υπόλοιπο κείμενο μένει ίδιο.`,
           source: { kind: 'rule', label: 'Κανόνας: η επικεφαλίδα της περιγραφής = ο τίτλος' }, level: U.foldKey(hd.text) === U.foldKey(p.name) || U.foldKey(hd.text) === U.foldKey(fixedName || '') ? 'high' : 'medium' }));
       }
     }
@@ -1452,7 +1492,8 @@ function view(q) {
   // one card per product, the products with the most (and surest) changes first
   const by = new Map();
   for (const c of list) { const k = c.site + ':' + c.pid; if (!by.has(k)) by.set(k, { site: c.site, pid: c.pid, name: c.name, img: c.img, url: c.url, sku: c.sku, changes: [] }); by.get(k).changes.push(c); }
-  const order = { desc: 0, images: 1, name: 2, price: 3, published: 4, gla: 5, short: 6, brand: 7, cats: 8, gtin: 9, sku: 10, varsku: 11 };
+  // (2/12 «φέρνει τον τίτλο ως δεύτερη επιλογή») what the product IS first (title, brand), then what depends on it
+  const order = { name: 0, brand: 1, desc: 2, short: 3, images: 4, cats: 5, price: 6, published: 7, gla: 8, gtin: 9, sku: 10, varsku: 11 };
   const cards = [...by.values()];
   for (const cd of cards) cd.changes.sort((a, b) => order[a.field] - order[b.field]);
   // waiting: the products with the most (and surest) changes first · decided: the newest decision first (asked 29/11:
@@ -1995,4 +2036,4 @@ function summary() {
   } catch (e) { return { pending: 0, sure: 0, approved: 0, exported: 0, products: 0, error: e.message }; }
 }
 
-module.exports = { _shopTrust: shopTrust, _trustReset: () => { trustMemo = { at: 0, v: null }; rejMemo = { at: 0, v: null }; }, _rejectedBefore: rejectedBefore, planOf, weakList, srcKey, independence, exportGate, descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };
+module.exports = { headingClash, _shopTrust: shopTrust, _trustReset: () => { trustMemo = { at: 0, v: null }; rejMemo = { at: 0, v: null }; }, _rejectedBefore: rejectedBefore, planOf, weakList, srcKey, independence, exportGate, descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };

@@ -1003,7 +1003,7 @@ const routes = {
     const kind = String(b.kind || '');
     let diagnostics = '';
     if (kind === 'system') { try { const d = await routes['GET /api/diagnostics/bundle']({}, {}, ctx); diagnostics = (d && d.markdown) || ''; } catch (_) { diagnostics = ''; } }
-    return require('./lib/extai').issue(kind, { n: b.n, site: b.site === 'st' || b.site === 'sf' ? b.site : '', by: ctx.user ? ctx.user.name : '', diagnostics });
+    return require('./lib/extai').issue(kind, { n: b.n, all: !!b.all, site: b.site === 'st' || b.site === 'sf' ? b.site : '', by: ctx.user ? ctx.user.name : '', diagnostics });
   },
   'POST /api/extai/answer': (b, _q, ctx) => require('./lib/extai').importAnswer(String(b.text || ''), { by: ctx.user ? ctx.user.name : '', model: String(b.model || '') }),
   'POST /api/extai/leads': () => jobs.start('extai-leads', 'Σελίδες από εξωτερικό AI: έλεγχος από το πρόγραμμα', (job) => require('./lib/extai').runLeads(job)),

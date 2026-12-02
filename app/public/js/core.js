@@ -357,6 +357,8 @@ async function logout() {
 // Each view lists the data it shows; when it changes, the screen refreshes by itself — but never while
 // you type, or while a window is open: then a small bar offers the refresh.
 const VIEW_KEYS = {
+  // (2/12 «μου κλείνει τη σελίδα») screens where a person types / pastes: never redrawn by a change elsewhere
+  extai: /^$/, sites: /^site-profile-/,
   today: /./, products: /^(catalog-|links$|costs$|market$)/, checks: /^(catalog-|ignored$|links$|settings$)/, new: /^(drafts$|catalog-)/,
   suppliers: /^(suppliers$|orders$|pricelist-|supplier-)/, market: /^(market$|market-decisions$|competitors$|costs$|catalog-)/, settings: /^(settings$|users$)/, fixes: /^(fixes$|catalog-|enrich-cache$|pricelist-|links$|ignored$)/, flow: /^(fixes$|catalog-|market$|links$|ignored$|enrich-cache$)/,
 };

@@ -27,7 +27,7 @@ const STRONG = new Set(['rule', 'mirror', 'twin', 'manual', 'person']);
 function ofFix(c) {
   if (!c) return 'insufficient';
   // a contradiction first: never hidden behind a percentage
-  if ((c.prior && c.prior.status && c.prior.status !== 'rejected') || c.review || c.aiDoubt) return 'conflicting';
+  if ((c.prior && c.prior.status && c.prior.status !== 'rejected') || c.review || c.aiDoubt || c.descClash) return 'conflicting';
   const kinds = [c.source && c.source.kind].concat((c.sources || []).map((x) => x && x.kind)).filter(Boolean);
   const conf = Number(c.confidence) || 0;
   // (1/12 review: a 55% category suggestion of a rule showed «Επιβεβαιωμένο») a rule / our other site / the supplier / a

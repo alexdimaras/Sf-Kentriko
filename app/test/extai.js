@@ -25,6 +25,8 @@ store.write('catalog-sf', { site: 'sf', syncedAt: '2026-12-01T10:00:00Z', catego
     { id: 4, name: 'ΣΑΚΟΣ ΣΤΕΓΑΝΟΣ SEA TO SUMMIT LIGHTWEIGHT 8L', brand: '', sku: '', type: 'simple', cats: [11], images: [], price: 20 },
     { id: 5, name: 'ΣΑΚΟΣ ΣΤΕΓΑΝΟΣ SEA TO SUMMIT BIG RIVER 35L', brand: '', sku: '', type: 'simple', cats: [11], images: [], price: 40 },
     { id: 6, name: 'ΖΩΝΗ 5.11 TACTICAL MAVERICK', brand: '5.11 TACTICAL', sku: '59569', type: 'simple', cats: [21], images: [], price: 50 },
+    // (2/12, ο χρήστης: SpecialForces 331018 — ο τίτλος λέει «ATHELTIC … MID», η περιγραφή «Athletic … Low»)
+    { id: 331018, name: 'HAIX BLACK EAGLE EVO ATHELTIC V GTX MID BLACK', brand: 'HAIX', sku: '', type: 'simple', cats: [20], images: ['h.jpg'], price: 180, desc: '<h2>Haix Black Eagle Evo Athletic V Gtx Low Black</h2><p>Το Haix Black Eagle Evo Athletic V Gtx Low Black είναι ένα εξαιρετικά ελαφρύ, χαμηλό παπούτσι.</p>' },
   ] });
 store.write('catalog-st', { site: 'st', syncedAt: '2026-12-01T10:00:00Z', categories: [], products: [] });
 const X = require('../lib/extai');
@@ -38,7 +40,19 @@ const H = (id) => X.inputHash(P(id));
   const row = (id) => v.rows.find((r) => r.id === id) || {};
   ok(row('titles').n >= 1 && row('brands').n >= 2 && row('cats').n >= 1 && row('system'), 'μετρά τίτλους / χωρίς μάρκα / γενική κατηγορία / προβλήματα λογικής', JSON.stringify(v.rows.map((r) => [r.id, r.n])));
   const pk = X.issue('brands', { n: 10 });
-  ok(pk.id && pk.n >= 2 && /"pack": "P/.test(pk.text) && /Μην επινοείς/.test(pk.text) && /"skip": true/.test(pk.text) && /ΓΙΑ/.test(pk.text), 'το πακέτο: κωδικός, κανόνες ακρίβειας, «skip» αντί για εικασία, σχήμα απάντησης', pk.text.slice(0, 200));
+  ok(pk.id && pk.n >= 2 && new RegExp('PACK ' + pk.id).test(pk.text) && /Μην επινοείς/.test(pk.text) && /SKIP/.test(pk.text) && /ΓΙΑ/.test(pk.text) && /ΜΙΑ γραμμή για ΚΑΘΕ id/.test(pk.text), 'το πακέτο: κωδικός, κανόνες ακρίβειας, SKIP αντί για εικασία, σύντομη απάντηση (μία γραμμή ανά προϊόν)', pk.text.slice(0, 200));
+  ok(/Μάρκες που ήδη έχει το κατάστημα[^\n]*5\.11 TACTICAL/.test(pk.text), 'το πακέτο λέει ΠΩΣ δουλεύει το κατάστημα: τις μάρκες με τη γραφή του');
+  {
+    const ser = X.issue('brands', { n: 1, all: true });
+    ok(ser.series && ser.parts.length >= 2 && ser.parts.every((x) => x.n === 1 && /μέρος \d+ από \d+/.test(x.text)) && ser.n === ser.total, '«Όλα»: όλα τα ανοιχτά σε αριθμημένα μέρη μιας σειράς', JSON.stringify([ser.parts.length, ser.n, ser.total]));
+    const a = ser.parts[0], b = ser.parts[1];
+    const paste = `Ορίστε τα αποτελέσματα:\n\nPACK ${a.id}\n- B1 | Benelli\n\nκαι το δεύτερο:\nPACK ${b.id}\nB1 | SKIP | δεν φαίνεται\n`;
+    const r = X.importAnswer(paste, { model: 'Claude' });
+    ok(r.packs && r.packs.length === 2 && r.skipped === 1 && (r.accepted.length + r.rejected.length) === 1, 'ΔΥΟ πακέτα σε μία επικόλληση, με κουκκίδες και κείμενο γύρω: διαβάζονται και τα δύο', JSON.stringify(r));
+    const lp = X.issue('brands', { n: 2 });
+    const r2 = X.importAnswer(`PACK ${lp.id}\nB1 | SKIP | -\n(συνέχεια στο επόμενο)\n\nPACK ${lp.id}\nB2 | SKIP | -`, {});
+    ok(r2.skipped === 2 && r2.unknown === 0, 'απάντηση που κόπηκε σε δύο μηνύματα (ίδιο PACK): ενώνεται', JSON.stringify(r2));
+  }
   ok(!/STS-AUDS20/.test(X.issue('brands', { n: 10 }).text), 'στο πακέτο μάρκας δεν πηγαίνει κωδικός');
   const cp = X.issue('cats', { n: 5 });
   ok(/11: ΣΑΚΙΔΙΑ > ΣΑΚΟΙ ΣΤΕΓΑΝΟΙ/.test(cp.text) && !/^1: Uncategorized/m.test(cp.text), 'οι κατηγορίες με id και διαδρομή, χωρίς τη γενική');
@@ -103,6 +117,21 @@ const H = (id) => X.inputHash(P(id));
   ok(ext.every((c) => /Εξωτερικό AI/.test(c.source.label) && /ελέγχθηκε|ελεγμένη/.test(c.source.label + c.why)), 'η πηγή λέει «Εξωτερικό AI — ελέγχθηκε από τους κανόνες»');
   const nm = byF(1, 'name');
   ok(!nm || nm.source.kind !== 'extai' || nm.to === 'ΣΑΚΟΣ ΣΤΕΓΑΝΟΣ SEA TO SUMMIT ULTRA SIL DRY SACK 20L', 'ο τίτλος: ή πρόταση του προγράμματος (προηγείται) ή η ελεγμένη του AI');
+
+  section('(2/12) Τίτλος ⇄ περιγραφή που διαφωνούν (HAIX 331018): κανένα αντίγραφο λάθους, ο τίτλος πρώτος, «Αντιφατικά»');
+  {
+    store.update(X.RESULTS, {}, (d) => { d.items = d.items || {}; d.items['sf:331018'] = { name: { to: 'ΜΠΟΤΑΚΙΑ HAIX BLACK EAGLE EVO ATHELTIC V GTX MID BLACK', why: 'Προστέθηκε το είδος', at: new Date().toISOString(), pack: 'PX', model: 'GPT-6', hash: X.inputHash(P(331018)) } }; return d; });
+    fx.invalidate();
+    const mine = fx.compute().items.filter((c) => c.pid === 331018);
+    const t = mine.find((c) => c.field === 'name'), dsc = mine.find((c) => c.field === 'desc');
+    ok(!dsc, 'η σωστή επικεφαλίδα («Athletic … Low») ΔΕΝ αντικαθίσταται με τον λάθος τίτλο («ATHELTIC … MID»)', JSON.stringify(dsc && dsc.why));
+    ok(t && t.certainty === 'conflicting' && /MID/.test(t.why) && /LOW/.test(t.why) && /ATHELTIC → ATHLETIC/.test(t.why), 'η πρόταση τίτλου λέει την αντίφαση (MID ⇄ LOW) και το πιθανό ορθογραφικό (ATHELTIC → ATHLETIC) — «Αντιφατικά»', t && t.why);
+    const card = fx.view({ site: 'sf', q: 'HAIX' });
+    const cd = (card.cards || []).find((x) => x.pid === 331018);
+    ok(cd && cd.changes[0].field === 'name', 'στην κάρτα ο τίτλος είναι ΠΡΩΤΟΣ (αυτό που είναι το προϊόν, μετά ό,τι εξαρτάται από αυτό)', cd && cd.changes.map((c) => c.field).join(','));
+    const FX = require('../lib/fixes');
+    ok(FX.headingClash('Helikon-Tex Gunfighter', 'ΜΠΟΥΦΑΝ HELIKON-TEX GUNFIGHTER ΜΑΥΡΟ') === null && FX.headingClash('Χαρακτηριστικά', 'ΜΠΟΥΦΑΝ HELIKON-TEX').generic, 'επικεφαλίδα που λέει λιγότερα: ακολουθεί τον τίτλο · γενική επικεφαλίδα: δεν αγγίζεται');
+  }
 
   section('Σελίδες από το εξωτερικό AI: τις ανοίγει και τις κρίνει το ΠΡΟΓΡΑΜΜΑ');
   const u = X.checkUrls(['https://www.google.com/search?q=x', 'https://www.skroutz.gr/s/1', 'http://192.168.1.5/p', 'https://seatosummit.com/p/ultra', 'https://shop.example/catalogsearch/result?q=a', 'ftp://x.y/z', 'https://seatosummit.com/p/ultra']);

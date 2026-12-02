@@ -173,13 +173,16 @@ function slotsOf() {
 function canRead() { try { require('./lib/extract'); return true; } catch (_) { return false; } }
 let batteryAt = 0, batteryVal = false;
 /** On battery (a laptop unplugged): no new work. */
+let batteryNone = false;
 function onBattery() {
-  if (Date.now() - batteryAt < 5 * 60000) return batteryVal; // (2/12: one PowerShell every 5′, not every minute)
+  // (2/12 «ακόμα CMD») a computer without a battery (a desktop) is asked ONCE; a laptop every 5′
+  if (batteryNone || Date.now() - batteryAt < 5 * 60000) return batteryVal;
   batteryAt = Date.now();
   try {
     if (process.platform === 'win32') {
       const out = require('child_process').execFileSync('powershell.exe', ['-NoProfile', '-Command', '(Get-CimInstance Win32_Battery | Select-Object -First 1 -ExpandProperty BatteryStatus)'], { encoding: 'utf8', timeout: 8000, windowsHide: true }).trim();
       batteryVal = out === '1'; // 1 = discharging
+      if (!out) batteryNone = true; // (no battery at all: never asked again)
     } else if (process.platform === 'linux') {
       const dir = '/sys/class/power_supply';
       batteryVal = fs.existsSync(dir) && fs.readdirSync(dir).some((d) => { try { return fs.readFileSync(path.join(dir, d, 'status'), 'utf8').trim() === 'Discharging'; } catch (_) { return false; } });

@@ -1323,3 +1323,8 @@ html.lb-open, html.lb-open body { overflow: hidden; }
 .und-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
 .und-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .und-legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+
+.ex-part { border-top: 1px solid var(--line-2); padding-top: 8px; }
+.ex-part.copied b::after { content: ' · αντιγράφηκε'; font-weight: 400; color: var(--ink-3); font-size: 12.5px; }
+.ex-part.done { opacity: .75; } .ex-part.done .ex-st { color: var(--ok); }
+.ex-answer { border: 2px solid color-mix(in srgb, var(--coyote) 45%, var(--line-2)); }

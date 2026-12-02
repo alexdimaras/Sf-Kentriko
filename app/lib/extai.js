@@ -108,7 +108,7 @@ function overview() {
   const sys = systemProblems();
   rows.push({ id: 'system', label: KINDS.find((x) => x.id === 'system').label, n: sys.length, by: 'logic', items: sys.slice(0, 12) });
   const rs = results();
-  return { rows, last: rs.log.slice(-8).reverse(), packs: Object.values(packs().items).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 10).map((x) => ({ id: x.id, kind: x.kind, at: x.at, n: x.n, answered: x.answered || null })) };
+  return { rows, last: rs.log.slice(-8).reverse(), packs: Object.values(packs().items).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 150).map((x) => ({ id: x.id, kind: x.kind, at: x.at, n: x.n, answered: x.answered || null })) };
 }
 
 // ---------------------------------------------------------------- the packs
@@ -118,46 +118,91 @@ const RULES_COMMON = `Κανόνες ακρίβειας (υποχρεωτικο�
 - Απάντησε ΜΟΝΟ με ένα JSON αντικείμενο, χωρίς κείμενο πριν ή μετά, με το ίδιο "pack" και ένα στοιχείο ανά "id".`;
 const SHOP = 'ένα ελληνικό e-shop στρατιωτικών, τακτικών, κυνηγετικών και outdoor ειδών';
 
+// (2/12 «πολύ μικρά πακέτα — θέλω να στέλνω τα πάντα, όχι 25-25») a part holds as many as one answer of a chat AI can
+// write back (the answer is one short line per product); «Όλα» = every open product, in numbered parts of one series
+const PER = { titles: 120, brands: 150, cats: 60, matches: 40, leads: 40 };
+const MAX_PARTS = 60;
 function issue(kind, o) {
   const opt = o || {};
   const K = KINDS.find((x) => x.id === kind);
   if (!K) throw Object.assign(new Error('Άγνωστο είδος πακέτου.'), { status: 400 });
   if (kind === 'system') return systemPrompt(opt);
-  const n = Math.max(1, Math.min(60, Number(opt.n) || K.per));
-  const all = candidates(kind, opt);
+  const n = Math.max(1, Math.min(200, Number(opt.n) || PER[kind] || K.per));
+  let all = candidates(kind, opt);
   if (!all.length) return { kind, n: 0, text: '', empty: true, message: 'Τίποτα ανοιχτό εδώ: δεν χρειάζεται πακέτο.' };
-  // (the categories go with their whole list: one site per pack, so the text stays one message)
-  const pick = (kind === 'cats' ? all.filter((x) => x.site === all[0].site) : all).slice(0, n);
-  const id = 'P' + Date.now().toString(36).toUpperCase() + sha(Math.random()).slice(0, 3).toUpperCase();
+  // (the categories go with their whole list: one site per series, so each text stays one message)
+  if (kind === 'cats') all = all.filter((x) => x.site === all[0].site);
+  const parts = opt.all ? Math.min(MAX_PARTS, Math.ceil(all.length / n)) : 1;
+  const series = parts > 1 ? 'S' + Date.now().toString(36).toUpperCase() : '';
+  const ctx = shopContext(kind, all[0] && all[0].site);
+  const out = [];
+  for (let part = 0; part < parts; part++) {
+    const pick = all.slice(part * n, (part + 1) * n);
+    if (!pick.length) break;
+    out.push(makePack(kind, pick, opt, ctx, series ? { series, part: part + 1, parts } : null));
+  }
+  const used = out.reduce((a, x) => a + x.n, 0);
+  if (out.length === 1) return Object.assign(out[0], { left: all.length - used });
+  return { kind, series, parts: out, n: used, left: all.length - used, total: all.length };
+}
+function makePack(kind, pick, opt, ctx, ser) {
+  const id = 'P' + Date.now().toString(36).toUpperCase() + sha(Math.random()).slice(0, 4).toUpperCase();
   const map = {};
   const rows = [];
   const letter = { titles: 'T', brands: 'B', cats: 'C', matches: 'M', leads: 'L' }[kind];
-  let catList = null;
+  const clean = (o) => { for (const k of Object.keys(o)) if (o[k] === undefined || o[k] === '' || (Array.isArray(o[k]) && !o[k].length)) delete o[k]; return o; };
   pick.forEach((x, i) => {
     const iid = letter + (i + 1);
     if (kind === 'matches') {
       map[iid] = { k: x.k, hard: x.hard.id };
-      rows.push({ id: iid, our: x.hard.our, page: { title: x.hard.other.name, url: x.hard.other.url, code: x.hard.other.sku || undefined, colour: x.hard.other.colour || undefined }, local_ai: (x.hard.opinions || []).map((op) => `${op.who === 'fast' ? 'γρήγορο' : 'δυνατό'}: ${op.verdict}${op.reason ? ' — ' + op.reason : ''}`) });
+      rows.push(clean({ id: iid, our: x.hard.our, page: clean({ title: x.hard.other.name, url: x.hard.other.url, code: x.hard.other.sku || undefined, colour: x.hard.other.colour || undefined }), local_ai: (x.hard.opinions || []).map((op) => `${op.who === 'fast' ? 'γρήγορο' : 'δυνατό'}: ${op.verdict}${op.reason ? ' — ' + op.reason : ''}`) }));
       return;
     }
     const p = x.p;
     map[iid] = { k: x.k, hash: inputHash(p) };
-    const base = { id: iid, title: p.name, brand: p.brand || '', categories: catNames(x.site, p), attributes: attrsOf(p) };
-    if (kind === 'titles') rows.push(Object.assign(base, { problem: x.why, sku_do_not_use_in_title: p.sku || undefined }));
-    else if (kind === 'brands') rows.push({ id: iid, title: p.name, categories: base.categories, attributes: base.attributes });
-    else if (kind === 'cats') rows.push({ id: iid, title: p.name, brand: p.brand || '', attributes: base.attributes, site: x.site });
-    else if (kind === 'leads') rows.push({ id: iid, title: p.name, brand: p.brand, our_sku: p.sku || undefined, missing: x.why });
+    const cats = catNames(x.site, p), attrs = attrsOf(p);
+    if (kind === 'titles') rows.push(clean({ id: iid, title: p.name, brand: p.brand || '', categories: cats, attributes: attrs, problem: x.why, sku_not_in_title: p.sku || undefined }));
+    else if (kind === 'brands') rows.push(clean({ id: iid, title: p.name, categories: cats, attributes: attrs }));
+    else if (kind === 'cats') rows.push(clean({ id: iid, title: p.name, brand: p.brand || '', attributes: attrs }));
+    else if (kind === 'leads') rows.push(clean({ id: iid, title: p.name, brand: p.brand, our_sku: p.sku || undefined, missing: x.why }));
   });
-  if (kind === 'cats') catList = categoryList([...new Set(pick.map((x) => x.site))]);
-  const text = packText(kind, id, rows, catList);
+  const catList = kind === 'cats' ? categoryList([...new Set(pick.map((x) => x.site))]) : null;
+  const text = packText(kind, id, rows, catList, ctx, ser);
   store.update(PACKS, {}, (d) => {
     d.items = d.items || {};
-    d.items[id] = { id, kind, at: U.nowIso(), by: String(opt.by || '').slice(0, 40), n: rows.length, chars: text.length, map };
+    d.items[id] = Object.assign({ id, kind, at: U.nowIso(), by: String(opt.by || '').slice(0, 40), n: rows.length, chars: text.length, map }, ser || {});
     const ids = Object.keys(d.items).sort((a, b) => String(d.items[a].at).localeCompare(String(d.items[b].at)));
-    if (ids.length > 40) for (const x of ids.slice(0, ids.length - 40)) delete d.items[x];
+    if (ids.length > 300) for (const x of ids.slice(0, ids.length - 300)) delete d.items[x];
     return d;
   });
-  return { kind, id, n: rows.length, left: all.length - rows.length, text, chars: text.length, tooLong: text.length > MAX_CHARS };
+  return Object.assign({ kind, id, n: rows.length, text, chars: text.length, tooLong: text.length > MAX_CHARS }, ser || {});
+}
+/**
+ * (2/12 «κατανοεί το πώς λειτουργούμε και το μεταδίδει στο εξωτερικό;») HOW this shop works, from its own data: the
+ * title changes a person approved (before → after), the kind words its titles start with, the brands it carries.
+ */
+function shopContext(kind, site) {
+  const out = [];
+  try {
+    if (kind === 'titles') {
+      const rows = (require('./decisionlog').recent({ field: 'name', n: 1000 }) || []).filter((r) => (r.status === 'approved' || r.status === 'exported') && typeof r.from === 'string' && typeof r.to === 'string' && r.from && r.to && r.from !== r.to);
+      const seen = new Set(), ex = [];
+      for (const r of rows) { const k = String(r.to).split(' ')[0]; if (seen.has(k)) continue; seen.add(k); ex.push(`  «${String(r.from).slice(0, 90)}» → «${String(r.to).slice(0, 90)}»`); if (ex.length >= 12) break; }
+      if (ex.length) out.push('Παραδείγματα τίτλων που ΕΓΚΡΙΘΗΚΑΝ από το κατάστημα (πριν → μετά):\n' + ex.join('\n'));
+      const freq = new Map();
+      for (const s of ['sf', 'st']) for (const p of require('./catalog').load(s).products) { const w = U.greekUpper(String(p.name || '').split(/\s+/)[0] || ''); if (/^[Α-Ω]{4,}$/.test(w)) freq.set(w, (freq.get(w) || 0) + 1); }
+      const kinds = [...freq].filter(([, n]) => n >= 5).sort((a, b) => b[1] - a[1]).slice(0, 60).map(([w]) => w);
+      if (kinds.length) out.push('Λέξεις ΕΙΔΟΥΣ που χρησιμοποιεί το κατάστημα (προτίμησε αυτές): ' + kinds.join(', '));
+    }
+    if (kind === 'brands') {
+      const cnt = new Map();
+      for (const s of ['sf', 'st']) for (const p of require('./catalog').load(s).products) { const b = String(p.brand || '').trim().toUpperCase(); if (b && !HOUSE().test(require('./brands').sq(b))) cnt.set(b, (cnt.get(b) || 0) + 1); }
+      const top = [...cnt].sort((a, b) => b[1] - a[1]).slice(0, 220).map(([b]) => b);
+      if (top.length) out.push('Μάρκες που ήδη έχει το κατάστημα (γράψε τη μάρκα ΜΕ ΑΥΤΗ ΤΗ ΓΡΑΦΗ αν είναι μία από αυτές): ' + top.join(', '));
+    }
+  } catch (_) { /* no context: the rules alone */ }
+  void site;
+  return out.join('\n\n');
 }
 function categoryList(sites) {
   const catalog = require('./catalog');
@@ -170,9 +215,20 @@ function categoryList(sites) {
 }
 const isDefaultCat = (c) => !c || /^(uncategorized|xoris-kathgoria)$/i.test(String(c.slug || '')) || /^(uncategorized|χωρις κατηγορια)$/i.test(U.stripTonos(String(c.name || '')).toLowerCase());
 
-function packText(kind, id, rows, catList) {
-  const head = `Είσαι ελεγκτής δεδομένων για ${SHOP} (SF Κέντρο). Κωδικός πακέτου: ${id}.\n`;
-  const data = 'Δεδομένα:\n' + rows.map((r) => JSON.stringify(r)).join('\n');
+function packText(kind, id, rows, catList, ctx, ser) {
+  const head = `Είσαι ελεγκτής δεδομένων για ${SHOP} (SF Κέντρο). Κωδικός πακέτου: ${id}${ser ? ` (μέρος ${ser.part} από ${ser.parts})` : ''}.\n`;
+  const data = `Δεδομένα (${rows.length}):\n` + rows.map((r) => JSON.stringify(r)).join('\n');
+  const how = ctx ? `\nΠΩΣ ΔΟΥΛΕΥΕΙ ΤΟ ΚΑΤΑΣΤΗΜΑ (από τα δικά του δεδομένα):\n${ctx}\n` : '';
+  // (2/12) one short line per product: an answer of 100+ products fits one message of a free chat
+  const form = (ex) => `ΜΟΡΦΗ ΑΠΑΝΤΗΣΗΣ (υποχρεωτική, σύντομη — για να χωρέσουν ΟΛΑ):
+Πρώτη γραμμή: PACK ${id}
+Μετά ΜΙΑ γραμμή για ΚΑΘΕ id, με τη σειρά, χωρίς τίποτα άλλο (χωρίς εξηγήσεις, χωρίς πίνακες):
+${ex}
+Αν η απάντηση κοπεί, συνέχισε στο επόμενο μήνυμα με πρώτη γραμμή πάλι PACK ${id}.`;
+  const rules = `Κανόνες ακρίβειας (υποχρεωτικοί):
+- Μην επινοείς ΤΙΠΟΤΑ: κωδικούς, EAN, μοντέλα, μάρκες, χρώματα, μεγέθη. Μόνο ό,τι φαίνεται στα δεδομένα ή σε δημόσια σελίδα που μπορείς να δείξεις.
+- Αν δεν είσαι βέβαιος, γράψε SKIP με σύντομο λόγο. Ένα SKIP είναι πολύ καλύτερο από μια εικασία — αποφασίζει ο άνθρωπος.
+- Το πρόγραμμα ελέγχει ΚΑΘΕ απάντηση με τους κανόνες του καταστήματος: ό,τι τους παραβιάζει απορρίπτεται.`;
   if (kind === 'titles') {
     return `${head}
 ΤΙ ΖΗΤΑΜΕ: για κάθε προϊόν, τον σωστό τίτλο. Οι κανόνες του καταστήματος βρήκαν πρόβλημα (problem) αλλά δεν μπορούν να το διορθώσουν μόνοι τους.
@@ -182,37 +238,34 @@ function packText(kind, id, rows, catList) {
 - ΚΑΝΕΝΑΣ κωδικός (SKU) στον τίτλο. Το μέγεθος ΔΕΝ μπαίνει στον τίτλο (είναι παραλλαγή).
 - ΠΙΣΤΟΤΗΤΑ ΠΡΩΤΑ, ΟΧΙ ΟΜΟΡΦΙΑ: κράτα τη μάρκα και το μοντέλο ΑΚΡΙΒΩΣ όπως είναι στον τωρινό τίτλο — ίδιες λέξεις, ίδια σειρά, ίδια γραφή (μη μεταφράσεις, μη συντομεύσεις, μην «καθαρίσεις» ονόματα μοντέλων). Μην προσθέσεις λέξη ή χαρακτηριστικό που δεν υπάρχει.
 - Η μόνη δουλειά σου: το ΕΙΔΟΣ μπροστά (αν λείπει), κεφαλαία, σωστά γράμματα (ελληνικές λέξεις γραμμένες με λατινικά ή ανάποδα), αφαίρεση κωδικού.
-- Αν η διόρθωση θέλει ΟΤΙΔΗΠΟΤΕ άλλο ή δεν είσαι 100% βέβαιος για το είδος: "skip": true. Ένας λάθος τίτλος στο κατάστημα είναι χειρότερος από έναν άσχημο — θα διαλέξει ο άνθρωπος.
-${RULES_COMMON}
-
-Σχήμα απάντησης:
-{"pack": "${id}", "answers": [{"id": "T1", "title": "ΝΕΟΣ ΤΙΤΛΟΣ", "why": "σύντομα"} , {"id": "T2", "skip": true, "why": "…"}]}
+- Αν η διόρθωση θέλει ΟΤΙΔΗΠΟΤΕ άλλο ή δεν είσαι 100% βέβαιος για το είδος: SKIP. Ένας λάθος τίτλος στο κατάστημα είναι χειρότερος από έναν άσχημο — θα διαλέξει ο άνθρωπος.
+${rules}
+${how}
+${form('T1 | ΝΕΟΣ ΤΙΤΛΟΣ\nT2 | SKIP | σύντομος λόγος')}
 
 ${data}`;
   }
   if (kind === 'brands') {
     return `${head}
 ΤΙ ΖΗΤΑΜΕ: τη ΜΑΡΚΑ (κατασκευαστή) κάθε προϊόντος, ΜΟΝΟ όταν γράφεται μέσα στον τίτλο του.
-- Γράψε τη μάρκα όπως είναι η επίσημη γραφή της (π.χ. MIL-TEC, 5.11 TACTICAL, HELIKON-TEX).
+- Γράψε τη μάρκα με την επίσημη γραφή της (π.χ. MIL-TEC, 5.11 TACTICAL, HELIKON-TEX) — αν είναι μία από τις μάρκες του καταστήματος παρακάτω, με εκείνη τη γραφή.
 - Όχι το όνομα του καταστήματος (SPECIALFORCES, STRATIOTIKAEIDI). Όχι μάρκα που ακολουθεί το «ΓΙΑ» / «FOR» (εκείνη είναι συμβατότητα: «ΘΗΚΗ ΓΙΑ GLOCK» δεν είναι GLOCK).
-- Αν η μάρκα ΔΕΝ γράφεται στον τίτλο αλλά την ξέρεις από δημόσια σελίδα, βάλε "skip": true και "url" τη σελίδα (θα την ελέγξει το πρόγραμμα).
-${RULES_COMMON}
-
-Σχήμα απάντησης:
-{"pack": "${id}", "answers": [{"id": "B1", "brand": "ΜΑΡΚΑ", "why": "σύντομα"}, {"id": "B2", "skip": true, "url": "https://…", "why": "…"}]}
+- Αν η μάρκα ΔΕΝ γράφεται στον τίτλο αλλά την ξέρεις από δημόσια σελίδα: SKIP με τη σελίδα (θα την ελέγξει το πρόγραμμα).
+${rules}
+${how}
+${form('B1 | ΜΑΡΚΑ\nB2 | SKIP | https://σελίδα-του-κατασκευαστή\nB3 | SKIP | σύντομος λόγος')}
 
 ${data}`;
   }
   if (kind === 'cats') {
-    const lists = Object.entries(catList || {}).map(([site, l]) => `Κατηγορίες του site «${site}» (id: διαδρομή):\n${l.join('\n')}`).join('\n\n');
+    const lists = Object.entries(catList || {}).map(([site, l]) => `Κατηγορίες του site (id: διαδρομή):\n${l.join('\n')}`).join('\n\n');
     return `${head}
-ΤΙ ΖΗΤΑΜΕ: για κάθε προϊόν, την ΠΙΟ ΣΥΓΚΕΚΡΙΜΕΝΗ κατηγορία από τη λίστα του δικού του site (πεδίο "site").
-- Μόνο id που υπάρχει στη λίστα του ίδιου site. Ποτέ νέα κατηγορία.
-- Αν το site οργανώνει κατά μάρκα και είδος (π.χ. «ΜΑΡΚΑ > ΕΙΔΟΣ»), προτίμησε αυτή που ταιριάζει και στα δύο.
-${RULES_COMMON}
-
-Σχήμα απάντησης:
-{"pack": "${id}", "answers": [{"id": "C1", "cat": 123, "why": "σύντομα"}, {"id": "C2", "skip": true, "why": "…"}]}
+ΤΙ ΖΗΤΑΜΕ: για κάθε προϊόν, την ΠΙΟ ΣΥΓΚΕΚΡΙΜΕΝΗ κατηγορία από τη λίστα του site.
+- Μόνο id που υπάρχει στη λίστα. Ποτέ νέα κατηγορία.
+- Αν το site οργανώνει κατά μάρκα και είδος (π.χ. «ΜΑΡΚΑ > ΕΙΔΟΣ»), προτίμησε αυτή που ταιριάζει και στα δύο. Κατηγορία ΑΛΛΗΣ μάρκας απορρίπτεται.
+${rules}
+${how}
+${form('C1 | 123\nC2 | SKIP | σύντομος λόγος')}
 
 ${lists}
 
@@ -221,13 +274,11 @@ ${data}`;
   if (kind === 'matches') {
     return `${head}
 ΤΙ ΖΗΤΑΜΕ: είναι η σελίδα (page) ΤΟ ΙΔΙΟ προϊόν με το δικό μας (our); Τα τοπικά μοντέλα διαφώνησαν. Μπορείς να ανοίξεις τις σελίδες.
-- "exact" ΜΟΝΟ αν: ίδια μάρκα, ίδιο μοντέλο, ίδια έκδοση (όχι PRO / MK2 / V2 / σετ), ίδιο χρώμα / ποσότητα / κέντημα.
-- "family": ίδιο μοντέλο, άλλο χρώμα ή μέγεθος. "similar": μοιάζει, λείπει απόδειξη. "different": άλλο προϊόν.
-- Δύο διαφορετικές μάρκες = "different", ακόμα κι αν μοιάζουν τα ονόματα (CONDOR ≠ PENTAGON).
-${RULES_COMMON}
-
-Σχήμα απάντησης:
-{"pack": "${id}", "answers": [{"id": "M1", "verdict": "exact|family|similar|different", "why": "σύντομα"}]}
+- exact ΜΟΝΟ αν: ίδια μάρκα, ίδιο μοντέλο, ίδια έκδοση (όχι PRO / MK2 / V2 / σετ), ίδιο χρώμα / ποσότητα / κέντημα.
+- family: ίδιο μοντέλο, άλλο χρώμα ή μέγεθος. similar: μοιάζει, λείπει απόδειξη. different: άλλο προϊόν.
+- Δύο διαφορετικές μάρκες = different, ακόμα κι αν μοιάζουν τα ονόματα (CONDOR ≠ PENTAGON).
+${rules}
+${form('M1 | exact | σύντομος λόγος\nM2 | different | σύντομος λόγος')}
 
 ${data}`;
   }
@@ -236,11 +287,9 @@ ${data}`;
 ΤΙ ΖΗΤΑΜΕ: για κάθε προϊόν, έως 4 ΔΗΜΟΣΙΕΣ σελίδες όπου υπάρχει ΑΚΡΙΒΩΣ αυτό το προϊόν (ίδια μάρκα, μοντέλο, χρώμα), με τον κωδικό του κατασκευαστή ή το EAN.
 - Προτίμησε: τη σελίδα του κατασκευαστή, του επίσημου διανομέα, μεγάλα καταστήματα. Όχι σελίδες αναζήτησης, όχι Skroutz / BestPrice, όχι marketplaces.
 - ΜΗ γράψεις κωδικούς ή EAN: μόνο τις διευθύνσεις. Το πρόγραμμα ανοίγει κάθε σελίδα και ελέγχει μόνο του αν είναι το ίδιο προϊόν.
-- Μόνο σελίδες που υπάρχουν (που άνοιξες ή είσαι βέβαιος). Καλύτερα λιγότερες και σωστές.
-${RULES_COMMON}
-
-Σχήμα απάντησης:
-{"pack": "${id}", "answers": [{"id": "L1", "urls": ["https://…"], "why": "σύντομα"}, {"id": "L2", "skip": true, "why": "…"}]}
+- Μόνο σελίδες που υπάρχουν. Καλύτερα λιγότερες και σωστές.
+${rules}
+${form('L1 | https://… https://…\nL2 | SKIP | σύντομος λόγος')}
 
 ${data}`;
 }
@@ -265,20 +314,69 @@ function parseAnswer(raw) {
  * Nothing is kept for a rejected item; an accepted one becomes a proposal (Διορθώσεις) / an opinion (matches) / pages to
  * read (leads). by = the person who pasted it; model = what they say they used (free text).
  */
+// (2/12) the short answer: «PACK P…» and one line per product «T1 | ΤΙΤΛΟΣ» / «T2 | SKIP | λόγος» — several packs (the
+// parts of «Όλα», or a part continued in a second message) in ONE paste
+const LINE = /^\s*[*\-•]?\s*([TBCML]\d{1,4})\s*[|:]\s*(.*)$/;
+function parseLines(raw) {
+  const t = String(raw || '').replace(/```[a-z]*/gi, '');
+  const groups = new Map();
+  let cur = '';
+  for (const line of t.split(/\r?\n/)) {
+    const h = line.match(/\bPACK\s*[:#]?\s*(P[0-9A-Z]{6,})/i);
+    if (h) { cur = h[1].toUpperCase(); if (!groups.has(cur)) groups.set(cur, []); continue; }
+    const m = line.match(LINE);
+    if (!m) continue;
+    if (!groups.has(cur)) groups.set(cur, []);
+    groups.get(cur).push({ id: m[1].toUpperCase(), parts: m[2].split('|').map((x) => x.trim()) });
+  }
+  return [...groups].filter(([, l]) => l.length).map(([pack, lines]) => ({ pack, lines }));
+}
+const isSkip = (x) => /^(SKIP|ΠΑΡΑΛΕΙΨΗ|ΔΕΝ ΞΕΡΩ|-|—)$/i.test(String(x || '').trim());
+function lineToAnswer(kind, l) {
+  const [a, b] = l.parts;
+  if (isSkip(a)) { const o = { id: l.id, skip: true, why: b || '' }; if (/^https?:\/\//.test(b || '')) o.url = b; return o; }
+  if (kind === 'titles') return { id: l.id, title: a, why: b || '' };
+  if (kind === 'brands') return { id: l.id, brand: a, why: b || '' };
+  if (kind === 'cats') return { id: l.id, cat: String(a).replace(/[^0-9]/g, ''), why: b || '' };
+  if (kind === 'matches') return { id: l.id, verdict: String(a).toLowerCase(), why: b || '' };
+  return { id: l.id, urls: String(a).split(/[\s,]+/).filter((u) => /^https?:\/\//.test(u)), why: b || '' };
+}
 function importAnswer(raw, o) {
   const opt = o || {};
-  const obj = parseAnswer(raw);
   const P = packs().items;
+  const newest = (ids) => Object.values(P).sort((a, b) => String(b.at).localeCompare(String(a.at))).find((x) => ids.length && ids.every((i) => x.map[i]));
+  const groups = parseLines(raw);
+  if (groups.length) {
+    // the line answer (one or many packs)
+    const byPack = new Map();
+    for (const g of groups) {
+      const pk = (g.pack && P[g.pack]) || newest(g.lines.map((l) => l.id));
+      if (!pk) continue;
+      const e = byPack.get(pk.id) || byPack.set(pk.id, { pk, answers: [] }).get(pk.id);
+      for (const l of g.lines) e.answers.push(lineToAnswer(pk.kind, l));
+    }
+    if (!byPack.size) throw Object.assign(new Error('Η απάντηση δεν αντιστοιχεί σε πακέτο που έφτιαξε το πρόγραμμα (λείπει ή είναι λάθος η γραμμή «PACK …»). Φτιάξε νέο πακέτο.'), { status: 400 });
+    const reps = [...byPack.values()].map((e) => importPack(e.pk, e.answers, opt, ''));
+    if (reps.length === 1) return reps[0];
+    const sum = { packs: reps.map((r) => r.pack), kind: reps[0].kind, accepted: [], rejected: [], skipped: 0, unknown: 0, leads: 0 };
+    for (const r of reps) { sum.accepted.push(...r.accepted); sum.rejected.push(...r.rejected); sum.skipped += r.skipped; sum.unknown += r.unknown; sum.leads += r.leads || 0; }
+    sum.pack = sum.packs.join(', ');
+    return sum;
+  }
+  const obj = parseAnswer(raw);
   let pk = obj.pack && P[String(obj.pack).trim()];
   // (the pack id left out: the newest pack whose ids are exactly these)
-  if (!pk) { const ids = obj.answers.map((x) => String((x && x.id) || '')); pk = Object.values(P).sort((a, b) => String(b.at).localeCompare(String(a.at))).find((x) => ids.length && ids.every((i) => x.map[i])); }
+  if (!pk) pk = newest(obj.answers.map((x) => String((x && x.id) || '')));
   if (!pk) throw Object.assign(new Error('Η απάντηση δεν αντιστοιχεί σε πακέτο που έφτιαξε το πρόγραμμα (λείπει ή είναι λάθος το "pack"). Φτιάξε νέο πακέτο.'), { status: 400 });
+  return importPack(pk, obj.answers, opt, obj.model);
+}
+function importPack(pk, answers, opt, model0) {
   const out = { pack: pk.id, kind: pk.kind, accepted: [], rejected: [], skipped: 0, unknown: 0 };
-  const model = U.collapse(String(opt.model || obj.model || '')).slice(0, 40) || 'εξωτερικό AI';
+  const model = U.collapse(String(opt.model || model0 || '')).slice(0, 40) || 'εξωτερικό AI';
   const seen = new Set();
   const ctx = {};
-  for (const x of obj.answers.slice(0, 200)) {
-    const iid = String((x && x.id) || '').trim();
+  for (const x of answers.slice(0, 400)) {
+    const iid = String((x && x.id) || '').trim().toUpperCase();
     const m = pk.map[iid];
     if (!m || seen.has(iid)) { out.unknown++; continue; }
     seen.add(iid);
@@ -620,4 +718,4 @@ function view() {
   });
 }
 
-module.exports = { KINDS, PACKS, RESULTS, MAX_CHARS, candidates, overview, view, issue, packText, parseAnswer, importAnswer, VALIDATE, checkUrls, runLeads, proposalsOf, systemProblems, systemPrompt, inputHash };
+module.exports = { parseLines, lineToAnswer, shopContext, KINDS, PACKS, RESULTS, MAX_CHARS, candidates, overview, view, issue, packText, parseAnswer, importAnswer, VALIDATE, checkUrls, runLeads, proposalsOf, systemProblems, systemPrompt, inputHash };

@@ -642,6 +642,9 @@ function fakeOllama(state) {
     const SU = require(APP + '/lib/selfupdate');
     const badF = path.join(tmp, 'bad.js'); fs.writeFileSync(badF, 'const x = ;');
     ok(SU.syntaxError(path.join(APP, 'worker.js')) === '' && /Unexpected/.test(SU.syntaxError(badF)) && !/spawnSync\(o\.nodeExe/.test(fs.readFileSync(path.join(APP, 'lib/selfupdate.js'), 'utf8')), 'ενημέρωση: ο έλεγχος κάθε αρχείου μέσα στο πρόγραμμα (πριν: ένα «node --check» = ένα παράθυρο ανά αρχείο)');
+    const ip = fs.readFileSync(path.join(APP, 'lib/imageprep.js'), 'utf8');
+    ok(/WIN_PS = /.test(ip) && (ip.match(/spawn\('powershell\.exe'/g) || []).length === 1 && !/execFile\('powershell'/.test(ip), 'φωτογραφίες AVIF/HEIC: ΕΝΑ PowerShell που μένει ανοιχτό για όλες (πριν: ένα ανά φωτογραφία = ένα παράθυρο)');
+    ok(/batteryNone = true/.test(wsrc2), 'υπολογιστής χωρίς μπαταρία: ρωτιέται μία φορά, ποτέ ξανά');
     ok(/stdio: \['ignore', 'pipe', 'pipe'\], windowsHide: true/.test(fs.readFileSync(path.join(APP, 'lib/searxng.js'), 'utf8')), 'SearXNG: η έξοδος στο αρχείο μέσω σωλήνα (όχι κοινό αρχείο που δίνει παράθυρο)');
   }
 

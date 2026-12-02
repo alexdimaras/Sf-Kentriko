@@ -123,6 +123,33 @@ function lzw(data, minCode, n) {
 }
 
 // ---------- the codecs of Windows (AVIF / HEIC / BMP / TIFF): where this computer has them ----------
+// (2/12 «ανοίγουν πολλά CMD όταν πατάω έρευνα για φωτογραφίες») ONE PowerShell that stays open (hidden) and turns every
+// AVIF / HEIC / BMP / TIFF picture into PNG on request — before: a new PowerShell for EVERY picture. One question at a
+// time (in line); if it stops, the next picture starts it again; it closes by itself after 5′ without work.
+const WIN_PS = "$ErrorActionPreference='Stop'; Add-Type -AssemblyName PresentationCore; while ($true) { $l = [Console]::In.ReadLine(); if ($l -eq $null) { break }; $p = $l.Split([char]9); try { $s=[IO.File]::OpenRead($p[0]); $d=[Windows.Media.Imaging.BitmapDecoder]::Create($s,[Windows.Media.Imaging.BitmapCreateOptions]::None,[Windows.Media.Imaging.BitmapCacheOption]::OnLoad); $s.Close(); $e=New-Object Windows.Media.Imaging.PngBitmapEncoder; $e.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($d.Frames[0])); $o=[IO.File]::Create($p[1]); $e.Save($o); $o.Close(); [Console]::Out.WriteLine('OK') } catch { [Console]::Out.WriteLine('ERR ' + $_.Exception.Message) }; [Console]::Out.Flush() }";
+const winPs = { child: null, buf: '', waiting: [], line: Promise.resolve(), idle: null };
+function winPsStart() {
+  if (winPs.child) return winPs.child;
+  const c = require('child_process').spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WIN_PS], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  winPs.child = c; winPs.buf = '';
+  c.stdout.on('data', (b) => { winPs.buf += b; let i; while ((i = winPs.buf.indexOf('\n')) >= 0) { const l = winPs.buf.slice(0, i).trim(); winPs.buf = winPs.buf.slice(i + 1); const w = winPs.waiting.shift(); if (w) w(l); } });
+  c.stderr.on('data', () => {});
+  c.on('exit', () => { winPs.child = null; for (const w of winPs.waiting.splice(0)) w('ERR stopped'); });
+  c.on('error', () => { winPs.child = null; for (const w of winPs.waiting.splice(0)) w('ERR start'); });
+  return c;
+}
+function winDecoder(inF, outF) {
+  const run = () => new Promise((res, rej) => {
+    clearTimeout(winPs.idle);
+    const c = winPsStart();
+    const t = setTimeout(() => { try { c.kill(); } catch (_) { /* gone */ } rej(new Error('άργησε')); }, 30000);
+    winPs.waiting.push((l) => { clearTimeout(t); if (l === 'OK') res(); else rej(new Error(l.replace(/^ERR\s*/, '') || 'σφάλμα')); });
+    try { c.stdin.write(inF + '\t' + outF + '\n'); } catch (e) { clearTimeout(t); rej(e); }
+  }).finally(() => { winPs.idle = setTimeout(() => { if (winPs.child) try { winPs.child.stdin.end(); } catch (_) { /* gone */ } }, 5 * 60000); if (winPs.idle.unref) winPs.idle.unref(); });
+  const p = winPs.line.then(run, run);
+  winPs.line = p.catch(() => {});
+  return p;
+}
 async function windowsDecode(buf, type) {
   if (process.platform !== 'win32') throw err('image_unsupported', `Μορφή ${type.toUpperCase()}: δεν διαβάζεται σε αυτό το μηχάνημα (μόνο στον υπολογιστή με Windows, αν έχει τον codec).`);
   const fs = require('fs'), os = require('os'), path = require('path');
@@ -130,8 +157,7 @@ async function windowsDecode(buf, type) {
   const inF = path.join(dir, 'in.' + type), outF = path.join(dir, 'out.png');
   try {
     fs.writeFileSync(inF, buf);
-    const ps = "Add-Type -AssemblyName PresentationCore; $s=[IO.File]::OpenRead($env:SFK_IN); $d=[Windows.Media.Imaging.BitmapDecoder]::Create($s,[Windows.Media.Imaging.BitmapCreateOptions]::None,[Windows.Media.Imaging.BitmapCacheOption]::OnLoad); $s.Close(); $e=New-Object Windows.Media.Imaging.PngBitmapEncoder; $e.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($d.Frames[0])); $o=[IO.File]::Create($env:SFK_OUT); $e.Save($o); $o.Close()";
-    await new Promise((res, rej) => require('child_process').execFile('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', ps], { env: Object.assign({}, process.env, { SFK_IN: inF, SFK_OUT: outF }), windowsHide: true, timeout: 30000 }, (e) => (e ? rej(e) : res())));
+    await winDecoder(inF, outF);
     if (!fs.existsSync(outF)) throw new Error('χωρίς αποτέλεσμα');
     return C().pngDecode(fs.readFileSync(outF));
   } catch (e) {
