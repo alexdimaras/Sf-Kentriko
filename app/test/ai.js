@@ -637,6 +637,12 @@ function fakeOllama(state) {
     const wsrc2 = fs.readFileSync(path.join(APP, 'worker.js'), 'utf8');
     ok(!/spawn\(exe, \['serve'\], \{ detached: true/.test(wsrc2) && /ollama app\.exe/.test(wsrc2) && /3 \* 60000\) return \{ wait: 'boot' \}/.test(wsrc2), 'Ollama: ΟΧΙ «serve» αποκομμένο (ένα μαύρο παράθυρο σε κάθε φόρτωμα μοντέλου) — η εφαρμογή του Ollama, και 3′ αναμονή στο άνοιγμα του PC');
     ok(/batteryAt < 5 \* 60000/.test(wsrc2), 'μπαταρία: ένα PowerShell κάθε 5′ (όχι κάθε λεπτό)');
+    // (2/12 «ανοίγω τα Windows και πετάγονται τουλάχιστον 10 CMD») runners without a shared console, update without processes
+    ok(/stdio: \['ignore', 'pipe', 'pipe', 'ipc'\], windowsHide: true/.test(wsrc2) && !/'inherit', 'inherit', 'ipc'/.test(wsrc2), 'οι εργάτες: η έξοδός τους από σωλήνα (κανένα δικό τους παράθυρο), όχι κοινή κονσόλα');
+    const SU = require(APP + '/lib/selfupdate');
+    const badF = path.join(tmp, 'bad.js'); fs.writeFileSync(badF, 'const x = ;');
+    ok(SU.syntaxError(path.join(APP, 'worker.js')) === '' && /Unexpected/.test(SU.syntaxError(badF)) && !/spawnSync\(o\.nodeExe/.test(fs.readFileSync(path.join(APP, 'lib/selfupdate.js'), 'utf8')), 'ενημέρωση: ο έλεγχος κάθε αρχείου μέσα στο πρόγραμμα (πριν: ένα «node --check» = ένα παράθυρο ανά αρχείο)');
+    ok(/stdio: \['ignore', 'pipe', 'pipe'\], windowsHide: true/.test(fs.readFileSync(path.join(APP, 'lib/searxng.js'), 'utf8')), 'SearXNG: η έξοδος στο αρχείο μέσω σωλήνα (όχι κοινό αρχείο που δίνει παράθυρο)');
   }
 
   ol.srv.close();

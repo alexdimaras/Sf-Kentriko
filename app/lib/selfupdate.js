@@ -85,11 +85,12 @@ function apply(buf, appDir, opts) {
       fs.writeFileSync(path.join(stage, n), b);
     }
     // 2. Node reads the new worker and its modules (a broken file is never put in place)
+    // (2/12 «ανοίγω τα Windows και πετάγονται τουλάχιστον 10 CMD») one «node --check» PROCESS per file = dozens of black
+    // windows at every update; now the same check inside this program (compiled, never run): no process, no window
     if (o.check !== false) {
-      const { spawnSync } = require('child_process');
       for (const n of names.filter((x) => /\.js$/.test(x))) {
-        const r = spawnSync(o.nodeExe || process.execPath, ['--check', path.join(stage, n)], { encoding: 'utf8', timeout: 30000, windowsHide: true });
-        if (r.status !== 0) throw new Error('Η νέα έκδοση δεν περνά τον έλεγχο (' + n + '): ' + String(r.stderr || '').split('\n')[0].slice(0, 160));
+        const e = syntaxError(path.join(stage, n));
+        if (e) throw new Error('Η νέα έκδοση δεν περνά τον έλεγχο (' + n + '): ' + e.slice(0, 160));
       }
     }
     // 3. in place, file by file (a .js read by Node is not locked, also on Windows) — the revision LAST: a copy cut in
@@ -109,4 +110,12 @@ function apply(buf, appDir, opts) {
   return { rev: pack.rev, files: names.length };
 }
 
-module.exports = { build, apply, shouldUpdate, filesOf, NAME_OK, ROOT_FROM };
+/** The same check as «node --check», inside this program: the file compiled as a module, never run. → '' or the error. */
+function syntaxError(file) {
+  try {
+    const src = fs.readFileSync(file, 'utf8').replace(/^#!.*/, '');
+    new (require('vm').Script)(require('module').wrap(src), { filename: file });
+    return '';
+  } catch (e) { return String((e && e.message) || e); }
+}
+module.exports = { syntaxError, build, apply, shouldUpdate, filesOf, NAME_OK, ROOT_FROM };

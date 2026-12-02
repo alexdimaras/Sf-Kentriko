@@ -174,8 +174,11 @@ function useIt(url) {
 }
 
 function startProcess(I) {
-  const log = fs.openSync(path.join(I.home, 'searxng.log'), 'a');
-  child = spawn(I.python, ['-m', 'searx.webapp'], { cwd: path.join(I.home, 'src'), env: Object.assign({}, process.env, { SEARXNG_SETTINGS_PATH: path.join(I.home, 'settings.yml'), PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }), stdio: ['ignore', log, log], windowsHide: true });
+  // (2/12) its output through pipes into the log (a shared file handle could give python.exe a black window of its own)
+  const logStream = fs.createWriteStream(path.join(I.home, 'searxng.log'), { flags: 'a' });
+  logStream.on('error', () => {});
+  child = spawn(I.python, ['-m', 'searx.webapp'], { cwd: path.join(I.home, 'src'), env: Object.assign({}, process.env, { SEARXNG_SETTINGS_PATH: path.join(I.home, 'settings.yml'), PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' }), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  for (const st0 of [child.stdout, child.stderr]) if (st0) { st0.on('error', () => {}); st0.pipe(logStream, { end: false }); }
   state.startedAt = new Date().toISOString();
   child.on('exit', (code) => {
     child = null; state.ready = false;

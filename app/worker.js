@@ -477,7 +477,11 @@ async function supervise() {
   const start = (i, lane) => {
     // (2/12: «πετάει πολλά cmd flash») a runner is a console program: without windowsHide every start / restart of one
     // opened a black window for a moment on Windows
-    const p = fork(__filename, [], { env: Object.assign({}, process.env, { SFK_RUNNER: '1', SFK_RUNNER_ID: String(i), SFK_RUNNER_LANE: lane || '' }), stdio: ['ignore', 'inherit', 'inherit', 'ipc'], windowsHide: true });
+    // (2/12 «ανοίγω τα Windows και πετάγονται τουλάχιστον 10 CMD») still a window each: with its output shared
+    // («inherit») Windows may give a runner a console window of its own. Now its output comes through a pipe — a
+    // process without a shared console gets NO window at all (CREATE_NO_WINDOW) — and is written here as before.
+    const p = fork(__filename, [], { env: Object.assign({}, process.env, { SFK_RUNNER: '1', SFK_RUNNER_ID: String(i), SFK_RUNNER_LANE: lane || '' }), stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
+    for (const [from, to] of [[p.stdout, process.stdout], [p.stderr, process.stderr]]) { if (!from) continue; from.on('data', (b) => { try { to.write(b); } catch (_) { /* no console: the log file has it */ } }); from.on('error', () => {}); }
     const r = { p, rss: 0, job: null, lane: lane || '', jobAt: 0, paused: false };
     runners.set(i, r);
     p.on('message', (m) => {
