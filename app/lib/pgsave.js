@@ -33,12 +33,18 @@ async function restore() {
   if (!state.enabled) return null;
   for (let i = 0; ; i++) {
     try { const out = await restoreOnce(); restored = true; return out; } catch (e) {
-      if (i >= 4) { state.blocked = true; state.error = 'Η βάση δεν διαβάστηκε: ' + e.message + ' Δεν αποθηκεύεται τίποτα μέχρι την επόμενη επανεκκίνηση, για να μη χαθούν τα δεδομένα.'; throw e; }
+      if (i >= 4) {
+        state.blocked = true; state.blockedAt = Date.now();
+        state.error = 'Η βάση δεν διαβάστηκε: ' + e.message + ' Η αποθήκευση περιμένει· ξαναδοκιμάζει μόνη της κάθε 5′ (τα δεδομένα μένουν στον υπολογιστή).';
+        recoverLater();
+        throw e;
+      }
       await new Promise((x) => setTimeout(x, 3000 * (i + 1)));
     }
   }
 }
-async function restoreOnce() {
+async function restoreOnce(o) {
+  const keepAfter = (o && o.keepAfter) || 0; // (recovery: a file changed here since then stays as it is here)
   const t0 = Date.now();
   const p = await getPool();
   const list = (await db.docList(p)).filter((d) => NAME_OK.test(d.name));
@@ -67,9 +73,25 @@ async function restoreOnce() {
     state.pending = true; changes++;
     return { files: 0, first: true, fromGithub: from ? from.files || 0 : 0 };
   }
-  let size = 0;
+  // (2/12 [CRIT] «η αποθήκευση είναι σταματημένη: statement timeout») every start brought ALL the files (~100 MB) from the
+  // database — the shop's PC has them on its own disk already; one slow answer stopped every save until the next restart.
+  // Now a file is brought only when the database holds ANOTHER version than the one this folder was last in step with
+  // (remembered in «.pg-known», next to the data); a file changed here since then keeps the local copy (it is written to
+  // the database at the next save, over the version it was based on). Each file is asked up to 3 times.
+  const pk = loadKnown();
+  let size = 0, skipped = 0;
   for (const d of list) {
-    const r = await db.docGetRaw(p, d.name);
+    const was = pk[d.name], st0 = statOf(d.name);
+    if (keepAfter && st0 && st0.mtimeMs >= keepAfter) { known.set(d.name, { version: d.version, size: -1, mtimeMs: -1 }); skipped++; continue; }
+    if (was && st0 && was.version === d.version) {
+      known.set(d.name, (was.size === st0.size && was.mtimeMs === st0.mtimeMs) ? { version: d.version, size: st0.size, mtimeMs: st0.mtimeMs } : { version: d.version, size: -1, mtimeMs: -1 });
+      skipped++;
+      continue;
+    }
+    let r = null;
+    for (let i = 0; ; i++) {
+      try { r = await db.docGetRaw(p, d.name); break; } catch (e) { if (i >= 2) throw e; await new Promise((x) => setTimeout(x, 2000 * (i + 1))); }
+    }
     if (!r) continue;
     const target = path.join(store.dir(), d.name), tmp = target + '.db-' + process.pid;
     fs.writeFileSync(tmp, r.buf); fs.renameSync(tmp, target);
@@ -80,14 +102,37 @@ async function restoreOnce() {
   store.forgetAll();
   state.loadedAt = new Date().toISOString();
   state.files = list.length; state.size = size;
-  return { files: list.length, size, ms: Date.now() - t0 };
+  saveKnown();
+  return { files: list.length, size, skipped, ms: Date.now() - t0 };
 }
+/**
+ * (2/12 [CRIT]) the reading failed at the start: before, nothing was saved until the next restart (hours). Now it is tried
+ * again every 5′; what this program changed meanwhile is kept (never replaced by the database's older copy) and saved.
+ */
+let recoverT = null;
+function recoverLater() {
+  if (recoverT) return;
+  recoverT = setTimeout(async () => {
+    recoverT = null;
+    try {
+      await restoreOnce({ keepAfter: state.blockedAt || Date.now() });
+      restored = true; state.blocked = false; state.error = ''; state.recoveredAt = new Date().toISOString();
+      console.log('Database: διαβάστηκε τώρα — η αποθήκευση συνεχίζει.');
+      changes++; save('ανάκαμψη').catch(() => {});
+    } catch (e) { state.error = 'Η βάση δεν διαβάστηκε: ' + e.message + ' Ξαναδοκιμάζει σε 5′.'; recoverLater(); }
+  }, Number(process.env.SFK_DB_RECOVER_MS) || 5 * 60000);
+  if (recoverT.unref) recoverT.unref();
+}
+const KNOWN_FILE = () => path.join(store.dir(), '.pg-known');
+function loadKnown() { try { const o = JSON.parse(fs.readFileSync(KNOWN_FILE(), 'utf8')); return o && typeof o === 'object' ? o : {}; } catch (_) { return {}; } }
+function saveKnown() { try { const o = {}; for (const [k, v] of known) if (v && v.size >= 0) o[k] = v; fs.writeFileSync(KNOWN_FILE(), JSON.stringify(o)); } catch (_) { /* the next save tries again */ } }
 
 /** Write back what changed since the last time (nothing is sent when nothing changed). */
 // Big files are written less often (28/11: a few MB of «market» every 30″ during the research used up the free outbound
 // traffic of Render): ≥2 MB every 15′ (in economy 60′), ≥300 KB every 5′ (15′); the small ones as before. Everything
 // is written at once when the program stops (SIGTERM: a deploy, a restart) and on «save now».
 const lastSent = new Map();
+let knownDirty = false;
 function due(f, size, force) {
   if (force) return true;
   const bw = require('./bandwidth');
@@ -117,6 +162,7 @@ function save(reason, opts) {
         const r = await db.docPutRaw(p, f, buf, k ? k.version : 0, reason || '');
         known.set(f, { version: r.version, size: st.size, mtimeMs: st.mtimeMs });
         lastSent.set(f, Date.now());
+        knownDirty = true;
         sent++; sentSize += r.gz;
       } catch (e) {
         if (!e.conflict) throw e;
@@ -135,7 +181,7 @@ function save(reason, opts) {
     state.pending = changes !== at || later;
     return { saved: true, files: known.size, sent, size: sentSize, later };
   })().catch((e) => { state.error = 'Βάση: ' + e.message; state.pending = true; console.error('database save:', e.message); try { require('./events').record({ severity: 'error', service: 'db', code: 'DB_SAVE_FAILED', message: e.message }); } catch (_) { /* fine */ } return { error: e.message }; })
-    .finally(() => { saving = null; });
+    .finally(() => { saving = null; if (knownDirty) { knownDirty = false; saveKnown(); } });
   return saving;
 }
 
@@ -178,4 +224,4 @@ function status() { return Object.assign({}, state, { tls: require('./db').tlsMo
 /** The shared database's pool (the coordinator and the audit log use the same one). */
 function poolNow() { return state.enabled ? getPool() : Promise.resolve(null); }
 
-module.exports = { restore, save, start, status, poolNow, backupNow, KEEP };
+module.exports = { _restoreOnce: (o) => restoreOnce(o), _known: known, recoverLater, restore, save, start, status, poolNow, backupNow, KEEP };

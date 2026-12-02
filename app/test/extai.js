@@ -174,6 +174,18 @@ const H = (id) => X.inputHash(P(id));
   ok(/Κανόνες που λείπουν/.test(sp.text) && /BENELLI/.test(sp.text), 'βάζει τα «κανόνες που λείπουν» με πραγματικά παραδείγματα', sp.text.slice(-600));
   ok(!/hunter2/.test(sp.text), 'κανένας κωδικός / token στο κείμενο (περνά από events.redact)');
 
+  section('(2/12 «δεν λιγοστεύουν από το εξωτερικό AI — θέλω να είναι αληθινά»)');
+  {
+    const before = (X.view().rows.find((r) => r.id === 'brands') || {}).n;
+    const pk2 = X.issue('brands', { n: 50 });
+    const ids = pk2.text.match(/^B\d+/gm) || [];
+    const lines = ids.map((id) => `${id} | SKIP | δεν φαίνεται`).join('\n');
+    X.importAnswer(`PACK ${pk2.id}\n${lines}`, { model: 'GPT' });
+    const v2 = X.view().rows.find((r) => r.id === 'brands');
+    ok(before > 0 && v2.n === 0 && v2.tried.skipped >= before, 'ό,τι απαντήθηκε («δεν ήξερε» / δεκτό / απορρίφθηκε) δεν ξαναστέλνεται 14 μέρες: το «για αποστολή» μειώνεται', JSON.stringify([before, v2.n, v2.tried]));
+    ok(!X.issue('brands', { n: 50 }).n, 'και δεν μπαίνει ξανά σε νέο πακέτο');
+  }
+
   section('Ιστορικό');
   const vv = X.view();
   ok(vv.last.length >= 4 && vv.leads.found === 1 && vv.proposals >= 2, 'τελευταίες απαντήσεις, σελίδες, προτάσεις', JSON.stringify([vv.last.length, vv.leads, vv.proposals]));

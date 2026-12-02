@@ -33,6 +33,43 @@ const ok = (c, n, d) => { if (c) passes++; else fails++; console.log((c ? '  ok 
   await db.audit(pool, 'alex', 'δοκιμή', 'x', { n: 1 });
   ok((await db.auditList(pool, 5)).some((a) => a.action === 'δοκιμή'), 'the audit log keeps actions');
   ok((await db.size(pool)) > 0, 'the size of the database can be shown (free plan: 500 MB)');
+  // (2/12 [CRIT] «η αποθήκευση είναι σταματημένη: statement timeout») a start brings ONLY what changed in the database;
+  // after a failed reading it recovers by itself, never replacing what changed here meanwhile
+  {
+    const os = require('os'), fs = require('fs');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sfk-pgk-'));
+    await db.docDelete(pool, 'pgk-a.json');
+    await db.docPut(pool, 'pgk-a.json', '{"v":1}', 0, 'test');
+    const script = `
+      const fs = require('fs'), path = require('path');
+      const P = require(${JSON.stringify(APP + '/lib/pgsave')}), db = require(${JSON.stringify(APP + '/lib/db')});
+      (async () => {
+        const f = path.join(process.env.SFK_DATA, 'pgk-a.json');
+        const r1 = await P._restoreOnce();
+        const m1 = fs.statSync(f).mtimeMs;
+        await new Promise((x) => setTimeout(x, 50));
+        const r2 = await P._restoreOnce();
+        const same = fs.statSync(f).mtimeMs === m1;
+        const pool = await db.connect(process.env.SFK_DATABASE_URL);
+        await db.docPut(pool, 'pgk-a.json', '{"v":2}', 1, 'other');
+        await P._restoreOnce();
+        const got2 = fs.readFileSync(f, 'utf8');
+        const t = Date.now();
+        await new Promise((x) => setTimeout(x, 30));
+        fs.writeFileSync(f, '{"v":"mine"}');
+        await db.docPut(pool, 'pgk-a.json', '{"v":3}', 2, 'other');
+        await P._restoreOnce({ keepAfter: t });
+        const got3 = fs.readFileSync(f, 'utf8');
+        console.log(JSON.stringify({ skipped1: r1.skipped, skipped2: r2.skipped, files: r2.files, same, got2, got3, known: fs.existsSync(path.join(process.env.SFK_DATA, '.pg-known')) }));
+        process.exit(0);
+      })().catch((e) => { console.log(JSON.stringify({ error: e.message })); process.exit(1); });`;
+    const out = require('child_process').spawnSync(process.execPath, ['-e', script], { env: Object.assign({}, process.env, { SFK_DATABASE_URL: process.env.COORD_PG, SFK_DATA: dir }), encoding: 'utf8', timeout: 120000 });
+    let res = {}; try { res = JSON.parse(String(out.stdout).trim().split('\n').pop()); } catch (_) { res = { raw: out.stdout + out.stderr }; }
+    ok(res.known && res.skipped2 >= 1 && res.skipped2 === res.files && res.same, 'δεύτερο ξεκίνημα: ΚΑΝΕΝΑ αρχείο δεν ξανακατεβαίνει (πριν: όλα, ~100 MB κάθε φορά)', JSON.stringify(res));
+    ok(res.got2 === '{"v":2}', 'ό,τι άλλαξε στη βάση (νέα έκδοση) κατεβαίνει', JSON.stringify(res));
+    ok(res.got3 === '{"v":"mine"}', 'ανάκαμψη μετά από αποτυχία: ό,τι άλλαξε εδώ στο μεταξύ μένει (δεν το σβήνει το παλιό της βάσης)', JSON.stringify(res));
+    await db.docDelete(pool, 'pgk-a.json');
+  }
   // the health check of «Σύστημα» (audit 23/11): the database proved by a real question and a test write read back
   {
     const health = require(APP + '/lib/health');

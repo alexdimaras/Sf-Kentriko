@@ -70,6 +70,7 @@ function candidates(kind, o) {
       for (const it of (ch && ch.items) || []) {
         const k = site + ':' + it.id;
         if (seen.has(k) || pend.has(k + ':' + field)) continue; // (the program has a proposal already: it is not sent)
+        if (recentlyTried(k, kind)) continue; // (answered in the last 14 days: counted apart, not sent again)
         const p = catalog.byId(site).get(Number(it.id));
         if (!p || p.type === 'variation') continue;
         if (kind === 'brands' && p.brand && !HOUSE().test(require('./brands').sq(p.brand))) continue;
@@ -84,7 +85,7 @@ function candidates(kind, o) {
     for (const [k, e] of Object.entries(web)) {
       if (!e || !e.runAt || !(e.needsLeft || []).some((n) => ['sku', 'gtin', 'ean'].includes(n))) continue;
       if (opt.site && !k.startsWith(opt.site + ':')) continue;
-      if (had[k] && Date.now() - new Date(had[k].at).getTime() < 14 * 864e5) continue; // (asked in the last 2 weeks)
+      if ((had[k] && Date.now() - new Date(had[k].at).getTime() < 14 * 864e5) || recentlyTried(k, 'leads')) continue; // (asked in the last 2 weeks)
       const p = prod(k);
       if (!p || p.type === 'variation' || !p.brand) continue; // (without a brand there is nothing to search for reliably)
       out.push({ k, site: k.split(':')[0], p, why: (e.needsLeft || []).join(', ') });
@@ -96,6 +97,16 @@ function candidates(kind, o) {
 }
 
 /** The active problems, each with what can solve it: the program, an external AI (which pack) or a change of logic. */
+const TRIED_MS = 14 * 864e5;
+let triedMemo = { at: 0, v: null };
+function triedMap() { if (!triedMemo.v || Date.now() - triedMemo.at > 5000) triedMemo = { at: Date.now(), v: results().tried || {} }; return triedMemo.v; }
+function recentlyTried(k, kind) { const t = triedMap()[k + '|' + kind]; return !!(t && Date.now() - new Date(t.at).getTime() < TRIED_MS); }
+/** What happened to what was sent, per kind (14 days): proposals waiting for a person, «δεν ήξερε», refused by the rules. */
+function triedCounts(kind) {
+  const out = { accepted: 0, skipped: 0, rejected: 0 };
+  for (const [key, t] of Object.entries(triedMap())) if (key.endsWith('|' + kind) && Date.now() - new Date(t.at).getTime() < TRIED_MS) out[t.o] = (out[t.o] || 0) + 1;
+  return out;
+}
 function overview() {
   const pend = pendingFields();
   const rows = [];
@@ -103,7 +114,7 @@ function overview() {
     if (k.id === 'system') continue;
     let n = 0;
     try { n = candidates(k.id, { pend }).length; } catch (_) { n = 0; }
-    rows.push({ id: k.id, label: k.label, n, per: k.per, by: 'extai' });
+    rows.push({ id: k.id, label: k.label, n, per: k.per, by: 'extai', tried: triedCounts(k.id) });
   }
   const sys = systemProblems();
   rows.push({ id: 'system', label: KINDS.find((x) => x.id === 'system').label, n: sys.length, by: 'logic', items: sys.slice(0, 12) });
@@ -392,7 +403,7 @@ function importPack(pk, answers, opt, model0) {
     if (!m || seen.has(iid)) { out.unknown++; continue; }
     seen.add(iid);
     if (x.skip === true || x.skip === 'true') {
-      out.skipped++;
+      out.skipped++; (out.skippedKeys = out.skippedKeys || []).push(m.k);
       if (pk.kind === 'brands' && x.url) { const r = checkUrls([x.url]); if (r.ok.length) out.accepted.push({ id: iid, k: m.k, field: 'lead', to: r.ok, why: 'Η μάρκα δεν γράφεται στον τίτλο: η σελίδα πάει για έλεγχο από το πρόγραμμα' }); }
       continue;
     }
@@ -414,12 +425,24 @@ function importPack(pk, answers, opt, model0) {
         const e = d.items[a.k] || (d.items[a.k] = {});
         e[a.field] = { to: a.to, why: a.why, at, pack: pk.id, model, hash: a.hash, note: a.note || '' };
       }
+      // (2/12 «δεν λιγοστεύουν από το εξωτερικό AI») every product sent and answered is remembered with what happened:
+      // it is not sent again for 14 days (an «I don't know» or a refusal does not come back in every next pack), and the
+      // screen counts it where it is — a proposal waiting for you, «δεν ήξερε», refused by the rules
+      d.tried = d.tried || {};
+      for (const a of out.accepted) if (a.field !== 'lead') d.tried[a.k + '|' + pk.kind] = { at, o: 'accepted' };
+      for (const a of out.rejected) d.tried[a.k + '|' + pk.kind] = { at, o: 'rejected', why: String(a.why || '').slice(0, 160) };
+      for (const k of out.skippedKeys || []) if (!d.tried[k + '|' + pk.kind] || d.tried[k + '|' + pk.kind].o !== 'accepted') d.tried[k + '|' + pk.kind] = { at, o: 'skipped' };
+      { const ks = Object.keys(d.tried); if (ks.length > 30000) for (const x of ks.sort((a1, b1) => String(d.tried[a1].at).localeCompare(String(d.tried[b1].at))).slice(0, ks.length - 30000)) delete d.tried[x]; }
       d.log.push({ at, pack: pk.id, kind: pk.kind, accepted: out.accepted.length, rejected: out.rejected.length, skipped: out.skipped, by: String(opt.by || '').slice(0, 40), model });
       if (d.log.length > 200) d.log = d.log.slice(-200);
       return d;
     });
-    if (out.accepted.some((a) => a.field !== 'lead')) try { require('./fixes').invalidate(); } catch (_) { /* rebuilt later */ }
+    // the proposals appear NOW (not at the next rebuild of Διορθώσεις): product by product
+    if (out.accepted.some((a) => a.field !== 'lead')) {
+      try { const F = require('./fixes'); for (const a of out.accepted) if (a.field !== 'lead') { const [s0, id0] = a.k.split(':'); F.refreshProduct(s0, Number(id0)); } F.invalidate(); } catch (_) { /* rebuilt later */ }
+    }
   }
+  triedMemo = { at: 0, v: null };
   store.update(PACKS, {}, (d) => { if (d.items && d.items[pk.id]) d.items[pk.id].answered = { at, accepted: out.accepted.length, rejected: out.rejected.length, skipped: out.skipped }; return d; });
   if (pk.kind === 'matches') store.update(RESULTS, {}, (d) => { d.log = (d.log || []).concat([{ at, pack: pk.id, kind: pk.kind, accepted: out.accepted.length, rejected: out.rejected.length, skipped: out.skipped, by: String(opt.by || '').slice(0, 40), model }]).slice(-200); return d; });
   out.leads = out.accepted.filter((a) => a.field === 'lead').length;

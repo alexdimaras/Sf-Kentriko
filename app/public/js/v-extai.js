@@ -54,7 +54,12 @@
           const sizes = SIZES[r.id] || [];
           const sel = sys || !r.n ? null : h('select', { 'aria-label': 'Μέγεθος πακέτου', class: 'sm' }, ...sizes.map((n, i) => h('option', { value: String(n), selected: i === 1 }, `${n} / μέρος`)));
           probs.appendChild(h('div', { class: 'ex-row' + (r.n ? '' : ' none') },
-            h('div', { style: { minWidth: 0, flex: 1 } }, h('b', null, r.label), h('div', { class: 'faint', style: { fontSize: '13px' } }, sys ? (r.n ? `${fmt.num(r.n)} προβλήματα που θέλουν αλλαγή λογικής — όχι δεδομένα` : 'Κανένα μετρήσιμο πρόβλημα λογικής τώρα') : r.n ? `${fmt.num(r.n)} ανοιχτά` : 'Τίποτα ανοιχτό')),
+            h('div', { style: { minWidth: 0, flex: 1 } }, h('b', null, r.label), h('div', { class: 'faint', style: { fontSize: '13px' } }, sys ? (r.n ? `${fmt.num(r.n)} προβλήματα που θέλουν αλλαγή λογικής — όχι δεδομένα` : 'Κανένα μετρήσιμο πρόβλημα λογικής τώρα') : (r.n ? `${fmt.num(r.n)} για αποστολή` : 'Τίποτα για αποστολή')),
+              // (2/12 «δεν λιγοστεύουν — θέλω να είναι αληθινά») where everything that was sent is now (14 days)
+              !sys && r.tried && (r.tried.accepted || r.tried.skipped || r.tried.rejected) ? h('div', { style: { fontSize: '12.5px', marginTop: '2px' } },
+                r.tried.accepted ? h('a', { href: '#/fixes', class: 'pill sm ok' }, `${fmt.num(r.tried.accepted)} προτάσεις → Διορθώσεις`) : null, ' ',
+                r.tried.skipped ? h('span', { class: 'pill sm' }, `${fmt.num(r.tried.skipped)} «δεν ήξερε»`) : null, ' ',
+                r.tried.rejected ? h('span', { class: 'pill sm crit' }, `${fmt.num(r.tried.rejected)} απορρίφθηκαν από τους κανόνες`) : null) : null),
             sys ? btn('Prompt επισκευής', { cls: 'sm' + (r.n ? ' primary' : ''), icon: KIND_ICON[r.id] }, () => makePack(r.id, {}))
               : r.n ? h('div', { class: 'row tight', style: { gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' } }, sel,
                 btn('Ένα μέρος', { cls: 'sm', icon: KIND_ICON[r.id] || 'file' }, () => makePack(r.id, { n: Number(sel.value) })),
