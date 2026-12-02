@@ -994,6 +994,16 @@ const routes = {
     if (!c) throw new Error('Δεν βρέθηκε η προσφορά.');
     return Object.assign(require('./lib/identity').explainMatch(p, { name: c.name || c.title || '', brand: c.brand || '', sku: c.sku || '', mpn: c.mpn || '', ean: c.ean || '', price: c.price, img: c.img || '', url: c.url }), { offer: { shop: c.shop, url: c.url, name: c.name || c.title || '', price: c.price } });
   },
+  // (2/12) ΕΞΩΤΕΡΙΚΟ AI: τα ενεργά προβλήματα → πακέτο για Claude / ChatGPT → απάντηση ελεγμένη από τους κανόνες → Διορθώσεις
+  'GET /api/extai': () => require('./lib/extai').view(),
+  'POST /api/extai/pack': async (b, _q, ctx) => {
+    const kind = String(b.kind || '');
+    let diagnostics = '';
+    if (kind === 'system') { try { const d = await routes['GET /api/diagnostics/bundle']({}, {}, ctx); diagnostics = (d && d.markdown) || ''; } catch (_) { diagnostics = ''; } }
+    return require('./lib/extai').issue(kind, { n: b.n, site: b.site === 'st' || b.site === 'sf' ? b.site : '', by: ctx.user ? ctx.user.name : '', diagnostics });
+  },
+  'POST /api/extai/answer': (b, _q, ctx) => require('./lib/extai').importAnswer(String(b.text || ''), { by: ctx.user ? ctx.user.name : '', model: String(b.model || '') }),
+  'POST /api/extai/leads': () => jobs.start('extai-leads', 'Σελίδες από εξωτερικό AI: έλεγχος από το πρόγραμμα', (job) => require('./lib/extai').runLeads(job)),
   // (2/12) «Τι κρατά το AI»: οι φυλαγμένες απαντήσεις ανά ρόλο / μοντέλο, τι γλιτώθηκε, αν είναι στη βάση
   'GET /api/ai/memory': () => require('./lib/aipool').memory(),
   'POST /api/ai/stop': () => { pulseCache.at = 0; return require('./lib/aishift').stopAll(); },

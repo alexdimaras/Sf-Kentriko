@@ -1305,3 +1305,12 @@ html.lb-open, html.lb-open body { overflow: hidden; }
 .si-fact { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: var(--r-s); min-width: 0; }
 .si-fact-h { display: flex; justify-content: space-between; gap: 6px; align-items: center; font-size: 12.5px; }
 @media (max-width: 900px) { .si-split { grid-template-columns: 1fr; } .si-treebox { max-height: 50vh; } }
+
+/* (2/12) Εξωτερικό AI */
+.ex-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+.ex-step { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; }
+.ex-step b { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--coyote); color: var(--coyote-ink); font-size: 13px; }
+.ex-row { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line-2); }
+.ex-row:last-child { border-bottom: 0; }
+.ex-row.none b { color: var(--ink-3); }
+.ex-text { width: 100%; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize: vertical; box-sizing: border-box; }

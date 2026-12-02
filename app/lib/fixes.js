@@ -725,6 +725,12 @@ const MANUAL_FIELDS = ['name', 'short', 'desc', 'brand', 'sku', 'gtin', 'cats', 
 const AIDESC = 'fixes-ai-desc'; // { 'site:id': { html, at, by, model, notes: [..], removed } }
 function proposalsFor(site, p, C) {
   const list = proposalsFor0(site, p, C);
+  // (2/12) what an external AI answered (lib/extai.js), checked by the shop's rules when it was pasted: a proposal only
+  // where the program has none of its own for that field, never above «Μέτρια», never approved by itself
+  try {
+    const have = new Set(list.map((c) => c.field));
+    for (const x of require('./extai').proposalsOf(site, p, have)) list.push(finish(Object.assign({ site, pid: p.id, name: p.name, img: p.thumb || (p.images || [])[0] || '', url: p.url, sku: p.sku, type: p.type }, x)));
+  } catch (_) { /* none */ }
   const man = (C.manual || {})[site + ':' + p.id];
   if (!man) return list;
   const out = list.filter((c) => !(man[c.field] && MANUAL_FIELDS.includes(c.field)));
