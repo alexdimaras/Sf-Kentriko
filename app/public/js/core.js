@@ -1,7 +1,11 @@
 /* SF Κέντρο — core: DOM helpers, API, router, dialogs, jobs. */
 'use strict';
 const App = window.App = { views: {}, state: null, badges: {} };
-const TOKEN = document.querySelector('meta[name="sfk-token"]').content;
+let TOKEN = document.querySelector('meta[name="sfk-token"]').content;
+// server mode: one program for every PC, each person logs in (local mode: this PC only)
+const MODE = (document.querySelector('meta[name="sfk-mode"]') || {}).content === 'server' ? 'server' : 'local';
+// this browser tab, so it is not told about its own changes
+const CLIENT = Math.random().toString(36).slice(2) + Date.now().toString(36);
 
 // ---------- DOM ----------
 function h(tag, attrs, ...kids) {
@@ -54,6 +58,7 @@ const ICONS = {
   mail: 'M3 6h18v12H3zM3 6l9 7 9-7',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
   arrow: 'M5 12h14M13 6l6 6-6 6',
+  chev: 'M6 9l6 6 6-6',
   check: 'M5 12l5 5L20 7',
   power: 'M12 3v8M6.3 6.3a8 8 0 1011.4 0',
   info: 'M12 8h.01M11 12h1v5h1M12 21a9 9 0 110-18 9 9 0 010 18z',
@@ -61,6 +66,11 @@ const ICONS = {
   lock: 'M6 11h12v9H6zM8 11V8a4 4 0 018 0v3M12 15v2',
   shield: 'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z',
   alert: 'M12 3l10 18H2zM12 10v5M12 18h.01',
+  fixes: 'M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z',
+  menu: 'M4 7h16M4 12h16M4 17h16',
+  phone: 'M8 3h8a1 1 0 011 1v16a1 1 0 01-1 1H8a1 1 0 01-1-1V4a1 1 0 011-1zM11 18h2',
+  user: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0',
+  logout: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10',
 };
 function icon(name, cls) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -103,16 +113,167 @@ let lastInput = Date.now();
 for (const ev of ['mousedown', 'keydown', 'wheel', 'touchstart']) document.addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true, capture: true });
 
 // ---------- API ----------
-async function api(method, path, body) {
-  const opt = { method, headers: { 'X-SFK': TOKEN, 'X-Active': Date.now() - lastInput < 60000 ? '1' : '0' } };
+// The program in the cloud sleeps when nobody uses it (free plan) and needs some seconds to wake up; a request may
+// also meet it while it restarts. Then the screen says so and tries again by itself instead of staying blank.
+const waking = {
+  n: 0, el: null, slow: 0,
+  show(text) {
+    if (!this.el) { this.el = h('div', { class: 'wakebar', role: 'status' }); document.body.appendChild(this.el); }
+    this.el.textContent = text;
+  },
+  hide() { if (this.el && !this.n && !this.slow) { this.el.remove(); this.el = null; } },
+};
+// at start the screens may be drawn from what this device kept, before the program has answered: every request waits
+// for the sign-in check (it brings the token the requests need)
+let gate = Promise.resolve();
+async function api(method, path, body) { return (await call(method, path, body)).data; }
+// (3/12 «λέει συνέχεια Φορτώνει… — σπαστικό») the note of a slow answer only when a PERSON waits for it (just clicked,
+// opened a screen, sent a change) — never for the refreshes behind a screen that is already shown — and first only a
+// thin line at the top; words only if it takes long
+const loadLine = {
+  n: 0, el: null,
+  on() { this.n++; if (!this.el) { this.el = h('div', { class: 'loadline', role: 'progressbar', 'aria-label': 'Φορτώνει' }); document.body.appendChild(this.el); } },
+  off() { this.n = Math.max(0, this.n - 1); if (!this.n && this.el) { this.el.remove(); this.el = null; } },
+};
+async function call(method, path, body, o) {
+  await gate;
+  const opt = { method, headers: { 'X-SFK': TOKEN, 'X-Client': CLIENT, 'X-Active': Date.now() - lastInput < 60000 ? '1' : '0' }, credentials: 'same-origin' };
   if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   let res;
-  try { res = await fetch(path, opt); } catch (e) { throw new Error('Το πρόγραμμα δεν απαντά. Μήπως έκλεισε το μαύρο παράθυρο; Άνοιξέ το ξανά.'); }
-  let data = null;
-  try { data = await res.json(); } catch (_) { data = null; }
+  // a slow answer a person waits for: a thin line after 0,6″, a few words only after 12″
+  const waited = !(o && o.quiet) && (method !== 'GET' || Date.now() - lastInput < 2500 || Date.now() - kept.routeAt < 2500);
+  let slowShown = false, lineShown = false;
+  const lineTimer = waited ? setTimeout(() => { lineShown = true; loadLine.on(); }, 600) : null;
+  const slowTimer = waited ? setTimeout(() => { slowShown = true; waking.slow++; if (!waking.n) waking.show('Αργεί λίγο να απαντήσει — συνεχίζει μόνο του.'); }, 12000) : null;
+  try {
+    for (let tryNo = 0; ; tryNo++) {
+      let netErr = false;
+      // (30/11) never an endless wait for one answer: 45″ for a read, 120″ for a change (files, research)
+      const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const to = ac ? setTimeout(() => ac.abort(), method === 'GET' ? 45000 : 120000) : null;
+      try { res = await fetch(path, Object.assign({}, opt, ac ? { signal: ac.signal } : {})); } catch (_) { netErr = true; res = undefined; } finally { if (to) clearTimeout(to); }
+      // (30/11) an answer that is not the program (the cloud suspended, an old link of the PC, the cloud's door): not
+      // «it is starting» — the connection is looked for again (public/js/conn.js) and this request says so at once
+      if (MODE === 'server' && window.Conn && res && !res.ok && res.status !== 401 && res.status !== 423) {
+        const peek = Conn.classify({ res: res.clone(), text: await res.clone().text().catch(() => ''), ms: 0 });
+        if (['suspended', 'tunnel', 'gateway', 'not_app'].includes(peek.kind)) { Conn.lost(peek.kind); throw new Error('Χάθηκε η σύνδεση με το πρόγραμμα — ψάχνω τη σωστή διεύθυνση (δες την μπάρα κάτω).'); }
+      }
+      // 502/503/504 = the program is (re)starting: nothing was done yet, so trying again is safe
+      const restarting = (netErr && method === 'GET') || (res && (res.status === 502 || res.status === 503 || (res.status === 504 && method === 'GET')));
+      if (!restarting || MODE !== 'server') break;
+      if (tryNo >= 40) break; // about 3 minutes
+      waking.n++;
+      waking.show(netErr && !navigator.onLine ? 'Δεν υπάρχει internet· ξαναδοκιμάζω…' : 'Το πρόγραμμα ξυπνάει ή ξεκινάει (μπορεί να θέλει 1-2 λεπτά)… ξαναδοκιμάζω μόνο του.');
+      await new Promise((r) => setTimeout(r, Math.min(2000 + tryNo * 1000, 6000)));
+      waking.n--;
+    }
+  } finally {
+    clearTimeout(slowTimer); clearTimeout(lineTimer);
+    if (lineShown) loadLine.off();
+    if (slowShown) waking.slow--;
+    waking.hide();
+  }
+  if (!res) throw new Error(MODE === 'server' ? 'Δεν υπάρχει σύνδεση με το πρόγραμμα. Έλεγξε το internet και ξαναδοκίμασε.' : 'Το πρόγραμμα δεν απαντά. Μήπως έκλεισε το μαύρο παράθυρο; Άνοιξέ το ξανά.');
+  let data = null, text = '';
+  try { text = await res.text(); data = JSON.parse(text); } catch (_) { data = null; }
   if (res.status === 423) { showLock(); const e = new Error('Το πρόγραμμα είναι κλειδωμένο.'); e.locked = true; throw e; }
+  if (res.status === 401 && data && data.login) { kept.wipe(); showLogin(); const e = new Error(data.error || 'Χρειάζεται σύνδεση.'); e.locked = true; throw e; }
   if (!res.ok) throw new Error((data && data.error) || ('Σφάλμα ' + res.status));
-  return data;
+  if (method !== 'GET') kept.touched = Date.now(); // something was changed: what is kept may be old now
+  return { data, text };
+}
+
+// ---------- instant screens ----------
+// The last answer of every list is kept (in memory; the main work lists also on this device) and shown at once when
+// a screen opens; the fresh answer follows, and the screen is drawn again only if something changed. So a tab opens
+// in no time even when the program in the cloud needs a second to answer — or is still waking up.
+const KEEPABLE = /^\/api\/(dashboard|flow|fixes|checks|check|products|product|market|suppliers|brands|drafts|history|state)\b/;
+const ON_DEVICE = /^\/api\/(dashboard|flow|fixes|state)\b/; // no costs or supplier terms in these
+const kept = {
+  mem: new Map(), // path → { text, at }
+  used: new Set(), // what the open screen has read
+  opening: 0, touched: 0, routeAt: 0, timer: null,
+  pre: 'sfk:k:', days: 3, budget: 1500000,
+  disk() { return MODE === 'server'; },
+  put(path, text) {
+    this.mem.set(path, { text, at: Date.now() });
+    if (!this.disk() || !ON_DEVICE.test(path) || text.length > 400000) return;
+    try {
+      localStorage.setItem(this.pre + path, JSON.stringify({ at: Date.now(), text }));
+      // a small budget: the oldest answers leave first
+      const all = [];
+      for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(this.pre)) all.push([k, localStorage.getItem(k).length]); }
+      let total = all.reduce((n, x) => n + x[1], 0);
+      if (total > this.budget) {
+        const byAge = all.map(([k, n]) => { let at = 0; try { at = JSON.parse(localStorage.getItem(k)).at; } catch (_) { /* odd entry */ } return [k, n, at]; }).sort((a, b) => a[2] - b[2]);
+        for (const [k, n] of byAge) { if (total <= this.budget * 0.7) break; if (k === this.pre + path) continue; localStorage.removeItem(k); total -= n; }
+      }
+    } catch (_) { /* storage full or switched off: memory only */ }
+  },
+  /** At start: what this device kept (only for the person who was signed in here, and not older than a few days). */
+  load() {
+    if (!this.disk()) return null;
+    try {
+      const old = Date.now() - this.days * 864e5;
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (!k.startsWith(this.pre)) continue;
+        let e = null; try { e = JSON.parse(localStorage.getItem(k)); } catch (_) { /* odd entry */ }
+        if (!e || !e.text || e.at < old) { localStorage.removeItem(k); continue; }
+        this.mem.set(k.slice(this.pre.length), { text: e.text, at: e.at });
+      }
+      const st = this.mem.get('/api/state');
+      return st ? JSON.parse(st.text) : null;
+    } catch (_) { return null; }
+  },
+  /** Sign-out, or the sign-in ended: nothing of the shop stays on this device. */
+  wipe() {
+    this.mem.clear(); this.used.clear();
+    try { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k.startsWith(this.pre)) localStorage.removeItem(k); } } catch (_) { /* no storage */ }
+  },
+  async fetch(path) { const r = await call('GET', path); if (r.text) this.put(path, r.text); return r.data; },
+  /** Ask again behind the screen; if the answer changed, the screen is drawn again (or a small bar offers it). */
+  refresh(path, token) {
+    const before = (this.mem.get(path) || {}).text;
+    return call('GET', path, undefined, { quiet: true }).then((r) => {
+      if (!r.text) return false;
+      this.put(path, r.text);
+      if (r.text === before) return false;
+      if (token === this.opening || token === this.routeToken) this.redraw(true);
+      return true;
+    }).catch(() => false);
+  },
+  /** opening: the fresh answer of a screen that has just opened — not if the person has already touched it. */
+  redraw(opening) {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      const working = live.busy() || (opening && lastInput > this.routeAt + 120);
+      if (working) { live.showBar(); return; } // never under the fingers: a small bar offers the fresh screen
+      const y = window.scrollY;
+      App.route({ quiet: true }).then(() => window.scrollTo(0, y));
+    }, 80);
+  },
+  /** Something changed elsewhere (another PC, a job): ask again what the open screen shows. */
+  async recheck() {
+    const token = this.routeToken;
+    const paths = [...this.used].slice(-8);
+    const changed = await Promise.all(paths.map((p) => this.refresh(p, -1)));
+    if (token === this.routeToken && changed.some(Boolean)) this.redraw(false);
+  },
+};
+function GETPATH(p, q) { return p + (q ? '?' + new URLSearchParams(Object.entries(q).filter(([, v]) => v !== '' && v != null)).toString() : ''); }
+function GET(p, q) {
+  const path = GETPATH(p, q).replace(/\?$/, '');
+  if (!KEEPABLE.test(p)) return api('GET', path);
+  kept.used.add(path);
+  const hit = kept.mem.get(path);
+  if (hit) {
+    const age = Date.now() - hit.at;
+    // just read (the redraw after a fresh answer), or a screen is opening: the kept answer now, the fresh one behind
+    if (age < 1500) return Promise.resolve(JSON.parse(hit.text));
+    if (kept.opening) { kept.refresh(path, kept.opening); return Promise.resolve(JSON.parse(hit.text)); }
+  }
+  return kept.fetch(path);
 }
 
 // ---------- lock screen (PIN) ----------
@@ -152,18 +313,174 @@ function showLock(msg) {
   setTimeout(() => pin.focus(), 50);
 }
 function whenUnlocked() { return lockShown ? new Promise((r) => lockWaiters.push(r)) : Promise.resolve(); }
+
+// ---------- login (server mode) ----------
+/** The login card; with setup = true, the very first start: create the administrator with the code from the server window. */
+function showLogin(setup) {
+  if (lockShown) return;
+  lockShown = true;
+  try { drawer.close(); modal.close(); } catch (_) { /* not ready yet */ }
+  const err = h('div', { class: 'lock-err', role: 'alert' });
+  const field = (label, attrs) => { const i = h('input', attrs); return [h('label', { class: 'field' }, label, i), i]; };
+  const [fCode, code] = field('Κωδικός αρχικής ρύθμισης', { type: 'text', autocomplete: 'off', placeholder: 'XXXX-XXXX-XXXX' });
+  const [fName, name] = field('Ονοματεπώνυμο', { type: 'text', autocomplete: 'name' });
+  const [fUser, user] = field('Όνομα χρήστη', { type: 'text', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false' });
+  const [fPass, pass] = field('Κωδικός', { type: 'password', autocomplete: setup ? 'new-password' : 'current-password' });
+  const [fPass2, pass2] = field('Ξανά ο κωδικός', { type: 'password', autocomplete: 'new-password' });
+  const remember = h('input', { type: 'checkbox', checked: true });
+  const fRemember = h('label', { class: 'check', title: 'Για το κινητό σου: η σύνδεση κρατάει 30 μέρες χωρίς χρήση αντί για τα λεπτά της ασφάλειας. Όχι σε κοινόχρηστο υπολογιστή.' }, remember, 'Μείνε συνδεδεμένος σε αυτή τη συσκευή');
+  const go = async () => {
+    err.textContent = '';
+    if (setup && pass.value !== pass2.value) { err.textContent = 'Οι δύο κωδικοί δεν είναι ίδιοι.'; return; }
+    try {
+      const r = await fetch(setup ? '/api/setup' : '/api/login', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Client': CLIENT }, body: JSON.stringify(setup ? { code: code.value, name: name.value, user: user.value, password: pass.value } : { user: user.value, password: pass.value, remember: remember.checked }) });
+      const d = await r.json().catch(() => ({}));
+      pass.value = ''; pass2.value = '';
+      if (!r.ok) { err.textContent = d.error || 'Δεν έγινε σύνδεση.'; (setup ? code : pass).focus(); return; }
+      TOKEN = d.csrf; App.me = d.user; lastInput = Date.now();
+      box.remove(); lockShown = false;
+      const w = lockWaiters; lockWaiters = []; w.forEach((f) => f());
+      if (App.state) { refreshState().then(() => App.route()).catch(() => {}); }
+      live.start();
+    } catch (e) { err.textContent = 'Ο διακομιστής δεν απαντά.'; }
+  };
+  for (const i of [code, name, user, pass, pass2]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  const box = h('div', { id: 'lock', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Σύνδεση' },
+    h('form', { class: 'lock-card login', onsubmit: (e) => { e.preventDefault(); go(); } },
+      h('div', { class: 'lock-icon' }, icon(setup ? 'shield' : 'lock')),
+      h('h1', null, 'SF Κέντρο'),
+      h('p', null, setup ? 'Πρώτη ρύθμιση: φτιάξε τον λογαριασμό του διαχειριστή. Ο κωδικός αρχικής ρύθμισης φαίνεται στο παράθυρο / στο log του διακομιστή.' : 'Συνδέσου με τον λογαριασμό σου. Τα δεδομένα είναι κοινά για όλους τους υπολογιστές.'),
+      setup ? fCode : null, setup ? fName : null, fUser, fPass, setup ? fPass2 : null, setup ? null : fRemember, err,
+      h('button', { type: 'submit', class: 'btn primary block' }, setup ? 'Δημιουργία και σύνδεση' : 'Σύνδεση'),
+      h('p', { class: 'hint' }, setup ? 'Ο κωδικός θέλει τουλάχιστον 10 χαρακτήρες. Μετά, από τις Ρυθμίσεις → Χρήστες, προσθέτεις τους υπόλοιπους.' : 'Η σύνδεση λήγει μόνη της μετά από αδράνεια (Ρυθμίσεις → Ασφάλεια).')));
+  document.body.appendChild(box);
+  setTimeout(() => (setup ? code : user).focus(), 50);
+}
+async function logout() {
+  try { await POST('/api/logout'); } catch (_) { /* already out */ }
+  kept.wipe();
+  const m = $('#main'); if (m) clear(m);
+  TOKEN = ''; App.me = null; live.stop();
+  showLogin(false);
+}
+
+// ---------- live updates: what another PC (or the program itself) changes shows up here ----------
+// Each view lists the data it shows; when it changes, the screen refreshes by itself — but never while
+// you type, or while a window is open: then a small bar offers the refresh.
+const VIEW_KEYS = {
+  // (2/12 «μου κλείνει τη σελίδα») screens where a person types / pastes: never redrawn by a change elsewhere
+  extai: /^$/, sites: /^site-profile-/,
+  today: /./, products: /^(catalog-|links$|costs$|market$)/, checks: /^(catalog-|ignored$|links$|settings$)/, new: /^(drafts$|catalog-)/,
+  suppliers: /^(suppliers$|orders$|pricelist-|supplier-)/, market: /^(market$|market-decisions$|competitors$|costs$|catalog-)/, settings: /^(settings$|users$)/, fixes: /^(fixes$|catalog-|enrich-cache$|pricelist-|links$|ignored$)/, flow: /^(fixes$|catalog-|market$|links$|ignored$|enrich-cache$)/,
+};
+const live = {
+  es: null, pendingKeys: new Set(), bar: null, timer: null,
+  start() {
+    if (typeof EventSource === 'undefined') return;
+    if (this.es && this.es.readyState !== 2) return; // 2 = closed (e.g. the session ended): open a new one
+    this.es = null;
+    const url = '/api/events?c=' + encodeURIComponent(CLIENT) + (MODE === 'server' ? '' : '&t=' + encodeURIComponent(TOKEN));
+    this.es = new EventSource(url);
+    // after a gap (phone asleep, Wi-Fi lost, server restarted) changes may have been missed: refresh once
+    let opened = false;
+    this.es.onopen = () => { if (opened) this.catchUp(); opened = true; if (window.Conn) Conn.ok(); };
+    // (30/11) the live line dropped: the small dot says «reconnecting»; the browser reopens it by itself (retry 4″)
+    this.es.onerror = () => { const d = document.getElementById('conndot'); if (d && this.es && this.es.readyState !== 1) d.dataset.state = 'retry'; };
+    this.es.onmessage = (ev) => {
+      let d; try { d = JSON.parse(ev.data); } catch (_) { return; }
+      // (a hidden tab does not fetch: it fetches once when it is seen again — every byte the cloud sends counts)
+      if (d.jobs) { if (document.hidden) { App.stale = true; return; } clearTimeout(this.jt); this.jt = setTimeout(() => refreshState().catch(() => {}), 300); }
+      if (d.keys && d.keys.length) { d.keys.forEach((k) => this.pendingKeys.add(k)); clearTimeout(this.timer); this.timer = setTimeout(() => this.apply(), 600); }
+    };
+  },
+  stop() { if (this.es) { this.es.close(); this.es = null; } },
+  /** Bring the screen up to date after a gap: the open view, the menu numbers, the running jobs. */
+  catchUp() {
+    // once, even when the phone wakes up and the live connection reopens at the same moment
+    if (Date.now() - (this.lastCatch || 0) < 5000) return;
+    this.lastCatch = Date.now();
+    refreshState().catch(() => {});
+    this.pendingKeys.add('*');
+    clearTimeout(this.timer); this.timer = setTimeout(() => this.apply(), 300);
+  },
+  busy() {
+    const a = document.activeElement;
+    return drawer.isOpen() || modal.isOpen() || lockShown || (a && a.matches && a.matches('input, textarea, select, [contenteditable]')) || Date.now() - lastInput < 2500 || !!document.querySelector('.bulkbar:not(.hidden)');
+  },
+  apply() {
+    const keys = [...this.pendingKeys];
+    if (!keys.length) return;
+    const view = parseHash().view;
+    const re = keys.includes('*') ? /./ : VIEW_KEYS[view] || VIEW_KEYS.today;
+    refreshBadges();
+    if (keys.some((k) => /^(settings|catalog-|sync-status)/.test(k))) refreshState().catch(() => {});
+    if (!keys.some((k) => re.test(k))) { this.pendingKeys.clear(); return; }
+    this.pendingKeys.clear();
+    kept.recheck();
+  },
+  showBar() {
+    if (this.bar) return;
+    this.bar = h('div', { class: 'livebar', role: 'status' }, icon('sync'), h('span', null, 'Υπάρχουν νέα στοιχεία (από άλλον υπολογιστή ή αυτόματη εργασία).'),
+      h('button', { type: 'button', class: 'btn sm', onclick: () => { this.pendingKeys.clear(); this.hideBar(); const y = window.scrollY; App.route({ quiet: true }).then(() => window.scrollTo(0, y)); } }, 'Ανανέωση'));
+    document.body.appendChild(this.bar);
+  },
+  hideBar() { if (this.bar) { this.bar.remove(); this.bar = null; } },
+};
+
+// back to the program (phone unlocked, tab shown again): catch up after a pause of 30 s or more, and make
+// sure the live connection is there (phones close it while asleep)
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (!App.state || lockShown) return;
+  live.start();
+  if (hiddenAt && Date.now() - hiddenAt > 30000) live.catchUp();
+});
+
+// Android/Chrome over https offers "install": kept for the button in Settings → Phone
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); App.installPrompt = e; });
+window.addEventListener('appinstalled', () => { App.installPrompt = null; });
+/** Opened from the home screen (installed), not in a browser tab. */
+function installed() { return !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; }
+
+/** A QR code (rows of 0/1 from the program) as a crisp SVG, with the white border scanners need. */
+function qrSvg(m, px) {
+  const NS = 'http://www.w3.org/2000/svg', q = 4, n = m.size + q * 2;
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${n} ${n}`); svg.setAttribute('width', px || 200); svg.setAttribute('height', px || 200);
+  svg.setAttribute('shape-rendering', 'crispEdges'); svg.setAttribute('class', 'qr'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'QR');
+  const bg = document.createElementNS(NS, 'rect'); bg.setAttribute('width', n); bg.setAttribute('height', n); bg.setAttribute('fill', '#fff'); svg.appendChild(bg);
+  let d = '';
+  m.rows.forEach((row, y) => { for (let x = 0; x < row.length; x++) if (row[x] === '1') d += `M${x + q} ${y + q}h1v1h-1z`; });
+  const path = document.createElementNS(NS, 'path'); path.setAttribute('d', d); path.setAttribute('fill', '#111'); svg.appendChild(path);
+  return svg;
+}
+
+/** A web page (shop, supplier, report): in a new tab. Local mode: the program opens it in Chrome. */
+function openUrl(url) {
+  if (!url) return Promise.resolve();
+  if (MODE === 'server') { window.open(url, '_blank', 'noopener,noreferrer'); return Promise.resolve(); }
+  return POST('/api/open', { kind: 'url', url }).catch(fail);
+}
+/** A file the program made: local mode shows it in its folder, server mode downloads it. */
+function openFile(r) {
+  if (MODE === 'server' || !r.file) { const a = h('a', { href: r.url, download: r.name || '' }); document.body.appendChild(a); a.click(); a.remove(); return Promise.resolve(); }
+  return POST('/api/open', { kind: 'file', path: r.file }).catch(fail);
+}
 // lock by itself after the chosen minutes without mouse/keyboard (the program enforces the same limit)
 setInterval(() => {
   const li = App.lockInfo;
-  if (!li || !li.pin || lockShown) return;
+  if (MODE === 'server' || !li || !li.pin || lockShown) return;
   if (Date.now() - lastInput > (li.lockMinutes || 30) * 60000) { POST('/api/lock').catch(() => {}); showLock(); }
 }, 20000);
-const GET = (p, q) => api('GET', p + (q ? '?' + new URLSearchParams(Object.entries(q).filter(([, v]) => v !== '' && v != null)).toString() : ''));
 const POST = (p, b) => api('POST', p, b || {});
 
 // ---------- toasts ----------
 function toast(msg, opts) {
   opts = opts || {};
+  // a missing value never shows as «null» / «undefined»
+  if (typeof msg === 'string') msg = msg.replace(/:\s*(null|undefined)\b/g, ': δεν δόθηκε λόγος').replace(/\b(null|undefined)\b/g, '—');
+  if (msg == null || msg === '') msg = 'Κάτι δεν πήγε καλά.';
   const t = h('div', { class: 'toast' + (opts.err ? ' err' : '') }, h('div', { class: 't-body' }, msg), opts.action ? h('button', { onclick: () => { opts.action.fn(); t.remove(); }, style: { opacity: 1, fontWeight: 650, textDecoration: 'underline' } }, opts.action.label) : null, h('button', { onclick: () => t.remove(), 'aria-label': 'Κλείσιμο' }, '✕'));
   $('#toasts').appendChild(t);
   setTimeout(() => t.remove(), opts.err ? 9000 : (opts.ms || 4500));
@@ -196,6 +513,16 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (moda
 function dlgHead(title, sub, which) {
   return h('div', { class: 'dlg-head' }, h('div', null, h('h2', null, title), sub ? h('p', { class: 'muted', style: { margin: '4px 0 0' } }, sub) : null), h('button', { class: 'x', 'aria-label': 'Κλείσιμο', onclick: () => (which || modal).close() }, icon('x')));
 }
+/**
+ * (1/12 «όλα πιο μαζεμένα — οι λεπτομέρειες με pop-up») one line: a title, a short text, a pill and «Λεπτομέρειες»;
+ * the whole of it opens in a pop-up (build() → the content, called when it opens — nothing is drawn before).
+ */
+function summaryRow(o) {
+  const openIt = () => { const body = h('div', { class: 'stack s' }); modal.open(h('div', null, dlgHead(o.title, o.sub || null), body), { wide: !!o.wide }); Promise.resolve(o.build ? o.build() : null).then((x) => { if (x) add(body, [x]); }).catch((e) => add(body, [h('div', { class: 'note crit' }, e.message || String(e))])); };
+  return h('div', { class: 'sum-row', style: { display: 'flex', gap: '8px', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', padding: '8px 0', borderTop: '1px solid var(--line-2)' } },
+    h('div', { style: { flex: '1 1 220px', minWidth: 0 } }, h('b', null, o.title), o.pill != null ? [' ', h('span', { class: 'pill sm ' + (o.pillCls || '') }, o.pill)] : null, o.text ? h('div', { class: 'faint', style: { fontSize: '13px', overflowWrap: 'anywhere' } }, o.text) : null),
+    (o.extra || o.build) ? h('div', { class: 'row tight', style: { flexWrap: 'wrap', gap: '6px' } }, o.extra || null, o.build ? btn('Λεπτομέρειες', { cls: 'sm ghost', icon: 'chev' }, openIt) : null) : null);
+}
 function confirmBox(title, text, okLabel, danger) {
   return new Promise((resolve) => {
     let done = false;
@@ -203,6 +530,71 @@ function confirmBox(title, text, okLabel, danger) {
     modal.open(h('div', null, dlgHead(title), text ? h('p', { class: 'muted' }, text) : null,
       h('div', { class: 'dlg-foot' }, btn('Άκυρο', () => { modal.close(); }), btn(okLabel || 'Εντάξει', { cls: danger ? 'primary danger' : 'primary' }, () => { finish(true); modal.close(); }))), { onClose: () => finish(false) });
   });
+}
+
+// ---------- the save sign, on every screen ----------
+// «Όλα αποθηκευμένα · 12:31» (green), «Αποθηκεύεται…» (amber), «Δεν αποθηκεύτηκε» (red); a click saves now.
+let saveSt = null, saveEl = null, saveBusy = false;
+function drawSave(flash) {
+  if (!saveEl) { saveEl = h('button', { type: 'button', class: 'savepill', onclick: saveNow }); document.body.appendChild(saveEl); }
+  const st = saveSt;
+  clear(saveEl);
+  let cls = 'ok', text = 'Όλα αποθηκευμένα', sub = '';
+  if (!st) { cls = 'wait'; text = 'Έλεγχος αποθήκευσης…'; }
+  else if (!st.enabled) { cls = 'ok'; text = 'Αποθηκευμένα'; }
+  else if (st.error || st.blocked) { cls = 'bad'; text = 'Δεν αποθηκεύτηκε'; sub = 'πάτα για ξανά'; }
+  else if (saveBusy || st.pending) { cls = 'wait'; text = 'Αποθηκεύεται…'; sub = st.savedAt ? 'τελευταία ' + fmt.ago(st.savedAt) : ''; }
+  else { sub = st.savedAt ? new Date(st.savedAt).toLocaleTimeString('el-GR', { hour: '2-digit', minute: '2-digit' }) : ''; }
+  saveEl.className = 'savepill ' + cls + (flash ? ' flash' : '');
+  saveEl.title = st && st.enabled ? `Τα δεδομένα φυλάγονται ${st.where === 'βάση δεδομένων' ? 'στη βάση δεδομένων (Supabase) και κάθε μέρα αντίγραφο στο GitHub' : 'στο ιδιωτικό GitHub'}. Πάτα για αποθήκευση τώρα.` + (st.error ? ' Σφάλμα: ' + st.error : '') : 'Πάτα για αποθήκευση τώρα.';
+  saveEl.appendChild(h('span', { class: 'sp-dot', 'aria-hidden': 'true' }));
+  saveEl.appendChild(h('span', { class: 'sp-text' }, text));
+  if (sub) saveEl.appendChild(h('span', { class: 'sp-sub' }, sub));
+  saveEl.appendChild(h('span', { class: 'sp-btn' }, cls === 'bad' ? 'Ξανά' : 'Αποθήκευση'));
+}
+async function pollSave() {
+  try {
+    const prev = saveSt;
+    saveSt = await GET('/api/save-status');
+    // a save just went through: the sign says so for a moment, wherever you are
+    drawSave(!!(prev && prev.pending && !saveSt.pending && !saveSt.error && saveSt.savedAt !== prev.savedAt));
+  } catch (_) { /* signed out or the program restarts: the sign stays as it was */ }
+}
+async function saveNow() {
+  if (saveBusy) return;
+  saveBusy = true; drawSave();
+  try {
+    const r = await POST('/api/save-now');
+    saveSt = Object.assign({}, saveSt || {}, { savedAt: r.savedAt, pending: r.pending, error: r.error, enabled: r.enabled, where: r.where });
+    if (!r.enabled) toast('✓ Αποθηκευμένα (σε αυτόν τον υπολογιστή).');
+    else if (r.ok) toast(`✓ Αποθηκεύτηκαν όλα ${r.where === 'βάση δεδομένων' ? 'στη βάση δεδομένων' : 'στο GitHub'}` + (r.savedAt ? ' · ' + new Date(r.savedAt).toLocaleTimeString('el-GR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '') + '.');
+    else toast('Δεν αποθηκεύτηκε: ' + (r.error || 'άγνωστο σφάλμα') + '. Τα δεδομένα μένουν στον διακομιστή· ξαναδοκιμάζει μόνο του.', { err: true, ms: 9000 });
+  } catch (e) { fail(e); }
+  saveBusy = false; drawSave(true);
+}
+function startSaveSign() {
+  if (MODE !== 'server' || startSaveSign.on) return;
+  startSaveSign.on = true;
+  drawSave(); pollSave();
+  setInterval(() => { if (!document.hidden) pollSave(); }, 8000);
+}
+
+/** The product's edit page in WordPress (the shop's back office): opens in a new tab. */
+function wpEditUrl(site, id) {
+  const s = App.state && App.state.settings.sites[site];
+  const base = s && s.url ? s.url.replace(/\/+$/, '') : '';
+  return base && id ? `${base}/wp-admin/post.php?post=${id}&action=edit` : '';
+}
+/** A small button next to a product's name: straight to its page in the WordPress back office. */
+function backendBtn(site, id) {
+  const u = wpEditUrl(site, id);
+  if (!u) return null;
+  return h('button', { type: 'button', class: 'wp-btn', title: 'Άνοιγμα για επεξεργασία στο WordPress (backend)', 'aria-label': 'Άνοιγμα στο WordPress', onclick: (e) => { e.preventDefault(); e.stopPropagation(); openUrl(u); } }, icon('edit'), h('span', null, 'WP'));
+}
+/** A product's name that opens it (its card in the program), with the WordPress button beside it. */
+function productName(site, id, name, opts) {
+  const o = opts || {};
+  return h('span', { class: 'pname' }, h('a', { href: '#', class: 'plink' + (o.cls ? ' ' + o.cls : ''), title: 'Άνοιγμα του προϊόντος', onclick: (e) => { e.preventDefault(); e.stopPropagation(); App.openProduct(site, id); } }, name || '—'), ' ', backendBtn(site, id));
 }
 
 /** After a WooCommerce file is created: where it is and how to import it. */
@@ -214,18 +606,19 @@ function fileReady(r, opts) {
   const importUrl = base ? base + '/wp-admin/edit.php?post_type=product&page=product_importer' : '';
   modal.open(h('div', null,
     dlgHead(opts.title || 'Το αρχείο είναι έτοιμο', `${fmt.plural(r.count || 0, 'γραμμή', 'γραμμές')} · για το ${siteName(site)}`),
-    h('div', { class: 'note ok' }, 'Αποθηκεύτηκε: ', h('span', { class: 'mono' }, r.file)),
+    h('div', { class: 'note ok' }, MODE === 'server' ? ['Έτοιμο: ', h('b', null, r.name), ' — πάτα «Λήψη» για να το κατεβάσεις σε αυτόν τον υπολογιστή.'] : ['Αποθηκεύτηκε: ', h('span', { class: 'mono' }, r.file)]),
+    opts.extra || null,
     opts.report ? null : h('div', { style: { marginTop: '14px' } },
       h('h3', { style: { fontSize: '15px', marginBottom: '8px' } }, 'Ανέβασμα στο WooCommerce'),
       h('ol', { class: 'steps' },
-        h('li', null, 'Άνοιξε ', importUrl ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); POST('/api/open', { kind: 'url', url: importUrl }); } }, 'Προϊόντα → Εισαγωγή') : 'Προϊόντα → Εισαγωγή', ' στο ' + siteName(site) + '.'),
+        h('li', null, 'Άνοιξε ', importUrl ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(importUrl); } }, 'Προϊόντα → Εισαγωγή') : 'Προϊόντα → Εισαγωγή', ' στο ' + siteName(site) + '.'),
         h('li', null, 'Επίλεξε το αρχείο από τον φάκελο που άνοιξε.'),
         update ? h('li', null, h('b', null, 'Τσέκαρε «Ενημέρωση υπαρχόντων προϊόντων»'), ' (αλλιώς θα φτιαχτούν διπλά).') : h('li', null, 'Μην τσεκάρεις «Ενημέρωση υπαρχόντων προϊόντων».'),
         h('li', null, 'Συνέχεια → Εκτέλεση. Μετά πάτα «Ανάγνωση» εδώ για να φανούν οι αλλαγές.'))),
     r.skipped && r.skipped.length ? h('div', { class: 'note warn', style: { marginTop: '14px' } }, h('b', null, `Παραλείφθηκαν ${r.skipped.length}:`), h('ul', { style: { margin: '6px 0 0', paddingLeft: '18px' } }, r.skipped.slice(0, 12).map((s) => h('li', null, s.name + ' — ' + s.why)))) : null,
     r.newCategories && r.newCategories.length ? h('div', { class: 'note', style: { marginTop: '10px' } }, h('b', null, 'Θα δημιουργηθούν νέες κατηγορίες: '), r.newCategories.slice(0, 10).join(', '), r.newCategories.length > 10 ? '…' : '', h('div', { class: 'hint' }, 'Αν υπάρχουν με άλλο όνομα, αντιστοίχισέ τες στις Ρυθμίσεις → Κατηγορίες και φτιάξε ξανά το αρχείο.')) : null,
     h('div', { class: 'dlg-foot' },
-      btn('Άνοιγμα φακέλου', { icon: 'folder' }, () => POST('/api/open', { kind: 'file', path: r.file }).catch(fail)),
+      MODE === 'server' ? null : btn('Άνοιγμα φακέλου', { icon: 'folder' }, () => openFile(r)),
       h('a', { class: 'btn', href: r.url, download: r.name }, icon('download'), 'Λήψη'),
       btn('Κλείσιμο', { cls: 'primary' }, () => modal.close()))), { wide: false });
 }
@@ -252,12 +645,141 @@ function thumb(src, cls) {
   i.onerror = () => i.replaceWith(h('div', { class: 'thumb none ' + (cls || '') }, '—'));
   return i;
 }
+/**
+ * A photo big, to look at well (asked 28/11: «μεγέθυνση να τις βλέπω καλά»): the whole screen; a tap / double-click
+ * zooms ×2,5 where you tap, the wheel or two fingers zoom more, a drag moves it; ← → or a swipe for the next; Esc or
+ * × closes. items: [url | { u, title, text, cls }], o: { index, actions(item, i, redraw) → nodes }
+ */
+function lightbox(items, o) {
+  o = o || {};
+  const list = items.map((x) => (typeof x === 'string' ? { u: x } : x)).filter((x) => x && x.u);
+  if (!list.length) return;
+  let i = Math.max(0, Math.min(list.length - 1, o.index || 0)), sc = 1, tx = 0, ty = 0;
+  const img = h('img', { class: 'lb-img', alt: '', referrerpolicy: 'no-referrer', draggable: 'false' });
+  const stage = h('div', { class: 'lb-stage' }, img);
+  const count = h('span', { class: 'lb-count' });
+  const cap = h('div', { class: 'lb-cap' });
+  const acts = h('div', { class: 'lb-acts' });
+  const close = () => { root.remove(); document.removeEventListener('keydown', onKey, true); document.documentElement.classList.remove('lb-open'); if (o.onClose) o.onClose(); };
+  const apply = () => { img.style.transform = `translate(${tx}px, ${ty}px) scale(${sc})`; root.classList.toggle('zoomed', sc > 1.01); };
+  const zoomAt = (to, cx, cy) => {
+    const r = stage.getBoundingClientRect();
+    const px = cx == null ? 0 : cx - (r.left + r.width / 2), py = cy == null ? 0 : cy - (r.top + r.height / 2);
+    const k = to / sc;
+    tx = px - (px - tx) * k; ty = py - (py - ty) * k; sc = to;
+    if (sc <= 1.01) { sc = 1; tx = 0; ty = 0; }
+    apply();
+  };
+  const show = () => {
+    const it = list[i];
+    sc = 1; tx = 0; ty = 0; apply();
+    root.classList.remove('lb-err');
+    img.src = it.u;
+    count.textContent = list.length > 1 ? `${i + 1} / ${list.length}` : '';
+    clear(cap);
+    if (it.title) cap.appendChild(h('b', { class: it.cls ? 'lb-t ' + it.cls : 'lb-t' }, it.title));
+    if (it.text) cap.appendChild(h('span', null, it.text));
+    clear(acts);
+    if (o.actions) add(acts, o.actions(it, i, show));
+    acts.appendChild(h('button', { type: 'button', class: 'btn sm ghost lb-orig', onclick: () => App.openUrl(it.u) }, 'Πρωτότυπο'));
+    prevB.hidden = nextB.hidden = list.length < 2;
+  };
+  const go = (d) => { if (list.length < 2) return; i = (i + d + list.length) % list.length; show(); };
+  img.onerror = () => root.classList.add('lb-err');
+  const prevB = h('button', { type: 'button', class: 'lb-nav lb-prev', 'aria-label': 'Προηγούμενη', onclick: (e) => { e.stopPropagation(); go(-1); } }, '‹');
+  const nextB = h('button', { type: 'button', class: 'lb-nav lb-next', 'aria-label': 'Επόμενη', onclick: (e) => { e.stopPropagation(); go(1); } }, '›');
+  const root = h('div', { class: 'lb', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Φωτογραφία' },
+    h('div', { class: 'lb-top' }, count, h('span', { class: 'lb-hint' }, 'πάτα για μεγέθυνση · σύρε για την επόμενη'),
+      h('button', { type: 'button', class: 'lb-x', 'aria-label': 'Κλείσιμο', onclick: close }, '×')),
+    stage, prevB, nextB, h('div', { class: 'lb-err-msg' }, 'Η φωτογραφία δεν φορτώνει από το κατάστημα (μπορεί να έχει αφαιρεθεί).'),
+    h('div', { class: 'lb-foot' }, cap, acts));
+  // touch / mouse: a tap zooms, a drag moves (zoomed) or changes photo (not zoomed), two fingers pinch
+  const pts = new Map();
+  let start = null, pinch = null, moved = false;
+  stage.addEventListener('pointerdown', (e) => { stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = false; start = { x: e.clientX, y: e.clientY, tx, ty }; if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), sc, cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 }; } });
+  stage.addEventListener('pointermove', (e) => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && pts.size === 2) { const [a, b] = [...pts.values()]; const to = Math.max(1, Math.min(6, pinch.sc * Math.hypot(a.x - b.x, a.y - b.y) / (pinch.d || 1))); zoomAt(to, pinch.cx, pinch.cy); moved = true; return; }
+    const dx = e.clientX - start.x, dy = e.clientY - start.y;
+    if (Math.abs(dx) + Math.abs(dy) > 6) moved = true;
+    if (sc > 1) { tx = start.tx + dx; ty = start.ty + dy; apply(); } else img.style.transform = `translateX(${dx}px)`;
+  });
+  const up = (e) => {
+    if (!pts.has(e.pointerId)) return;
+    pts.delete(e.pointerId);
+    if (pinch) { if (pts.size < 2) pinch = null; return; }
+    const dx = e.clientX - start.x;
+    if (sc <= 1 && moved) { if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1); else apply(); return; }
+    if (!moved) zoomAt(sc > 1 ? 1 : 2.5, e.clientX, e.clientY);
+  };
+  stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+  stage.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(Math.max(1, Math.min(6, sc * (e.deltaY < 0 ? 1.2 : 1 / 1.2))), e.clientX, e.clientY); }, { passive: false });
+  const onKey = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+    else if (e.key === 'ArrowRight') go(1); else if (e.key === 'ArrowLeft') go(-1);
+    else if (e.key === '+' || e.key === '=') zoomAt(Math.min(6, sc * 1.5)); else if (e.key === '-') zoomAt(Math.max(1, sc / 1.5));
+  };
+  document.addEventListener('keydown', onKey, true);
+  document.documentElement.classList.add('lb-open');
+  document.body.appendChild(root);
+  show();
+  return { close, root };
+}
+/**
+ * A person's own value for a field the program proposes (28/11: «θέλω πλήρως τροποποιήσεις παντού»): brand, code,
+ * EAN, category (from the site's own list), price. → { node, value() } — value() is what POST …/decide «edited» or
+ * …/fixes/manual «value» takes; the server checks it again (EAN check digit, the category exists, sale < regular).
+ */
+const EDIT_FIELDS = { brand: 'Μάρκα', sku: 'Κωδικός (SKU)', gtin: 'EAN / GTIN', cats: 'Κατηγορία', price: 'Τιμή' };
+function fieldEditor(field, site, cur) {
+  const c = cur || {};
+  if (field === 'brand' || field === 'sku' || field === 'gtin') {
+    const inp = h('input', { type: 'text', value: c.value || '', inputmode: field === 'gtin' ? 'numeric' : null, autocomplete: 'off', style: { width: '100%' } });
+    const hint = field === 'gtin' ? '8, 12, 13 ή 14 ψηφία — ελέγχεται το ψηφίο ελέγχου.' : field === 'sku' ? 'Ο πραγματικός κωδικός (του κατασκευαστή ή του αντιπροσώπου), χωρίς κενά.' : 'Όπως τη γράφει ο κατασκευαστής.';
+    setTimeout(() => inp.focus(), 50);
+    return { node: h('div', { class: 'stack s' }, inp, h('div', { class: 'faint' }, hint)), value: () => inp.value };
+  }
+  if (field === 'price') {
+    const reg = h('input', { type: 'text', inputmode: 'decimal', value: c.regular ? String(c.regular).replace('.', ',') : '', placeholder: 'π.χ. 49,90' });
+    const sale = h('input', { type: 'text', inputmode: 'decimal', value: c.sale ? String(c.sale).replace('.', ',') : '', placeholder: 'κενό = χωρίς προσφορά' });
+    return { node: h('div', { class: 'row', style: { gap: '10px', flexWrap: 'wrap' } }, h('label', { class: 'field' }, 'Κανονική τιμή (€)', reg), h('label', { class: 'field' }, 'Τιμή προσφοράς (€)', sale)), value: () => ({ regular: reg.value, sale: sale.value }) };
+  }
+  if (field === 'cats') {
+    // the site's own categories, with a search (a category that does not exist is never written)
+    const q = h('input', { type: 'search', placeholder: 'Αναζήτηση κατηγορίας…', style: { width: '100%' } });
+    const list = h('div', { class: 'cat-pick' }, h('div', { class: 'faint' }, 'Φόρτωση…'));
+    let chosen = c.id || null, all = [];
+    const draw = () => {
+      clear(list);
+      const f = q.value.trim().toLowerCase();
+      const rows = all.filter((x) => !f || x.path.toLowerCase().includes(f)).slice(0, 80);
+      if (!rows.length) list.appendChild(h('div', { class: 'faint' }, 'Καμία κατηγορία με αυτό.'));
+      for (const x of rows) list.appendChild(h('button', { type: 'button', class: 'cat-opt' + (x.id === chosen ? ' on' : ''), onclick: () => { chosen = x.id; draw(); } }, x.path, h('span', { class: 'faint' }, ` · ${x.count || 0}`)));
+    };
+    q.addEventListener('input', draw);
+    GET('/api/categories', { site }).then((r) => { all = r || []; draw(); }).catch((e) => { clear(list).appendChild(h('div', { class: 'note crit' }, e.message)); });
+    setTimeout(() => q.focus(), 50);
+    return { node: h('div', { class: 'stack s' }, q, list), value: () => (chosen ? { id: chosen } : null) };
+  }
+  return null;
+}
 function sandboxPreview(html) {
   const f = h('iframe', { class: 'preview', sandbox: '', title: 'Προεπισκόπηση' });
   f.srcdoc = '<!doctype html><meta charset="utf-8"><style>body{font:14px/1.6 "Segoe UI",system-ui,sans-serif;color:#222;margin:14px;}h2{font-size:18px}ul{padding-left:20px}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:4px 8px}</style>' + (html || '<p style="color:#999">Χωρίς περιγραφή</p>');
   return f;
 }
-function copyText(t) { return navigator.clipboard.writeText(t).then(() => toast('Αντιγράφηκε.'), () => toast('Δεν έγινε αντιγραφή.', { err: true })); }
+function copyText(t) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(t).then(() => toast('Αντιγράφηκε.'), () => toast('Δεν έγινε αντιγραφή.', { err: true }));
+  // plain http inside the shop network: the browser has no clipboard API there, so the old way
+  const ta = h('textarea', { readOnly: true, style: { position: 'fixed', top: '0', opacity: '0' } }, t);
+  document.body.appendChild(ta); ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (_) { /* not allowed */ }
+  ta.remove();
+  toast(ok ? 'Αντιγράφηκε.' : 'Δεν έγινε αντιγραφή.', ok ? null : { err: true });
+  return Promise.resolve();
+}
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 function select(options, value, onchange, attrs) {
   const s = h('select', Object.assign({ onchange: (e) => onchange && onchange(e.target.value) }, attrs || {}), options.map((o) => (Array.isArray(o) ? h('option', { value: o[0] }, o[1]) : h('option', { value: o }, o))));
@@ -288,33 +810,62 @@ function watchJob(job, handlers) {
     if (!w) return;
     w.job = j; renderJobs();
     if (w.h.progress) w.h.progress(j);
-    if (j.status === 'running') { setTimeout(tick, 800); return; }
+    if (j.status === 'running' || j.status === 'queued') { setTimeout(tick, j.status === 'queued' ? 1500 : 800); return; }
     watching.delete(job.id); renderJobs();
-    if (j.status === 'done') { w.h.done ? w.h.done(j.result, j) : toast(j.label + ': ολοκληρώθηκε.'); }
-    else if (j.status === 'cancelled') toast(j.label + ': σταμάτησε.');
-    else { if (w.h.error) w.h.error(j.error); else toast(j.label + ': ' + j.error, { err: true }); }
+    // a job of the shops' computers ends as «completed» (the program's own as «done»): both are a success
+    if (j.status === 'done' || j.status === 'completed') { w.h.done ? w.h.done(j.result, j) : (j.auto ? null : toast(j.label + ': ολοκληρώθηκε.' + resultNote(j.result))); }
+    else if (j.status === 'cancelled') { if (!j.auto) toast(j.label + ': σταμάτησε.'); }
+    else { const msg = j.error || 'δεν ολοκληρώθηκε'; if (w.h.error) w.h.error(msg); else toast(j.label + ': ' + msg, { err: true }); }
     if (w.h.always) w.h.always(j);
   };
   setTimeout(tick, 500);
 }
+/** A few words about what a finished job brought (the research on the internet, a shop of the price research). */
+function resultNote(r) {
+  if (!r || typeof r !== 'object') return '';
+  if (r.products != null && r.withCode != null) return ` ${fmt.num(r.products)} προϊόντα, το ίδιο προϊόν βρέθηκε σε άλλα καταστήματα για ${fmt.num(r.withCode)}.`;
+  if (r.offers != null) return ` ${fmt.num(r.offers)} τιμές.`;
+  return '';
+}
 function renderJobs() {
   const box = $('#jobs');
   clear(box);
-  for (const { job } of watching.values()) {
+  try { renderNav(parseHash().view); } catch (_) { /* before start */ }
+  for (const w of watching.values()) {
+    const job = w.job;
     const pct = job.total ? Math.min(100, Math.round(job.done / job.total * 100)) : 0;
-    box.appendChild(h('div', { class: 'jobcard' },
-      h('div', { class: 'row', style: { justifyContent: 'space-between' } }, h('b', null, job.label), h('button', { class: 'x', style: { color: 'inherit', padding: '2px' }, title: 'Διακοπή', onclick: () => POST('/api/jobs/cancel', { id: job.id }) }, icon('x'))),
-      h('div', { class: 'progress' + (job.total ? '' : ' indet') }, h('i', { style: { width: pct + '%' } })),
-      h('div', { class: 'msg', title: job.msg }, job.total ? `${job.done}/${job.total} · ${job.msg}` : job.msg)));
+    const stopping = job.cancelling || w.stopping;
+    const queued = job.status === 'queued';
+    // (30/11 «πότε θα τελειώσει ένα task, έγκυρα») the time left from the job's OWN pace since it started — shown only
+    // after a minute and 2% done (before that a guess would only mislead), as a clock time too
+    const ran = job.startedAt ? Date.now() - Number(job.startedAt) : 0;
+    const left = !queued && job.total > job.done && job.done > 0 && ran > 60000 && job.done / job.total >= 0.02 ? (ran / job.done) * (job.total - job.done) : null;
+    const etaTxt = left == null ? '' : ` · ~${left < 3600000 ? Math.max(1, Math.round(left / 60000)) + '′' : (Math.round(left / 360000) / 10).toString().replace('.', ',') + ' ώρ.'} ακόμα (${new Date(Date.now() + left).toLocaleTimeString('el-GR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })})`;
+    // stopping shows at once, before the program answers: the button never looks dead
+    const stop = () => { if (w.stopping) return; w.stopping = true; renderJobs(); POST('/api/jobs/cancel', { id: job.id }).then((j) => { if (j && watching.has(job.id)) { watching.get(job.id).job = j; renderJobs(); } }).catch(() => { w.stopping = false; renderJobs(); }); };
+    box.appendChild(h('div', { class: 'jobcard' + (stopping ? ' stopping' : '') + (queued ? ' queued' : '') },
+      h('div', { class: 'row', style: { justifyContent: 'space-between' } }, h('b', null, job.label || 'Εργασία'),
+        stopping ? h('span', { class: 'jobstate' }, 'σταματάει…') : h('button', { class: 'x', style: { color: 'inherit', padding: '2px' }, title: queued ? 'Να μη γίνει' : 'Διακοπή', 'aria-label': 'Διακοπή: ' + job.label, onclick: stop }, icon('x'))),
+      queued ? null : h('div', { class: 'progress' + (job.total && !stopping ? '' : ' indet') }, h('i', { style: { width: pct + '%' } })),
+      h('div', { class: 'msg', title: job.msg || '' }, stopping ? 'Σταματάει: ό,τι διαβάστηκε ως τώρα μένει.' : job.total ? `${fmt.num(job.done || 0)}/${fmt.num(job.total)}` + etaTxt + (job.msg ? ' · ' + job.msg : '') : job.msg || (queued ? 'Περιμένει σειρά…' : 'Ξεκινάει…'))));
   }
 }
 
 /** Report buttons: the interactive page opens in a Chrome tab; Excel for exports. */
 function reportButtons(kind, params, label) {
-  const run = (format) => POST('/api/report', Object.assign({ kind, format, open: true }, params || {})).then((r) => {
-    if (format === 'html') toast(`Η σελίδα άνοιξε σε καρτέλα του browser (${fmt.plural(r.rows, 'γραμμή', 'γραμμές')}).`, { ms: 9000, action: { label: 'Δεν άνοιξε; Πάτα εδώ', fn: () => { const w = window.open(r.view, '_blank', 'noopener'); if (!w) POST('/api/open', { kind: 'url', url: r.view }); } } });
-    else toast(`Το Excel άνοιξε (${fmt.plural(r.rows, 'γραμμή', 'γραμμές')}).`, { action: { label: 'Φάκελος', fn: () => POST('/api/open', { kind: 'file', path: r.file }) } });
-  }).catch(fail);
+  const run = (format) => {
+    // server mode: the tab opens now (on the click), the page goes into it when ready — no popup blocker
+    const win = MODE === 'server' && format === 'html' ? window.open('about:blank', '_blank') : null;
+    return POST('/api/report', Object.assign({ kind, format, open: MODE !== 'server' }, params || {})).then((r) => {
+      if (MODE === 'server') {
+        if (format === 'html') { if (win) { win.opener = null; win.location.href = r.view; } else window.open(r.view, '_blank', 'noopener'); toast(`Η σελίδα άνοιξε σε νέα καρτέλα (${fmt.plural(r.rows, 'γραμμή', 'γραμμές')}).`); }
+        else { openFile(r); toast(`Το Excel κατεβαίνει (${fmt.plural(r.rows, 'γραμμή', 'γραμμές')}).`); }
+        return;
+      }
+      if (format === 'html') toast(`Η σελίδα άνοιξε σε καρτέλα του browser (${fmt.plural(r.rows, 'γραμμή', 'γραμμές')}).`, { ms: 9000, action: { label: 'Δεν άνοιξε; Πάτα εδώ', fn: () => { const w = window.open(r.view, '_blank', 'noopener'); if (!w) App.openUrl(r.view); } } });
+      else toast(`Το Excel άνοιξε (${fmt.plural(r.rows, 'γραμμή', 'γραμμές')}).`, { action: { label: 'Φάκελος', fn: () => openFile(r) } });
+    }).catch((e) => { if (win) win.close(); fail(e); });
+  };
   return h('div', { class: 'repbtns', role: 'group' },
     h('button', { type: 'button', class: 'main', title: (label && label !== 'Λήψη' && label !== 'Λίστα' ? label + ': ' : '') + 'ανοίγει σε καρτέλα του Chrome, με φωτογραφίες, φίλτρα, αναζήτηση και λεπτομέρειες', onclick: () => run('html') }, icon('ext'), 'Άνοιγμα σελίδας'),
     h('button', { type: 'button', title: 'Excel με μορφοποίηση, φίλτρα και συνδέσμους (για εξαγωγή)', onclick: () => run('xlsx') }, 'Excel'));
@@ -339,8 +890,8 @@ function startSync(sites, full) {
 
 // ---------- router & shell ----------
 const NAV = [
-  ['today', 'Σήμερα', 'today'], ['products', 'Προϊόντα', 'products'], ['checks', 'Έλεγχοι καταλόγου', 'checks'], ['new', 'Νέα προϊόντα', 'new'],
-  ['suppliers', 'Αντιπρόσωποι', 'suppliers'], ['market', 'Τιμές αγοράς', 'market'], ['settings', 'Ρυθμίσεις', 'settings'],
+  ['today', 'Σήμερα', 'today'], ['work', 'Κέντρο εργασιών', 'sync'], ['flow', 'Ροή εργασίας', 'bolt'], ['fixes', 'Διορθώσεις', 'fixes'], ['products', 'Προϊόντα', 'products'], ['checks', 'Έλεγχοι καταλόγου', 'checks'], ['health', 'Υγεία καταλόγου', 'checks'], ['new', 'Νέα προϊόντα', 'new'],
+  ['suppliers', 'Αντιπρόσωποι', 'suppliers'], ['market', 'Τιμές αγοράς', 'market'], ['sites', 'Κατανόηση Καταστημάτων', 'search'], ['learn', 'Ακρίβεια & εκμάθηση', 'check'], ['ai', 'AI: μίλα, τι κάνει & βρίσκει', 'bolt'], ['extai', 'Εξωτερικό AI', 'copy'], ['settings', 'Ρυθμίσεις', 'settings'],
 ];
 function parseHash() {
   const raw = location.hash.replace(/^#\/?/, '');
@@ -352,28 +903,136 @@ function go(view, params) {
   const target = '#/' + view + (qs ? '?' + qs : '');
   if (location.hash === target) App.route(); else location.hash = target;
 }
+// phone: the four screens used most, at the bottom; everything else in the menu sheet (the sidebar)
+const TABS = ['today', 'work', 'fixes', 'flow'];
+const SHORT = { today: 'Σήμερα', work: 'Εργασίες', flow: 'Ροή', fixes: 'Διορθώσεις', market: 'Τιμές', products: 'Προϊόντα' };
+// the menu in four parts, by the kind of work (audit 23/11, phase 4) — every screen is still there
+const GROUPS = [
+  ['Σήμερα', ['today']],
+  ['Εργασίες & Προϊόντα', ['work', 'flow', 'fixes', 'products', 'sites', 'checks', 'health', 'new']],
+  ['Αγορά', ['market', 'learn', 'suppliers', 'ai', 'extai']],
+  ['Σύστημα', ['system', 'settings']],
+];
 function renderNav(active) {
   const nav = clear($('#nav'));
-  for (const [id, label, ic] of NAV) {
-    const b = App.badges[id];
-    nav.appendChild(h('a', { class: 'nav-item', href: '#/' + id, 'aria-current': id === active ? 'page' : null }, icon(ic), h('span', null, label), b ? h('span', { class: 'badge ' + (b.cls || '') }, b.n) : null));
+  const { params } = parseHash();
+  // «Σύστημα» is the computers / AI / health / events page of the settings (server, administrator)
+  const sysOn = MODE === 'server' && App.me && App.me.role === 'admin';
+  const here = active === 'settings' && params.tab === 'workers' ? 'system' : active;
+  for (const [title, ids] of GROUPS) {
+    const items = ids.filter((id) => id !== 'system' || sysOn);
+    if (!items.length) continue;
+    if (title !== 'Σήμερα') nav.appendChild(h('div', { class: 'nav-group' }, title));
+    for (const id of items) {
+      if (id === 'system') { nav.appendChild(h('a', { class: 'nav-item', href: '#/settings?tab=workers', 'aria-current': here === 'system' ? 'page' : null }, icon('shield'), h('span', null, 'Υπολογιστές, AI, υγεία'))); continue; }
+      const it = NAV.find((x) => x[0] === id);
+      if (!it) continue;
+      const b = App.badges[id];
+      nav.appendChild(h('a', { class: 'nav-item', href: '#/' + id, 'aria-current': id === here ? 'page' : null }, icon(it[2]), h('span', null, it[1]), b ? h('span', { class: 'badge ' + (b.cls || '') }, b.n) : null));
+    }
+  }
+  const tb = $('#tabbar');
+  if (tb) {
+    clear(tb);
+    for (const id of TABS) {
+      const item = NAV.find((x) => x[0] === id);
+      const b = App.badges[id];
+      tb.appendChild(h('a', { href: '#/' + id, 'aria-current': id === active ? 'page' : null }, h('span', { class: 'ic' }, icon(item[2]), b ? h('span', { class: 'badge ' + (b.cls || '') }, b.n) : null), h('span', null, SHORT[id])));
+    }
+    const other = NAV.filter(([id]) => !TABS.includes(id)).some(([id]) => id === active);
+    const moreBadge = NAV.filter(([id]) => !TABS.includes(id)).map(([id]) => App.badges[id]).find(Boolean);
+    tb.appendChild(h('button', { type: 'button', 'aria-current': other ? 'page' : null, 'aria-label': 'Όλο το μενού', onclick: () => menu.toggle() }, h('span', { class: 'ic' }, icon('menu'), moreBadge ? h('span', { class: 'badge dot ' + (moreBadge.cls || '') }) : null), h('span', null, 'Μενού')));
+  }
+  const mb = $('#mbar');
+  if (mb) {
+    const item = NAV.find((x) => x[0] === active) || NAV[0];
+    const running = [...watching.values()].length;
+    clear(mb).appendChild(h('div', { class: 'mbar-in' },
+      h('button', { type: 'button', class: 'x', 'aria-label': 'Μενού', onclick: () => menu.toggle() }, icon('menu')),
+      h('b', null, item[1]),
+      running ? h('button', { type: 'button', class: 'mjob', title: 'Εργασίες σε εξέλιξη', onclick: () => menu.open() }, h('i', { class: 'spin' }), String(running)) : null,
+      App.MODE === 'server' && App.state && App.state.user ? h('button', { type: 'button', class: 'mme', title: App.state.user.name, onclick: () => menu.open() }, (App.state.user.name || '?').trim().charAt(0).toUpperCase()) : null));
   }
 }
+// the sidebar as a sheet on phones
+const menu = {
+  open() { document.body.classList.add('menu-open'); },
+  close() { document.body.classList.remove('menu-open'); },
+  toggle() { document.body.classList.toggle('menu-open'); },
+};
+document.addEventListener('click', (e) => { if (e.target.matches('[data-close-menu]') || e.target.closest('#nav a')) menu.close(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') menu.close(); });
+/**
+ * How the last reading of one site went, in words: { state: ok|old|running|failed|cancelled|never, title, text, since }.
+ * Each site has its own record (a failed reading of one never hides behind the other).
+ */
+function readInfo(site) {
+  const s = (App.state && App.state.summary && App.state.summary[site]) || {};
+  const r = s.read;
+  const counts = s.syncedAt ? `${fmt.plural(s.products || 0, 'προϊόν', 'προϊόντα')}${s.variations ? ' · ' + fmt.plural(s.variations, 'παραλλαγή', 'παραλλαγές') : ''}` : '';
+  const dur = (sec) => (sec >= 90 ? `${Math.round(sec / 60)} λεπτά` : sec ? `${sec} δευτ.` : '');
+  const kept = s.syncedAt ? ` Ισχύουν τα στοιχεία της ${fmt.dateTime(s.syncedAt)} (${counts}).` : ' Δεν υπάρχουν ακόμα στοιχεία.';
+  if (r && r.state === 'running') return { state: 'running', title: 'Διαβάζεται τώρα', text: (r.full ? 'Πλήρης ανάγνωση' : 'Ανάγνωση αλλαγών') + ` — ξεκίνησε ${fmt.ago(r.startedAt)}.` + (s.syncedAt ? kept : ''), counts };
+  if (r && r.state === 'failed') return { state: 'failed', title: 'Η ανάγνωση απέτυχε', text: `${fmt.ago(r.endedAt)}: ${r.error || 'άγνωστο σφάλμα'}` + kept, counts };
+  if (r && r.state === 'cancelled') return { state: 'cancelled', title: 'Η ανάγνωση σταμάτησε', text: `${fmt.ago(r.endedAt)}, πριν τελειώσει.` + kept, counts };
+  if (!s.syncedAt) return { state: 'never', title: 'Δεν έχει διαβαστεί', text: 'Πάτα «Ανάγνωση» για να διαβαστούν τα προϊόντα του.', counts: '' };
+  const old = (Date.now() - new Date(s.syncedAt).getTime()) / 36e5 > 36;
+  const how = r && r.state === 'ok' ? (r.mode === 'full' ? 'ολόκληρος ο κατάλογος' : 'μόνο ό,τι άλλαξε') + (dur(r.seconds) ? ', σε ' + dur(r.seconds) : '') : s.source === 'csv' ? 'από αρχείο CSV' : '';
+  const whole = r && r.state === 'ok' && r.expected ? ` Το site έχει ${fmt.num(r.expected)}, διαβάστηκαν ${fmt.num(r.products)}.` : '';
+  return { state: old ? 'old' : 'ok', title: old ? 'Παλιά ανάγνωση' : 'Ολοκληρώθηκε', text: `Διαβάστηκε ${fmt.ago(s.syncedAt)}${how ? ' (' + how + ')' : ''}.` + whole, counts };
+}
+/** The two sites side by side: when each was read, how many products, whether the reading finished or failed. */
+function readsCard() {
+  const busy = (App.state.jobs || []).some((j) => j.type === 'sync');
+  return h('div', { class: 'reads', role: 'group', 'aria-label': 'Ανάγνωση των sites' }, ['sf', 'st'].map((site) => {
+    const i = readInfo(site);
+    return h('div', { class: 'read ' + i.state },
+      h('div', { class: 'read-top' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('b', null, siteName(site)), h('span', { class: 'read-state' }, i.title)),
+      i.counts ? h('div', { class: 'read-n' }, i.counts) : null,
+      h('p', null, i.text),
+      i.state === 'failed' || i.state === 'cancelled' || i.state === 'never' || i.state === 'old' ? btn(i.state === 'never' ? 'Ανάγνωση' : 'Διάβασε ξανά', { cls: 'sm', icon: 'sync', disabled: busy }, () => startSync([site])) : null);
+  }));
+}
+// (1/12) a button whose work runs shows its progress (public/js/pulse.js, loaded after this file)
+const pulseBtn = (b, id) => (App.pulse ? App.pulse.busyButton(b, id) : b);
 function renderSyncBox() {
   const box = clear($('#syncbox'));
   if (!App.state) return;
   const s = App.state.summary;
   box.appendChild(h('div', { class: 'syncbox' },
-    ['sf', 'st'].map((site) => h('div', { class: 'site' }, h('b', null, s[site].name), h('span', { title: fmt.dateTime(s[site].syncedAt) }, s[site].syncedAt ? fmt.ago(s[site].syncedAt) : 'όχι ακόμα'))),
-    App.lockInfo && App.lockInfo.pin ? btn('Κλείδωμα τώρα', { cls: 'sm block', icon: 'lock', title: 'Κλειδώνει το πρόγραμμα· ξεκλειδώνει με το PIN' }, () => POST('/api/lock').then(() => showLock()).catch(() => showLock())) : null,
-    btn('Ανάγνωση από τα sites', { cls: 'sm block', icon: 'sync', title: 'Διαβάζει μόνο ό,τι άλλαξε (δευτερόλεπτα). Μία φορά την εβδομάδα γίνεται μόνη της πλήρης ανάγνωση.' }, () => startSync()),
+    ['sf', 'st'].map((site) => { const i = readInfo(site); return h('div', { class: 'site ' + i.state, title: i.title + ' — ' + i.text }, h('b', null, h('span', { class: 'dot', 'aria-hidden': 'true' }), s[site].name), h('span', null, i.state === 'running' ? 'διαβάζεται…' : i.state === 'failed' ? 'απέτυχε' : i.state === 'cancelled' ? 'σταμάτησε' : s[site].syncedAt ? fmt.ago(s[site].syncedAt) : 'όχι ακόμα')); }),
+    MODE === 'server' && App.state.user ? h('div', { class: 'whoami' }, icon('user'), h('span', null, App.state.user.name, App.state.user.role === 'admin' ? h('small', null, ' · διαχειριστής') : null), h('button', { type: 'button', class: 'x', title: 'Αποσύνδεση', onclick: logout }, icon('logout'))) : null,
+    MODE !== 'server' && App.lockInfo && App.lockInfo.pin ? btn('Κλείδωμα τώρα', { cls: 'sm block', icon: 'lock', title: 'Κλειδώνει το πρόγραμμα· ξεκλειδώνει με το PIN' }, () => POST('/api/lock').then(() => showLock()).catch(() => showLock())) : null,
+    pulseBtn(btn('Ανάγνωση από τα sites', { cls: 'sm block', icon: 'sync', title: 'Διαβάζει μόνο ό,τι άλλαξε (δευτερόλεπτα). Μία φορά την εβδομάδα γίνεται μόνη της πλήρης ανάγνωση.' }, () => startSync()), 'sync'),
     h('button', { type: 'button', class: 'linkish', title: 'Ξαναδιαβάζει όλα τα προϊόντα και τις παραλλαγές (λίγα λεπτά)', onclick: () => startSync(null, true) }, 'πλήρης ανάγνωση')));
 }
 async function refreshState() {
-  App.state = await GET('/api/state');
+  App.state = await kept.fetch('/api/state');
+  App.me = App.state.user || null;
+  preparing.show(App.state.engine);
   renderSyncBox();
+  renderInstanceWarning();
   for (const j of App.state.jobs || []) watchJob(j, j.type === 'sync' ? { done: () => refreshState().then(() => App.route()) } : {});
   return App.state;
+}
+// after a restart the program prepares the checks for some seconds (the very first time, minutes): say what it is doing
+const preparing = {
+  el: null, timer: null,
+  show(e) {
+    clearTimeout(this.timer);
+    if (!e || e.ready) { if (this.el) { this.el.remove(); this.el = null; kept.recheck(); } return; }
+    if (!this.el) { this.el = h('div', { class: 'wakebar prep', role: 'status' }); document.body.appendChild(this.el); }
+    this.el.textContent = 'Ετοιμάζονται τα στοιχεία' + (e.step ? ': ' + e.step.replace(/…$/, '') : '') + '… οι οθόνες δείχνουν ό,τι ήταν πριν.';
+    this.timer = setTimeout(() => refreshState().catch(() => {}), 3000);
+  },
+};
+/** Local mode: the same data folder open on another PC right now (e.g. OneDrive) loses changes — say so. */
+function renderInstanceWarning() {
+  const old = $('#instwarn'); if (old) old.remove();
+  const other = (App.state && App.state.instances) || [];
+  if (!other.length) return;
+  document.body.appendChild(h('div', { id: 'instwarn', class: 'livebar warn', role: 'alert' }, icon('alert'),
+    h('span', null, `Ο ίδιος φάκελος δεδομένων είναι ανοιχτός και στον υπολογιστή «${other.map((x) => x.host).join(', ')}». Έτσι χάνονται αλλαγές. Κράτα το πρόγραμμα ανοιχτό σε έναν υπολογιστή ή χρησιμοποίησε τη λειτουργία διακομιστή (κοινή για όλους).`)));
 }
 async function refreshBadges() {
   try {
@@ -382,18 +1041,68 @@ async function refreshBadges() {
     if (d.kpi.critical) App.badges.checks = { n: d.kpi.critical, cls: 'crit' };
     else if (d.kpi.high) App.badges.checks = { n: d.kpi.high };
     if (d.kpi.drafts) App.badges.new = { n: d.kpi.drafts };
+    if (d.kpi.fixes) App.badges.fixes = { n: d.kpi.fixes, cls: 'coy' };
+    if (d.kpi.flowOpen) App.badges.flow = { n: d.kpi.flowOpen };
     renderNav(parseHash().view);
     return d;
   } catch (_) { return null; }
 }
-App.route = async function () {
+let routeSeq = 0;
+App.route = async function (opts) {
   const { view, params } = parseHash();
   const v = App.views[view] || App.views.today;
+  const quiet = !!(opts && opts.quiet); // the same screen drawn again with fresh data: nothing is closed
+  if (!quiet) menu.close();
   renderNav(view);
-  const main = clear($('#main'));
-  if (drawer.isOpen()) drawer.close();
-  try { await v.render(main, params); } catch (e) { main.appendChild(h('div', { class: 'note crit' }, e.message)); console.error(e); }
-  main.focus({ preventScroll: true });
+  live.hideBar();
+  // a fresh <main> for every screen: a screen still loading (slow call) never draws over the one opened after it
+  const main = h('main', { id: 'main', tabindex: '-1', class: 'view-' + view + (quiet ? '' : ' enter') });
+  const token = ++routeSeq;
+  if (!quiet) { kept.used.clear(); kept.routeAt = Date.now(); }
+  kept.routeToken = token;
+  // while the screen opens, what was kept is shown at once and asked again behind it
+  kept.opening = token;
+  setTimeout(() => { if (kept.opening === token) kept.opening = 0; }, 400);
+  $('#main').replaceWith(main);
+  // another screen starts from its top (the same screen with other filters stays where it is)
+  if (!quiet && kept.view !== view) window.scrollTo(0, 0);
+  kept.view = view;
+  if (!quiet) { if (drawer.isOpen()) drawer.close(); if (modal.isOpen()) modal.close(); } // a dialog of the previous screen never stays over the new one
+  try { await v.render(main, params); } catch (e) { if (!(e && e.locked)) main.appendChild(h('div', { class: 'note crit' }, e.message)); console.error(e); }
+  if (kept.opening === token) kept.opening = 0;
+  if (main.isConnected && !quiet) main.focus({ preventScroll: true });
 };
+/** The filters of a screen go into the address (without a new history step): the screen can be drawn again as it is. */
+function keep(params) {
+  const { view } = parseHash();
+  const qs = new URLSearchParams(Object.entries(params || {}).filter(([, v]) => v !== '' && v != null && v !== false)).toString();
+  const target = '#/' + view + (qs ? '?' + qs : '');
+  if (location.hash !== target) history.replaceState(null, '', target);
+}
+function setToken(t) { if (t) TOKEN = t; }
+function setGate(p) { gate = Promise.resolve(p).catch(() => {}); }
 
-Object.assign(App, { showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
+// ---------- the program's shell kept on the device (opens at once, also while the cloud program wakes up) ----------
+function shell() {
+  if (MODE !== 'server' || !('serviceWorker' in navigator) || !window.isSecureContext) return;
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+/** A new version of the program is running: fetch its files and open it (once), when nobody is in the middle of something. */
+function newVersion(v) {
+  const mine = (document.querySelector('meta[name="sfk-version"]') || {}).content || '';
+  if (!v || !mine || v === mine || mine.startsWith('__')) return;
+  let tried = ''; try { tried = sessionStorage.getItem('sfk:upd') || ''; } catch (_) { /* no storage */ }
+  if (tried === v) return;
+  try { sessionStorage.setItem('sfk:upd', v); } catch (_) { /* no storage */ }
+  const reload = () => { const go = () => { if (drawer.isOpen() || modal.isOpen() || Date.now() - lastInput < 4000) return setTimeout(go, 3000); location.reload(); }; go(); };
+  if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = reload;
+    navigator.serviceWorker.controller.postMessage({ type: 'refresh' }, [ch.port2]);
+    setTimeout(reload, 20000);
+  } else reload();
+}
+
+Object.assign(App, { summaryRow, startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
+// a tab seen again after it was hidden: what changed meanwhile, once
+document.addEventListener('visibilitychange', () => { if (!document.hidden && App.stale) { App.stale = false; refreshState().catch(() => {}); } });

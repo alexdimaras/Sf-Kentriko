@@ -7,6 +7,8 @@ const store = require('./store');
 const adrules = require('./adrules');
 const spell = require('./spell');
 const U = require('./util');
+const kinds = require('./kinds');
+const bg = require('./bg');
 
 const SEV = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 const DEFAULT_CAT = /^(uncategorized|default|xoris-katigoria|χωρις-κατηγορια|genika)$/i;
@@ -19,21 +21,46 @@ function setIgnored(checkId, keys, on) {
     if (set.size) m[checkId] = [...set]; else delete m[checkId];
     return m;
   });
-  invalidate();
+  // nothing is recalculated: the marks are laid over the results (cached), like the decisions of the fixes
 }
 
-/** How often each word appears in the titles of both shops (Greek and Latin). */
+/** How often each word appears in the titles of both shops (Greek and Latin). Kept until a catalog changes. */
+let wordMemo = null;
+function wordsFresh() { return wordMemo && wordMemo.v === catalog.bothVer() ? wordMemo.out : null; }
 function wordStats() {
+  const hit = wordsFresh();
+  if (hit) return hit;
+  const v = catalog.bothVer();
+  const out = bg.drainSync(wordsGen());
+  wordMemo = { v, out };
+  return out;
+}
+/** The same, in slices (the program keeps answering): used before the checks are built in the background. */
+async function warmWords() {
+  if (wordsFresh()) return;
+  const v = catalog.bothVer();
+  const out = await bg.drain(wordsGen());
+  wordMemo = { v, out };
+}
+/** Words kept from the last run (after a restart), valid for the catalogs loaded now. */
+function setWords(pairs) {
+  if (!pairs || !Array.isArray(pairs.freq)) return;
+  wordMemo = { v: catalog.bothVer(), out: { freq: new Map(pairs.freq), latin: new Map(pairs.latin || []) } };
+}
+function wordsForSave() { const w = wordsFresh(); return w ? { freq: [...w.freq], latin: [...w.latin] } : null; }
+function* wordsGen() {
   const freq = new Map(), latin = new Map();
   const seen = new Set();
   for (const site of catalog.SITES) {
     for (const p of catalog.load(site).products) {
       if (p.type === 'variation') continue;
+      yield;
       // the same product on both shops counts once; titles and descriptions both count
       const key = U.foldKey(p.name);
       const dup = seen.has(key); seen.add(key);
       if (dup) continue;
-      const text = p.name + ' ' + U.stripTags(String(p.short || '') + ' ' + String(p.desc || '')).slice(0, 4000);
+      // the first 4000 letters are enough: the description is opened and cut before the slow clean-up
+      const text = p.name + ' ' + U.stripTags((String(p.short || '') + ' ' + String(p.desc || '')).slice(0, 12000)).slice(0, 4000);
       for (const w of new Set(spell.plain(text).split(/[^\u0370-\u03ffA-Z]+/))) {
         if (/^[\u0391-\u03a9]{3,}$/.test(w)) freq.set(w, (freq.get(w) || 0) + 1);
         else if (/^[A-Z]{3,}$/.test(w)) latin.set(w, (latin.get(w) || 0) + 1);
@@ -58,54 +85,75 @@ function typeSuggester(site) {
     }
   }
   const learned = catalog.learnedTypes().map || {};
-  const types = new Set(catalog.learnedTypes().nouns || []);
+  const brandWords = new Set();
+  for (const k of catalog.knownBrands().keys()) for (const w of U.greekUpper(k).split(/[^A-Z0-9Α-Ω]+/)) if (w.length > 1) brandWords.add(w);
+  // the kinds learned from the titles (first word of many titles) + the shop's own kind words (lib/knowledge.js:
+  // ΔΙΑΚΡΙΤΙΚΟ is a kind although 5.11 writes it in the middle of 35 titles and so it is never «the first word»)
+  const K = require('./knowledge').terms();
+  const R = kinds.recogniser([...new Set((catalog.learnedTypes().nouns || []).concat([...K.kinds]))], catalog.categoryIndex(site), brandWords);
+  // a Greek word that may well be the kind already (ΠΕΡΙΚΝΗΜΙΔΕΣ, ΑΚΟΝΙΣΤΗΣ): no colour, no «of …», no little word
+  // (…«-ΤΗΣ» of 8 letters or more is a thing or a person — ΑΚΟΝΙΣΤΗΣ, ΤΗΛΕΠΙΕΣΟΣΤΑΤΗΣ — not «of something»)
+  const nounLike = (w) => /^[Α-Ω]{4,}$/.test(w) && !kinds.COLOUR.test(w) && !kinds.PREP.has(w) && (!kinds.GENITIVE.test(w) || (w.length >= 8 && /ΤΗΣ$/.test(w)));
   return (p) => {
+    // 1. the kind is written inside the title: it goes first, with the words that belong to it
+    //    (5.11 TACTICAL ΣΑΚΙΔΙΟ RUSH → ΣΑΚΙΔΙΟ 5.11 TACTICAL RUSH · BENELLI M4 ΗΜΙΑΥΤΟΜΑΤΗ ΚΑΡΑΜΠΙΝΑ → ΗΜΙΑΥΤΟΜΑΤΗ ΚΑΡΑΜΠΙΝΑ BENELLI M4)
+    const moved = kinds.kindFirst(p.name, R.isKind);
+    if (moved) return { fix: moved.fix, why: `Το είδος «${moved.phrase}» να πάει πρώτο`, how: 'title' };
+    // 2. proof of what it is: a trade name of one kind only (12ΒΟΛΑ, ΜΟΝΟΒΟΛΑ → ΦΥΣΙΓΓΙΑ), or its own category
+    const k = R.kindOf(p);
+    if (k.kind && k.at !== 0 && (k.how === 'compound' || k.how === 'category')) return { fix: k.kind + ' ' + U.collapse(p.name), why: `Είδος «${k.kind}»: ${k.proof}`, how: k.how, kind: k.kind };
+    const ws = kinds.words(p.name);
+    // 2b. a foreign word the shop names in its own way (PATCH → ΔΙΑΚΡΙΤΙΚΟ): its rule, said with its source
+    const fw = ws.find((w) => K.foreign.has(w.replace(/[^A-Z]/g, '')));
+    if (fw && !ws.some((w) => R.isKind(w))) { const f = K.foreign.get(fw.replace(/[^A-Z]/g, '')); return { fix: f.to + ' ' + U.collapse(p.name), why: `Είδος «${f.to}»: «${fw}» στη γλώσσα του καταστήματος (${f.source})`, how: 'term', kind: f.to }; }
+    // 3. no proof: what similar products are called — a suggestion to check, never a certainty. Not when the title
+    // already has a Greek word that may be its kind (it is not put aside for another one: 101 of 531 such proposals on
+    // the real catalog, 24/11 — ΠΕΡΙΚΝΗΜΙΔΕΣ → «ΓΙΛΕΚΟ»), never a second kind word, and only from enough products:
+    // 5 or more of the category starting with a Greek word, 60% of them with the same one (one product of «5.11
+    // TACTICAL» named all 35 of its patches «ΣΗΜΑ»)
+    if (ws.some((w) => R.isKind(w) || nounLike(w))) return { fix: '', why: 'Ο τίτλος έχει ήδη ελληνική λέξη για το είδος· καμία άλλη από «παρόμοια προϊόντα» (γράψε το είδος μπροστά, αν χρειάζεται)', how: '' };
     const words = U.greekUpper(p.name).split(' ');
-    // a type word later in the title: move it to the front (5.11 TACTICAL ΣΑΚΙΔΙΟ → ΣΑΚΙΔΙΟ 5.11 TACTICAL)
-    const inside = words.findIndex((w, i) => i > 0 && types.has(w));
-    if (inside > 0) return { fix: [words[inside]].concat(words.slice(0, inside), words.slice(inside + 1)).join(' '), why: `Το είδος «${words[inside]}» να πάει πρώτο` };
-    // most common type of the product's deepest category
     let best = '', bn = 0;
     for (const id of p.cats) {
       const m = byCat.get(id);
       if (!m) continue;
       let tot = 0; for (const n of m.values()) tot += n;
-      for (const [w, n] of m) if (n > bn && n / tot >= 0.5) { bn = n; best = w; }
+      if (tot < 5) continue;
+      for (const [w, n] of m) if (n > bn && n >= 3 && n / tot >= 0.6) { bn = n; best = w; }
     }
     if (!best) {
       const votes = new Map();
-      for (const w of words) { const l = learned[w.replace(/[^A-Z]/g, '')]; if (l) votes.set(l.type, (votes.get(l.type) || 0) + l.share); }
+      // (a foreign word that goes with one kind in many of our titles: SHORTS → ΒΕΡΜΟΥΔΑ in 11 of 14 — not a word seen
+      // with a kind a few times: TRACER (a model of jackets, and a brand of power banks), TOURNIQUET (in «ΘΗΚΗ TOURNIQUET»))
+      for (const w of words) { const l = learned[w.replace(/[^A-Z]/g, '')]; if (l && l.n >= 10 && l.share >= 0.75) votes.set(l.type, (votes.get(l.type) || 0) + l.share); }
       for (const [t, v] of votes) if (v > bn) { bn = v; best = t; }
     }
-    return best ? { fix: best + ' ' + U.collapse(p.name), why: `Πρόταση: «${best}» πρώτο (από παρόμοια προϊόντα)` } : { fix: '', why: 'Δεν βρέθηκε πρόταση — γράψε το είδος μπροστά' };
+    if (best) { const sp = spell.check(best, wordStats().freq); if (sp && sp.fix) best = sp.fix; }
+    // (a person said «no» to this word for products of this category twice: it is not proposed from «similar» again)
+    if (best && (require('./knowledge').refusedIn(p.cats).get(best) || 0) >= 2) return { fix: '', why: `Η λέξη «${best}» απορρίφθηκε για παρόμοια προϊόντα: γράψε το είδος μπροστά`, how: '', refused: best };
+    return best ? { fix: best + ' ' + U.collapse(p.name), why: `Πρόταση: «${best}» πρώτο (έτσι λέγονται παρόμοια προϊόντα — έλεγξέ το)`, how: 'similar' } : { fix: '', why: 'Δεν βρέθηκε πρόταση — γράψε το είδος μπροστά', how: '' };
   };
 }
 
-function run() {
+function* runGen() {
   const s = settings.all();
   const names = { sf: s.sites.sf.name, st: s.sites.st.name };
   const checks = [];
   const L = catalog.links();
   const brands = new Set([...catalog.knownBrands().keys()].map((k) => k.replace(/[^A-Z0-9]/g, '')));
-  const ign = ignored();
   const { freq, latin } = wordStats();
   const dict = spell.dict();
   const latinCommon = new Set([...latin].filter(([, n]) => n >= 3).map(([w]) => w));
   for (const b of brands) latinCommon.add(b);
-  const add = (c) => {
-    const skip = new Set(ign[c.id] || []);
-    const before = c.items.length;
-    if (skip.size) c.items = c.items.filter((i) => !skip.has(i.site + ':' + i.id));
-    c.ignoredCount = before - c.items.length;
-    if (c.items.length || c.ignoredCount) checks.push(c);
-  };
+  // every item is kept here; the "ignore" marks are laid over the result afterwards (cached)
+  const add = (c) => { if (c.items.length) checks.push(c); };
 
   for (const site of catalog.SITES) {
     const c = catalog.load(site);
     if (!c.syncedAt) continue;
     const other = site === 'sf' ? 'st' : 'sf';
     const all = c.products;
-    const main = all.filter((p) => p.type !== 'variation' && p.status !== 'draft' && p.status !== 'private');
+    let main = all.filter((p) => p.type !== 'variation' && p.status !== 'draft' && p.status !== 'private');
     const byId = new Map(all.map((p) => [p.id, p]));
     const oById = new Map(catalog.load(other).products.map((p) => [p.id, p]));
     const map = site === 'sf' ? L.sfToSt : L.stToSf;
@@ -117,6 +165,7 @@ function run() {
     if (site === 'st') {
       const lv = { banned: [], google: [], caution: [], meta18: [] };
       for (const p of main) {
+        yield;
         const oid = map.get(p.id);
         const r = catalog.adStatus(site, p, oid ? oById.get(oid) : null, other);
         if (lv[r.level]) lv[r.level].push(item(p, { why: r.why }));
@@ -127,6 +176,8 @@ function run() {
       add({ id: 'st-ads-meta18', site, severity: 'info', title: 'Στο Meta μόνο με στόχευση 18+', help: 'Θήκες όπλων, θήκες γεμιστήρων, αορτήρες: επιτρέπονται, αλλά οι διαφημίσεις στο Facebook/Instagram πρέπει να στοχεύουν 18+.', items: lv.meta18 });
     }
 
+    // what is not allowed on the ads site only gets "take it off": no other check or fix is asked for it
+    if (site === 'st') { const banned = catalog.bannedOnAds(); main = main.filter((p) => !banned.has(p.id)); }
     add({ id: site + '-noimg', site, severity: 'high', title: 'Χωρίς φωτογραφία', help: 'Προϊόντα χωρίς φωτογραφία σχεδόν δεν πουλάνε και απορρίπτονται από Google Shopping / Meta.', items: main.filter((p) => !p.images.length).map((p) => item(p)) });
     const noPrice = main.filter((p) => !(p.price > 0));
     const weaponNoPrice = [], realNoPrice = [];
@@ -146,10 +197,18 @@ function run() {
     add({ id: site + '-nobrand', site, severity: 'low', title: 'Χωρίς μάρκα', help: 'Η μάρκα βοηθάει στα φίλτρα, στο Google και στη σύνδεση με αντιπρόσωπο.', items: main.filter((p) => !p.brand).map((p) => item(p)) });
 
     // Titles
-    const mixed = [], suspect = [], caps = [], accents = [], spaces = [], long = [], typos = [], typeFirst = [];
+    const mixed = [], suspect = [], caps = [], accents = [], spaces = [], long = [], typos = [], typeFirst = [], broken = [], codeTitle = [];
     const suggestType = typeSuggester(site);
+    // (the same context as the proposals: a code of another product that is in 2+ of our titles is a model — XQ35)
+    const codeCtx = { codes: catalogCodes(), brands: new Set([...catalog.knownBrands().keys()].map((k) => k.replace(/[^A-Z0-9]/g, ''))), titleTok: titleTokens() };
+    const mk = require('./market');
+    const colourBad = [];
+    yield;
     for (const p of main) {
+      yield;
       const name = p.name;
+      const rep = U.repairEntities(name);
+      if (rep) broken.push(item(p, { fix: U.capsTitle(rep), why: 'Χάθηκε ένα «&» ή άλλο σύμβολο όταν γράφτηκε ο τίτλος στο site' }));
       const fm = U.fixMixedScript(name, latinCommon, dict, freq);
       if (fm.changed) mixed.push(item(p, { fix: U.capsTitle(fm.text), why: 'Ελληνικά και λατινικά γράμματα μαζί' }));
       if (fm.suspects.length) {
@@ -161,6 +220,8 @@ function run() {
       else if (!fm.changed && /[ΆΈΉΊΌΎΏ]/.test(name)) accents.push(item(p, { fix: U.capsTitle(name) }));
       if (/\s{2,}/.test(name) || name !== name.trim() || /​/.test(name)) spaces.push(item(p, { fix: U.collapse(name.replace(/​/g, '')) }));
       if (name.length > s.longTitle) long.push(item(p, { why: name.length + ' χαρακτήρες' }));
+      const inTitle = codesInTitle(name, p, codeCtx);
+      if (inTitle.length) codeTitle.push(item(p, { why: 'κωδικός: ' + inTitle.join(', '), fix: U.collapse(name.split(/\s+/).filter((w) => !inTitle.includes(w)).join(' ')) }));
       // spelling
       const base = U.capsTitle(fm.changed ? fm.text : name);
       const fixes = [];
@@ -174,28 +235,42 @@ function run() {
         const t = base.split(' ').map((tok) => tok.replace(/[Ͱ-Ͽ]+/g, (m) => { const hit = fixes.find(([a]) => a === m); return hit ? hit[1] : m; })).join(' ');
         typos.push(item(p, { why: fixes.map(([a, b, alts]) => `${a} → ${b}` + (alts.length ? ` (ή ${alts.join(', ')})` : '')).join(' · '), fix: t }));
       }
-      // type first
-      const first = U.greekUpper(name).split(' ')[0] || '';
-      if (first && !/[Ͱ-Ͽ]/.test(first) && /[Ͱ-Ͽ]/.test(U.greekUpper(name)) === true) {
-        const sug = suggestType(p);
-        typeFirst.push(item(p, { why: sug.why, fix: sug.fix }));
-      } else if (first && !/[Ͱ-Ͽ]/.test(first)) {
+      // the colour of the title and the colour the product has (its attribute, or its variations) must agree
+      {
+        // (not the brand's words — TASMANIAN TIGER — nor a kind of sight — RED DOT / GREEN DOT —, nor a RAL code)
+        const brandW = new Set(U.foldKey(p.brand || '').split(/[^A-Z0-9Α-Ω]+/).filter(Boolean));
+        const plain = U.foldKey(name).replace(/\b(RED|GREEN)\s+DOT\b/g, ' ').replace(/\bRAL\b/g, ' ').replace(/\bTASMANIAN\s+TIGER\b/g, ' ').split(/\s+/).filter((w) => !brandW.has(w)).join(' ');
+        const tc = mk.coloursOf(plain);
+        if (tc.size) {
+          const attr = (p.attrs || []).find((a) => /χρωμ|χρώμ|colou?r/i.test(a.name || ''));
+          const terms = attr ? (attr.terms || []) : [];
+          const ac = new Set(terms.flatMap((t) => [...mk.coloursOf(t)]));
+          if (attr && !attr.variation && ac.size && ![...tc].some((c) => ac.has(c))) colourBad.push(item(p, { why: `τίτλος: ${[...tc].join(', ')} · ιδιότητα χρώματος: ${terms.join(', ')}` }));
+          else if (attr && attr.variation && terms.length > 1 && ac.size > 1) colourBad.push(item(p, { why: `ο τίτλος γράφει ${[...tc].join(', ')}, αλλά το προϊόν έχει χρώματα-παραλλαγές: ${terms.slice(0, 6).join(', ')}` }));
+        }
+      }
+      // type first (also «12ΒΟΛΑ FEDERAL…»: a trade name, not the kind)
+      if (kinds.startsWithoutKind(name)) {
         const sug = suggestType(p);
         typeFirst.push(item(p, { why: sug.why, fix: sug.fix }));
       }
     }
     const nameFix = { kind: 'name', label: 'Αρχείο διόρθωσης τίτλων' };
+    add({ id: site + '-broken', site, severity: 'high', title: 'Τίτλοι με σπασμένους χαρακτήρες', help: 'Π.χ. «Hamp;N» αντί για «H&N»: το «&» χάθηκε όταν γράφτηκε ή εισάχθηκε το προϊόν στο site, και έμεινε το υπόλοιπο του κωδικού του («amp;»). Έτσι το βλέπει και ο πελάτης και το Google· η μάρκα δεν αναγνωρίζεται.', items: broken, fix: nameFix });
     add({ id: site + '-mixed', site, severity: 'high', title: 'Τίτλοι με ελληνικά και λατινικά γράμματα μαζί', help: 'Π.χ. «ΔΙXΤΥ» με λατινικό X ή «ΣΟΥΓΙAΣ» με λατινικό A. Ο πελάτης που ψάχνει τη λέξη δεν βρίσκει το προϊόν, ούτε στο site ούτε στο Google.', items: mixed, fix: nameFix });
     add({ id: site + '-typos', site, severity: 'medium', title: 'Πιθανά ορθογραφικά λάθη στον τίτλο', help: 'Λέξεις που δεν υπάρχουν αλλού στον κατάλογο και μοιάζουν με γνωστή λέξη (π.χ. ΠΙΙΣΤΟΛΙ → ΠΙΣΤΟΛΙ). Έλεγξε πριν το ανεβάσεις.', items: typos, fix: nameFix });
     add({ id: site + '-suspect', site, severity: 'medium', title: 'Ελληνικές λέξεις γραμμένες με λατινικά', help: 'Π.χ. «KONTAKIA» αντί «ΚΟΝΤΑΚΙΑ». Εμφανίζονται μόνο λέξεις που υπάρχουν στα ελληνικά κείμενα του καταστήματος.', items: suspect, fix: nameFix });
     add({ id: site + '-typefirst', site, severity: 'medium', title: 'Ο τίτλος δεν ξεκινά με το είδος', help: 'Το πρότυπο είναι ΕΙΔΟΣ ΜΑΡΚΑ ΜΟΝΤΕΛΟ. Ο πελάτης ψάχνει «σακίδιο», όχι μόνο τη μάρκα. Η πρόταση βγαίνει από παρόμοια προϊόντα — έλεγξέ την.', items: typeFirst, fix: nameFix });
+    add({ id: site + '-codetitle', site, severity: 'medium', title: 'Κωδικός μέσα στον τίτλο', help: 'Ο κωδικός (SKU / κωδικός κατασκευαστή) μένει στο πεδίο κωδικού: ο τίτλος είναι ΕΙΔΟΣ ΜΑΡΚΑ ΜΟΝΤΕΛΟ [ΧΡΩΜΑ]. Όταν ο κωδικός είναι το ίδιο το όνομα του μοντέλου (π.χ. MH40PRO) μένει.', items: codeTitle, fix: nameFix });
     add({ id: site + '-caps', site, severity: 'low', title: 'Τίτλοι με μικρά γράμματα', help: 'Το πρότυπο είναι όλα κεφαλαία χωρίς τόνους. Κωδικοί και μονάδες με αριθμούς (9x19, 400g) μένουν όπως είναι.', items: caps, fix: nameFix });
     add({ id: site + '-accents', site, severity: 'low', title: 'Κεφαλαία με τόνους', help: 'Στα κεφαλαία δεν μπαίνουν τόνοι.', items: accents, fix: nameFix });
     add({ id: site + '-spaces', site, severity: 'low', title: 'Διπλά ή κρυφά κενά στον τίτλο', help: '', items: spaces, fix: nameFix });
+    add({ id: site + '-colour', site, severity: 'medium', title: 'Το χρώμα του τίτλου δεν συμφωνεί με το χρώμα του προϊόντος', help: 'Ο τίτλος λέει ένα χρώμα και η ιδιότητα «Χρώμα» άλλο (ή το προϊόν έχει πολλά χρώματα ως παραλλαγές). Ο πελάτης και το Google βλέπουν αντιφατικά στοιχεία: διόρθωσε το ένα από τα δύο.', items: colourBad });
     add({ id: site + '-long', site, severity: 'info', title: 'Πολύ μεγάλοι τίτλοι', help: 'Το Google κόβει τους τίτλους μετά τους ~70 χαρακτήρες.', items: long });
 
     // Duplicates (variations of one product may share codes; only whole products count)
     const byTitle = new Map(), bySku = new Map();
+    yield;
     for (const p of main) {
       const k = U.foldKey(p.name);
       if (!byTitle.has(k)) byTitle.set(k, []);
@@ -208,6 +283,7 @@ function run() {
     add({ id: site + '-duptitle', site, severity: 'medium', title: 'Διπλά προϊόντα (ίδιος τίτλος)', help: 'Το ίδιο προϊόν δύο φορές μοιράζει τις πωλήσεις και μπερδεύει το Google.', items: dupT });
     add({ id: site + '-dupsku', site, severity: 'medium', title: 'Ίδιος κωδικός σε διαφορετικά προϊόντα', help: 'Το WooCommerce και οι τιμοκατάλογοι χρειάζονται μοναδικό κωδικό ανά προϊόν.', items: dupS });
     void byId;
+    yield;
   }
 
   // Cross-site
@@ -215,9 +291,11 @@ function run() {
   if (sfc.syncedAt && stc.syncedAt) {
     const stById = new Map(stc.products.map((p) => [p.id, p]));
     const master = s.master === 'st' ? 'st' : 'sf';
+    const bannedSt = catalog.bannedOnAds();
     const diff = [], zero = [], missing = [], onlySt = [];
     for (const p of sfc.products) {
       if (p.type === 'variation' || p.status === 'draft' || p.status === 'private') continue;
+      yield;
       const oid = L.sfToSt.get(p.id);
       if (!oid) {
         const r = catalog.adStatus('sf', p, null, null);
@@ -225,7 +303,7 @@ function run() {
         continue;
       }
       const o = stById.get(oid);
-      if (!o) continue;
+      if (!o || bannedSt.has(oid)) continue;
       const src = master === 'sf' ? p : o, dst = master === 'sf' ? o : p;
       if (!(src.price > 0) || !(dst.price > 0)) {
         if (src.price > 0 || dst.price > 0) zero.push({ site: master === 'sf' ? 'st' : 'sf', id: dst.id, name: p.name, sku: p.sku, img: p.thumb || p.images[0] || '', price: dst.price, url: dst.url, why: `${names.sf}: ${p.price > 0 ? U.money(p.price) : 'χωρίς τιμή'} · ${names.st}: ${o.price > 0 ? U.money(o.price) : 'χωρίς τιμή'}` });
@@ -237,7 +315,7 @@ function run() {
       }
     }
     for (const p of stc.products) {
-      if (p.type === 'variation' || p.status === 'draft') continue;
+      if (p.type === 'variation' || p.status === 'draft' || bannedSt.has(p.id)) continue;
       if (!L.stToSf.has(p.id)) onlySt.push({ site: 'st', id: p.id, name: p.name, sku: p.sku, price: p.price, img: p.thumb || p.images[0] || '', url: p.url });
     }
     if (s.priceSync !== 'info') add({ id: 'x-price', site: master === 'sf' ? 'st' : 'sf', severity: 'high', title: 'Διαφορετική τιμή στα δύο sites', help: `Σωστή είναι η τιμή του ${names[master]}. Το αρχείο διορθώνει το άλλο site (και τα μεγέθη των μεταβλητών προϊόντων).`, items: diff, fix: { kind: 'price', label: 'Αρχείο ενημέρωσης τιμών' } });
@@ -247,15 +325,339 @@ function run() {
     add({ id: 'x-onlyst', site: 'st', severity: 'low', title: 'Υπάρχουν μόνο στο ' + names.st, help: 'Ίσως λείπουν από το κεντρικό site ή έχουν άλλο όνομα/κωδικό.', items: onlySt });
   }
 
+  return { checks, at: U.nowIso() };
+}
+
+// ---------- One combined title correction (for the fixes waiting for approval) ----------
+/** What the title checks need, built once for many titles. */
+function titleContext(site) {
+  const brands = new Set([...catalog.knownBrands().keys()].map((k) => k.replace(/[^A-Z0-9]/g, '')));
+  const { freq, latin } = wordStats();
+  const latinCommon = new Set([...latin].filter(([, n]) => n >= 3).map(([w]) => w));
+  for (const b of brands) latinCommon.add(b);
+  return { latinCommon, dict: spell.dict(), freq, suggestType: typeSuggester(site), memo: new Map(), codes: catalogCodes(), brands, titleTok: titleTokens(), bix: brandIndex() };
+}
+/** In how many of our titles each code-like word stands (XQ35 in 3 titles, 223REM in 3: the name of a model, a calibre). */
+let tokMemo = null;
+function titleTokens() {
+  const lists = catalog.SITES.map((s) => catalog.load(s).products);
+  if (tokMemo && tokMemo.lists.every((l, i) => l === lists[i])) return tokMemo.map;
+  const map = new Map();
+  for (const l of lists) for (const p of l) {
+    if (p.type === 'variation') continue;
+    for (const w of new Set(String(p.name || '').split(/\s+/).map((x) => U.normSku(x)).filter((k) => k.length >= 3 && /\d/.test(k)))) map.set(w, (map.get(w) || 0) + 1);
+  }
+  tokMemo = { lists, map };
+  return map;
+}
+// the codes of the catalog (products and variations of both sites, and their bases: K05068 of «K05068-54»): a word of a
+// title that is one of them is a code, not a word of the title
+let codesMemo = null;
+function catalogCodes() {
+  const lists = catalog.SITES.map((s) => catalog.load(s).products);
+  if (codesMemo && codesMemo.lists.every((l, i) => l === lists[i])) return codesMemo.set;
+  const set = new Set();
+  for (const l of lists) for (const p of l) {
+    const k = U.normSku(p.sku || '');
+    if (k.length >= 4 && /\d/.test(k)) set.add(k);
+    const base = U.normSku(String(p.sku || '').split(/[-_/ ]/)[0]);
+    if (base.length >= 5 && /[A-Z]/.test(base) && /\d{3}/.test(base)) set.add(base);
+  }
+  codesMemo = { lists, set };
+  return set;
+}
+/** The words of a title that are codes (its own SKU, the base of it, a code of the catalog) — not the model's only name. */
+function codesInTitle(name, p, ctx) {
+  const own = U.normSku(p.sku || ''), ownBase = U.normSku(String(p.sku || '').split(/[-_/ ]/)[0]);
+  const words = String(name || '').split(/\s+/);
+  // a quantity or unit (32GR, 9X19, 1200, 550ML) is not a code; a long bare number of the catalog is
+  const isUnit = (w) => /^\d+([.,]\d+)?(MM|CM|M|ML|L|LT|GR|G|KG|W|V|MAH|LM|LUMENS|ΤΜΧ|ΓΡ)$/i.test(w) || /^\d+X\d+$/i.test(w) || /^\d{1,4}$/.test(w);
+  // the product's own code written as a model name (MH40PRO, SR51): letters and digits only, short — it is the model
+  const modelLike = (w) => /^[A-Z0-9]{3,10}$/.test(w) && /[A-Z]/.test(w) && /\d/.test(w) && !/^[A-Z]\d{5,}$/.test(w); // (K13075, D19041: a maker's item number, not a model name)
+  const out = [];
+  for (const w0 of words) {
+    const w = w0.replace(/^[([]+|[)\],.;:]+$/g, '');
+    const k = U.normSku(w);
+    if (k.length < 4 || !/\d/.test(k) || isUnit(w)) continue;
+    if (own && k === own && modelLike(w.toUpperCase())) continue;
+    // (…or a maker's item number by its shape — K05068, D19041: one or two letters and five digits or more — even when no
+    // product of ours has it as its code; seen 24/11: «PANTS K05068» stayed in the title, the code was not in the catalog)
+    const itemNo = /^[A-Z]{1,2}\d{5,}$/.test(w.toUpperCase());
+    // (the code of ANOTHER product that stands in 2+ of our titles is the name of a model / a calibre, not a code:
+    // XQ35 of «… KRYPTON 2 XQ35» is the code of «PULSAR TELOS LRF XQ35» only — seen 24/11, removed at 98%)
+    const inTitles = (ctx && ctx.titleTok && ctx.titleTok.get(k)) || 0;
+    const other = ctx && ctx.codes && ctx.codes.has(k) && k !== own && inTitles < 2;
+    const hit = (own && k === own) || (ownBase.length >= 5 && k === ownBase && !modelLike(w.toUpperCase())) || other || (itemNo && inTitles < 2);
+    if (hit) out.push(w0);
+  }
+  if (!out.length) return [];
+  // what stays must still name the model: a Latin word that is not the brand, beside the codes taken out
+  const brand = U.foldKey(p.brand || '').replace(/[^A-Z0-9]/g, '');
+  const rest = words.filter((w) => !out.includes(w) && /[A-Z]{2}/.test(U.foldKey(w)) && !/[Ͱ-Ͽ]/.test(w) && U.foldKey(w).replace(/[^A-Z0-9]/g, '') !== brand && !(ctx && ctx.brands && ctx.brands.has(U.foldKey(w).replace(/[^A-Z0-9]/g, ''))));
+  return rest.length ? out : [];
+}
+/**
+ * Every title rule of the checks, one after the other, on one title → { fix, steps:[{ kind, why, level }] }.
+ * level high = mechanical (spaces, capitals, accents, letters of the wrong alphabet); medium = needs a look
+ * (Greek words typed in Latin, spelling, type word first).
+ */
+function titleFix(p, ctx) {
+  const steps = [];
+  let t = String(p.name || '');
+  const rep = U.repairEntities(t);
+  if (rep) { t = rep; steps.push({ kind: 'broken', why: 'Σπασμένοι χαρακτήρες: χάθηκε ένα «&» ή άλλο σύμβολο όταν γράφτηκε ο τίτλος στο site', level: 'high' }); }
+  const sp = U.collapse(t.replace(/\u200b/g, ''));
+  if (sp !== t) steps.push({ kind: 'spaces', why: 'Διπλά ή κρυφά κενά', level: 'high' });
+  t = sp;
+  // no code in a title (rule of the shop): K05068 of «ΠΑΝΤΕΛΟΝΙ PENTAGON BDU ARCTIC PANTS K05068» goes; the model's only
+  // name stays (MH40PRO of «ΦΑΚΟΣ NITECORE MH40PRO» is the model, even if it is also the code)
+  const codes = codesInTitle(t, p, ctx);
+  if (codes.length) {
+    t = U.collapse(t.split(/\s+/).filter((w) => !codes.includes(w)).join(' ').replace(/\(\s*\)|\[\s*\]/g, ''));
+    steps.push({ kind: 'code', why: `Κωδικός μέσα στον τίτλο (${codes.join(', ')}): ο κωδικός μένει στο πεδίο κωδικού, όχι στον τίτλο`, level: codes.every((w) => [U.normSku(p.sku || ''), U.normSku(String(p.sku || '').split(/[-_/ ]/)[0])].includes(U.normSku(w))) ? 'high' : 'medium' });
+  }
+  const fm = U.fixMixedScript(t, ctx.latinCommon, ctx.dict, ctx.freq);
+  if (fm.changed) { t = fm.text; steps.push({ kind: 'mixed', why: 'Ελληνικά και λατινικά γράμματα μαζί (ο πελάτης δεν το βρίσκει στην αναζήτηση)', level: 'high' }); }
+  for (const x of fm.suspects) { t = t.split(x.word).join(x.fix); steps.push({ kind: 'suspect', why: `«${x.word}» → «${x.fix}» (ελληνική λέξη με λατινικά)`, level: 'medium' }); }
+  const caps = U.capsTitle(t);
+  if (caps !== t) { steps.push(U.hasLowercase(t) ? { kind: 'caps', why: 'Κεφαλαία, όπως όλοι οι τίτλοι', level: 'high' } : { kind: 'accents', why: 'Χωρίς τόνους στα κεφαλαία', level: 'high' }); t = caps; }
+  const fixes = [];
+  for (const w of new Set(t.split(/[^\u0370-\u03ffA-Z]+/))) {
+    if (!w) continue;
+    let r = ctx.memo.get(w);
+    if (r === undefined) { r = spell.check(w, ctx.freq); ctx.memo.set(w, r); }
+    if (r) fixes.push([w, r.fix]);
+  }
+  if (fixes.length) {
+    t = t.split(' ').map((tok) => tok.replace(/[\u0370-\u03ff]+/g, (m) => { const hit = fixes.find(([a]) => a === m); return hit ? hit[1] : m; })).join(' ');
+    steps.push({ kind: 'typo', why: 'Ορθογραφία: ' + fixes.map(([a, b]) => `${a} → ${b}`).join(', '), level: 'medium' });
+  }
+  if (kinds.startsWithoutKind(t)) {
+    const sug = ctx.suggestType(Object.assign({}, p, { name: t }));
+    // a trade name of one kind only (12ΒΟΛΑ → ΦΥΣΙΓΓΙΑ) or the kind already in the title: a rule, sure
+    if (sug.fix) { t = U.capsTitle(sug.fix); steps.push({ kind: 'typefirst', why: sug.why + ' (πρότυπο ΕΙΔΟΣ ΜΑΡΚΑ ΜΟΝΤΕΛΟ)', level: sug.how === 'compound' || sug.how === 'title' ? 'high' : 'medium', how: sug.how }); }
+  }
+  // the shop's own word for the kind (lib/knowledge.js — owner 24/11: «ΔΙΑΚΡΙΤΙΚΟ», never «ΣΗΜΑ»; ΣΗΜΑΙΑ is another word)
+  // (30/11) a kind of two words (ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ → ΔΙΟΠΤΡΑ, the owner: «one common name for all»)
+  const KN = require('./knowledge');
+  let phr = null;
+  for (const [from, v] of KN.terms().phrases) {
+    const n = from.split(' ').length, head = t.split(' ').slice(0, n);
+    if (head.length === n && KN.phrase(head.join(' ')) === from) { phr = { from: head.join(' '), v }; break; }
+  }
+  if (phr) {
+    t = phr.v.to + t.slice(phr.from.length);
+    steps.push({ kind: 'term', why: `Ένα κοινό όνομα για το ίδιο είδος: «${phr.v.to}», όχι «${phr.from}» (${phr.v.source})`, level: 'medium' });
+  }
+  const first = t.split(' ')[0] || '';
+  const pref = phr ? null : KN.terms().preferred.get(kinds.words(first)[0] || '');
+  if (pref) {
+    t = pref.to + t.slice(first.length);
+    // (a kind just put first by these rules: sure; an existing title renamed: for a look — 89 titles start «ΣΗΜΑ» today)
+    steps.push({ kind: 'term', why: `Λέξη του καταστήματος: «${pref.to}», όχι «${first}» (${pref.source})`, level: steps.some((x) => x.kind === 'typefirst') ? 'high' : 'medium' });
+  }
+  // (29/11 master §7) the brand in the title, when it is the product's filed brand (the site's brand field) and the title
+  // does not write it: after the kind (ΠΑΝΤΕΛΟΝΙ RANGER 2.0 → ΠΑΝΤΕΛΟΝΙ PENTAGON RANGER 2.0). Never a brand guessed, never
+  // twice (MIL-TEC = MILTEC), never a Greek «brand» (the shop's own words), never a brand that is a word of the kind
+  const bt = brandToAdd(t, p, ctx.bix);
+  if (bt && bt.title) { t = bt.title; steps.push({ kind: 'brand', why: `Η μάρκα στον τίτλο (${bt.brand}, η μάρκα του προϊόντος στο site), όπως σε όλα τα προϊόντα: ΕΙΔΟΣ ΜΑΡΚΑ ΜΟΝΤΕΛΟ`, level: bt.sure ? 'high' : 'medium' }); }
+  return { fix: U.collapse(t), steps };
+}
+// Greek capitals that look Latin, in a word made only of them (ΗΚ = HK, ΜΚ23 = MK23): read as the Latin they show
+const LOOK = { Α: 'A', Β: 'B', Ε: 'E', Ζ: 'Z', Η: 'H', Ι: 'I', Κ: 'K', Μ: 'M', Ν: 'N', Ο: 'O', Ρ: 'P', Τ: 'T', Υ: 'Y', Χ: 'X' };
+// (real Greek words that happen to look Latin are never read as Latin: ΜΕ, ΤΟ, ΚΑΙ…)
+const GREEK_SMALL = new Set(['ΜΕ', 'ΤΟ', 'ΤΗ', 'ΤΗΝ', 'ΤΟΝ', 'ΤΟΥ', 'ΤΗΣ', 'ΚΑΙ', 'ΣΕ', 'ΑΠΟ', 'ΓΙΑ', 'ΝΑ', 'Ο', 'Η', 'Ι', 'ΟΙ', 'ΤΑ', 'ΜΙΑ', 'ΕΝΑ', 'ΜΟΝΟ', 'ΑΝΤΙ', 'ΜΕΤΑ']);
+// the words after which a brand is the one the product FITS (ΓΕΜΙΣΤΗΡΑ ΓΙΑ CZ 75), not its own
+const FOR = new Set(['ΓΙΑ', 'FOR', 'ΣΥΜΒΑΤΟ', 'ΣΥΜΒΑΤΗ', 'ΣΥΜΒΑΤΟΣ', 'ΤΥΠΟΥ']);
+// the words that end the kind (ΘΗΚΗ | ΓΙΑ ΟΠΛΟ ΜΕ …): the brand goes before them
+const KIND_END = new Set(['ΓΙΑ', 'ΜΕ', 'ΣΕ', 'ΑΠΟ', 'ΚΑΙ']);
+// brand names that are also common words of titles: never said as a disagreement (they still keep a brand out)
+const WORDY = new Set(['MAGNUM', 'TACTICAL', 'MULTICAM', 'SPECIAL', 'UNIVERSAL', 'CLASSIC', 'SPORT', 'STANDARD', 'ORIGINAL', 'MILITARY', 'ARMY', 'POLICE']);
+const latinLook = (w) => (!GREEK_SMALL.has(U.stripTonos(String(w)).toUpperCase()) && (String(w).length <= 3 || /\d/.test(w)) && /^[ΑΒΕΖΗΙΚΜΝΟΡΤΥΧ0-9&.-]+$/.test(w) && /[ΑΒΕΖΗΙΚΜΝΟΡΤΥΧ]/.test(w) ? w.replace(/[ΑΒΕΖΗΙΚΜΝΟΡΤΥΧ]/g, (c) => LOOK[c]) : w);
+const bsq = (s) => U.foldKey(s).replace(/[^A-Z0-9Α-Ω]/g, '');
+/** The words of a title, as the brands are compared (Latin look-alikes read as Latin). */
+const titleToks = (t) => String(t || '').toUpperCase().split(/\s+/).filter(Boolean).map((w) => bsq(latinLook(w))).filter(Boolean);
+/** The first word after the Greek words a title starts with (the kind): where a brand or a model stands. */
+function leadOf(t) {
+  const ws = String(t || '').toUpperCase().split(/\s+/).filter(Boolean);
+  let k = 0;
+  while (k < ws.length && /[\u0370-\u03ff]/.test(ws[k]) && latinLook(ws[k]) === ws[k]) { if (FOR.has(U.stripTonos(ws[k]))) return ''; k++; }
+  const w = ws[k] ? bsq(latinLook(ws[k])) : '';
+  return w.length >= 2 && !/^\d+$/.test(w) ? w : '';
+}
+/**
+ * (30/11, «ΚΙΑΛΙΑ FALX OPTICS → ΚΙΑΛΙΑ FALCON FALX OPTICS»: the site's brand field is often wrong — GLOCK on CZ
+ * pistols, HOLOSUN on AIMPOINT) The brands of the whole catalog, to see which brand a title already says, and the brand
+ * the products starting with the same word carry (CZ …: CZ). → { first: Map(tok → [{ name, toks }]), lead: Map(tok → Map(brandKey → n)) }
+ */
+let bixMemo = null;
+function brandIndex(products, known) {
+  const lists = products ? [products] : catalog.SITES.map((s) => catalog.load(s).products);
+  if (!products && bixMemo && bixMemo.lists.every((l, i) => l === lists[i])) return bixMemo.ix;
+  const first = new Map(), lead = new Map(), names = new Map(), count = new Map();
+  const addBrand = (name) => { const toks = String(name).toUpperCase().split(/[\s]+/).map((w) => bsq(latinLook(w))).filter(Boolean); const whole = bsq(name); if (!whole || whole.length < 2) return; const k = whole; if (names.has(k)) return; names.set(k, name); for (const v of [toks, [whole]]) { if (!v.length) continue; const l = first.get(v[0]) || first.set(v[0], []).get(v[0]); l.push({ name, key: k, toks: v }); } };
+  for (const n of (known ? [...known.values()] : [...catalog.knownBrands().values()])) addBrand(n);
+  for (const l of lists) for (const p of l) {
+    if (p.type === 'variation' || !p.brand) continue;
+    addBrand(p.brand);
+    count.set(bsq(p.brand), (count.get(bsq(p.brand)) || 0) + 1);
+    const ld = leadOf(p.name);
+    if (!ld) continue;
+    const m = lead.get(ld) || lead.set(ld, new Map()).get(ld);
+    const b = bsq(p.brand);
+    m.set(b, (m.get(b) || 0) + 1);
+  }
+  const ix = { first, lead, names, count };
+  if (!products) bixMemo = { lists, ix };
+  return ix;
+}
+/** The initials of a name (TASMANIAN TIGER → TT, COLUMBIA RIVER KNIFE & TOOL → CRKT, HECKLER & KOCH → HK). */
+const initialsOf = (name) => String(name || '').toUpperCase().split(/[\s&\/-]+/).map((w) => bsq(w)).filter(Boolean).map((w) => w[0]).join('');
+function editDist1(a, b) {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > 1) return 2;
+  let i = 0, j = 0, d = 0;
+  while (i < a.length && j < b.length) { if (a[i] === b[j]) { i++; j++; continue; } if (++d > 1) return 2; if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; } }
+  return d + (a.length - i) + (b.length - j);
+}
+/** Two spellings of the same brand: H&K = HECKLER & KOCH, HS PRODUCT = HS PRODUKT, LASTINGS = LASTING, MIL-TEC = MILTEC. */
+function sameBrand(a, b) {
+  const x = bsq(a), y = bsq(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  // the brand registry (lib/brands.js) first: a verified relation decides, the spelling rules below only guess
+  const R = require('./brands');
+  if (R.distinct(a, b)) return false;
+  if (R.same(a, b)) return true;
+  // (one is the other plus words: H&N = H&N SPORT, FALX = FALX OPTICS)
+  const ta = String(a).toUpperCase().split(/\s+/).map(bsq).filter(Boolean), tb = String(b).toUpperCase().split(/\s+/).map(bsq).filter(Boolean);
+  const [sh, lo] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
+  if (sh.length && sh.length < lo.length && sh.every((w, i) => w === lo[i])) return true;
+  if (Math.min(x.length, y.length) >= 4 && (x.startsWith(y) || y.startsWith(x))) return true;
+  if (Math.min(x.length, y.length) >= 5 && editDist1(x, y) <= 1) return true;
+  const ix = initialsOf(a), iy = initialsOf(b);
+  return (ix.length >= 2 && ix === y) || (iy.length >= 2 && iy === x) || (ix.length >= 2 && ix === iy && Math.min(x.length, y.length) <= 3);
+}
+/** The filed brand already in the title, in any of its spellings (also CRKT as «COLUMBIA RIVER KNIFE»). */
+function brandIn(t, brand) {
+  const toks = titleToks(t);
+  for (let i = 0; i < toks.length; i++) for (let n = 1; n <= 3 && i + n <= toks.length; n++) if (sameBrand(toks.slice(i, i + n).join(' '), brand)) return true;
+  const ac = bsq(brand);
+  if (ac.length >= 3 && ac.length <= 5 && /^[A-Z]+$/.test(ac)) for (let i = 0; i + 3 <= toks.length; i++) { const ini = toks.slice(i, i + 4).map((w) => w[0]).join(''); if (ini.startsWith(ac) || (ac.startsWith(ini.slice(0, 3)) && ini.length >= 3)) return true; }
+  return false;
+}
+/** The known brands a title says (whole words: CZ, AIMPOINT, FALX, S&W = SW, MIL-TEC = MILTEC) → [{ name, key }] */
+function brandsInTitle(t, ix) {
+  const toks = titleToks(t);
+  const out = [];
+  const raw = String(t || '').toUpperCase().split(/\s+/).filter(Boolean).map((w) => U.stripTonos(w));
+  const after = new Set();
+  for (let i = 0, j = 0; i < raw.length; i++) { if (!bsq(latinLook(raw[i]))) continue; if (FOR.has(raw[i])) { after.add(j + 1); after.add(j + 2); } j++; }
+  for (let i = 0; i < toks.length; i++) {
+    if (after.has(i)) continue; // (ΓΙΑ CZ 75: the gun it fits)
+    for (const b of ix.first.get(toks[i]) || []) {
+      if (b.toks.every((x, j) => toks[i + j] === x) && !out.some((o) => o.key === b.key)) out.push({ name: b.name, key: b.key });
+    }
+  }
+  return out;
+}
+
+function brandToAdd(t, p, ix) {
+  const brand = U.collapse(String(p.brand || '')).toUpperCase();
+  // (only a brand FILED on the site — its brand field / brand attribute: «γνωστή και επιβεβαιωμένη»)
+  if (!brand || /[\u0370-\u03ff]/.test(brand) || !p.brandSource || !/^(brands|attr)/.test(p.brandSource)) return null;
+  const sq = bsq;
+  const b = sq(brand);
+  if (b.length < 2) return null;
+  // (the shop's own name is not a brand to write into its titles: ΦΟΥΤΕΡ ΕΛΛΗΝΙΚΗ ΑΣΤΥΝΟΜΙΑ ΚΕΝΤΗΜΕΝΟ)
+  if (/^(SPECIALFORCES|SPECIALFORCESGR|STRATIOTIKAEIDI|STRATIOTIKAEIDIGR)$/.test(b)) return null;
+  const words = t.split(/\s+/);
+  const tsq = sq(t);
+  // already there: the whole brand, or its first word (5.11 of «5.11 TACTICAL», HELIKON of «HELIKON-TEX»)
+  const first = sq(brand.split(/[\s-]+/)[0] || '');
+  if (tsq.includes(b) || (first.length >= 3 && words.some((w) => sq(w) === first || sq(w).startsWith(first))) || brandIn(t, brand)) return null;
+  if (ix) {
+    // the title already says ANOTHER brand (ΚΙΑΛΙΑ FALX OPTICS … with the field FALCON; ΠΙΣΤΟΛΙ CZ 75D with GLOCK): the
+    // field is the suspect, not the title — nothing added, the disagreement said (Υγεία καταλόγου)
+    const other = brandsInTitle(t, ix).filter((x) => !sameBrand(x.name, brand));
+    // (nothing added either way; said as a disagreement only for a real brand — on ≥3 products — not MULTICAM / a model)
+    if (other.length) return (ix.count.get(other[0].key) || 0) >= 3 && !WORDY.has(other[0].key) ? { conflict: other[0].name, brand, why: 'title' } : { skip: 'another brand-like word in the title' };
+    // the products whose title starts the same way carry another brand (KURO …: GRIFFON — CZ …: CZ, not GLOCK)
+    const ld = leadOf(t);
+    const votes = ld ? ix.lead.get(ld) : null;
+    if (votes) {
+      const n = [...votes.values()].reduce((a, x) => a + x, 0) - (votes.get(b) ? 1 : 0);
+      const top = [...votes.entries()].filter(([k]) => k !== b).sort((x, y) => y[1] - x[1])[0];
+      // (only keeps the brand out — the first word may be a common one, FLEECE / RED: not said as a disagreement)
+      if (top && n >= 3 && top[1] / n >= 0.6 && !sameBrand(ix.names.get(top[0]) || top[0], brand)) return { skip: 'the products starting the same way carry ' + (ix.names.get(top[0]) || top[0]) };
+    }
+  }
+  // after the kind: the Greek words the title starts with
+  let k = 0;
+  while (k < words.length && !(k > 0 && KIND_END.has(U.stripTonos(words[k]).toUpperCase())) && (/^[&\/-]$/.test(words[k]) ? k + 1 < words.length && /^[\u0370-\u03ff]+$/.test(U.stripTonos(words[k + 1])) : true) && /^([&\/-]|[\u0370-\u03ff]+)$/.test(U.greekUpper(words[k]).replace(/[^\u0370-\u03ffA-Z]/g, '') || 'x') && (/[\u0370-\u03ff]/.test(words[k]) || /^[&\/-]$/.test(words[k])) && latinLook(words[k]) === words[k]) k++;
+  if (!k) return null; // (no kind first: the kind rule comes first — a title of Latin words only is left as it is)
+  // (30/11) no model in Latin letters anywhere: where the brand would go is a guess (ΒΑΛΙΤΣΑΚΙ NEGRINI ΑΠΟΘΗΚΕΥΣΗΣ…) — left as it is
+  if (!words.slice(k).some((w) => /[A-Z]/.test(latinLook(w)) && !/[\u0370-\u03ff]/.test(latinLook(w)))) return null;
+  if (words.slice(0, k).some((w) => sq(w) === b)) return null;
+  // (30/11) never «sure»: the site's brand field proved wrong too often (GLOCK on CZ) — always for a person's look
+  return { title: U.collapse(words.slice(0, k).concat([brand], words.slice(k)).join(' ')), brand, sure: false };
+}
+/** The products whose brand field disagrees with their title (for «Υγεία καταλόγου»): [{ p, said, filed, why }] */
+function brandConflicts(site) {
+  const ix = brandIndex();
+  const out = [];
+  for (const p of catalog.load(site).products) {
+    if (p.type === 'variation' || !p.brand) continue;
+    const r = brandToAdd(String(p.name || '').toUpperCase(), Object.assign({}, p, { brandSource: p.brandSource || 'brands' }), ix);
+    if (r && r.conflict) out.push({ p, said: r.conflict, filed: p.brand, why: r.why });
+  }
+  return out;
+}
+
+// ---------- results: the heavy raw list, and the "ignore" marks laid over it ----------
+let rawMemo = null;     // { checks, at } — every item, before the "ignore" marks
+let dirty = false;      // the data changed: build again
+let lazy = false;       // server: keep answering from the last result while the new one is built in the background
+let onDirty = null;
+let filtered = null;
+function setLazy(on, fn) { lazy = !!on; onDirty = fn || null; }
+function invalidate() { dirty = true; if (onDirty) onDirty('checks'); }
+function isDirty() { return dirty || !rawMemo; }
+function raw() {
+  if (rawMemo && (!dirty || lazy)) return rawMemo;
+  dirty = false;
+  rawMemo = bg.drainSync(runGen());
+  return rawMemo;
+}
+/** Build again in slices (the program keeps answering); the old result is used until the new one is whole. */
+async function rebuild() {
+  dirty = false;
+  const r = await bg.drain(runGen());
+  rawMemo = r;
+  return r;
+}
+function setRaw(r) { if (r && Array.isArray(r.checks)) { rawMemo = r; filtered = null; } }
+/** What the screens use: the raw list without the ignored items, the most serious first. */
+function cached(force) {
+  if (force && !lazy) dirty = true;
+  const R = raw();
+  const iv = store.ver('ignored');
+  if (filtered && filtered.R === R && filtered.iv === iv) return filtered.out;
+  const ign = ignored();
+  const checks = [];
+  for (const c0 of R.checks) {
+    const skip = ign[c0.id] && ign[c0.id].length ? new Set(ign[c0.id]) : null;
+    const items = skip ? c0.items.filter((i) => !skip.has(i.site + ':' + i.id)) : c0.items;
+    checks.push(Object.assign({}, c0, { items, ignoredCount: c0.items.length - items.length }));
+  }
   checks.sort((a, b) => SEV[a.severity] - SEV[b.severity] || b.items.length - a.items.length);
   const counts = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
   for (const c of checks) counts[c.severity] += c.items.length;
-  return { checks, counts, at: U.nowIso() };
+  filtered = { R, iv, out: { checks, counts, at: R.at } };
+  return filtered.out;
 }
-
-let last = null;
-function cached(force) { if (!last || force) last = run(); return last; }
-function invalidate() { last = null; }
+/** A fresh result now (tests, "check again"). */
+function run() { dirty = true; const was = lazy; lazy = false; try { return cached(); } finally { lazy = was; } }
 
 /** Build the fix file for a check (optionally only some product ids). */
 function fixFile(checkId, ids, overrides) {
@@ -321,4 +723,4 @@ function ignoredItems(checkId) {
   return keys.map((k) => { const [site, id] = k.split(':'); const p = catalog.load(site).products.find((x) => x.id === Number(id)); return p ? { site, id: p.id, name: p.name, sku: p.sku } : { site, id: Number(id), name: '(δεν υπάρχει πια)' }; });
 }
 
-module.exports = { run, cached, invalidate, fixFile, get, setIgnored, ignoredItems, wordStats };
+module.exports = { brandToAdd, sameBrand, brandIn, brandIndex, brandsInTitle, brandConflicts, leadOf, codesInTitle, catalogCodes, warmWords, setWords, wordsForSave, run, raw, rebuild, setRaw, setLazy, isDirty, cached, invalidate, fixFile, get, setIgnored, ignoredItems, wordStats, titleContext, titleFix, typeSuggester, ignored };

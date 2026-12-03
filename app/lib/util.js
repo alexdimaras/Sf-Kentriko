@@ -6,7 +6,35 @@ const ACC = { 'ά': 'α', 'έ': 'ε', 'ή': 'η', 'ί': 'ι', 'ό': 'ο', 'ύ': 
 const ACC_RE = /[άέήίόύώΐΰΆΈΉΊΌΎΏ]/g;
 
 function stripTonos(s) { return String(s == null ? '' : s).replace(ACC_RE, (c) => ACC[c]); }
+/** Share of Greek letters among all letters (0..1): below ~0.3 a text is in English (or another language). */
+function greekShare(text) {
+  const t = String(text || '');
+  let gr = 0, all = 0;
+  for (let i = 0; i < t.length; i++) {
+    const c = t.charCodeAt(i);
+    if ((c >= 0x370 && c <= 0x3ff) || (c >= 0x1f00 && c <= 0x1fff)) { gr++; all++; } else if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 0xc0 && c <= 0xff)) all++;
+  }
+  return all ? gr / all : 1;
+}
 function collapse(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
+/**
+ * (2/12 «υπάρχει μια \ σε ό,τι δίνει το GPT πίσω και το AI γενικά») the backslashes an AI writes that are not part of
+ * the text: JSON escapes copied as they look (\" \t \n \u00e9) and markdown escapes of a chat (5\.11, MIL\-TEC, \|, \*).
+ */
+function deslash(s) {
+  return collapse(String(s == null ? '' : s)
+    .replace(/\\u([0-9a-fA-F]{4})/g, (m, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\\[nrt]/g, ' ')
+    .replace(/\\+([^\w\s]|$)/g, '$1')
+    .replace(/(^|\s)\\+(?=\s|$)/g, '$1'));
+}
+/** The same for every text inside an answer (objects / lists). */
+function deslashDeep(v) {
+  if (typeof v === 'string') return deslash(v);
+  if (Array.isArray(v)) return v.map(deslashDeep);
+  if (v && typeof v === 'object') { const o = {}; for (const [k, x] of Object.entries(v)) o[k] = deslashDeep(x); return o; }
+  return v;
+}
 
 /** Store title style: capitals without accents, single spaces. */
 function greekUpper(s) { return collapse(stripTonos(s).toUpperCase()); }
@@ -44,13 +72,21 @@ function titleCase(s, accents) {
 }
 
 /** Build/extend an accent map from free text: KEY (caps, no accents) -> most frequent accented lower form. */
+// the same words come back thousands of times in descriptions: lower case and key are worked out once
+const accentWordMemo = new Map();
 function learnAccents(text, counts) {
   counts = counts || new Map();
   const words = String(text || '').match(/[\u0370-\u03ff\u1f00-\u1fff]{3,}/g) || [];
   for (const raw of words) {
-    if (!/[άέήίόύώΐΰ]/.test(raw)) continue;
-    const w = raw.toLocaleLowerCase('el-GR');
-    const key = greekUpper(w);
+    let wk = accentWordMemo.get(raw);
+    if (wk === undefined) {
+      if (accentWordMemo.size > 200000) accentWordMemo.clear();
+      if (!/[άέήίόύώΐΰ]/.test(raw)) wk = null;
+      else { const lw = raw.toLocaleLowerCase('el-GR'); wk = [lw, greekUpper(lw)]; }
+      accentWordMemo.set(raw, wk);
+    }
+    if (!wk) continue;
+    const [w, key] = wk;
     let m = counts.get(key);
     if (!m) { m = new Map(); counts.set(key, m); }
     m.set(w, (m.get(w) || 0) + 1);
@@ -171,12 +207,13 @@ function fixMixedScript(title, knownLatinWords, dict, greekTitleWords) {
 }
 
 /** Capitals for the store's title style, leaving codes/units with digits as written (9x19, 400g, 1800Lm). */
+/** A title in capitals only, without accents — every word, codes and measures too (B12i → B12I, 4.5mm → 4.5MM). */
 function capsTitle(name) {
-  return collapse(name).split(' ').map((w) => (/\d/.test(w) ? stripTonos(w) : greekUpper(w))).join(' ');
+  return greekUpper(collapse(name));
 }
-/** Does a title break the capitals rule (ignoring tokens that contain digits)? */
+/** Does a title break the capitals rule (any small letter, also inside codes and measures)? */
 function hasLowercase(name) {
-  return collapse(name).split(' ').some((w) => !/\d/.test(w) && /\p{Ll}/u.test(w));
+  return /\p{Ll}/u.test(collapse(name));
 }
 
 /**
@@ -210,14 +247,51 @@ function toGreekLetters(word) { return word.replace(/[ABEZHIKMNOPTYX]/g, (c) => 
 
 // ---- Entities / HTML ----
 const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', laquo: '«', raquo: '»', euro: '€', hellip: '…', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', deg: '°', times: '×', copy: '©', reg: '®', trade: '™', middot: '·', bull: '•', frac12: '½', frac14: '¼', frac34: '¾', prime: '′', Prime: '″' };
-function decodeEntities(s) {
-  return String(s == null ? '' : s).replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (m, e) => {
+// Greek letters and the accented Latin letters of HTML 4, by name: shop descriptions pasted from Word or another
+// site arrive as &Alpha;&lambda;&phi;&alpha; — without these names such a text was read as "English".
+const GREEK_NAMES = 'Alpha Beta Gamma Delta Epsilon Zeta Eta Theta Iota Kappa Lambda Mu Nu Xi Omicron Pi Rho _ Sigma Tau Upsilon Phi Chi Psi Omega'.split(' ');
+GREEK_NAMES.forEach((n, i) => { if (n === '_') return; NAMED[n] = String.fromCharCode(0x391 + i); NAMED[n.toLowerCase()] = String.fromCharCode(0x3b1 + i); });
+Object.assign(NAMED, { sigmaf: 'ς', thetasym: 'ϑ', upsih: 'ϒ', piv: 'ϖ', shy: '', ensp: ' ', emsp: ' ', thinsp: ' ', zwnj: '', zwj: '', lrm: '', rlm: '', sbquo: '‚', bdquo: '„', iexcl: '¡', cent: '¢', pound: '£', yen: '¥', sect: '§', uml: '¨', ordf: 'ª', not: '¬', macr: '¯', plusmn: '±', sup2: '²', sup3: '³', acute: '´', micro: 'µ', para: '¶', cedil: '¸', sup1: '¹', ordm: 'º', iquest: '¿', divide: '÷', minus: '−', le: '≤', ge: '≥', ne: '≠', asymp: '≈', infin: '∞', larr: '←', rarr: '→', uarr: '↑', darr: '↓', dagger: '†', permil: '‰', lsaquo: '‹', rsaquo: '›', oline: '‾', frasl: '⁄', szlig: 'ß', AElig: 'Æ', aelig: 'æ', Oslash: 'Ø', oslash: 'ø', Aring: 'Å', aring: 'å', Ccedil: 'Ç', ccedil: 'ç', Ntilde: 'Ñ', ntilde: 'ñ', ETH: 'Ð', eth: 'ð', THORN: 'Þ', thorn: 'þ', yuml: 'ÿ', OElig: 'Œ', oelig: 'œ', Scaron: 'Š', scaron: 'š', Yuml: 'Ÿ', circ: 'ˆ', tilde: '˜' });
+for (const [mark, letters] of [['grave', 'AEIOUaeiou'], ['acute', 'AEIOUYaeiouy'], ['circ', 'AEIOUaeiou'], ['uml', 'AEIOUaeiou'], ['tilde', 'AOao']]) {
+  const comb = { grave: '\u0300', acute: '\u0301', circ: '\u0302', uml: '\u0308', tilde: '\u0303' }[mark];
+  for (const l of letters) NAMED[l + mark] = (l + comb).normalize('NFC');
+}
+function decodeOnce(s) {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (m, e) => {
     if (e[0] === '#') {
       const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
       try { return String.fromCodePoint(code); } catch (_) { return m; }
     }
     return Object.prototype.hasOwnProperty.call(NAMED, e) ? NAMED[e] : m;
   });
+}
+/**
+ * HTML entities → the characters they stand for. Text that was encoded twice on its way (H&amp;amp;N, &amp;#8211;)
+ * is opened twice: a second pass runs only when the first one left a whole entity behind.
+ */
+function decodeEntities(s) {
+  s = String(s == null ? '' : s);
+  if (s.indexOf('&') < 0) return s;
+  const once = decodeOnce(s);
+  return once !== s && /&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/i.test(once) ? decodeOnce(once) : once;
+}
+/**
+ * A title whose "&" was lost somewhere before it reached the shop: «Hamp;N» was «H&amp;N», «SMITH #038; WESSON»
+ * was «SMITH &#038; WESSON». Returns the repaired text ('' when nothing is broken).
+ */
+// (entity names are written in small letters: «CHAMP; X» is left alone, «Hamp;N» and «5quot;» are caught)
+const BROKEN_ENTITY = /(^|[^&a-zά-ώ])(amp|quot|apos|nbsp|lt|gt|ndash|mdash|rsquo|lsquo|#0?38|#0?39|#8211|#8212|#8216|#8217|#8220|#8221|#8243|#215);/g;
+function repairEntities(s) {
+  const t = String(s == null ? '' : s);
+  if (t.indexOf(';') < 0) return '';
+  let hit = false;
+  const fixed = t.replace(BROKEN_ENTITY, (m, pre, name) => {
+    const ch = decodeOnce('&' + name.toLowerCase() + ';');
+    if (ch === '&' + name.toLowerCase() + ';') return m;
+    hit = true;
+    return pre + ch;
+  });
+  return hit ? fixed : '';
 }
 /** Undo WordPress "smart" punctuation that the public API adds to titles (″ for ", × for x, – for -). */
 function untexturize(s) {
@@ -356,6 +430,31 @@ function decodeText(buf) {
 // ---- misc ----
 function uid(prefix) { return (prefix || '') + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, '').toLowerCase(); } catch (_) { return ''; } }
+/** A code with the date stamp of a copy at its end (Mora-1755379572, 58-1756480828): not a real code → { base } or null. */
+function junkSku(sku) {
+  const s = String(sku || '').trim();
+  // a sentence typed in the code field («Δυνατότητα προ-παραγγελίας – Άφιξη…», «RELEASE OCTOBER 2026»): not a code at all
+  if (/[Α-Ωα-ωάέήίόύώ]{4,}\s/.test(s) || /\b(RELEASE|PRE-?ORDER|COMING SOON)\b/i.test(s) || s.split(/\s+/).length >= 4) return { base: '' };
+  const m = s.match(/^(.*?)[-_]?(1[5-9]\d{8})$/);
+  return m ? { base: m[1].replace(/[-_.\s]+$/, '') } : null;
+}
+/** One «source»: the registrable domain of a host (shop.x.gr and www.x.gr = x.gr; x.com.gr / x.co.uk keep three parts). */
+function siteOf(h) {
+  const x = String(h || '').toLowerCase().replace(/^https?:\/\//, '').split('/')[0].replace(/:\d+$/, '').replace(/^www\./, '');
+  if (!x || /^[\d.]+$/.test(x) || !x.includes('.')) return x;
+  const parts = x.split('.');
+  const two = parts.slice(-2).join('.');
+  return parts.length > 2 && /^(com|co|org|net|gov|edu|ac)\.[a-z]{2}$/.test(two) ? parts.slice(-3).join('.') : two;
+}
+/** (30/11) ONE shop, whatever its domain or label: «allaboutarmy», «allaboutarmy.gr», «www.allaboutarmy.com» → «allaboutarmy».
+ *  Independence of sources is counted with this (the same shop under two names is one witness). */
+function shopOf(h) {
+  // (an address by number is its own place: 127.0.0.1 and 127.0.0.2 are not one shop)
+  if (/^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(String(h || '').trim())) return String(h).trim().replace(/:\d+$/, '');
+  const site = siteOf(h);
+  const base = site.includes('.') ? site.split('.')[0] : site.split('(')[0];
+  return foldKey(base).toLowerCase().replace(/[^a-z0-9α-ω]/g, '');
+}
 function normUrl(u) {
   u = String(u || '').trim();
   if (!u) return '';
@@ -366,8 +465,21 @@ function normSku(s) { return String(s || '').toUpperCase().replace(/[\s\-_./]+/g
 function nowIso() { return new Date().toISOString(); }
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
-module.exports = {
-  stripTonos, collapse, greekUpper, foldKey, capsTitle, hasLowercase, spellSuggest, titleCase, learnAccents, accentMapFrom, greeklish, slugify, fixMixedScript, toGreekLetters,
-  decodeEntities, untexturize, escapeHtml, stripTags, parseNumber, r2, money, roundPrice, roundDown, median,
-  toCSV, parseCSV, decodeText, uid, hostOf, normUrl, normSku, nowIso, sleep, GREEK_ONLY, LATIN_ONLY,
+/**
+ * (1/12 audit) ONE key for «the same page» across search engines: host without www, no scheme, no trailing slash, the
+ * query KEPT (OpenCart / PrestaShop products differ only there: product_id=111 / 222) minus tracking parameters.
+ */
+function urlKey(u) {
+  try {
+    const x = new URL(String(u || ''));
+    for (const k of [...x.searchParams.keys()]) if (/^(utm_|gclid|fbclid|srsltid|msclkid|ref$|_pos|_sid|_ss|sessionid|PHPSESSID)/i.test(k)) x.searchParams.delete(k);
+    x.searchParams.sort();
+    const q = x.searchParams.toString();
+    return (x.hostname.replace(/^www\./i, '') + x.pathname.replace(/\/+$/, '') + (q ? '?' + q : '')).toLowerCase();
+  } catch (_) { return String(u || '').replace(/^https?:\/\/(www\.)?/i, '').replace(/#.*$/, '').replace(/\/+$/, '').toLowerCase(); }
+}
+module.exports = { urlKey, shopOf,
+  greekShare, stripTonos, collapse, deslash, deslashDeep, greekUpper, foldKey, capsTitle, hasLowercase, spellSuggest, titleCase, learnAccents, accentMapFrom, greeklish, slugify, fixMixedScript, toGreekLetters,
+  decodeEntities, repairEntities, untexturize, escapeHtml, stripTags, parseNumber, r2, money, roundPrice, roundDown, median,
+  toCSV, parseCSV, decodeText, uid, hostOf, siteOf, junkSku, normUrl, normSku, nowIso, sleep, GREEK_ONLY, LATIN_ONLY,
 };

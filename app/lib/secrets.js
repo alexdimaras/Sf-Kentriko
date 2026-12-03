@@ -15,6 +15,8 @@ function ps(script, input) {
 }
 function keyFile() { return path.join(store.appConfigDir(), 'secret.key'); }
 function localKey() {
+  // a cloud host loses its disk at every restart: the key then comes from the host's settings (SFK_SECRET_KEY)
+  if (process.env.SFK_SECRET_KEY) return crypto.createHash('sha256').update(String(process.env.SFK_SECRET_KEY)).digest();
   try { return Buffer.from(fs.readFileSync(keyFile(), 'utf8').trim(), 'base64'); } catch (_) {
     const k = crypto.randomBytes(32);
     fs.mkdirSync(store.appConfigDir(), { recursive: true });
@@ -40,9 +42,15 @@ function protectWin(text) {
   return 'aes:' + Buffer.concat([iv, c.getAuthTag(), enc]).toString('base64');
 }
 
+/** A password saved on another PC (e.g. before moving to the server) cannot be opened here: it is typed again. */
 function reveal(blob) {
   if (!blob) return '';
   const s = String(require('./security').unwrap(String(blob)));
+  try { return open(s); } catch (_) {
+    throw new Error('Ο κωδικός B2B είχε αποθηκευτεί σε άλλον υπολογιστή και δεν ανοίγει εδώ. Γράψε τον ξανά στον αντιπρόσωπο.');
+  }
+}
+function open(s) {
   if (s.startsWith('dpapi:')) {
     return ps("Add-Type -AssemblyName System.Security; $b=[Console]::In.ReadToEnd().Trim(); [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($b), $null, 'CurrentUser'))", s.slice(6));
   }

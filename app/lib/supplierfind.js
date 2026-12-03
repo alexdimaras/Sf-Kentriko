@@ -15,11 +15,16 @@ const KEY = 'supplier-candidates';
 const OWN = /(^|\.)(specialforces|stratiotikaeidi)\.gr$/i;
 // marketplaces, social, search engines, directories, news, big chains: never a supplier
 const NEVER = /(^|\.)(skroutz|bestprice|amazon|ebay|aliexpress|alibaba|temu|shein|wish|etsy|facebook|instagram|youtube|youtu|linkedin|wikipedia|wikiwand|pinterest|tiktok|twitter|x|threads|reddit|quora|google|bing|duckduckgo|yahoo|yandex|baidu|xo|vrisko|11888|europages|kompass|dnb|opencorporates|trustpilot|tripadvisor|glami|shopflix|public|plaisio|kotsovolos|e-shop|insomnia|carousell|car|spitogatos|vendora|gumtree|olx|allegro|idealo|pricerunner|kelkoo|ceneo|heureka|zbozi|compari|gunbroker|armslist|reddit|imdb|fandom|scribd|issuu|slideshare|medium|blogspot|wordpress|wix|weebly)\.[a-z.]+$/i;
+// what kind of site a host is, for the research on the internet (recorded, never thrown away silently)
+// (29/11) the two Greek price comparisons: searched like an engine and their product page read (one per product) —
+// one source each, never «2 shops»; their lowest price is never a shop's offer (lib/market.js mergeWeb)
+const COMPARE = /(^|\.)(skroutz|bestprice)\.gr$/i;
+const MARKETPLACE = /(^|\.)(skroutz|bestprice|amazon|ebay|aliexpress|alibaba|temu|shein|wish|etsy|glami|shopflix|public|vendora|gumtree|olx|allegro|idealo|pricerunner|kelkoo|ceneo|heureka|zbozi|compari|gunbroker|armslist|carousell)\.[a-z.]+$/i;
 const DIST = /ΑΝΤΙΠΡΟΣΩΠ|ΕΙΣΑΓΩΓ|ΔΙΑΝΟΜ|ΧΟΝΔΡ|ΑΠΟΚΛΕΙΣΤΙΚ|ΕΠΙΣΗΜΟΣ ΑΝΤΙΠΡ|DISTRIBUT|IMPORTER|IMPORT |WHOLESAL|DEALER|RESELLER|OFFICIAL|EXCLUSIVE|B2B|ΕΜΠΟΡΙΑ/;
 const SHOPISH = /ΚΑΛΑΘΙ|ΑΓΟΡΑ ΤΩΡΑ|ΠΡΟΣΘΗΚΗ|ADD TO CART|BUY NOW|ΤΙΜΗ:|€/;
 
 function data() {
-  const d = store.read(KEY, () => ({ brands: {}, rejected: {}, never: [], lastRun: null, blocked: null }));
+  const d = store.read(KEY, null) || { brands: {}, rejected: {}, never: [], lastRun: null, blocked: null };
   d.brands = d.brands || {}; d.rejected = d.rejected || {}; d.never = d.never || [];
   return d;
 }
@@ -90,6 +95,16 @@ function targets() {
 
 // ---------- web search ----------
 class Blocked extends Error {}
+const serverErrs = {}, downUntil = {}, downDay = {};
+const DOWN_AFTER = 3, DOWN_MS = 60 * 60000;
+// an engine that turns us away: forbidden, too many, unavailable, «accepted, later», and Yahoo's own «999»
+const REFUSED = [403, 429, 503, 202, 999];
+/** A consent / cookie wall instead of the results (its address, or its page with no results in it). */
+function consentPage(finalUrl, html, eng) {
+  if (/^https?:\/\/(consent|guce)\.(yahoo|google|bing)\.com\//i.test(String(finalUrl || ''))) return true;
+  const t = String(html || '').slice(0, 40000);
+  return /collectConsent|consent\.yahoo\.com|guce\.yahoo\.com|name="consentUUID"|consent-page/i.test(t) && !(eng && eng.known && eng.known.test(t));
+}
 function cleanText(s) { return U.collapse(U.decodeEntities(String(s || '').replace(/<[^>]+>/g, ' '))); }
 function parseDdg(html) {
   const out = [];
@@ -107,6 +122,26 @@ function parseDdg(html) {
   }
   return out;
 }
+/**
+ * The result page of a price comparison → its product pages ({ url, title }), at most 8. A search that went straight
+ * to one product (a single result) is that product. The title is the address's own words when the link has none.
+ */
+function parseCompare(re, base) {
+  return (html, finalUrl) => {
+    const out = [], seen = new Set();
+    const add = (path, text) => {
+      const u = new URL(path, base).toString().split(/[?#]/)[0];
+      if (seen.has(u) || out.length >= 8) return;
+      seen.add(u);
+      const slug = decodeURIComponent((u.match(/\/([^/]+)\.html$/) || [])[1] || '').replace(/[-_]+/g, ' ');
+      out.push({ url: u, title: U.collapse(String(text || '').replace(/<[^>]+>/g, ' ')).slice(0, 160) || slug, snippet: '' });
+    };
+    if (finalUrl && re.test(new URL(finalUrl).pathname)) add(new URL(finalUrl).pathname, '');
+    const rx = new RegExp('href="(?:https?://(?:www\\.)?[a-z.]+)?(' + re.source.replace(/^\^/, '') + ')(?:[?#][^"]*)?"[^>]*>([\\s\\S]{0,300}?)</a>', 'gi');
+    for (const m of String(html || '').matchAll(rx)) add(m[1], (m[m.length - 1] || '').replace(/<img[^>]*alt="([^"]*)"[^>]*>/i, '$1'));
+    return out;
+  };
+}
 function parseBing(html) {
   const out = [];
   if (/\/challenge\/|captcha/i.test(html.slice(0, 20000)) && !/b_algo/.test(html)) throw new Blocked('Bing');
@@ -121,26 +156,326 @@ function parseBing(html) {
   }
   return out;
 }
+// Yahoo: the links of the results go through r.search.yahoo.com/…/RU=<the address>/RK=… (taken from there)
+function parseYahoo(html) {
+  if (/captcha|unusual traffic/i.test(html.slice(0, 30000)) && !/RU=/.test(html)) throw new Blocked('Yahoo');
+  const out = [], seen = new Set();
+  const re = /RU=([^/"&]+)\/RK=/g;
+  let m;
+  while ((m = re.exec(html))) {
+    let url;
+    try { url = decodeURIComponent(m[1]); } catch (_) { continue; }
+    if (!/^https?:\/\//i.test(url) || /(^|\.)(yahoo|bing|yimg)\.com/i.test(new URL(url).hostname) || seen.has(url)) continue;
+    seen.add(url);
+    out.push({ url, title: '', snippet: '' });
+  }
+  return out;
+}
 const ENGINES = [
-  { id: 'ddg', name: 'DuckDuckGo', url: (q) => (process.env.SFK_SEARCH_DDG || 'https://html.duckduckgo.com/html/') + '?q=' + encodeURIComponent(q) + '&kl=gr-el', parse: parseDdg, host: 'duckduckgo.com' },
-  { id: 'bing', name: 'Bing', url: (q) => (process.env.SFK_SEARCH_BING || 'https://www.bing.com/search') + '?q=' + encodeURIComponent(q) + '&setlang=el&cc=GR', parse: parseBing, host: 'bing.com' },
+  // known: the page IS a page of results (its list of results, or its own «no results») — an answer 200 without it
+  // (a consent page, a page for robots, a changed layout) is not «0 results» (seen 24/11: «Bing ok 218» with nothing found)
+  { id: 'ddg', name: 'DuckDuckGo', url: (q) => (process.env.SFK_SEARCH_DDG || 'https://html.duckduckgo.com/html/') + '?q=' + encodeURIComponent(q) + '&kl=gr-el', parse: parseDdg, host: 'duckduckgo.com', known: /result__a|no-results|class="[^"]*\bresults\b/ },
+  { id: 'bing', name: 'Bing', url: (q) => (process.env.SFK_SEARCH_BING || 'https://www.bing.com/search') + '?q=' + encodeURIComponent(q) + '&setlang=el&cc=GR', parse: parseBing, host: 'bing.com', known: /id="b_results"|class="b_no|b_algo/ },
+  { id: 'skroutz', name: 'Skroutz', url: (q) => (process.env.SFK_SEARCH_SKROUTZ || 'https://www.skroutz.gr/search') + '?keyphrase=' + encodeURIComponent(q), parse: parseCompare(/^\/s\/\d+\/[^"#?\s]+\.html/, 'https://www.skroutz.gr/'), host: 'skroutz.gr', wideOnly: true, compare: true, known: /\/s\/\d+\/|keyphrase|δεν βρ[έε]θηκ|no-results/i },
+  { id: 'bestprice', name: 'BestPrice', url: (q) => (process.env.SFK_SEARCH_BESTPRICE || 'https://www.bestprice.gr/search') + '?q=' + encodeURIComponent(q), parse: parseCompare(/^\/item\/\d+\/[^"#?\s]+\.html/, 'https://www.bestprice.gr/'), host: 'bestprice.gr', wideOnly: true, compare: true, known: /\/item\/\d+\/|δεν βρ[έε]θηκ|no-results|search/i },
+  { id: 'yahoo', name: 'Yahoo', url: (q) => (process.env.SFK_SEARCH_YAHOO || 'https://search.yahoo.com/search') + '?p=' + encodeURIComponent(q) + '&ei=UTF-8', parse: parseYahoo, host: 'yahoo.com', wideOnly: true, known: /RU=|id="web"|compText|[Nn]o results for/ },
 ];
-let lastSearch = 0;
+// Optional search APIs (the user's choice, with the user's key): never required — without them the engines above are
+// used. SearXNG is free (a person's own instance, also on the shop's PC); Brave and Google Programmable Search have free
+// daily quotas. Google's own result pages are never scraped (against its terms, and it blocks them anyway).
+// cfg: { searxng: { url }, brave: { key, perDay }, google: { key, cx, perDay } } — kept encrypted (lib/searchkeys.js).
+const usage = { day: '', n: {} };
+function underQuota(id, perDay) {
+  const d = new Date().toISOString().slice(0, 10);
+  if (usage.day !== d) { usage.day = d; usage.n = {}; }
+  if (perDay > 0 && (usage.n[id] || 0) >= perDay) return false;
+  usage.n[id] = (usage.n[id] || 0) + 1;
+  return true;
+}
+// ---------- the engines INSIDE SearXNG, tuned by themselves (29/11: «να ρυθμίζονται αυτόματα») ----------
+// Seen 29/11: DuckDuckGo and Qwant inside SearXNG did not answer 4.897 / 4.895 times out of 4.895 searches, Brave 4.828:
+// every search waited for them in vain. An inner engine that failed ≥90% of at least 30 searches is left out (the
+// `engines=` of SearXNG's own API) for an hour; then one search asks all of them again and the count starts anew.
+// Nothing is decided for good: an engine that comes back is used again.
+const ANCHORS = ['bing', 'searxng', 'yahoo', 'ddg'];
+// how soon an engine's turn must come for it to take a search as its anchor (≈ its own pace: a free slot, not a queue)
+const ANCHOR_SOON_MS = { bing: 1800, searxng: 3000, yahoo: 1800, ddg: 2000, other: 2000 };
+// (an engine that answers but brings nothing — 20 answers in a row without a result on this process — is not trusted
+//  as the anchor of a search for 30 minutes: its searches would come back empty; it still joins others as before)
+// (30/11, πακέτο διάγνωσης 18:10: SearXNG 20.424 απαντήσεις → 13.747 αποτελέσματα = 0,7 ανά αναζήτηση, Bing ~9,8) an
+// engine is the ANCHOR of a search only if its answers bring results: average ≥ 3 over its last answers (measured on
+// this computer, from the 10th answer on). A poor one still joins searches as before — it only never replaces a good one.
+const health = {};
+const ANCHOR_MIN_AVG = Number(process.env.SFK_ANCHOR_MIN_AVG) || 3;
+function learnHealth(id, n) {
+  const h = health[id] || (health[id] = { empty: 0, until: 0, avg: null, seen: 0 });
+  const k = Number(n) || 0;
+  h.seen++; h.avg = h.avg == null ? k : h.avg * 0.9 + k * 0.1;
+  if (k > 0) { h.empty = 0; h.until = 0; } else if (++h.empty >= 20) { h.until = Date.now() + 30 * 60000; h.empty = 0; }
+}
+// (relative to the best engine of this computer: when every engine brings little, the best of them still leads)
+function healthy(id) {
+  const h = health[id];
+  if (!h) return true;
+  if (h.until > Date.now()) return false;
+  if (h.seen < 10) return true;
+  const best = Math.max(0, ...Object.values(health).filter((x) => x.seen >= 10 && x.avg != null).map((x) => x.avg));
+  return h.avg >= Math.min(ANCHOR_MIN_AVG, 0.3 * best);
+}
+function healthView() { return Object.fromEntries(Object.entries(health).map(([k, h]) => [k, { avg: h.avg == null ? null : Math.round(h.avg * 10) / 10, seen: h.seen, anchor: healthy(k) }])); }
+const OPTIONAL_WAIT_MS = Number(process.env.SFK_OPTIONAL_WAIT_MS) || 1500, COMPARE_WAIT_MS = 4000;
+const SX_MIN = 30, SX_DEAD = 0.9, SX_PROBE_MS = 3600e3, SX_USEFUL = 0.03;
+const sx = { stat: {}, since: Date.now(), probeAt: 0, probing: false };
+// (Google inside SearXNG fails 91% of the time but brings most of its results: kept — only one that also almost never
+//  brings anything is left out)
+function sxDead() { return Object.entries(sx.stat).filter(([, x]) => x.asked >= SX_MIN && x.down / x.asked >= SX_DEAD && x.ok / x.asked < SX_USEFUL).map(([k]) => k); }
+function sxEnginesParam() {
+  const dead = new Set(sxDead());
+  if (!dead.size) return '';
+  // once an hour: ask all of them (does a «dead» one answer again?)
+  if (Date.now() - sx.probeAt > SX_PROBE_MS) { sx.probeAt = Date.now(); sx.probing = true; return ''; }
+  const live = Object.keys(sx.stat).filter((k) => !dead.has(k));
+  return live.length ? '&engines=' + encodeURIComponent(live.join(',')) : '';
+}
+function sxLearn(inner, down) {
+  const asked = sx.probing ? Object.keys(sx.stat) : Object.keys(sx.stat).filter((k) => !sxDead().includes(k));
+  const seen = new Set(Object.keys(inner || {}).concat(down || []).map((k) => String(k).toLowerCase()));
+  for (const k of seen) if (!sx.stat[k]) { sx.stat[k] = { asked: 0, down: 0, ok: 0 }; asked.push(k); }
+  for (const k of new Set(asked)) {
+    const x = sx.stat[k];
+    // (after the hourly probe a «dead» one that answered starts again from zero)
+    if (sx.probing && x.asked >= SX_MIN && x.down / x.asked >= SX_DEAD && x.ok / x.asked < SX_USEFUL && !(down || []).map((d) => String(d).toLowerCase()).includes(k)) { x.asked = 0; x.down = 0; }
+    x.asked++;
+    if ((down || []).some((d) => String(d).toLowerCase() === k)) x.down++;
+    if (inner && inner[k]) x.ok++;
+    // a sliding count: the last ~200 searches weigh
+    if (x.asked > 200) { x.asked = Math.round(x.asked / 2); x.down = Math.round(x.down / 2); x.ok = Math.round(x.ok / 2); }
+  }
+  sx.probing = false;
+}
+function sxView() { return { stat: JSON.parse(JSON.stringify(sx.stat)), dead: sxDead() }; }
+function apiEngines(cfg) {
+  const c = cfg || {};
+  const out = [];
+  // (the SearXNG of the shop's PC — 127.0.0.1 — is that computer's: the cloud never asks its own loopback for it)
+  const loop = (u) => /^https?:\/\/(127\.|localhost|\[::1\])/i.test(String(u || ''));
+  if (c.searxng && /^https?:\/\//.test(String(c.searxng.url || '')) && !(loop(c.searxng.url) && process.env.RENDER)) {
+    const base = String(c.searxng.url).replace(/\/+$/, '');
+    out.push({ id: 'searxng', name: 'SearXNG', api: true, own: true, perDay: Number(c.searxng.perDay) || 0, url: (q) => `${base}/search?format=json&language=el&q=${encodeURIComponent(q)}${sxEnginesParam()}`, parse: (j) => {
+      // (which engine inside SearXNG brought each result, and which did not answer: shown in Σύστημα — 28/11
+      //  «να βλέπουμε αν δουλεύουν οι καινούργιες»)
+      const list = (j.results || []).map((r) => ({ url: r.url, title: r.title || '', snippet: r.content || '' }));
+      const inner = {};
+      for (const r of j.results || []) for (const e of (Array.isArray(r.engines) && r.engines.length ? r.engines : [r.engine]).filter(Boolean)) inner[String(e).slice(0, 30)] = (inner[String(e).slice(0, 30)] || 0) + 1;
+      list.inner = inner;
+      list.down = (j.unresponsive_engines || []).map((x) => String(Array.isArray(x) ? x[0] : x).slice(0, 30)).filter(Boolean);
+      sxLearn(inner, list.down);
+      return list;
+    } });
+  }
+  if (c.brave && c.brave.key) out.push({ id: 'brave', name: 'Brave Search API', api: true, perDay: Number(c.brave.perDay) || 60, headers: { 'X-Subscription-Token': c.brave.key, Accept: 'application/json' }, url: (q) => `${process.env.SFK_SEARCH_BRAVE || 'https://api.search.brave.com/res/v1/web/search'}?count=20&q=${encodeURIComponent(q)}`, parse: (j) => (((j.web || {}).results) || []).map((r) => ({ url: r.url, title: r.title || '', snippet: r.description || '' })) });
+  if (c.google && c.google.key && c.google.cx) out.push({ id: 'google', name: 'Google Programmable Search', api: true, perDay: Number(c.google.perDay) || 90, url: (q) => `${process.env.SFK_SEARCH_GOOGLE || 'https://www.googleapis.com/customsearch/v1'}?key=${encodeURIComponent(c.google.key)}&cx=${encodeURIComponent(c.google.cx)}&num=10&q=${encodeURIComponent(q)}`, parse: (j) => (j.items || []).map((r) => ({ url: r.link, title: r.title || '', snippet: r.snippet || '' })) });
+  return out;
+}
+async function apiSearch(eng, q, state, maxWait) {
+  if (!underQuota(eng.id, eng.perDay)) { const e = new Error('όριο ημέρας του παρόχου'); e.quota = true; throw e; }
+  await paced(eng, state, maxWait);
+  if (eng.own) {
+    // the person's own instance may be on the shop's network: asked directly (its address was written by an administrator)
+    const r = await fetch(eng.url(q), { headers: { Accept: 'application/json' }, signal: AbortSignal.any([AbortSignal.timeout(20000)].concat(state.signal ? [state.signal] : [])) });
+    if (r.status === 429) throw new Blocked(eng.name);
+    if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
+    return eng.parse(await r.json());
+  }
+  const r = await http.getJson(eng.url(q), { retries: 0, timeout: 20000, signal: state.signal, headers: eng.headers });
+  return eng.parse(r.json || {});
+}
+
+// a calm pace for each search engine, like a person searching: 4–7 seconds between two searches on the same one
+// (a helping computer may set its own: SFK_SEARCH_GAP_MS)
+const lastBy = {};
+function gapMs() { const g = Number(process.env.SFK_SEARCH_GAP_MS) || 0; return g > 0 ? g + Math.random() * g * 0.5 : 4000 + Math.random() * 3000; }
+// On a helping computer the searches of all its runners (one process per core) are paced together by the supervisor
+// (app/worker.js): one permit per search, per engine; an engine that turned us away is paused for all of them.
+let permitSeq = 0;
+const permits = new Map();
+// maxWait (29/11): «only if your turn comes within this» — the computer answers 'busy' instead of a place far in the line
+function askPermit(eng, maxWait) {
+  if (!permits.size && !askPermit.on) { askPermit.on = true; process.on('message', (m) => { if (m && m.t === 'permit' && permits.has(m.id)) { const f = permits.get(m.id); permits.delete(m.id); f(m.busy ? 'busy' : m.ok !== false); } }); }
+  const id = ++permitSeq;
+  return new Promise((ok) => { permits.set(id, ok); process.send(Object.assign({ t: 'permit', id, eng }, maxWait != null ? { maxWait } : {})); });
+}
+function tellBlocked(eng, why) { if (process.env.SFK_RUNNER && process.send) try { process.send({ t: 'blocked', eng, why: why || '' }); } catch (_) { /* parent gone */ } }
+function count(k) { if (process.env.SFK_RUNNER && process.send) try { process.send({ t: 'count', k }); } catch (_) { /* parent gone */ } }
+async function paced(eng, state, maxWait) {
+  if (process.env.SFK_RUNNER && process.send) {
+    const r = await askPermit(eng.id, maxWait);
+    // its turn is far (a slow engine — DuckDuckGo every 8″ — with many searches waiting): this search goes without it
+    if (r === 'busy') throw Object.assign(new Error('η σειρά της ήταν μακριά: αυτή η αναζήτηση έγινε χωρίς αυτήν'), { skipped: true });
+    // refused: that engine is resting (it turned someone away a little while ago) — not a new refusal
+    if (!r) throw Object.assign(new Blocked(eng.name), { paused: true });
+    if (state.signal && state.signal.aborted) throw new Error('Σταμάτησε.');
+    count('search'); count('search:' + eng.id);
+    return;
+  }
+  const wait = (lastBy[eng.id] || 0) + gapMs() - Date.now();
+  if (maxWait != null && wait > maxWait && !process.env.SFK_SEARCH_FAST) throw Object.assign(new Error('η σειρά της ήταν μακριά'), { skipped: true });
+  if (wait > 0 && !process.env.SFK_SEARCH_FAST) await http.nap(wait, state.signal);
+  if (state.signal && state.signal.aborted) throw new Error('Σταμάτησε.');
+  lastBy[eng.id] = Date.now();
+}
+/**
+ * Every search engine that answers, together (more shops than one engine shows): the results merged by address,
+ * in the order they came. An engine that turns us away is left for this round; all of them → Blocked.
+ */
+// ---------- the memory of searches (28/11 §21: «να μην ξανακάνει όλες τις αναζητήσεις που έχουν ήδη γίνει») ----------
+// A search that answered is kept for 3 days on this computer: a product whose research was cut (the computer switched
+// off, the program restarted) is taken up again without asking the engines the same questions. A file per process
+// (no two runners write the same file), read by all; only answers with results; never a secret in it.
+const QCACHE_MS = 3 * 864e5;
+let qmem = null, qfile = '';
+function qdir() {
+  if (process.env.SFK_QCACHE === '0') return '';
+  const base = process.env.SFK_QCACHE_DIR || (process.env.LOCALAPPDATA ? require('path').join(process.env.LOCALAPPDATA, 'SF-Kentro-Worker', 'search-cache') : require('path').join(require('os').homedir(), '.sf-kentro', 'search-cache'));
+  return base;
+}
+function qload() {
+  if (qmem) return qmem;
+  qmem = new Map();
+  const fs = require('fs'), path = require('path'), dir = qdir();
+  if (!dir) return qmem;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')).map((f) => ({ f, t: fs.statSync(path.join(dir, f)).mtimeMs })).sort((a, b) => a.t - b.t);
+    let size = 0;
+    for (const x of files) {
+      if (Date.now() - x.t > QCACHE_MS) { try { fs.unlinkSync(path.join(dir, x.f)); } catch (_) { /* another runner */ } continue; }
+      const text = fs.readFileSync(path.join(dir, x.f), 'utf8'); size += text.length;
+      for (const line of text.split('\n')) { if (!line) continue; try { const e = JSON.parse(line); if (e && e.q && Date.now() - e.at < QCACHE_MS) qmem.set(e.q, e); } catch (_) { /* a cut line */ } }
+    }
+    if (size > 20 * 1048576 && files.length > 1) try { fs.unlinkSync(path.join(dir, files[0].f)); } catch (_) { /* next time */ }
+    qfile = path.join(dir, `q-${process.pid}-${Date.now().toString(36)}.jsonl`);
+  } catch (_) { qfile = ''; }
+  return qmem;
+}
+// (on a computer's runners — or when asked: SFK_QCACHE=1; never in the cloud, whose disk is wiped at every restart)
+const qon = () => process.env.SFK_QCACHE === '1' || (!!process.env.SFK_RUNNER && process.env.SFK_QCACHE !== '0');
+function qget(q) { if (!qon()) return null; const e = qload().get(q); return e && Date.now() - e.at < QCACHE_MS ? e : null; }
+function qput(q, list) {
+  if (!qon()) return;
+  // (1/12 audit) which engines answered — and which failed — back then: a cached answer is no more coverage than it was
+  const e = { q, at: Date.now(), eng: (list.engines || []).filter((x) => x && x.id && x.id !== 'cache').slice(0, 12).map((x) => ({ id: x.id, state: x.state, n: Number(x.n) || 0 })), list: list.slice(0, 40).map((x) => ({ url: x.url, title: String(x.title || '').slice(0, 200), snippet: String(x.snippet || '').slice(0, 300), rank: x.rank, engine: x.engine, engines: x.engines })) };
+  qload().set(q, e);
+  if (qfile) try { require('fs').appendFileSync(qfile, JSON.stringify(e) + '\n'); } catch (_) { /* a memory only */ }
+}
+function qreset() { qmem = null; qfile = ''; }
+
+async function searchWide(q, state, o) {
+  // asked already (this computer, the last 3 days) with results: the same answer, no engine asked again
+  const hit = state.noCache ? null : qget(q);
+  if (hit && hit.list.length) { const l = hit.list.map((x) => Object.assign({}, x)); l.engines = [{ id: 'cache', state: 'ok', n: l.length, cached: true }].concat(hit.eng ? hit.eng.map((x) => Object.assign({}, x, { cached: true })) : [{ id: 'cache-old', state: 'ok', n: l.length, cached: true }]); /* (an entry from before 1/12 says no engines: it counts as one answer, as it did — 1/12 review) */ l.cached = true; return l; }
+  const list = await searchWide0(q, state, o);
+  if (list.length && (list.engines || []).some((e) => e.state === 'ok' && e.n > 0)) qput(q, list);
+  return list;
+}
+async function searchWide0(q, state, o) {
+  const out = [], seen = new Set();
+  // what each engine did with this search (kept with the research of the product: «which engines, how many results»)
+  const engines = [];
+  let any = false;
+  // (Skroutz / BestPrice: only when asked — the first search of a product — at their own calm pace; every other search
+  //  would wait for them)
+  const all = ENGINES.filter((e) => !e.compare || (o && o.compare && (process.env.SFK_COMPARE !== '0' || process.env['SFK_SEARCH_' + e.id.toUpperCase()]))).concat(state.apiEngines || (state.apis ? (state.apiEngines = apiEngines(state.apis)) : []));
+  // (29/11) ONE engine is waited for — the first that works of Bing → SearXNG → DuckDuckGo → Yahoo; every other one only
+  // if its turn comes within a moment: a slow engine never holds every search back (DuckDuckGo is asked every 8″)
+  const usable = (id) => all.some((e) => e.id === id) && !state.blocked.has(id) && !((downUntil[id] || 0) > Date.now()) && healthy(id);
+  // (30/11, «12 εργάτες αλλά 390 προϊόντα/ώρα»: EVERY search waited for Bing, so the whole computer searched at Bing's
+  //  pace alone ~2.400–3.000 an hour, whatever the number of runners.) Now the anchor of a search is the first engine of
+  //  the list WHOSE TURN COMES SOON: Bing when free, else SearXNG / Yahoo / DuckDuckGo — each at its own unchanged pace
+  //  and pauses, but all of them serving DIFFERENT searches at the same time. Nobody is asked faster; the engines add up.
+  //  None free soon → wait for the first one, as before. A permit asked «only if soon» and refused costs nothing.
+  const cands = ANCHORS.filter(usable);
+  let anchor = '', granted = '';
+  if (cands.length > 1 && process.env.SFK_ANCHOR_SPREAD !== '0') {
+    for (const id of cands) {
+      const eng = all.find((e) => e.id === id);
+      if (!eng || eng.api) continue;
+      try { await paced(eng, state, ANCHOR_SOON_MS[id] || ANCHOR_SOON_MS.other); anchor = id; granted = id; break; } catch (e) { if (e && e.skipped) continue; if (e instanceof Blocked) continue; throw e; }
+    }
+  }
+  if (!anchor) anchor = cands[0] || ANCHORS.find((id) => all.some((e) => e.id === id) && !state.blocked.has(id) && !((downUntil[id] || 0) > Date.now())) || '';
+  await Promise.all(all.map(async (eng) => {
+    if (state.blocked.has(eng.id) || (downUntil[eng.id] || 0) > Date.now()) { engines.push({ id: eng.id, state: 'paused' }); return; }
+    const maxWait = eng.id === anchor ? null : eng.compare ? COMPARE_WAIT_MS : OPTIONAL_WAIT_MS;
+    try {
+      let res;
+      if (eng.api) res = await apiSearch(eng, q, state, maxWait);
+      else {
+        if (eng.id !== granted) await paced(eng, state, maxWait);
+        const r = await http.get(eng.url(q), { retries: 0, timeout: 20000, signal: state.signal });
+        if (r.status === 202) throw new Blocked(eng.name);
+        // a page that asks for consent to cookies (Yahoo in Europe sends every visitor to consent.yahoo.com /
+        // guce.yahoo.com first): not «0 results», not a fault of ours — the engine cannot be used from here (28/11)
+        if (consentPage(r.url, r.text, eng)) throw Object.assign(new Blocked(eng.name), { consent: true });
+        // (a page the reader cannot take apart is told apart from a network error: «parser»)
+        try { res = eng.parse(r.text, r.url); } catch (pe) { if (pe instanceof Blocked) throw pe; throw Object.assign(new Error('η σελίδα αποτελεσμάτων δεν διαβάστηκε: ' + pe.message), { parser: true }); }
+        if (!res.length && eng.known && !eng.known.test(String(r.text || ''))) { learnHealth(eng.id, 0); engines.push({ id: eng.id, state: 'unrecognized', error: `απάντηση ${r.status} χωρίς σελίδα αποτελεσμάτων (${String(r.text || '').length} bytes)` }); return; }
+      }
+      any = true;
+      learnHealth(eng.id, res.length);
+      state.used.add(eng.name);
+      res.forEach((x, i) => { x.rank = i; x.engine = eng.id; });
+      out.push(...res);
+      engines.push(Object.assign({ id: eng.id, state: 'ok', n: res.length }, res.inner ? { inner: res.inner, down: res.down || [] } : {}));
+      serverErrs[eng.id] = 0;
+    } catch (e) {
+      if (e && e.skipped) { engines.push({ id: eng.id, state: 'skipped' }); return; }
+      // (an answer that failed brings nothing: it counts as an empty one for the choice of the anchor)
+      if (!(e instanceof Blocked)) learnHealth(eng.id, 0);
+      // an engine that answers «server error» (5xx) again and again does not work for us (seen 28/11: Yahoo, 2.895
+      // times in a day): after 3 in a row it rests an hour — on this machine and, through the supervisor, on all its runners
+      // (also a network that does not connect again and again — seen 29/11: DuckDuckGo 1.850 «δίκτυο» in a day; an
+      //  engine that keeps failing rests longer each time it fails again the same day: 1 h, 3 h, 6 h)
+      const netErr = !e.status && !(e instanceof Blocked) && (e.network || /άργησε|σύνδεση|δεν βρέθηκε το|ECONN|socket/i.test(String(e.message)));
+      if (((e.status >= 500 && e.status < 600) || netErr) && !eng.api && (serverErrs[eng.id] = (serverErrs[eng.id] || 0) + 1) >= DOWN_AFTER) {
+        serverErrs[eng.id] = 0;
+        const today = (downDay[eng.id] = downDay[eng.id] && Date.now() - downDay[eng.id].at < 864e5 ? downDay[eng.id] : { at: Date.now(), n: 0 });
+        today.n++;
+        const ms = [DOWN_MS, 3 * DOWN_MS, 6 * DOWN_MS][Math.min(2, today.n - 1)];
+        downUntil[eng.id] = Date.now() + ms; state.blocked.add(eng.id); tellBlocked(eng.id, 'down');
+        engines.push({ id: eng.id, state: 'blocked', why: 'down', error: (e.status ? 'HTTP ' + e.status : 'δίκτυο') + ` ${DOWN_AFTER} φορές στη σειρά: παύση ${Math.round(ms / 3600000)} ώρ.` });
+      } else if (e.quota) engines.push({ id: eng.id, state: 'quota', error: e.message });
+      // what went wrong, in kinds (spec 2.0 P1): a limit of the rate (429) apart from a refusal, a network that did not
+      // connect apart from an answer of the engine, a page that could not be read
+      // (1/12 audit: a 10′ pause of the supervisor knocked the engine out for the whole 40-product job) a pause is asked
+      // again next time (a cheap refusal); only a real refusal of the engine leaves it out for this job
+      else if (e instanceof Blocked || (e.status && REFUSED.includes(e.status))) { if (!e.paused) state.blocked.add(eng.id); if (!e.paused && !eng.api) tellBlocked(eng.id, e.consent ? 'consent' : ''); engines.push({ id: eng.id, state: 'blocked', why: e.consent ? 'consent' : e.status === 429 || e.status === 999 ? 'ratelimit' : e.paused ? 'paused' : 'refused', error: e.consent ? 'σελίδα συγκατάθεσης cookies' : e.status ? 'HTTP ' + e.status : '' }); }
+      else engines.push({ id: eng.id, state: 'error', kind: e.parser ? 'parser' : e.network || /άργησε|σύνδεση|δεν βρέθηκε το/i.test(String(e.message)) ? 'network' : e.status ? 'http' : 'other', error: String(e.message || e).slice(0, 120) });
+      if (state.signal && state.signal.aborted) throw Object.assign(new Error('Σταμάτησε.'), { cancelled: true });
+    }
+  }));
+  if (!any && all.every((e) => state.blocked.has(e.id))) throw Object.assign(new Blocked('all'), { engines });
+  // the two lists interleaved by rank: the best of each engine first
+  out.sort((a, b) => a.rank - b.rank);
+  // (1/12 audit: the query was dropped — two products of an OpenCart shop became one — and http/https, www were not)
+  // one page = one key; the engines that brought it are all kept (what each engine contributes can be measured)
+  const first = new Map();
+  const list = out.filter((x) => { const k = U.urlKey(x.url); const f = first.get(k); if (f) { if (x.engine && !f.engines.includes(x.engine)) f.engines.push(x.engine); return false; } x.engines = x.engine ? [x.engine] : []; first.set(k, x); seen.add(k); return true; });
+  list.engines = engines;
+  return list;
+}
 async function search(q, state) {
   for (const eng of ENGINES) {
-    if (state.blocked.has(eng.id)) continue;
-    // a calm pace, like a person searching: 4–7 seconds between searches
-    const wait = lastSearch + 4000 + Math.random() * 3000 - Date.now();
-    if (wait > 0 && !process.env.SFK_SEARCH_FAST) await U.sleep(wait);
-    lastSearch = Date.now();
+    if (state.blocked.has(eng.id) || eng.wideOnly) continue;
+    await paced(eng, state);
     try {
-      const r = await http.get(eng.url(q), { retries: 0, timeout: 20000 });
-      if (r.status === 202) throw new Blocked(eng.name);
+      const r = await http.get(eng.url(q), { retries: 0, timeout: 20000, signal: state.signal });
+      if (r.status === 202 || consentPage(r.url, r.text, eng)) throw new Blocked(eng.name);
       const res = eng.parse(r.text);
       state.used.add(eng.name);
       return res;
     } catch (e) {
-      if (e instanceof Blocked || (e.status && [403, 429, 503, 202].includes(e.status))) { state.blocked.add(eng.id); continue; }
+      if (e instanceof Blocked || (e.status && REFUSED.includes(e.status))) { state.blocked.add(eng.id); continue; }
       throw e;
     }
   }
@@ -235,13 +570,18 @@ async function run(job, opts) {
     if (o.brands) return o.brands.includes(t.key);
     if (!b) return true;
     if (b.status === 'dismissed' || b.status === 'approved') return false;
+    // by itself (o.auto): only what is new, or found nothing long ago — see autoTodo()
+    if (o.auto) return b.status === 'nothing' && (!b.searchedAt || new Date(b.searchedAt).getTime() < Date.now() - 90 * 864e5);
     return !b.searchedAt || new Date(b.searchedAt).getTime() < monthAgo;
   });
   todo = todo.slice(0, o.limit);
-  const state = { blocked: new Set(), used: new Set() };
+  const state = { blocked: new Set(), used: new Set(), signal: job && job.signal };
   let done = 0, found = 0;
   d.blocked = null;
   for (const t of todo) {
+    // the mass search steps aside while a person's own search (one brand, now) is running: the search engines allow
+    // only so many questions, and the person is waiting
+    if (o.yieldTo && require('./jobs').busy(o.yieldTo)) { if (job) job.progress(done, todo.length, 'Περιμένει: προηγείται η αναζήτηση που ζήτησες…'); await require('./jobs').whileBusy(o.yieldTo, () => !!(job && job.cancelled())); }
     if (job && job.cancelled()) break;
     if (job) job.progress(done, todo.length, `Αναζήτηση αντιπροσώπου: ${t.brand}`);
     const hits = [];
@@ -290,10 +630,27 @@ async function run(job, opts) {
   return { searched: done, found, remaining: Math.max(0, all.filter((t) => !d.brands[t.key]).length), blocked: d.blocked };
 }
 
+/**
+ * Is the automatic search worth running now? Only when there is something new to look for: a brand that was never
+ * searched (a new brand in the shop or at the competitors), or one where nothing was found three months ago.
+ * Brands with proposals waiting for an answer are not searched again by themselves (the answer is the person's);
+ * any brand can be searched at once, on request. So the weekly run costs nothing when the catalog has not changed.
+ */
+function autoTodo() {
+  const d = data();
+  const old = Date.now() - 90 * 864e5;
+  return targets().filter((t) => {
+    const b = d.brands[t.key];
+    if (!b) return true;
+    return b.status === 'nothing' && (!b.searchedAt || new Date(b.searchedAt).getTime() < old);
+  });
+}
+// (once a month: suppliers seldom change; a search for one brand can be run at any time from Αντιπρόσωποι)
 function weeklyDue() {
   const d = data();
-  if (d.blocked) return Date.now() - new Date(d.blocked.at).getTime() > 6 * 36e5;
-  return !d.lastRun || Date.now() - new Date(d.lastRun).getTime() > 7 * 864e5;
+  if (d.blocked) { if (Date.now() - new Date(d.blocked.at).getTime() <= 6 * 36e5) return false; }
+  else if (d.lastRun && Date.now() - new Date(d.lastRun).getTime() <= 30 * 864e5) return false;
+  return autoTodo().length > 0;
 }
 
 function view() {
@@ -355,4 +712,4 @@ function dismiss(key, undo) {
   return { ok: true };
 }
 
-module.exports = { targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor };
+module.exports = { healthView, COMPARE, parseCompare, sxView, sxLearn, sxEnginesParam, sxReset: () => { sx.stat = {}; sx.probeAt = 0; sx.probing = false; }, resetEngineErrors: () => { for (const o of [serverErrs, downUntil, downDay, health]) for (const k of Object.keys(o)) delete o[k]; }, qget, qreset, QCACHE_MS, downUntil, consentPage, REFUSED, askPermit, apiEngines, MARKETPLACE, parseYahoo, count, targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor, search, searchWide, NEVER, Blocked };

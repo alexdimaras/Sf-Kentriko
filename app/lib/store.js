@@ -1,6 +1,7 @@
 'use strict';
 // JSON files in a data folder (default: Documents\SF-Kentro). Atomic writes, in-memory cache, daily backups.
 const fs = require('fs');
+const zlib = require('zlib');
 const path = require('path');
 const os = require('os');
 const { execFileSync } = require('child_process');
@@ -80,7 +81,7 @@ function setDataDir(target) {
     }
   }
   const cfg = readConfig(); cfg.dataDir = target; writeConfig(cfg);
-  cache.clear();
+  forgetAll();
   dataDir = target;
   fs.mkdirSync(path.join(dataDir, 'exports'), { recursive: true });
   return { dataDir, usedExisting: targetHasData };
@@ -88,27 +89,180 @@ function setDataDir(target) {
 
 function file(name) { return path.join(dir(), name + '.json'); }
 
+// A file that does not exist (yet) is remembered as MISSING, never as some caller's default: two callers can ask
+// for the same file with different defaults (e.g. null and an empty list) and each must get its own.
+const MISSING = Symbol('missing');
+function fresh(def) { return typeof def === 'function' ? def() : (def === undefined || def === null ? null : JSON.parse(JSON.stringify(def))); }
+
 function read(name, def) {
-  if (cache.has(name)) return cache.get(name);
+  if (cache.has(name)) { const c = cache.get(name); return c === MISSING ? fresh(def) : c; }
   let v;
   try { v = JSON.parse(fs.readFileSync(file(name), 'utf8')); } catch (e) {
     if (e.code !== 'ENOENT') {
       // Corrupt file: keep a copy, start from default so the app still opens.
       try { fs.copyFileSync(file(name), file(name) + '.broken-' + Date.now()); } catch (_) { /* ignore */ }
     }
-    v = typeof def === 'function' ? def() : (def === undefined ? null : JSON.parse(JSON.stringify(def)));
+    v = MISSING;
   }
+  if (v === null) v = MISSING; // an empty ("null") file counts as missing
   cache.set(name, v);
-  return v;
+  return v === MISSING ? fresh(def) : v;
 }
+
+// who wants to know about every change (live updates on the other PCs)
+const listeners = new Set();
+function onWrite(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+
+// Every file has a version that grows with each save: what was calculated from a file is still good while the
+// version is the same (the object in memory can be changed in place, so comparing objects is not enough).
+const versions = new Map();
+let epoch = 1;
+function ver(name) { return epoch * 1e9 + (versions.get(name) || 0); }
+let writes = 0;
+function bump(name) { versions.set(name, (versions.get(name) || 0) + 1); if (name !== 'sessions') writes++; }
+/** Grows with every save of any file (the open sessions aside): one number for "is this answer still good?". */
+function stamp() { return epoch * 1e9 + writes; }
+/** Everything was replaced from outside (restore): every version changes. */
+function forgetAll() { cache.clear(); epoch++; }
 
 function write(name, value) {
   cache.set(name, value);
+  bump(name);
   const f = file(name);
-  const tmp = f + '.tmp-' + process.pid;
-  fs.writeFileSync(tmp, JSON.stringify(value));
+  const tmp = f + '.tmp-' + process.pid + '-s' + (++tmpSeq);
+  if (isBig(value)) writeStreamed(tmp, value); else fs.writeFileSync(tmp, JSON.stringify(value));
   fs.renameSync(tmp, f);
+  for (const fn of listeners) { try { fn(name); } catch (_) { /* a listener never breaks a save */ } }
   return value;
+}
+/**
+ * The same save for a big file, in pieces with pauses (`rest`: an async function called between pieces), so the
+ * program keeps answering while 30 MB are written. The new value is used at once; the file follows.
+ */
+// Writes in slices can overlap (two results of the research arrive together). Each file has its own line of writes,
+// each write its own temporary file, and a write that a newer one overtook is not put in place (the newer value
+// is, or will be): an older value never replaces a newer one.
+const lines = new Map();   // name → the promise of the last write in its line
+let tmpSeq = 0;
+function writeAsync(name, value, rest) {
+  cache.set(name, value);
+  bump(name);
+  const mine = versions.get(name);
+  const prev = lines.get(name) || Promise.resolve();
+  const run = prev.catch(() => {}).then(async () => {
+    if (versions.get(name) !== mine) return; // a newer value was written meanwhile: nothing to do
+    const f = file(name);
+    const tmp = f + '.tmp-' + process.pid + '-' + (++tmpSeq);
+    try {
+      const g = streamGen(tmp, value);
+      let t = Date.now();
+      for (;;) { const r = g.next(); if (r.done) break; if (rest && Date.now() - t >= 12) { await rest(); t = Date.now(); } }
+      if (versions.get(name) !== mine) { fs.rmSync(tmp, { force: true }); return; } // overtaken while writing
+      fs.renameSync(tmp, f);
+    } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch (_) { /* gone */ } throw e; }
+    for (const fn of listeners) { try { fn(name); } catch (_) { /* a listener never breaks a save */ } }
+  });
+  lines.set(name, run);
+  run.finally(() => { if (lines.get(name) === run) lines.delete(name); }).catch(() => {});
+  return run.then(() => value);
+}
+
+// A catalog (thousands of products with their descriptions) as ONE string would need hundreds of MB on a small
+// cloud machine (Greek text takes 2 bytes a letter in memory). Big lists are written item by item instead:
+// the file is exactly the same JSON.
+function isBig(v) {
+  if (!v || typeof v !== 'object') return false;
+  if (Array.isArray(v)) return v.length >= 500;
+  for (const k in v) if (Array.isArray(v[k]) && v[k].length >= 500) return true;
+  return false;
+}
+// Each item of a big list goes on its own line (",item" after the first): the file is still plain JSON, and it
+// can also be read back line by line, in pieces (readAsync).
+function* streamGen(target, value) {
+  const fd = fs.openSync(target, 'w');
+  try {
+    let buf = '';
+    const flush = () => { if (buf) { fs.writeSync(fd, buf); buf = ''; } };
+    const big = (v) => Array.isArray(v) && v.length >= 500;
+    function* list(arr) {
+      buf += '[\n';
+      for (let i = 0; i < arr.length; i++) {
+        const x = JSON.stringify(arr[i]);
+        buf += (i ? ',' : '') + (x === undefined ? 'null' : x) + '\n';
+        if (buf.length > 1 << 19) { flush(); yield; }
+      }
+      buf += ']';
+    }
+    if (big(value)) yield* list(value);
+    else {
+      buf += '{';
+      let first = true;
+      for (const k of Object.keys(value)) {
+        const v = value[k];
+        if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+        buf += (first ? '' : ',') + JSON.stringify(k) + ':';
+        first = false;
+        if (big(v)) yield* list(v);
+        else buf += JSON.stringify(v);
+      }
+      buf += '}';
+    }
+    flush();
+  } finally { fs.closeSync(fd); }
+}
+function writeStreamed(target, value) { const g = streamGen(target, value); while (!g.next().done); }
+
+/**
+ * Read a big file in pieces with pauses (`rest`), list items line by line: the program keeps answering while a
+ * 30 MB catalog is loaded. Files of older versions (everything on one line) are read in one go, as before.
+ */
+async function readAsync(name, def, rest) {
+  if (cache.has(name)) { const c = cache.get(name); return c === MISSING ? fresh(def) : c; }
+  let fd;
+  try { fd = fs.openSync(file(name), 'r'); } catch (_) { return read(name, def); }
+  let skeleton = '', cur = null, n = 0, size = 0;
+  let parts = []; // the pieces of the line being read (a file saved by an older version is one line of 30 MB)
+  const lists = [];
+  const { StringDecoder } = require('string_decoder');
+  const dec = new StringDecoder('utf8');
+  const line = (l) => {
+    if (cur) {
+      if (l[0] === ']') { cur = null; skeleton += l; } else { cur.push(JSON.parse(l[0] === ',' ? l.slice(1) : l)); n++; }
+    } else if (l.endsWith('[')) { cur = []; lists.push({ key: (l.match(/"((?:[^"\\]|\\.)*)":\[$/) || [])[1], items: cur }); skeleton += l; } else skeleton += l;
+  };
+  try {
+    const chunk = Buffer.allocUnsafe(1 << 18);
+    let t = Date.now();
+    for (;;) {
+      const got = fs.readSync(fd, chunk, 0, chunk.length, null);
+      if (!got) break;
+      const text = dec.write(chunk.subarray(0, got));
+      let from = 0;
+      for (;;) {
+        const i = text.indexOf('\n', from);
+        if (i < 0) break;
+        const l = text.slice(from, i);
+        if (parts.length) { parts.push(l); line(parts.join('')); parts = []; } else line(l);
+        from = i + 1;
+      }
+      if (from < text.length) parts.push(from ? text.slice(from) : text);
+      size += got;
+      // no line breaks at all: a file of an older version, read the plain way (once; the next save writes it in lines)
+      if (!n && !skeleton && size > (1 << 21)) { fs.closeSync(fd); fd = null; if (rest) await rest(); return read(name, def); }
+      if (rest && Date.now() - t >= 12) { await rest(); t = Date.now(); if (cache.has(name)) return cache.get(name) === MISSING ? fresh(def) : cache.get(name); }
+    }
+    parts.push(dec.end());
+    const last = parts.join('');
+    if (last) line(last);
+    let v = JSON.parse(skeleton);
+    if (Array.isArray(v) && lists.length === 1 && lists[0].key === undefined) v = lists[0].items;
+    else for (const l of lists) if (l.key !== undefined) v[JSON.parse('"' + l.key + '"')] = l.items;
+    if (v === null) return read(name, def);
+    if (!cache.has(name)) cache.set(name, v);
+    return cache.get(name) === MISSING ? fresh(def) : cache.get(name);
+  } catch (_) {
+    return read(name, def); // anything odd: the plain way decides (and keeps a copy of a broken file)
+  } finally { if (fd != null) { try { fs.closeSync(fd); } catch (_) { /* closed */ } } }
 }
 
 function update(name, def, fn) {
@@ -116,6 +270,12 @@ function update(name, def, fn) {
   const r = fn(v);
   return write(name, r === undefined ? v : r);
 }
+
+/** Does the file exist (saved at least once)? */
+function exists(name) { read(name); return cache.get(name) !== MISSING; }
+
+/** Is the file in memory already (reading it costs nothing)? */
+function loaded(name) { return cache.has(name); }
 
 /** Drop a big file from memory (it is read again from disk when needed). */
 function forget(name) { cache.delete(name); }
@@ -125,22 +285,272 @@ function exportPath(fname) {
   return path.join(dir(), 'exports', safe);
 }
 
+// Files that are only copies of something that can be read again (competitors' catalogs, supplier pages,
+// learned words, sessions) are not backed up; the rest is compressed (JSON shrinks about 10×).
+const NO_BACKUP = /^(comp-.+|enrich-cache|accents|types|sessions|derived-.+|catalog-meta)\.json$/;
 function backup(keep) {
   const day = new Date().toISOString().slice(0, 10);
-  const bdir = path.join(dir(), 'backups', day);
+  const root = path.join(dir(), 'backups');
+  const bdir = path.join(root, day);
   if (fs.existsSync(bdir)) return null;
   fs.mkdirSync(bdir, { recursive: true });
   for (const f of fs.readdirSync(dir())) {
-    if (f.endsWith('.json')) fs.copyFileSync(path.join(dir(), f), path.join(bdir, f));
+    if (!f.endsWith('.json') || NO_BACKUP.test(f)) continue;
+    fs.writeFileSync(path.join(bdir, f + '.gz'), zlib.gzipSync(fs.readFileSync(path.join(dir(), f)), { level: 6 }));
   }
-  const all = fs.readdirSync(path.join(dir(), 'backups')).filter((d) => /^\d{4}-\d\d-\d\d$/.test(d)).sort();
+  return prune(root, keep, bdir);
+}
+/**
+ * The same daily copy without stopping the program: one file at a time, compressed as a stream (60 MB of products
+ * compressed in one go froze everything for a second on a PC — ten on a small cloud machine).
+ */
+async function backupAsync(keep) {
+  const day = new Date().toISOString().slice(0, 10);
+  const root = path.join(dir(), 'backups');
+  const bdir = path.join(root, day);
+  if (fs.existsSync(bdir)) return null;
+  const tmp = bdir + '.part';
+  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.mkdirSync(tmp, { recursive: true });
+  const { pipeline } = require('stream/promises');
+  // (30/11, the shop's PC: «κανένα ημερήσιο αντίγραφο» for days — on Windows a file being written at that moment, or the
+  // antivirus scanning a fresh file, refuses to be opened / moved (EBUSY / EPERM / EACCES), and ONE such file made the
+  // whole copy fail every hour, in silence) — a busy file is tried again, then left out and SAID; the folder is moved
+  // with a few tries, else copied
+  const LOCKED = new Set(['EBUSY', 'EPERM', 'EACCES']);
+  const skipped = [];
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  for (const f of fs.readdirSync(dir())) {
+    if (!f.endsWith('.json') || NO_BACKUP.test(f)) continue;
+    for (let t = 0; ; t++) {
+      try { await pipeline(fs.createReadStream(path.join(dir(), f)), zlib.createGzip({ level: 6 }), fs.createWriteStream(path.join(tmp, f + '.gz'))); break; } catch (e) {
+        if (e.code === 'ENOENT') break;
+        if (LOCKED.has(e.code) && t < 2) { await wait(400 * (t + 1)); continue; }
+        if (LOCKED.has(e.code)) { skipped.push(f.replace(/\.json$/, '')); try { fs.rmSync(path.join(tmp, f + '.gz'), { force: true }); } catch (_) { /* fine */ } break; }
+        throw e;
+      }
+    }
+  }
+  for (let t = 0; ; t++) {
+    try { fs.renameSync(tmp, bdir); break; } catch (e) { // whole or not at all
+      if (LOCKED.has(e.code) && t < 5) { await wait(500 * (t + 1)); continue; }
+      if (!LOCKED.has(e.code)) throw e;
+      fs.cpSync(tmp, bdir + '.copy', { recursive: true });
+      fs.renameSync(bdir + '.copy', bdir);
+      try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* left for the next time */ }
+      break;
+    }
+  }
+  try { write('backup-last', { day, at: new Date().toISOString(), ok: true, skipped }); } catch (_) { /* fine */ }
+  return prune(root, keep, bdir);
+}
+function prune(root, keep, bdir) {
+  const all = fs.readdirSync(root).filter((d) => /^\d{4}-\d\d-\d\d$/.test(d)).sort();
   while (all.length > (keep || 14)) {
     const old = all.shift();
-    fs.rmSync(path.join(dir(), 'backups', old), { recursive: true, force: true });
+    fs.rmSync(path.join(root, old), { recursive: true, force: true });
   }
+  // the safety copies made before a restore: the last 3 are enough
+  const safety = fs.readdirSync(root).filter((d) => /^before-restore-\d+$/.test(d)).sort();
+  while (safety.length > 3) fs.rmSync(path.join(root, safety.shift()), { recursive: true, force: true });
   return bdir;
 }
 
+/**
+ * Every data file in one compressed file (the same files as the daily backup). opts.allow: names kept although they
+ * are normally left out (the cloud copy keeps the open sessions, so a restart does not sign everybody out).
+ * `hash` changes only when the data changes (not with the time of the copy).
+ */
+function bundle(opts) {
+  const allow = new Set((opts && opts.allow) || []);
+  const skip = (f) => NO_BACKUP.test(f) && !allow.has(f.slice(0, -5));
+  const files = {};
+  for (const f of fs.readdirSync(dir()).sort()) {
+    if (!f.endsWith('.json') || skip(f)) continue;
+    try { files[f.slice(0, -5)] = JSON.parse(fs.readFileSync(path.join(dir(), f), 'utf8')); } catch (_) { /* a broken file is left out */ }
+  }
+  const body = JSON.stringify(files);
+  const hash = require('crypto').createHash('sha256').update(body).digest('hex');
+  const buffer = zlib.gzipSync(Buffer.from(`{"app":"sf-kentro","at":${JSON.stringify(new Date().toISOString())},"files":${body}}`), { level: 6 });
+  return { buffer, files: Object.keys(files).length, hash };
+}
+/**
+ * The same file as bundle(), made without stopping the program: the files are joined as they are (they are JSON
+ * already, nothing is parsed) and compressed in the background.
+ */
+async function bundleAsync(opts) {
+  const allow = new Set((opts && opts.allow) || []);
+  const parts = [];
+  for (const f of fs.readdirSync(dir()).sort()) {
+    if (!f.endsWith('.json') || (NO_BACKUP.test(f) && !allow.has(f.slice(0, -5)))) continue;
+    let raw;
+    try { raw = fs.readFileSync(path.join(dir(), f), 'utf8'); } catch (_) { continue; }
+    if (!raw || !/^[[{"\dtfn-]/.test(raw)) continue; // an empty or broken file is left out
+    parts.push(JSON.stringify(f.slice(0, -5)) + ':' + raw);
+  }
+  const body = '{' + parts.join(',') + '}';
+  const hash = require('crypto').createHash('sha256').update(body).digest('hex');
+  const buffer = await require('util').promisify(zlib.gzip)(Buffer.from(`{"app":"sf-kentro","at":${JSON.stringify(new Date().toISOString())},"files":${body}}`), { level: 6 });
+  return { buffer, files: parts.length, hash };
+}
+// ---------- the "pack": every data file as it is on disk, one after the other, compressed as a stream ----------
+// Nothing is parsed or joined into one big string, so it works with catalogs of any size on a small machine:
+// SFKPACK2\n, then for each file "name\nsize\n" and its bytes.
+const PACK_MAGIC = 'SFKPACK2\n';
+/** The data files that are kept (names with .json); `allow`: names kept although the daily copies leave them out. */
+function dataFiles(allow) { return packNames(new Set(allow || [])); }
+/** Is this file one of those that are kept? */
+function kept(file, allow) { return file.endsWith('.json') && (!NO_BACKUP.test(file) || (allow || []).includes(file.slice(0, -5))); }
+function packNames(allow) { return fs.readdirSync(dir()).filter((f) => f.endsWith('.json') && (!NO_BACKUP.test(f) || allow.has(f.slice(0, -5)))).sort(); }
+async function pack(opts) {
+  const allow = new Set((opts && opts.allow) || []);
+  const crypto = require('crypto');
+  const hash = crypto.createHash('sha256');
+  const gz = zlib.createGzip({ level: 6 });
+  const out = [];
+  let done;
+  // opts.file: written straight to a file (the copy never sits in memory; for the cloud upload)
+  if (opts && opts.file) { const ws = fs.createWriteStream(opts.file); gz.pipe(ws); done = new Promise((resolve, reject) => { ws.on('finish', resolve); ws.on('error', reject); gz.on('error', reject); }); }
+  else { gz.on('data', (c) => out.push(c)); done = new Promise((resolve, reject) => { gz.on('end', resolve); gz.on('error', reject); }); }
+  const put = (b) => new Promise((resolve) => { if (gz.write(b)) resolve(); else gz.once('drain', resolve); });
+  await put(Buffer.from(PACK_MAGIC));
+  let files = 0;
+  for (const f of packNames(allow)) {
+    // read in pieces: the program keeps answering while a big catalog is packed
+    let fd, size;
+    try { fd = fs.openSync(path.join(dir(), f), 'r'); size = fs.fstatSync(fd).size; } catch (_) { continue; }
+    try {
+      if (!size) continue;
+      const head = Buffer.from(`${f.slice(0, -5)}\n${size}\n`);
+      hash.update(head);
+      await put(head);
+      for (let at = 0; at < size;) {
+        const chunk = Buffer.allocUnsafe(Math.min(1 << 20, size - at));
+        const n = fs.readSync(fd, chunk, 0, chunk.length, at);
+        if (!n) throw new Error('Το αρχείο ' + f + ' άλλαξε την ώρα της φύλαξης.');
+        const part = chunk.subarray(0, n);
+        hash.update(part);
+        await put(part);
+        at += n;
+        await new Promise((r) => setImmediate(r));
+      }
+      files++;
+    } finally { fs.closeSync(fd); }
+  }
+  gz.end();
+  await done;
+  if (opts && opts.file) return { file: opts.file, size: fs.statSync(opts.file).size, files, hash: hash.digest('hex') };
+  return { buffer: Buffer.concat(out), files, hash: hash.digest('hex') };
+}
+/** Puts back a pack: each file written as it is (no parsing), atomically. Returns the same hash as pack(). */
+async function unpack(buf, opts) {
+  const allow = new Set((opts && opts.allow) || []);
+  const crypto = require('crypto');
+  const hash = crypto.createHash('sha256');
+  if (!(opts && opts.fresh)) safetyCopy();
+  const gun = zlib.createGunzip();
+  let pending = Buffer.alloc(0), magic = false, cur = null, fd = null, names = [];
+  const finishFile = () => { fs.closeSync(fd); fd = null; fs.renameSync(cur.tmp, cur.target); names.push(cur.name); cur = null; };
+  const take = (chunk) => {
+    pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+    for (;;) {
+      if (!magic) {
+        if (pending.length < PACK_MAGIC.length) return;
+        if (pending.subarray(0, PACK_MAGIC.length).toString() !== PACK_MAGIC) throw new Error('Δεν είναι αντίγραφο του προγράμματος.');
+        pending = pending.subarray(PACK_MAGIC.length); magic = true;
+      }
+      if (!cur) {
+        const a = pending.indexOf(10); if (a < 0) return;
+        const b = pending.indexOf(10, a + 1); if (b < 0) return;
+        const name = pending.subarray(0, a).toString('utf8'), size = Number(pending.subarray(a + 1, b).toString());
+        if (!/^[a-z0-9][a-z0-9._-]{0,80}$/i.test(name) || !(size >= 0)) throw new Error('Το αντίγραφο είναι χαλασμένο.');
+        hash.update(pending.subarray(0, b + 1));
+        pending = pending.subarray(b + 1);
+        const keep = !NO_BACKUP.test(name + '.json') || allow.has(name);
+        const target = file(name);
+        cur = { name, left: size, keep, target, tmp: target + '.tmp-' + process.pid };
+        fd = fs.openSync(keep ? cur.tmp : (process.platform === 'win32' ? 'NUL' : '/dev/null'), 'w');
+        if (!size) { if (keep) finishFile(); else { fs.closeSync(fd); fd = null; cur = null; } continue; }
+      }
+      if (!pending.length) return;
+      const part = pending.subarray(0, Math.min(cur.left, pending.length));
+      hash.update(part); fs.writeSync(fd, part);
+      cur.left -= part.length; pending = pending.subarray(part.length);
+      if (!cur.left) { if (cur.keep) finishFile(); else { fs.closeSync(fd); fd = null; cur = null; } }
+    }
+  };
+  await new Promise((resolve, reject) => {
+    gun.on('data', (c) => { try { take(c); } catch (e) { gun.destroy(); reject(e); } });
+    gun.on('end', resolve); gun.on('error', () => reject(new Error('Δεν είναι αντίγραφο του προγράμματος (λάθος αρχείο).')));
+    // opts.file: read from a file in pieces (a big copy never sits in memory)
+    if (opts && opts.file) fs.createReadStream(opts.file).on('error', reject).pipe(gun); else gun.end(buf);
+  });
+  if (cur) throw new Error('Το αντίγραφο είναι κομμένο (δεν κατέβηκε ολόκληρο).');
+  forgetAll();
+  if (!names.length) throw new Error('Το αντίγραφο είναι άδειο.');
+  for (const n of names) for (const fn of listeners) { try { fn(n); } catch (_) { /* ignore */ } }
+  return { files: names.length, hash: hash.digest('hex'), at: null };
+}
+function safetyCopy() {
+  const safety = path.join(dir(), 'backups', 'before-restore-' + Date.now());
+  fs.mkdirSync(safety, { recursive: true });
+  for (const f of fs.readdirSync(dir())) if (f.endsWith('.json') && !NO_BACKUP.test(f)) fs.writeFileSync(path.join(safety, f + '.gz'), zlib.gzipSync(fs.readFileSync(path.join(dir(), f))));
+}
+/** Is this compressed file a pack (new) or a bundle (older versions)? */
+function isPack(buf) { try { return zlib.gunzipSync(buf.subarray(0, Math.min(buf.length, 4096)), { finishFlush: zlib.constants.Z_SYNC_FLUSH }).subarray(0, PACK_MAGIC.length).toString() === PACK_MAGIC; } catch (_) { return false; } }
+/** Restore from a file of any version. */
+async function restoreFile(buf, opts) {
+  if (opts && opts.file) {
+    const fd = fs.openSync(opts.file, 'r'); const head = Buffer.alloc(4096); const n = fs.readSync(fd, head, 0, 4096, 0); fs.closeSync(fd);
+    return isPack(head.subarray(0, n)) ? unpack(null, opts) : unbundle(fs.readFileSync(opts.file), opts);
+  }
+  return isPack(buf) ? unpack(buf, opts) : unbundle(buf, opts);
+}
+
+/**
+ * Put back a bundle made by bundle(): a safety copy of today's state first, then every file of the bundle.
+ * opts.allow: the same as for bundle(); opts.fresh: an empty data folder at start (no safety copy needed).
+ */
+function unbundle(buf, opts) {
+  const allow = new Set((opts && opts.allow) || []);
+  let data;
+  try { data = JSON.parse(zlib.gunzipSync(buf).toString('utf8')); } catch (_) { throw new Error('Δεν είναι αντίγραφο του προγράμματος (λάθος αρχείο).'); }
+  if (!data || data.app !== 'sf-kentro' || !data.files || typeof data.files !== 'object') throw new Error('Δεν είναι αντίγραφο του προγράμματος.');
+  const names = Object.keys(data.files).filter((n) => /^[a-z0-9][a-z0-9._-]{0,80}$/i.test(n) && (!NO_BACKUP.test(n + '.json') || allow.has(n)));
+  if (!names.length) throw new Error('Το αντίγραφο είναι άδειο.');
+  if (!(opts && opts.fresh)) {
+    const safety = path.join(dir(), 'backups', 'before-restore-' + Date.now());
+    fs.mkdirSync(safety, { recursive: true });
+    for (const f of fs.readdirSync(dir())) if (f.endsWith('.json') && !NO_BACKUP.test(f)) fs.writeFileSync(path.join(safety, f + '.gz'), zlib.gzipSync(fs.readFileSync(path.join(dir(), f))));
+  }
+  for (const n of names) write(n, data.files[n]);
+  forgetAll();
+  return { files: names.length, at: data.at || null };
+}
+
+/**
+ * (29/11 master §15) Can a daily copy really be brought back? Every file of it opened (gunzip) and read (JSON), one at
+ * a time, without changing anything — a light «restore drill». → { day, ok, files, bytes, bad: [names], at }
+ */
+async function verifyBackup(day) {
+  const d = day || listBackups()[0];
+  if (!d) return { day: '', ok: false, files: 0, bytes: 0, bad: [], at: new Date().toISOString(), none: true };
+  const bdir = path.join(dir(), 'backups', d);
+  const out = { day: d, ok: true, files: 0, bytes: 0, bad: [], at: new Date().toISOString() };
+  const { promisify } = require('util');
+  const gunzip = promisify(zlib.gunzip);
+  for (const f of fs.readdirSync(bdir)) {
+    if (!f.endsWith('.json.gz')) continue;
+    try {
+      const raw = await gunzip(await fs.promises.readFile(path.join(bdir, f)));
+      JSON.parse(raw.toString('utf8'));
+      out.files++; out.bytes += raw.length;
+    } catch (e) { out.ok = false; if (out.bad.length < 10) out.bad.push(f.replace(/\.json\.gz$/, '')); }
+    await new Promise((x) => setImmediate(x)); // (one file at a time: the program keeps answering)
+  }
+  if (!out.files) out.ok = false;
+  return out;
+}
 function listBackups() {
   const b = path.join(dir(), 'backups');
   if (!fs.existsSync(b)) return [];
@@ -154,9 +564,13 @@ function restoreBackup(day) {
   // Safety copy of the current state first.
   const safety = path.join(dir(), 'backups', 'before-restore-' + Date.now());
   fs.mkdirSync(safety, { recursive: true });
-  for (const f of fs.readdirSync(dir())) if (f.endsWith('.json')) fs.copyFileSync(path.join(dir(), f), path.join(safety, f));
-  for (const f of fs.readdirSync(bdir)) if (f.endsWith('.json')) fs.copyFileSync(path.join(bdir, f), path.join(dir(), f));
-  cache.clear();
+  for (const f of fs.readdirSync(dir())) if (f.endsWith('.json') && !NO_BACKUP.test(f)) fs.writeFileSync(path.join(safety, f + '.gz'), zlib.gzipSync(fs.readFileSync(path.join(dir(), f))));
+  // older backups are plain .json, newer ones .json.gz
+  for (const f of fs.readdirSync(bdir)) {
+    if (f.endsWith('.json.gz')) fs.writeFileSync(path.join(dir(), f.slice(0, -3)), zlib.gunzipSync(fs.readFileSync(path.join(bdir, f))));
+    else if (f.endsWith('.json')) fs.copyFileSync(path.join(bdir, f), path.join(dir(), f));
+  }
+  forgetAll();
 }
 
-module.exports = { forget, init, dir, setDataDir, read, write, update, exportPath, backup, listBackups, restoreBackup, appConfigDir };
+module.exports = { verifyBackup, ver, stamp, loaded, dataFiles, kept, forgetAll, writeAsync, readAsync, pack, unpack, restoreFile, isPack, bundle, bundleAsync, unbundle, exists, onWrite, forget, init, dir, setDataDir, read, write, update, exportPath, backup, backupAsync, listBackups, restoreBackup, appConfigDir };

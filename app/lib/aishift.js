@@ -1,0 +1,354 @@
+'use strict';
+// SF Κέντρο — Η ΒΑΡΔΙΑ ΤΟΥ AI (1/12: «κάθε πότε δουλεύει το AI και τι κάνει; … βλέπω μια εφαρμογή λίγο στάσιμη»).
+//
+// Πριν: μία φορά κάθε 3 ώρες, 15 αντιστοιχίες + 12 φωτογραφίες. Τώρα: κάθε 5′, ΟΣΟ επιτρέπεται (το τοπικό AI ανοιχτό,
+// καμία βαριά εργασία, και ο υπολογιστής με το μοντέλο ελεύθερος / νύχτα κατά το «Πότε στο φουλ» του), μία μικρή παρτίδα
+// από την πρώτη δουλειά της σειράς που έχει κάτι να κάνει:
+//   1. photos  — οι φωτογραφίες που περιμένουν στις Διορθώσεις (όραση: σωστό / άλλο χρώμα / αξεσουάρ…)
+//   2. review  — οι ΕΓΚΕΚΡΙΜΕΝΟΙ τίτλοι: λέει ο τίτλος το ίδιο είδος με την κατηγορία και τη μάρκα του προϊόντος;
+//                (αντίφαση → «Το AI διαφωνεί» στις Διορθώσεις, για ματιά· ποτέ αλλαγή μόνο του)
+//   3. matches — δεύτερη γνώμη στις αντιστοιχίες της έρευνας τιμών (Ακρίβεια & εκμάθηση)
+// Ό,τι κάνει / γιατί περιμένει / τι μένει: στη σελίδα «AI» (view()). Το AI μόνο προσθέτει αμφιβολία· δεν εγκρίνει.
+const store = require('./store');
+const U = require('./util');
+
+const KEY = 'ai-shift';
+const REVIEW = 'ai-review';
+const EVERY_MS = Number(process.env.SFK_AI_SHIFT_MS) || 5 * 60000;
+const KINDS = [
+  { id: 'photos', label: 'Φωτογραφίες που περιμένουν', what: 'Η «όραση» κοιτάζει κάθε προτεινόμενη φωτογραφία: σωστό προϊόν, άλλο χρώμα, αξεσουάρ, συσκευασία, διπλή.' },
+  { id: 'review', label: 'Έλεγχος εγκεκριμένων τίτλων', what: 'Λέει ο εγκεκριμένος τίτλος το ίδιο είδος με την κατηγορία και τη μάρκα; Αντίφαση → «Το AI διαφωνεί» στις Διορθώσεις.' },
+  { id: 'matches', label: 'Αντιστοιχίες τιμών', what: 'Δεύτερη γνώμη: είναι πράγματι το ίδιο προϊόν στο άλλο κατάστημα; Όπου διαφωνεί, το βλέπεις στη σελίδα AI.' },
+];
+let deps = null, timer = null, busy = false;
+
+function data() { return store.read(KEY, null) || { kinds: {}, last: null }; }
+function note(id, row) { store.update(KEY, { kinds: {} }, (d) => { d.kinds = d.kinds || {}; d.kinds[id] = Object.assign({}, d.kinds[id], row); d.last = Object.assign({ kind: id }, row); return d; }); }
+function waiting(why) { store.update(KEY, { kinds: {} }, (d) => { d.waiting = { why, at: U.nowIso() }; return d; }); }
+
+// ---------- 2. the approved titles against their product ----------
+const SCHEMA = { type: 'object', properties: { consistent: { type: 'boolean' }, why: { type: 'string' } }, required: ['consistent', 'why'] };
+// (1/12 «δεν έδωσε έγκυρη δομημένη απάντηση») a small model may write "true" as text, «ναι» / «όχι», or name the key in Greek
+// (1/12 audit: «Όχι αντίφαση» was read as «όχι» = inconsistent) a sentence about a contradiction is read by its meaning:
+// «no / without / δεν υπάρχει … αντίφαση» = consistent, «αντίφαση» alone = not consistent
+const yesNo = (v) => {
+  if (typeof v === 'boolean') return v;
+  const t = String(v || '').trim();
+  // (1/12 review: «Δεν είναι συνεπής, αντίφαση μάρκας» / «not consistent» were read as consistent) «not consistent» first;
+  // «no contradiction» only when the negation stands right before the noun; anything else unclear (asked again)
+  if (/(δεν είναι|δεν ειναι|όχι|οχι|not|isn't|is not)\s+(συνεπ|consistent)|ασυνεπ|inconsistent/i.test(t)) return false;
+  if (/(όχι|οχι|χωρίς|χωρις|καμία|καμια|καμιά|δεν υπάρχει|δεν υπαρχει|δεν βλέπω|δεν βλεπω|no|without|not any)\s+(καμία\s+|καμια\s+)?(αντίφασ|αντιφασ|αντιφατ|contradiction|conflict)/i.test(t)) return true;
+  if (/αντίφασ|αντιφασ|αντιφατ|contradict|conflict/i.test(t)) return false;
+  return /^(true|yes|ναι|σωστ|συνεπ|consistent)/i.test(t) ? true : /^(false|no|όχι|οχι|λάθος)(?=$|[\s,.!;:])/i.test(t) ? false : null;
+};
+const NOT_VERDICT = new Set(['why', 'reason', 'αιτία', 'γιατί', 'explanation', 'εξήγηση']);
+const clean = (o) => {
+  if (!o || typeof o !== 'object') return null;
+  const key = ['consistent', 'συνεπής', 'συνεπες', 'ok', 'same', 'answer'].find((k) => k in o) || Object.keys(o).find((k) => !NOT_VERDICT.has(k) && yesNo(o[k]) !== null && typeof o[k] !== 'object');
+  const v = key ? yesNo(o[key]) : null;
+  return v === null ? null : { consistent: v, why: String(o.why || o.reason || o.αιτία || o.γιατί || '').slice(0, 200) };
+};
+function reviewPool() {
+  const fixes = require('./fixes');
+  const done = (store.read(REVIEW, null) || {}).items || {};
+  // (1/12 audit) a title the AI answered unclearly is asked again after a week (another model / version may answer it)
+  const settled = (x, c) => x && x.hash === hashOf(c) && believed(x) && !(x.unclear && Date.now() - new Date(x.at).getTime() > 7 * 864e5);
+  return fixes.compute().items.filter((c) => c.field === 'name' && (c.status === 'approved' || c.status === 'exported') && typeof c.to === 'string' && !settled(done[c.id], c));
+}
+const hashOf = (c) => U.foldKey(String(c.to || '')).slice(0, 200);
+// the product's category paths (the site's own names), also when the catalog keeps only their ids
+function catsOf(site, p) {
+  if ((p.catNames || []).length) return p.catNames;
+  try { const idx = require('./catalog').categoryIndex(site); return (p.cats || []).map((id) => idx.pathOf(id).join(' > ')).filter(Boolean); } catch (_) { return []; }
+}
+function promptOf(c, p) {
+  return `Κατάστημα στρατιωτικών / κυνηγετικών ειδών. Έλεγξε αν ο ΤΙΤΛΟΣ ενός προϊόντος λέει το ίδιο ΕΙΔΟΣ προϊόντος με την ΚΑΤΗΓΟΡΙΑ του και τη ΜΑΡΚΑ του.
+Αντίφαση είναι μόνο κάτι ξεκάθαρο (π.χ. τίτλος «ΦΑΚΟΣ …» σε κατηγορία «ΜΑΧΑΙΡΙΑ», ή άλλη μάρκα στον τίτλο από τη μάρκα του προϊόντος). Συνώνυμα και πιο γενικές κατηγορίες ΔΕΝ είναι αντίφαση.
+Τίτλος: ${c.to}
+Κατηγορίες: ${catsOf(c.site, p).join(' · ') || '—'}
+Μάρκα: ${p.brand || '—'}
+Απάντησε JSON: {"consistent": true|false, "why": "έως 12 λέξεις στα ελληνικά"}`;
+}
+async function reviewRound(n, onStep) {
+  rereadReviews();
+  const pool = reviewPool();
+  const out = { looked: 0, doubt: 0, left: pool.length, model: '' };
+  if (!pool.length) return out;
+  const localai = require('./localai');
+  const catalog = require('./catalog');
+  const AP = require('./aipool');
+  const model = await localai.modelFor('review').catch(() => '');
+  out.model = model;
+  let fails = 0, seen = 0;
+  const batch = pool.slice(0, n || 10);
+  const share = AP.sharer();
+  // (2/12 «ταχύτητα») two questions at a time to Ollama; the SAME question (same title, categories, brand) asked once
+  await AP.pool(batch, async (c) => {
+    const p = catalog.byId(c.site).get(Number(c.pid));
+    if (!p) return;
+    if (onStep) onStep(seen++, batch.length, c.to);
+    const prompt = promptOf(c, p);
+    let r = null;
+    try { r = await share.ask(prompt, () => localai.askJson(prompt, SCHEMA, clean, { task: 'review', model: model || undefined, maxTokens: 400 })); fails = 0; } catch (e) {
+      // (1/12: 0 of 3.253 — ONE title the model could not answer stopped every batch, and came first again each time)
+      // an unclear answer: that title is set aside as «unclear» and the batch goes on; the AI down / 3 in a row → stop
+      if (!(e && e.code === 'bad_json') || ++fails >= 3) { out.error = e.message; e.fatal = true; throw e; }
+      out.unclear = (out.unclear || 0) + 1;
+      store.update(REVIEW, {}, (d) => { d.items = d.items || {}; d.items[c.id] = Object.assign(AP.meta('review', { model, text: e.said || '' }, REVIEW_V), { hash: hashOf(c), ok: null, unclear: true, why: 'Το AI δεν απάντησε καθαρά.', at: U.nowIso() }); return d; });
+      return;
+    }
+    out.looked++;
+    if (r && r.data && !r.data.consistent) out.doubt++;
+    store.update(REVIEW, {}, (d) => { d.items = d.items || {}; d.items[c.id] = Object.assign(AP.meta('review', r, REVIEW_V), { hash: hashOf(c), ok: r && r.data ? r.data.consistent : null, why: r && r.data ? r.data.why : '', model: r ? r.model || model : model, at: U.nowIso() }); const ks = Object.keys(d.items); if (ks.length > 20000) for (const k of ks.slice(0, ks.length - 20000)) delete d.items[k]; return d; });
+  }, { stop: () => !(cur && cur.by === 'button') && deps && deps.allowed && !deps.allowed() }); // (a person pressed the button: it runs)
+  AP.count('review', share.shared, 'shared');
+  out.shared = share.shared;
+  out.left = Math.max(0, pool.length - out.looked - (out.unclear || 0));
+  if (out.doubt) try { require('./fixes').invalidate(); } catch (_) { /* fine */ }
+  return out;
+}
+/**
+ * (2/12 «αξιοποίηση των δεδομένων») an answer kept with its raw text but read with an older reading is read again from
+ * that text — the AI is not asked again. Returns how many were re-read.
+ */
+function rereadReviews() {
+  const d0 = store.read(REVIEW, null) || {};
+  const old = Object.entries(d0.items || {}).filter(([, x]) => x && x.raw && !(x.v >= REVIEW_V));
+  if (!old.length) return 0;
+  const localai = require('./localai');
+  let n = 0;
+  store.update(REVIEW, {}, (d) => {
+    for (const [id] of old) {
+      const x = d.items[id];
+      const r = clean(localai.parseLoose(x.raw));
+      if (!r) continue;
+      d.items[id] = Object.assign({}, x, { v: REVIEW_V, ok: r.consistent, why: r.why || x.why, unclear: undefined, reread: U.nowIso() });
+      n++;
+    }
+    return d;
+  });
+  require('./aipool').count('review', n, 'reread');
+  return n;
+}
+/** What the AI said about an approved title (for fixes.compute): { ok, why, model, at } when it is still the same title. */
+// (2/12: «ενώ συμφωνεί με το αποτέλεσμά μου δείχνει διαφωνία») answers read before 1/12 could be «Όχι αντίφαση» taken as
+// a contradiction: an old «disagrees» is not believed — the title is asked again with the right reading (v2)
+const REVIEW_V = 2;
+const believed = (x) => x && !(x.ok === false && !(x.v >= REVIEW_V));
+function reviewOf(c) { const x = ((store.read(REVIEW, null) || {}).items || {})[c.id]; return x && x.hash === hashOf(c) && believed(x) ? x : null; }
+
+// ---------- the shift ----------
+// (1/12 «να βλέπω οπτικά την πρόοδο του AI … να φαίνεται στο κουμπί») what the AI does THIS moment: which work, item i
+// of n, which product, since when, started by the shift or by a button — for the bar on every screen and the buttons
+let cur = null;
+const step = (i, of, item) => { if (cur) { cur.did = i; cur.of = of || cur.of; cur.item = String(item || '').slice(0, 90); cur.stepAt = Date.now(); } };
+const RUN = {
+  photos: async () => { const r = await require('./photocheck').visionRound(all ? 30 : Number(process.env.SFK_VISION_ROUND_N) || 12, { allowed: cur && cur.by === 'button' ? () => true : deps && deps.allowed, onStep: step }); return { did: r.looked || 0, skipped: (r.skipped || 0) + (r.errors || 0), left: r.left != null ? r.left : null /* (1/12 audit: visionRound's «left» already leaves out what it looked at) */, doubt: r.doubt || 0, error: r.error || '', model: r.model || '' }; },
+  // (2/12 «να μην περιορίζεται σε τόσα τη φορά») a run to the end takes bigger batches (fewer pauses between them)
+  review: async () => { const r = await reviewRound(all ? 40 : 10, step); return { did: r.looked, unclear: r.unclear || 0, left: r.left, doubt: r.doubt, error: r.error || '', model: r.model }; },
+  matches: async () => { const r = await require('./accuracy').aiRound(all ? 40 : Number(process.env.SFK_AI_ROUND_N) || 15, { onStep: step }); return { did: r.judged || 0, left: r.left != null ? r.left : null, error: r.error || '', model: '' }; },
+};
+async function runTracked(k, by) {
+  cur = { kind: k.id, label: k.label, by, did: 0, of: 0, item: '', startedAt: Date.now(), stepAt: Date.now(), ...(all && all.kind === k.id ? { all: { done: all.done, total: all.total } } : {}) };
+  try { return await RUN[k.id](); } finally { cur = null; }
+}
+/** What the AI does now (null = nothing): { kind, label, by, did, of, item, startedAt, stepAt } */
+function current() { return cur ? Object.assign({}, cur) : null; }
+/**
+ * The button of a kind: started in the background (the screen follows it in the bar and on the button) — never a page that
+ * waits minutes for an answer. → { started, text } or { running, text } (already busy: WHAT it does, how far)
+ */
+/**
+ * (2/12: «δεν με ενδιαφέρει να πατάω το κουμπί κάθε φορά ή να κάνει ανά 5 λεπτά — θέλω να πατάω και να περιμένω να
+ * τελειώσει») the button runs the WHOLE work, batch after batch, until nothing is left (or «Σταμάτα», or the AI stops
+ * answering) — the bar and the button show «done / all».
+ */
+let all = null; // { kind, done, total, stop, startedAt }
+// (2/12 «οι εργασίες προχωράνε μία-μία … πρέπει να πατάω ξανά») a second AI button while one runs: in LINE, and it starts
+// by itself when the first ends. The AI works one job at a time on purpose — one model in the card's memory; changing
+// model for every question (photos ⇄ titles) would make all of them slower. The research and the prices are not in
+// this line: they go on beside it.
+let line = []; // kinds waiting, in the order pressed
+let lineTimer = null;
+function runAll() { return all ? Object.assign({}, all, { line: line.slice() }) : (line.length ? { line: line.slice() } : null); }
+function queued() { return line.slice(); }
+function stopAll() { const had = line.length; line = []; if (all) { all.stop = true; return { stopping: true, text: 'Σταματά μόλις τελειώσει η τρέχουσα μικρή παρτίδα' + (had ? ` · ${had} στη σειρά ακυρώθηκαν.` : '.') }; } return { text: had ? `${had} στη σειρά ακυρώθηκαν.` : 'Τίποτα δεν τρέχει.' }; }
+function drainLine() {
+  clearTimeout(lineTimer); lineTimer = null;
+  if (!line.length || all) return;
+  if (busy || cur) { lineTimer = setTimeout(drainLine, 5000); if (lineTimer.unref) lineTimer.unref(); return; } // (a small batch of the shift ends first)
+  const id = line.shift();
+  const r = startAll(id, { fromLine: true });
+  if (r.error) note(id, { at: U.nowIso(), did: 0, error: r.text || '' });
+  if (!all && line.length) drainLine();
+}
+function startAll(id, o) {
+  if (!RUN[id]) throw new Error('Άγνωστη δουλειά του AI.');
+  if (all && all.kind === id) return { running: true, text: `Τρέχει ήδη: ${(KINDS.find((x) => x.id === all.kind) || {}).label} ${all.done}/${all.total}. Η πρόοδος φαίνεται στο κουμπί.` };
+  if (all || busy || cur) {
+    const k0 = KINDS.find((x) => x.id === id) || {};
+    if (!line.includes(id)) line.push(id);
+    if (!all) drainLine();
+    return { queued: true, position: line.indexOf(id) + 1, text: `${k0.label}: μπήκε στη σειρά (${line.indexOf(id) + 1}η) — ξεκινά μόνο του μόλις τελειώσει ${all ? '«' + ((KINDS.find((x) => x.id === all.kind) || {}).label || '') + '»' : 'η μικρή παρτίδα που τρέχει'}. Η έρευνα και οι τιμές συνεχίζουν κανονικά.` };
+  }
+  void o;
+  const s = require('./settings').all();
+  if (!(s.localAI && s.localAI.enabled)) return { error: true, text: 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI).' };
+  const k = KINDS.find((x) => x.id === id);
+  // (what can be done NOW: titles answered unclearly wait a week — they are not counted as work for the button)
+  let total = 0; try { total = id === 'review' ? reviewPool().length : (coverage().areas.find((x) => x.id === id) || {}).left || 0; } catch (_) { total = 0; }
+  if (!total) return { text: `${k.label}: τίποτα δεν μένει — όλα ελεγμένα.` };
+  all = { kind: id, done: 0, total, stop: false, startedAt: Date.now() };
+  (async () => {
+    let why = '';
+    try {
+      // (2/12 «σταματάει κάποιες διεργασίες και δεν τις ξαναξεκινά») a batch that moved nothing forward stopped the whole
+      // run — e.g. a batch of titles all answered unclearly, or a moment the AI was busy with the research. Now it goes on
+      // while ANYTHING moves (answered / set aside as unclear / skipped); only 3 batches in a row with nothing, an error
+      // with nothing done, «Σταμάτα», or nothing left end it — and the reason is written on the line of the work
+      let still = 0;
+      for (let rounds = 0; rounds < 2000 && !all.stop; rounds++) {
+        const r = await runKind(id);
+        all.done += r.did || 0;
+        if (r.did && deps && deps.events) deps.events({ kind: id, label: k.label, r });
+        const moved = (r.did || 0) + (r.unclear || 0) + (r.skipped || 0);
+        if (r.error && !moved) { if (/δουλεύει ήδη|ήδη μια παρτίδα/.test(r.error) && still < 20) { still++; await new Promise((x) => setTimeout(x, 5000)); continue; } why = r.error; note(id, { at: U.nowIso(), did: 0, error: r.error }); break; }
+        if (r.left === 0) break;
+        if (!moved) { if (++still >= 3) { why = 'Τρεις παρτίδες στη σειρά χωρίς πρόοδο: σταμάτησε (δες τον λόγο στη γραμμή της δουλειάς).'; break; } await new Promise((x) => setTimeout(x, 3000)); continue; }
+        still = 0;
+      }
+    } catch (e) { why = String((e && e.message) || e); }
+    note(id, { at: U.nowIso(), finished: { done: all.done, total: all.total, stopped: !!all.stop, why, at: U.nowIso() } });
+    all = null;
+    drainLine(); // (the next one in line starts by itself)
+  })();
+  return { started: true, text: `Ξεκίνησε: ${k.label} — όλα (${total}). Η πρόοδος φαίνεται στο κουμπί· τελειώνει μόνο του.` };
+}
+function startKind(id) {
+  if (!RUN[id]) throw new Error('Άγνωστη δουλειά του AI.');
+  if (busy && !cur) return { running: true, text: 'Το AI ετοιμάζει μια παρτίδα της βάρδιας (έλεγχος ότι απαντά): η πρόοδος φαίνεται σε λίγα δευτερόλεπτα στη γραμμή πάνω.' };
+  if (cur) return { running: true, text: `Το AI δουλεύει ήδη: ${cur.label}${cur.of ? ` ${cur.did}/${cur.of}` : ''}. ${cur.kind === id ? 'Η πρόοδος φαίνεται στο κουμπί.' : 'Το δικό σου ξεκινά μόλις τελειώσει — πάτα ξανά σε λίγο.'}` };
+  const s = require('./settings').all();
+  if (!(s.localAI && s.localAI.enabled)) return { error: true, text: 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI).' };
+  const k = KINDS.find((x) => x.id === id);
+  // (1/12 review) an answer before any work (AI closed / not answering / busy) is written on the line of the work — never silent
+  runKind(id).then((r) => { if (r && r.did && deps && deps.events) deps.events({ kind: id, label: k.label, r }); else if (r && r.error && !r.did) note(id, { at: U.nowIso(), did: 0, error: r.error }); }).catch((e) => note(id, { at: U.nowIso(), did: 0, error: String((e && e.message) || e) }));
+  return { started: true, text: `Ξεκίνησε: ${k.label}. Η πρόοδος φαίνεται στο κουμπί και στη γραμμή πάνω.` };
+}
+/** One step of the shift: the first kind with work, a small batch. → what was done, or why it waits. */
+async function tick() {
+  if (busy) return { skipped: 'busy' };
+  const s = require('./settings').all();
+  if (!(s.localAI && s.localAI.enabled)) { waiting('Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI).'); return { waiting: 'off' }; }
+  if (deps && deps.heavy && deps.heavy()) { waiting('Τρέχει βαριά εργασία (π.χ. ημερήσια ενημέρωση): συνεχίζει μετά.'); return { waiting: 'heavy' }; }
+  if (deps && deps.allowed && !deps.allowed()) { waiting('Δουλεύεις στον υπολογιστή με το AI: συνεχίζει όταν είναι ελεύθερος ή τη νύχτα («Πότε στο φουλ» στην κάρτα του υπολογιστή).'); return { waiting: 'presence' }; }
+  busy = true;
+  try {
+    // (1/12: three «σφάλμα» and then «όλα ελεγμένα» — the real cause was ONE: the Ollama of the PC did not answer)
+    // the AI answers at all? If not: said once, plainly, and nothing is counted as done or failed
+    if (!(deps && deps.skipReach)) {
+      try { await Promise.race([require('./localai').status(), new Promise((_, rej) => setTimeout(() => rej(new Error('δεν απάντησε σε 15″')), 15000))]); } catch (e) {
+        waiting('Το AI δεν απαντά: ' + String(e.message || e).slice(0, 220) + ' — ο υπολογιστής ξανανοίγει το Ollama μόνος του· ξαναδοκιμάζει σε 5′.');
+        return { waiting: 'unreachable' };
+      }
+    }
+    const d = data();
+    const errs = [];
+    // the first kind that is not known to have nothing left (a «nothing left» is asked again after an hour)
+    for (const k of KINDS) {
+      if (k.id === 'photos' && s.localAI.vision === false) continue;
+      const st = (d.kinds || {})[k.id] || {};
+      if (st.left === 0 && st.at && Date.now() - new Date(st.at).getTime() < 3600e3) continue;
+      if (st.error && st.at && Date.now() - new Date(st.at).getTime() < 15 * 60e3) continue; // (a failure: the next kind; this one again in 15′)
+      let r;
+      try { r = await runTracked(k, 'auto'); } catch (e) { r = { did: 0, left: st.left == null ? null : st.left, error: e.message || String(e) }; }
+      note(k.id, Object.assign({ at: U.nowIso() }, r, { total: (st.total || 0) + (r.did || 0) }));
+      store.update(KEY, { kinds: {} }, (x) => { x.waiting = null; return x; });
+      if (r.did && deps && deps.events) deps.events({ kind: k.id, label: k.label, r });
+      // (did something → that is this step's work · nothing to do here → the next kind · an error → said, the next kind)
+      if (r.did) return Object.assign({ kind: k.id }, r);
+      if (r.error) errs.push(k.label + ': ' + r.error);
+    }
+    // an error is never «all checked»: said as it is
+    if (errs.length) { waiting('Δεν προχώρησε: ' + errs.join(' · ').slice(0, 400)); return { waiting: 'error', errors: errs }; }
+    const anyErr = KINDS.some((k) => ((data().kinds || {})[k.id] || {}).error);
+    waiting(anyErr ? 'Σε αναμονή: μία δουλειά απέτυχε πριν από λίγο και ξαναδοκιμάζεται σε 15′ (δες τις γραμμές της).' : 'Τίποτα για το AI τώρα: όλα ελεγμένα. Ξανακοιτάζει κάθε ώρα.');
+    return { idle: true };
+  } finally { busy = false; }
+}
+/** One kind now (the button of the work centre): the AI answers? then a batch of that kind → what was done / why not. */
+async function runKind(id) {
+  if (!RUN[id]) throw new Error('Άγνωστη δουλειά του AI.');
+  const s = require('./settings').all();
+  if (!(s.localAI && s.localAI.enabled)) return { did: 0, error: 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI).' };
+  try { await Promise.race([require('./localai').status(), new Promise((_, rej) => setTimeout(() => rej(new Error('δεν απάντησε σε 15″')), 15000))]); } catch (e) { return { did: 0, error: 'Το AI δεν απαντά: ' + String(e.message || e).slice(0, 200) }; }
+  if (busy) return { did: 0, error: 'Το AI δουλεύει ήδη μια παρτίδα: σε λίγο.' };
+  busy = true;
+  try {
+    const st = (data().kinds || {})[id] || {};
+    let r;
+    try { r = await runTracked(KINDS.find((k) => k.id === id), 'button'); } catch (e) { r = { did: 0, left: st.left == null ? null : st.left, error: e.message || String(e) }; }
+    note(id, Object.assign({ at: U.nowIso() }, r, { total: (st.total || 0) + (r.did || 0) }));
+    return r;
+  } finally { busy = false; }
+}
+function start(d) {
+  deps = d || {};
+  if (timer) return;
+  setTimeout(() => tick().catch(() => {}), 3 * 60000).unref();
+  timer = setInterval(() => tick().catch((e) => console.error('ai shift:', e.message)), EVERY_MS);
+  timer.unref();
+}
+/**
+ * (1/12 «σε τι ποσοστό έχει καλύψει τα πάντα το AI… τι χρειάζεται περισσότερη κάλυψη, πόσες έρευνες ακόμα») per area:
+ * how many things there are to look at, how many the AI (or you) already looked at, %, what is left, in how many
+ * batches / hours of the shift. Counted from what is kept — nothing is asked anywhere.
+ */
+function coverage() {
+  const out = [];
+  const batchesOf = (left, per) => Math.ceil(left / per);
+  const hoursOf = (b) => Math.round((b * EVERY_MS) / 36e5 * 10) / 10;
+  const row = (id, label, total, done, per, note) => { const left = Math.max(0, total - done); const b = batchesOf(left, per); out.push({ id, label, total, done, left, pct: total ? Math.round((100 * done) / total) : 100, batches: b, hours: hoursOf(b), note: note || '' }); };
+  let items = [];
+  try { items = require('./fixes').compute().items; } catch (_) { items = []; }
+  // 1. the photos waiting in Διορθώσεις (only those the rules let through: «σωστό» / «αβέβαιο»)
+  try {
+    const pc = require('./photocheck');
+    const seen = ((store.read(pc.VKEY, null) || {}).items) || {}, persons = ((store.read('photo-checks', null) || {}).items) || {};
+    let total = 0, done = 0;
+    for (const c of items) { if (c.field !== 'images' || c.status !== 'pending') continue; for (const ph of c.photos || []) { if (ph.category !== 'right' && ph.category !== 'maybe') continue; total++; const id = c.site + ':' + c.pid + '|' + ph.u; if ((seen[id] && !seen[id].error) || persons[id]) done++; } } // (1/12 review: a photo the AI failed on is not «checked»)
+    row('photos', 'Φωτογραφίες που περιμένουν (όραση)', total, done, Number(process.env.SFK_VISION_ROUND_N) || 12, 'Ελεγμένη = την κοίταξε το AI ή εσύ.');
+  } catch (_) { /* not measured */ }
+  // 2. the approved / exported titles against their category and brand
+  try {
+    const titles = items.filter((c) => c.field === 'name' && (c.status === 'approved' || c.status === 'exported') && typeof c.to === 'string');
+    row('review', 'Εγκεκριμένοι τίτλοι (αντιφάσεις)', titles.length, titles.filter((c) => { const r = reviewOf(c); return r && !r.unclear; }).length, 10, 'Τίτλος ↔ κατηγορία ↔ μάρκα του προϊόντος.');
+  } catch (_) { /* not measured */ }
+  // 3. the price research's matches (a second opinion; the person's own checks count as looked at)
+  try {
+    const acc = require('./accuracy');
+    const d = store.read(acc.KEY, null) || {};
+    const auto = acc.automatic();
+    const done = auto.filter(({ k, c }) => (d.ai || {})[k + '|' + c.url] || (d.items || {})[k + '|' + c.url]).length;
+    row('matches', 'Αντιστοιχίες έρευνας τιμών', auto.length, done, Number(process.env.SFK_AI_ROUND_N) || 15, 'Είναι το ίδιο προϊόν στο άλλο κατάστημα;');
+  } catch (_) { /* not measured */ }
+  // 4. the internet research (the search itself, the AI judges only the doubtful pages in it)
+  let research = null;
+  try {
+    const st = require('./codefind').status();
+    const by = st.byStatus || {};
+    const all = Object.values(by).reduce((a, b) => a + b, 0);
+    research = { looked: st.looked, withFinding: st.withCode, complete: by.complete || 0, partial: by.partial || 0, notFound: by.not_found || 0, noResults: by.no_results || 0, failed: st.failed || 0, waiting: st.waiting || 0, total: all,
+      pct: all ? Math.round((100 * (by.complete || 0) + 50 * (by.partial || 0)) / all) : 0 };
+  } catch (_) { research = null; }
+  return { areas: out, research, everyMin: Math.round(EVERY_MS / 60000) };
+}
+
+/** The screen: every kind of work — what it does, last run, done in all, left, and why the AI waits now. */
+function view() {
+  const d = data();
+  return { every: Math.round(EVERY_MS / 60000), waiting: d.waiting || null, last: d.last || null, current: current(),
+    kinds: KINDS.map((k) => Object.assign({ id: k.id, label: k.label, what: k.what }, (d.kinds || {})[k.id] || {})) };
+}
+
+module.exports = { queued, rereadReviews, current, startKind, startAll, stopAll, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };

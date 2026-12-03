@@ -47,8 +47,8 @@ function finalize(rows, site, extra) {
   const cols = BASE_COLS.slice();
   const seo = seoColumns(seoMode(site));
   if (seo) cols.push(seo.desc, seo.kw);
-  // Brands: the WooCommerce importer has no column for the brand taxonomy, so the brand goes in the
-  // "Κατασκευαστής" attribute (what the shop already uses); Products → Bulk edit sets the brand term.
+  // Brands: the brand goes in the "Κατασκευαστής" attribute (what the shop already uses). (The WooCommerce importer
+  // now also takes a «Brands» column for the brand taxonomy — used by the files of Διορθώσεις, lib/fixes.js.)
   for (const e of extra || []) if (!cols.includes(e)) cols.push(e);
   // drop attribute columns nobody uses
   const used = cols.filter((c) => !/^Attribute \d/.test(c) || rows.some((r) => r[c.replace(/ (value\(s\)|visible|global)$/, ' name')]));
@@ -92,13 +92,16 @@ function draftRows(d, site) {
   if (brand) attrs.push({ name: brandAttr, values: [brand], visible: true, global: true });
   if (sizes.length) attrs.push({ name: sizeAttr, values: sizes, visible: true, global: true });
   if (colors.length) attrs.push({ name: colorAttr, values: colors, visible: true, global: true });
+  // a product in one colour: the colour is in its title, and also where the shop's filters and Google look for it
+  else if (d.color) attrs.push({ name: colorAttr, values: [d.color], visible: true, global: true });
   setAttrs(row, attrs);
   if (seo) { row[seo.desc] = metaDescription(d.description, d.displayTitle || d.title); row[seo.kw] = (d.focus || '').toLowerCase(); }
   if (site === 'st' && d.ads === 'google') row[GLA] = 'dont-sync-and-show';
   const rows = [row];
   vars.forEach((v, i) => {
     const vr = {
-      Type: 'variation', SKU: v.sku || (sku ? `${sku}-${U.normSku(v.size || v.color || String(i + 1))}` : ''), Name: d.title + ' - ' + [v.size, v.color].filter(Boolean).join(' '),
+      // its own code only when the source gives one (the supplier's code of that size): never made from ours (no K05007-M)
+      Type: 'variation', SKU: settings.all().variantSku === 'same' ? '' : v.sku || '', /* one code for the product and all its sizes / colours (Settings → Νέα προϊόντα) */ Name: d.title + ' - ' + [v.size, v.color].filter(Boolean).join(' '),
       Published: 1, 'Visibility in catalog': 'visible', 'Tax status': 'taxable', 'In stock?': 1, 'Regular price': num(v.price || d.price),
       'Sale price': d.sale > 0 && d.sale < (v.price || d.price) ? num(d.sale) : '', Parent: sku, Images: v.image ? imgs([v.image]) : '',
     };
@@ -222,4 +225,4 @@ function updateFile(rows, columns) {
   return U.toCSV(rows, ['ID'].concat(columns).map((c) => ({ key: c, label: c })), { sep: ',', bom: true });
 }
 
-module.exports = { newProducts, transfer, updateFile, categoryMap, saveCategoryMap, metaDescription, draftRows, seoMode, usesBrandTaxonomy };
+module.exports = { newProducts, transfer, updateFile, categoryMap, saveCategoryMap, metaDescription, draftRows, seoMode, seoColumns, usesBrandTaxonomy, cats, imgs, setAttrs, GLA };

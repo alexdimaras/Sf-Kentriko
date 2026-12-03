@@ -50,7 +50,7 @@ function rowsFromCsv(text) {
   return { headers, rows: out };
 }
 function rowsFromExcel(buf) {
-  const XLSX = require('@e965/xlsx');
+  const XLSX = require('./need')('@e965/xlsx');
   const wb = XLSX.read(buf, { type: 'buffer', cellDates: false, dense: true });
   // Largest sheet wins
   let best = null;
@@ -73,7 +73,7 @@ function rowsFromJson(text) {
   return { headers: headersOf(rows), rows };
 }
 function rowsFromXml(text) {
-  const { XMLParser } = require('fast-xml-parser');
+  const { XMLParser } = require('./need')('fast-xml-parser');
   const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, parseTagValue: false, trimValues: true, cdataPropName: false });
   const doc = parser.parse(text);
   let arr = findLargestArray(doc);
@@ -176,6 +176,52 @@ async function preview(supplierId, input) {
 }
 const pending = new Map();
 
+// ---------- versions: a new file of a supplier is a new version, never a plain replacement ----------
+// (asked 24/11: «να θυμάται τις αλλαγές») — what is new, whose cost changed, whose stock changed, what is no longer in
+// the file. A product missing from one file is NEVER deleted: the list may be partial, or wrong for a day — it is
+// kept apart («gone», with since when) for 90 days, and comes back by itself when a later file has it again.
+const GONE_DAYS = 90;
+function stockWord(v) { const s = U.foldKey(String(v == null ? '' : v)); if (!s) return ''; if (/^(0|ΟΧΙ|NO|OUT|ΕΞΑΝΤΛ|ΜΗ ΔΙΑΘ|ΚΑΤΟΠΙΝ)/.test(s) || /OUT OF STOCK|ΕΞΑΝΤΛΗΜ|ΜΗ ΔΙΑΘΕΣΙΜ/.test(s)) return 'out'; return 'in'; }
+/** prev / next: the saved list and the new one → { counts, examples } (the new one gets its «gone» items carried over) */
+function diffVersions(prev, next) {
+  const before = new Map(((prev && prev.items) || []).map((i) => [i.key, i]));
+  const after = new Map(next.items.map((i) => [i.key, i]));
+  const ex = { added: [], price: [], stock: [], gone: [], back: [] };
+  const c = { before: before.size, after: after.size, added: 0, price: 0, stock: 0, gone: 0, back: 0 };
+  const prevGone = new Map((((prev && prev.gone) || [])).map((i) => [i.key, i]));
+  for (const [k, it] of after) {
+    const o = before.get(k);
+    if (!o) {
+      if (prevGone.has(k)) { c.back++; if (ex.back.length < 20) ex.back.push({ code: it.code, name: it.name }); } else { c.added++; if (ex.added.length < 20) ex.added.push({ code: it.code, name: it.name, price: it.price }); }
+      continue;
+    }
+    if (o.price > 0 && Math.abs(o.price - it.price) > 0.009) { c.price++; if (ex.price.length < 20) ex.price.push({ code: it.code, name: it.name, from: o.price, to: it.price }); }
+    const s0 = stockWord(o.stock), s1 = stockWord(it.stock);
+    if (s0 && s1 && s0 !== s1) { c.stock++; if (ex.stock.length < 20) ex.stock.push({ code: it.code, name: it.name, from: s0, to: s1 }); }
+  }
+  const now = U.nowIso(), cut = Date.now() - GONE_DAYS * 864e5;
+  const gone = [];
+  for (const [k, o] of before) if (!after.has(k)) { c.gone++; if (ex.gone.length < 20) ex.gone.push({ code: o.code, name: o.name }); gone.push(Object.assign({}, o, { gone: now })); }
+  for (const [k, o] of prevGone) if (!after.has(k) && !before.has(k) && new Date(o.gone).getTime() > cut) gone.push(o);
+  next.gone = gone.slice(0, 5000);
+  c.goneKept = next.gone.length;
+  return { counts: c, examples: ex };
+}
+/** Save a new version of a supplier's list: the diff against the last one, and a line in its history (last 30). */
+function saveVersion(supplierId, data) {
+  const prev = store.read('pricelist-' + supplierId, null);
+  const d = diffVersions(prev, data);
+  data.version = ((prev && prev.version) || 0) + 1;
+  data.diff = d;
+  store.write('pricelist-' + supplierId, data);
+  store.update('pricelist-' + supplierId + '-versions', { items: [] }, (h) => {
+    h.items = (h.items || []).concat([{ v: data.version, at: data.importedAt, file: data.fileName || '', counts: d.counts, examples: d.examples }]).slice(-30);
+    return h;
+  });
+  return d;
+}
+function versions(supplierId) { return (store.read('pricelist-' + supplierId + '-versions', { items: [] }).items || []).slice().reverse(); }
+
 function importList(supplierId, opts) {
   const parsed = pending.get(supplierId);
   if (!parsed) throw new Error('Φόρτωσε ξανά το αρχείο.');
@@ -185,17 +231,25 @@ function importList(supplierId, opts) {
   const prev = store.read('pricelist-' + supplierId, null);
   const prevPrices = {};
   if (prev) for (const it of prev.items || []) prevPrices[it.key] = it.price;
-  const get = (r, f) => (mapping[f] ? String(r[mapping[f]] == null ? '' : r[mapping[f]]).trim() : '');
+  const TEXT = new Set(['name', 'brand', 'code', 'category', 'color', 'size']);
+  const get = (r, f) => { const v = mapping[f] ? String(r[mapping[f]] == null ? '' : r[mapping[f]]).trim() : ''; return v && TEXT.has(f) && v.indexOf('&') >= 0 ? U.untexturize(U.decodeEntities(v)).trim() : v; };
   const items = [];
-  const seen = new Set();
+  const seen = new Map();
+  let dupRows = 0, conflicts = 0;
+  // (29/11 master §9.2) the identity of a line: its code — and, when the same code is on several lines (one model in
+  // colours / sizes), its colour and size too: no line of another colour or size is lost any more. A code that is
+  // on one line only keeps the key it always had (the versions compare as before).
+  const codeCount = new Map();
+  for (const r of parsed.rows) { const c0 = U.normSku(get(r, 'code')); if (c0) codeCount.set(c0, (codeCount.get(c0) || 0) + 1); }
   for (const r of parsed.rows) {
     const code = get(r, 'code');
     const name = U.collapse(get(r, 'name'));
     const price = U.parseNumber(get(r, 'price'));
     if (!code && !name) continue;
-    const k = code ? 'c:' + U.normSku(code) : 'n:' + U.foldKey(name) + '|' + get(r, 'size') + '|' + get(r, 'color');
-    if (seen.has(k)) continue;
-    seen.add(k);
+    const vk = U.foldKey(get(r, 'color')) + '|' + U.foldKey(get(r, 'size'));
+    const k = code ? 'c:' + U.normSku(code) + (codeCount.get(U.normSku(code)) > 1 ? '|' + vk : '') : 'n:' + U.foldKey(name) + '|' + get(r, 'size') + '|' + get(r, 'color');
+    if (seen.has(k)) { dupRows++; if (Math.abs((seen.get(k) || 0) - U.r2(price)) > 0.009) conflicts++; continue; }
+    seen.set(k, U.r2(price));
     items.push({
       key: k, code, ean: get(r, 'ean').replace(/\D/g, ''), name, brand: get(r, 'brand'), price: U.r2(price),
       category: get(r, 'category'), desc: get(r, 'desc'), images: get(r, 'images').split(/[,|;\s]+/).filter((x) => /^https?:\/\//i.test(x)).slice(0, 12),
@@ -203,8 +257,8 @@ function importList(supplierId, opts) {
       prevPrice: prevPrices[k] != null ? prevPrices[k] : null,
     });
   }
-  const data = { importedAt: U.nowIso(), fileName: parsed.fileName, source: opts.url ? { url: opts.url } : { file: parsed.fileName }, mapping, priceKind: opts.priceKind === 'cost' ? 'cost' : 'retail', vatIncluded: !!opts.vatIncluded, items };
-  store.write('pricelist-' + supplierId, data);
+  const data = { importedAt: U.nowIso(), fileName: parsed.fileName, source: opts.url ? { url: opts.url } : { file: parsed.fileName }, mapping, priceKind: opts.priceKind === 'cost' ? 'cost' : 'retail', vatIncluded: !!opts.vatIncluded, items, dupRows, conflicts, vatCheck: vatCheck(items, opts) };
+  const diff = saveVersion(supplierId, data);
   pending.delete(supplierId);
   // remember feed link on the supplier for one-click refresh
   if (opts.url) {
@@ -213,7 +267,30 @@ function importList(supplierId, opts) {
     if (s && s.feedUrl !== opts.url) sup.save(Object.assign({}, s, { feedUrl: opts.url }));
   }
   const changed = items.filter((i) => i.prevPrice != null && Math.abs(i.prevPrice - i.price) > 0.009).length;
-  return { items: items.length, changed };
+  return { items: items.length, changed, diff: diff.counts, version: data.version, dupRows, conflicts, vatCheck: data.vatCheck };
+}
+/**
+ * (29/11 master §9.4) Does the VAT setting of the list look right? Compared with OUR retail prices of the same codes:
+ * a list said «with VAT» whose prices are about our price ÷ 1.24, or «without VAT» whose prices are about ours, is
+ * probably set the wrong way — said, never changed by itself. → { checked, ratio, warn }
+ */
+function vatCheck(items, opts) {
+  try {
+    const catalog = require('./catalog');
+    const ours = new Map();
+    for (const site of catalog.SITES) for (const p of catalog.load(site).products) if (p.sku && Number(p.price) > 0) ours.set(U.normSku(p.sku), Number(p.price));
+    const rs = [];
+    for (const it of items) { const o = ours.get(U.normSku(it.code || '')); if (o && it.price > 0) rs.push(it.price / o); }
+    if (rs.length < 5) return { checked: rs.length, ratio: null, warn: '' };
+    rs.sort((a, b) => a - b);
+    const med = rs[Math.floor(rs.length / 2)];
+    const retail = opts.priceKind !== 'cost';
+    let warn = '';
+    if (retail && opts.vatIncluded && med > 0.76 && med < 0.84) warn = `Οι τιμές της λίστας είναι περίπου οι δικές μας ÷ 1,24 (διάμεσος ${med.toFixed(2)}): μάλλον είναι ΧΩΡΙΣ ΦΠΑ, ενώ δηλώθηκε «με ΦΠΑ».`;
+    else if (retail && !opts.vatIncluded && med > 0.95 && med < 1.06) warn = `Οι τιμές της λίστας είναι περίπου ίσες με τις δικές μας λιανικές (διάμεσος ${med.toFixed(2)}): μάλλον είναι ΜΕ ΦΠΑ, ενώ δηλώθηκε «χωρίς ΦΠΑ».`;
+    else if (!retail && med > 1.05) warn = `Το «κόστος» της λίστας είναι πάνω από τις δικές μας τιμές πώλησης (διάμεσος ${med.toFixed(2)}): μάλλον είναι λιανική, όχι κόστος.`;
+    return { checked: rs.length, ratio: Math.round(med * 100) / 100, warn };
+  } catch (_) { return { checked: 0, ratio: null, warn: '' }; }
 }
 
 // ---------- Automatic sources: feed link, the supplier's own catalog (public or B2B login) ----------
@@ -266,6 +343,18 @@ async function fromCatalog(supplierId, job) {
   const items = [];
   const seen = new Set();
   for (const c of cat.products) {
+    // (29/11 master §9.2) a product with variations: ONE line per variation, with its own code, EAN, colour / size,
+    // price and stock — the model's code kept as the group (they used to be one line: the variations were lost)
+    if (Array.isArray(c.v) && c.v.length) {
+      for (const v of c.v) {
+        const cs = splitOption(v.o);
+        const k = v.s ? 'c:' + U.normSku(v.s) : 'v:' + (c.s ? U.normSku(c.s) : U.foldKey(c.n)) + '|' + U.foldKey(v.o);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        items.push({ key: k, code: v.s || '', ean: v.g || '', name: c.n, brand: c.b || '', price: U.r2(v.p || c.p), category: '', desc: '', images: c.i ? [c.i] : [], url: c.u, color: cs.color, size: cs.size, variant: v.o || '', group: c.s || '', stock: v.st === false ? 'όχι' : 'ναι', prevPrice: prevPrices[k] != null ? prevPrices[k] : null });
+      }
+      continue;
+    }
     const k = c.s ? 'c:' + U.normSku(c.s) : 'n:' + U.foldKey(c.n);
     if (seen.has(k)) continue;
     seen.add(k);
@@ -274,17 +363,34 @@ async function fromCatalog(supplierId, job) {
   // B2B prices are usually without VAT and are our cost; public prices are their retail with VAT
   const priceKind = b2b ? (sup.b2bPriceKind || 'cost') : 'retail';
   const vatIncluded = b2b ? !!sup.b2bVatIncluded : true;
-  store.write('pricelist-' + supplierId, { importedAt: U.nowIso(), fileName: (b2b ? 'B2B ' : 'Κατάλογος ') + U.hostOf(origin), source: { catalog: origin, mode: b2b ? 'b2b' : 'public', kind }, mapping: null, priceKind, vatIncluded, items });
+  const diff = saveVersion(supplierId, { importedAt: U.nowIso(), fileName: (b2b ? 'B2B ' : 'Κατάλογος ') + U.hostOf(origin), source: { catalog: origin, mode: b2b ? 'b2b' : 'public', kind }, mapping: null, priceKind, vatIncluded, items });
   if (sup.catalogKind !== kind) suppliers.save(Object.assign({}, sup, { catalogKind: kind, b2bPass: undefined }));
   const changed = items.filter((i) => i.prevPrice != null && Math.abs(i.prevPrice - i.price) > 0.009).length;
-  return { items: items.length, changed, b2b };
+  return { items: items.length, changed, b2b, diff: diff.counts, version: (store.read('pricelist-' + supplierId, {}) || {}).version };
 }
 
+/** «Χρώμα: Μαύρο, Μέγεθος: XL» / «Black / XL» → { color, size } (what each part is: by its name, else by what it says). */
+function splitOption(o) {
+  const out = { color: '', size: '' };
+  const s = String(o || '');
+  const named = s.split(/,\s*(?=[^,:]+:)/).map((x) => x.split(/:\s*/)).filter((x) => x.length >= 2);
+  if (named.length) {
+    for (const [n, v] of named) { if (!out.color && /χρ[ωώ]μα|colou?r|farbe/i.test(n)) out.color = v.trim(); else if (!out.size && /μ[εέ]γεθ|size|νούμερο|grö|taille/i.test(n)) out.size = v.trim(); }
+    return out;
+  }
+  for (const part of s.split(/\s*\/\s*/)) {
+    if (!part) continue;
+    if (!out.color && require('./market').coloursOf(part).size) out.color = part.trim();
+    else if (!out.size && /^(XXS|XS|S|M|L|XL|XXL|XXXL|[2-6]XL|\d{1,3}([.,]\d)?|\d{1,3}\s?(CM|MM|L|LT))$/i.test(part.trim())) out.size = part.trim();
+  }
+  return out;
+}
 /** Everything automatic for one supplier (used by the daily run). */
 async function refresh(supplierId, job) {
   const sup = require('./suppliers').get(supplierId);
   if (!sup) throw new Error('Δεν βρέθηκε ο αντιπρόσωπος.');
   const res = sup.catalogMode === 'public' || sup.catalogMode === 'b2b' ? await fromCatalog(supplierId, job) : await refreshFeed(supplierId);
+  if (res) { try { res.costs = refreshCosts(supplierId); } catch (e) { console.error('costs ' + supplierId + ':', e.message); } }
   store.update('supplier-updates', [], (l) => { l.unshift(Object.assign({ supplierId, name: sup.name, at: U.nowIso() }, res || {})); return l.slice(0, 200); });
   return res;
 }
@@ -405,20 +511,41 @@ function compare(supplierId, site) {
   return { supplier: require('./suppliers').view(sup), importedAt: list.importedAt, fileName: list.fileName, priceKind: list.priceKind, vatIncluded: list.vatIncluded, site, rows, counts, source: list.source };
 }
 
-/** Save costs from the list (used as price floor in competitor research). */
+/** Cost rows of a list for our products; the supplier's retail price too when the list is a retail list. */
+function costRows(cmp, strongOnly) {
+  const out = [];
+  for (const r of cmp.rows) {
+    if (!r.match || !(r.cost > 0) || (strongOnly && r.match.weak)) continue;
+    out.push({ site: cmp.site, id: r.match.parent || r.match.id, cost: r.cost, rrp: cmp.priceKind === 'retail' ? r.retail : 0 });
+  }
+  return out;
+}
+
+/** Save costs from the list (used as price floor and to spot suspect competitor prices). */
 function storeCosts(supplierId, site) {
   const cmp = compare(supplierId, site);
   if (!cmp) return 0;
-  const market = require('./market');
+  return require('./market').setCosts(costRows(cmp, false), 'pricelist:' + supplierId);
+}
+
+/**
+ * After an automatic refresh: keep the costs from this list up to date (new prices of the supplier = new cost).
+ * Only sure matches (code / EAN), and never over a cost typed by hand or taken from another supplier.
+ */
+function refreshCosts(supplierId) {
+  const src = 'pricelist:' + supplierId;
   let n = 0;
-  for (const r of cmp.rows) if (r.match && r.cost > 0) { market.setCost(site, r.match.parent || r.match.id, r.cost, 'pricelist:' + supplierId); n++; }
+  for (const site of ['sf', 'st']) {
+    const cmp = compare(supplierId, site);
+    if (cmp) n += require('./market').setCosts(costRows(cmp, true), src, (prev) => !prev || prev.source === src);
+  }
   return n;
 }
 
 function info(supplierId) {
   const l = store.read('pricelist-' + supplierId, null);
-  return l ? { importedAt: l.importedAt, fileName: l.fileName, items: l.items.length, priceKind: l.priceKind, vatIncluded: l.vatIncluded, source: l.source } : null;
+  return l ? { importedAt: l.importedAt, fileName: l.fileName, items: l.items.length, priceKind: l.priceKind, vatIncluded: l.vatIncluded, source: l.source, version: l.version || 1, diff: l.diff ? l.diff.counts : null, gone: (l.gone || []).length } : null;
 }
 function rawItems(supplierId) { const l = store.read('pricelist-' + supplierId, null); return l ? l.items : []; }
 
-module.exports = { refreshFeed, fromCatalog, refresh, autoSources, smartMatch, preview, importList, compare, storeCosts, info, rawItems, FIELD_LABELS, retailFor, rowsFromBuffer, guessMapping };
+module.exports = { splitOption, vatCheck, versions, diffVersions, saveVersion, GONE_DAYS, refreshFeed, fromCatalog, refresh, refreshCosts, autoSources, smartMatch, preview, importList, compare, storeCosts, info, rawItems, FIELD_LABELS, retailFor, rowsFromBuffer, guessMapping };

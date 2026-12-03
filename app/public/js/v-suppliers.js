@@ -64,7 +64,7 @@
         h('div', { style: { maxWidth: '720px' } },
           h('h2', { style: { marginTop: 0 } }, 'Αυτόματη αναζήτηση αντιπροσώπων'),
           h('p', { class: 'muted' }, 'Το πρόγραμμα ψάχνει στο internet ποιος φέρνει στην Ελλάδα (εισαγωγέας, διανομέας, χονδρική) κάθε μάρκα που πουλάμε χωρίς αντιπρόσωπο, και κάθε μάρκα που έχουν οι ανταγωνιστές και εμείς όχι. Ανοίγει τα καλύτερα sites και ελέγχει αν έχουν πράγματι τη μάρκα. Τίποτα δεν καταχωρείται χωρίς την έγκρισή σου.'),
-          h('p', { class: 'faint' }, `Γίνεται μόνο του μία φορά την εβδομάδα (40 μάρκες κάθε φορά, με ήπιο ρυθμό). Τελευταία: ${d.lastRun ? fmt.dateTime(d.lastRun) : 'ποτέ'}.`)),
+          h('p', { class: 'faint' }, `Μόνο του ψάχνει μία φορά τον μήνα (οι αντιπρόσωποι σπάνια αλλάζουν), και μόνο ό,τι είναι καινούργιο (μάρκες που δεν έχουν ψαχτεί ποτέ). Για μία μάρκα πάτα το όνομά της ή «Ξαναψάξε»: ξεκινά αμέσως, ακόμα κι αν τρέχει η μαζική αναζήτηση. Αν ξέρεις ήδη τον αντιπρόσωπο, πάτα «Τον ξέρω ήδη». Τελευταία: ${d.lastRun ? fmt.dateTime(d.lastRun) : 'ποτέ'}.`)),
         h('div', { class: 'stack s' }, runBtn('Αναζήτηση τώρα (40 μάρκες)', { limit: 40 }, 'primary'), runBtn('Όλες οι μάρκες (αργό)', { limit: 400 }))),
       d.blocked ? h('div', { class: 'note warn', style: { marginTop: '10px' } }, d.blocked.msg) : null,
       h('div', { class: 'kpis', style: { marginTop: '12px' } },
@@ -98,6 +98,8 @@
         h('div', { class: 'row' },
           b.status === 'dismissed' ? btn('Επαναφορά', { cls: 'sm' }, () => POST('/api/supplierfind/dismiss', { key: b.key, undo: true }).then(() => App.route()).catch(fail))
             : btn('Δεν με ενδιαφέρει', { cls: 'sm ghost', title: 'Δεν θα ψαχτεί ξανά' }, () => POST('/api/supplierfind/dismiss', { key: b.key }).then(() => { toast(b.brand + ': δεν θα ψαχτεί ξανά.'); App.route(); }).catch(fail)),
+          // the person knows who brings the brand: no search needed — pick one of the suppliers or add a new one
+          b.status !== 'approved' ? btn('Τον ξέρω ήδη', { cls: 'sm', title: 'Γράψε εσύ τον αντιπρόσωπο αυτής της μάρκας (ή διάλεξέ τον από τη λίστα)' }, () => GET('/api/suppliers').then((x) => assignBrand(b.brand, x.suppliers || [])).catch(fail)) : null,
           b.status !== 'approved' ? btn('Ξαναψάξε', { cls: 'sm', icon: 'search' }, () => POST('/api/supplierfind/run', { brands: [b.key] }).then((job) => watchJob(job, { done: () => App.route() })).catch(fail)) : null)),
       (() => {
         const top = cands.filter((c) => c.confidence !== 'low');
@@ -286,8 +288,8 @@
       h('div', { class: 'panel' }, h('h2', null, 'Επικοινωνία'), h('dl', { class: 'kv' },
         h('dt', null, 'Υπεύθυνος'), h('dd', null, s.contact || '—'), h('dt', null, 'Τηλέφωνο'), h('dd', null, tel(s.phone)), h('dt', null, 'Κινητό'), h('dd', null, tel(s.mobile)),
         h('dt', null, 'Email'), h('dd', null, s.email ? h('a', { href: 'mailto:' + s.email }, s.email) : '—'),
-        h('dt', null, 'Site'), h('dd', null, s.website ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); POST('/api/open', { kind: 'url', url: /^https?:/.test(s.website) ? s.website : 'https://' + s.website }); } }, s.website) : '—'),
-        h('dt', null, 'B2B'), h('dd', null, s.b2bUrl ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); POST('/api/open', { kind: 'url', url: s.b2bUrl }); } }, 'άνοιγμα') : '—'),
+        h('dt', null, 'Site'), h('dd', null, s.website ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(/^https?:/.test(s.website) ? s.website : 'https://' + s.website); } }, s.website) : '—'),
+        h('dt', null, 'B2B'), h('dd', null, s.b2bUrl ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(s.b2bUrl); } }, 'άνοιγμα') : '—'),
         h('dt', null, 'Διεύθυνση'), h('dd', null, s.address || '—'), h('dt', null, 'ΑΦΜ'), h('dd', null, s.vat || '—'))),
       h('div', { class: 'panel' }, h('h2', null, 'Όροι'), h('dl', { class: 'kv' },
         h('dt', null, 'Παράδοση'), h('dd', null, s.leadDays ? fmt.plural(s.leadDays, 'μέρα', 'μέρες') : '—'),
@@ -345,6 +347,28 @@
         btn('Ενημέρωση τώρα', { cls: 'primary sm', icon: 'sync' }, () => POST(autoSrc ? '/api/suppliers/refresh' : '/api/pricelist/refresh', autoSrc ? { id: s.id } : { supplierId: s.id }).then((job) => App.watchJob(job, { done: (r) => { if (r) toast(`Ενημερώθηκε: ${fmt.num(r.items)} κωδικοί, ${fmt.num(r.changed)} αλλαγές τιμής.`); openSupplier(s.id, 'pricelist'); } })).catch(fail)))));
     }
     if (info) {
+      // what changed with the last file (a new file is a new version: nothing that is missing from it is deleted)
+      const vs = await GET('/api/pricelist/versions', { supplierId: s.id }).catch(() => []);
+      if (vs.length && vs[0].counts) {
+        const c = vs[0].counts, ex = vs[0].examples || {};
+        const exList = (arr, f) => (arr || []).length ? h('ul', { class: 'todo-list', style: { fontSize: '13px' } }, arr.slice(0, 10).map((x) => h('li', null, h('span', { class: 'mono' }, x.code || '—'), ' ', x.name || '', f ? ' · ' + f(x) : ''))) : null;
+        const IN = { in: 'διαθέσιμο', out: 'εξαντλημένο' };
+        box.appendChild(h('div', { class: 'panel', style: { marginBottom: '12px' } },
+          h('h2', null, `Έκδοση ${vs[0].v} — τι άλλαξε`), h('p', { class: 'faint', style: { marginTop: '-4px' } }, `${vs[0].file || ''} · ${fmt.dateTime(vs[0].at)}`),
+          h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' }, h('tbody', null,
+            h('tr', null, h('td', null, 'Προηγούμενη / νέα έκδοση'), h('td', { class: 'num' }, `${fmt.num(c.before)} → ${fmt.num(c.after)}`)),
+            h('tr', null, h('td', null, 'Νέα προϊόντα'), h('td', { class: 'num' }, '+' + fmt.num(c.added))),
+            h('tr', null, h('td', null, 'Αλλαγές τιμής'), h('td', { class: 'num' }, fmt.num(c.price))),
+            h('tr', null, h('td', null, 'Αλλαγές διαθεσιμότητας'), h('td', { class: 'num' }, fmt.num(c.stock))),
+            h('tr', null, h('td', null, 'Δεν εμφανίζονται πια (κρατιούνται 90 μέρες, δεν διαγράφονται)'), h('td', { class: 'num' }, fmt.num(c.gone))),
+            c.back ? h('tr', null, h('td', null, 'Ξαναεμφανίστηκαν'), h('td', { class: 'num' }, fmt.num(c.back))) : null))),
+          c.added ? h('details', null, h('summary', null, 'Νέα'), exList(ex.added, (x) => fmt.money(x.price))) : null,
+          c.price ? h('details', null, h('summary', null, 'Αλλαγές τιμής'), exList(ex.price, (x) => fmt.money(x.from) + ' → ' + fmt.money(x.to))) : null,
+          c.stock ? h('details', null, h('summary', null, 'Αλλαγές διαθεσιμότητας'), exList(ex.stock, (x) => (IN[x.from] || x.from) + ' → ' + (IN[x.to] || x.to))) : null,
+          c.gone ? h('details', null, h('summary', null, 'Δεν εμφανίζονται πια'), exList(ex.gone)) : null,
+          vs.length > 1 ? h('details', null, h('summary', null, `Προηγούμενες εκδόσεις (${vs.length - 1})`), h('ul', { class: 'todo-list', style: { fontSize: '13px' } }, vs.slice(1).map((x) => h('li', null, `Έκδοση ${x.v} · ${fmt.dateTime(x.at)} · ${fmt.num(x.counts.after)} κωδικοί · +${fmt.num(x.counts.added)} νέα · ${fmt.num(x.counts.price)} τιμές · ${fmt.num(x.counts.stock)} διαθεσιμότητα · ${fmt.num(x.counts.gone)} δεν εμφανίζονται`)))) : null,
+          h('p', { class: 'hint', style: { margin: '6px 0 0' } }, 'Μια νέα τιμή αγοράς δεν αλλάζει ποτέ μόνη της τη λιανική: γίνεται πρόταση στις Τιμές, για έγκριση.')));
+      }
       box.appendChild(h('div', { class: 'note ok', style: { marginBottom: '12px' } }, `Τελευταίος τιμοκατάλογος: ${info.fileName || ''} · ${fmt.num(info.items)} κωδικοί · ${fmt.dateTime(info.importedAt)} · ${info.priceKind === 'cost' ? 'τιμές κόστους' : 'λιανικές'}${info.vatIncluded ? ' με ΦΠΑ' : ' χωρίς ΦΠΑ'}`));
       const cmpBox = h('div');
       box.appendChild(cmpBox);
@@ -374,7 +398,10 @@
         const m = {}; for (const [k, sel] of Object.entries(sels)) if (sel.value) m[k] = sel.value;
         try {
           const r = await POST('/api/pricelist/import', { supplierId: s.id, mapping: m, priceKind: kind.split('-')[0], vatIncluded: kind.endsWith('-vat'), url });
-          toast(`Φορτώθηκαν ${fmt.num(r.items)} κωδικοί${r.changed ? `, ${r.changed} με αλλαγή τιμής από την προηγούμενη φορά` : ''}.`);
+          toast(r.diff && r.version > 1 ? `Έκδοση ${r.version}: ${fmt.num(r.items)} κωδικοί · +${fmt.num(r.diff.added)} νέα · ${fmt.num(r.diff.price)} αλλαγές τιμής · ${fmt.num(r.diff.stock)} διαθεσιμότητα · ${fmt.num(r.diff.gone)} δεν εμφανίζονται (κρατιούνται).` : `Φορτώθηκαν ${fmt.num(r.items)} κωδικοί${r.changed ? `, ${r.changed} με αλλαγή τιμής από την προηγούμενη φορά` : ''}.`);
+          // (29/11 master §9) what the import found worth a look: a VAT setting that looks wrong, the same line twice
+          if (r.vatCheck && r.vatCheck.warn) toast('Έλεγχος ΦΠΑ: ' + r.vatCheck.warn + ' Έλεγξε τη ρύθμιση και φόρτωσε ξανά.', { err: true, ms: 15000 });
+          if (r.dupRows) toast(`${fmt.plural(r.dupRows, 'γραμμή υπήρχε', 'γραμμές υπήρχαν')} δύο φορές (ίδιος κωδικός, χρώμα, μέγεθος)` + (r.conflicts ? ` · ${r.conflicts} με διαφορετική τιμή: κρατήθηκε η πρώτη` : '') + '.', { ms: 10000 });
           openSupplier(s.id, 'pricelist');
         } catch (e) { fail(e); }
       })));

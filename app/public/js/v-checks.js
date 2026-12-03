@@ -15,6 +15,7 @@
         main.appendChild(h('div', { class: 'panel empty' }, h('h3', null, 'Πρώτα διάβασε τα προϊόντα'), h('p', null, 'Οι έλεγχοι γίνονται στα στοιχεία των sites.'), btn('Ανάγνωση τώρα', { cls: 'primary', icon: 'sync' }, () => App.startSync())));
         return;
       }
+      main.appendChild(h('div', { class: 'note ok', style: { marginBottom: '12px', display: 'flex', gap: '12px', alignItems: 'center' } }, h('div', { class: 'grow' }, h('b', null, 'Τα περισσότερα διορθώνονται μόνα τους. '), 'Τίτλοι, περιγραφές και φωτογραφίες (από τους αντιπροσώπους), τιμές, κατηγορίες και διαφημίσεις είναι έτοιμα στις «Διορθώσεις» — εσύ μόνο εγκρίνεις.'), btn('Διορθώσεις', { cls: 'primary sm', icon: 'fixes' }, () => App.go('fixes'))));
       const data = await GET('/api/checks', { limit: 1 });
       let sev = p.sev || '';
       let siteF = p.site || '';
@@ -84,7 +85,7 @@
         tbody.appendChild(h('tr', null,
           c.fix ? h('td', { class: 'w-check' }, cb) : null,
           h('td', { style: { width: '52px' } }, thumb(i.img)),
-          h('td', { class: 'title' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openProduct(i.site, i.id); } }, i.name), i.why ? h('div', { class: 'faint', style: { fontWeight: 400, fontSize: '12.5px' } }, i.why) : null),
+          h('td', { class: 'title' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openProduct(i.site, i.id); } }, i.name), ' ', App.backendBtn(i.site, i.id), i.why ? h('div', { class: 'faint', style: { fontWeight: 400, fontSize: '12.5px' } }, i.why) : null),
           hasFix ? h('td', { class: 'title', style: { color: 'var(--ok)', minWidth: editable ? '320px' : null } }, fixCell) : null,
           h('td', { class: 'mono' }, i.sku || ''),
           h('td', { class: 'num' }, fmt.money(i.price))));

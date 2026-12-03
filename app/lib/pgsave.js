@@ -1,0 +1,232 @@
+'use strict';
+// The program's data in the shared database (SFK_DATABASE_URL — Supabase): the live copy, the one source of truth.
+// The same contract as lib/cloudsave.js (GitHub), which it replaces as the live copy:
+//  • at start, before anything is answered, every data file is brought from the database to the program's folder;
+//  • afterwards every file that changed (size / time on disk) is written back — over the version it was read at
+//    (optimistic locking): if somebody else wrote it in between, nothing is overwritten and the screen says so;
+//  • nothing is ever written before the data was read (a half-empty start must never replace the real data);
+//  • the very first time, with an empty database, the data is brought once from GitHub (where it was kept until now);
+//  • GitHub stays as a daily compressed copy (backup), when it is set (SFK_GITHUB_DATA / SFK_GITHUB_TOKEN).
+const fs = require('fs');
+const path = require('path');
+const store = require('./store');
+const db = require('./db');
+
+const URL_ = String(process.env.SFK_DATABASE_URL || '').trim();
+// kept in the database although the daily copies on a PC leave them out (as in the GitHub copy)
+const KEEP = ['sessions', 'enrich-cache', 'types', 'accents', 'catalog-meta', 'derived-checks', 'derived-fixes', 'derived-words', 'derived-meta'];
+const COMP = /^comp-[a-z0-9-]+$/i;
+const NAME_OK = /^[a-z0-9][a-z0-9._-]{0,80}\.json$/i;
+const EVERY = Math.max(10, Number(process.env.SFK_DB_SECONDS) || 30) * 1000;
+
+const state = { enabled: !!URL_, where: 'βάση δεδομένων', loadedAt: null, savedAt: null, error: '', pending: false, blocked: false, files: 0, size: 0, sent: 0, sentSize: 0, conflicts: [], backupAt: null };
+const known = new Map(); // 'name.json' → { version, size, mtimeMs }
+let pool = null, restored = false, saving = null, changes = 0;
+
+function statOf(f) { try { const s = fs.statSync(path.join(store.dir(), f)); return { size: s.size, mtimeMs: s.mtimeMs }; } catch (_) { return null; } }
+const keepNames = () => { let extra = []; try { extra = fs.readdirSync(store.dir()).filter((f) => f.endsWith('.json') && COMP.test(f.slice(0, -5))).map((f) => f.slice(0, -5)); } catch (_) { /* none */ } return KEEP.concat(extra); };
+
+async function getPool() { if (!pool) pool = await db.connect(URL_); return pool; }
+
+/** At start: every data file from the database (or, the first time, from GitHub, and then into the database). */
+async function restore() {
+  if (!state.enabled) return null;
+  for (let i = 0; ; i++) {
+    try { const out = await restoreOnce(); restored = true; return out; } catch (e) {
+      if (i >= 4) {
+        state.blocked = true; state.blockedAt = Date.now();
+        state.error = 'Η βάση δεν διαβάστηκε: ' + e.message + ' Η αποθήκευση περιμένει· ξαναδοκιμάζει μόνη της κάθε 5′ (τα δεδομένα μένουν στον υπολογιστή).';
+        recoverLater();
+        throw e;
+      }
+      await new Promise((x) => setTimeout(x, 3000 * (i + 1)));
+    }
+  }
+}
+async function restoreOnce(o) {
+  const keepAfter = (o && o.keepAfter) || 0; // (recovery: a file changed here since then stays as it is here)
+  const t0 = Date.now();
+  const p = await getPool();
+  const list = (await db.docList(p)).filter((d) => NAME_OK.test(d.name));
+  // a restore from a dated copy of GitHub (SFK_RESTORE_FROM=backup-YYYY-MM-DD), once: it replaces what the database holds
+  const gh0 = require('./cloudsave');
+  if (gh0.RESTORE_FROM && gh0.status().enabled) {
+    const mark = list.find((d) => d.name === 'restore-mark.json') ? JSON.parse((await db.docGet(p, 'restore-mark.json')).text || '{}') : {};
+    if (mark.from !== gh0.RESTORE_FROM) {
+      const r = await gh0.restoreFrom(gh0.RESTORE_FROM);
+      if (!r || !r.files) throw new Error('Το αντίγραφο ' + gh0.RESTORE_FROM + ' δεν βρέθηκε ή είναι άδειο.');
+      store.forgetAll();
+      store.write('restore-mark', { from: gh0.RESTORE_FROM, at: new Date().toISOString() });
+      // every file is written over the database's version at the next save
+      for (const d of list) known.set(d.name, { version: d.version, size: -1, mtimeMs: -1 });
+      console.log(`Database: restored from ${gh0.RESTORE_FROM} (${r.files} files); written into the database now.`);
+      state.loadedAt = new Date().toISOString(); state.pending = true; changes++;
+      return { files: r.files, restoredFrom: gh0.RESTORE_FROM };
+    }
+  }
+  if (!list.length) {
+    // the first time: what was kept in GitHub until now comes over once
+    const gh = require('./cloudsave');
+    let from = null;
+    if (gh.status().enabled) { from = await gh.restore(); console.log(`Database: first start — ${from && from.files ? from.files + ' files brought from GitHub' : 'nothing in GitHub either'}.`); }
+    state.loadedAt = new Date().toISOString();
+    state.pending = true; changes++;
+    return { files: 0, first: true, fromGithub: from ? from.files || 0 : 0 };
+  }
+  // (2/12 [CRIT] «η αποθήκευση είναι σταματημένη: statement timeout») every start brought ALL the files (~100 MB) from the
+  // database — the shop's PC has them on its own disk already; one slow answer stopped every save until the next restart.
+  // Now a file is brought only when the database holds ANOTHER version than the one this folder was last in step with
+  // (remembered in «.pg-known», next to the data); a file changed here since then keeps the local copy (it is written to
+  // the database at the next save, over the version it was based on). Each file is asked up to 3 times.
+  const pk = loadKnown();
+  let size = 0, skipped = 0, n = 0;
+  state.restoring = { done: 0, of: list.length };
+  for (const d of list) {
+    state.restoring.done = n++;
+    const was = pk[d.name], st0 = statOf(d.name);
+    if (keepAfter && st0 && st0.mtimeMs >= keepAfter) { known.set(d.name, { version: d.version, size: -1, mtimeMs: -1 }); skipped++; continue; }
+    // (2/12 «κάνει ώρα όταν ανοίγω») the first start after this change has no «.pg-known» yet: a local file of exactly the
+    // size the database keeps for it is the same file (saved / brought here before) — not brought again
+    if (!was && st0 && Number(d.size) > 0 && st0.size === Number(d.size)) { known.set(d.name, { version: d.version, size: st0.size, mtimeMs: st0.mtimeMs }); skipped++; continue; }
+    if (was && st0 && was.version === d.version) {
+      known.set(d.name, (was.size === st0.size && was.mtimeMs === st0.mtimeMs) ? { version: d.version, size: st0.size, mtimeMs: st0.mtimeMs } : { version: d.version, size: -1, mtimeMs: -1 });
+      skipped++;
+      continue;
+    }
+    let r = null;
+    for (let i = 0; ; i++) {
+      try { r = await db.docGetRaw(p, d.name); break; } catch (e) { if (i >= 2) throw e; await new Promise((x) => setTimeout(x, 2000 * (i + 1))); }
+    }
+    if (!r) continue;
+    const target = path.join(store.dir(), d.name), tmp = target + '.db-' + process.pid;
+    fs.writeFileSync(tmp, r.buf); fs.renameSync(tmp, target);
+    const st = statOf(d.name);
+    known.set(d.name, { version: r.version, size: st.size, mtimeMs: st.mtimeMs });
+    size += r.buf.length;
+  }
+  store.forgetAll();
+  state.loadedAt = new Date().toISOString();
+  state.files = list.length; state.size = size; state.restoring = null;
+  saveKnown();
+  return { files: list.length, size, skipped, ms: Date.now() - t0 };
+}
+/**
+ * (2/12 [CRIT]) the reading failed at the start: before, nothing was saved until the next restart (hours). Now it is tried
+ * again every 5′; what this program changed meanwhile is kept (never replaced by the database's older copy) and saved.
+ */
+let recoverT = null;
+function recoverLater() {
+  if (recoverT) return;
+  recoverT = setTimeout(async () => {
+    recoverT = null;
+    try {
+      await restoreOnce({ keepAfter: state.blockedAt || Date.now() });
+      restored = true; state.blocked = false; state.error = ''; state.recoveredAt = new Date().toISOString();
+      console.log('Database: διαβάστηκε τώρα — η αποθήκευση συνεχίζει.');
+      changes++; save('ανάκαμψη').catch(() => {});
+    } catch (e) { state.error = 'Η βάση δεν διαβάστηκε: ' + e.message + ' Ξαναδοκιμάζει σε 5′.'; recoverLater(); }
+  }, Number(process.env.SFK_DB_RECOVER_MS) || 5 * 60000);
+  if (recoverT.unref) recoverT.unref();
+}
+const KNOWN_FILE = () => path.join(store.dir(), '.pg-known');
+function loadKnown() { try { const o = JSON.parse(fs.readFileSync(KNOWN_FILE(), 'utf8')); return o && typeof o === 'object' ? o : {}; } catch (_) { return {}; } }
+function saveKnown() { try { const o = {}; for (const [k, v] of known) if (v && v.size >= 0) o[k] = v; fs.writeFileSync(KNOWN_FILE(), JSON.stringify(o)); } catch (_) { /* the next save tries again */ } }
+
+/** Write back what changed since the last time (nothing is sent when nothing changed). */
+// Big files are written less often (28/11: a few MB of «market» every 30″ during the research used up the free outbound
+// traffic of Render): ≥2 MB every 15′ (in economy 60′), ≥300 KB every 5′ (15′); the small ones as before. Everything
+// is written at once when the program stops (SIGTERM: a deploy, a restart) and on «save now».
+const lastSent = new Map();
+let knownDirty = false;
+function due(f, size, force) {
+  if (force) return true;
+  const bw = require('./bandwidth');
+  const eco = bw.economy(), strict = bw.strict();
+  const gap = size >= 2e6 ? (strict ? 180 : eco ? 60 : 15) * 60000 : size >= 3e5 ? (strict ? 60 : eco ? 15 : 5) * 60000 : 0;
+  return !gap || Date.now() - (lastSent.get(f) || 0) >= gap;
+}
+function save(reason, opts) {
+  if (!state.enabled || state.blocked || !restored) return Promise.resolve(null);
+  const force = !!(opts && opts.force) || /χειροκίνητα|τέλος|αυτοεπισκευή|ανάκληση/.test(String(reason || ''));
+  if (saving) return saving;
+  const at = changes;
+  saving = (async () => {
+    const p = await getPool();
+    const names = store.dataFiles(keepNames()).filter((f) => NAME_OK.test(f));
+    let sent = 0, sentSize = 0, later = false;
+    const conflicts = [];
+    for (const f of names) {
+      const st = statOf(f);
+      if (!st || !st.size) continue;
+      const k = known.get(f);
+      if (k && k.size === st.size && k.mtimeMs === st.mtimeMs) continue;
+      if (state.conflicts.includes(f)) continue; // somebody else changed it: not overwritten (see below)
+      if (!due(f, st.size, force)) { later = true; continue; }
+      try {
+        const buf = fs.readFileSync(path.join(store.dir(), f));
+        const r = await db.docPutRaw(p, f, buf, k ? k.version : 0, reason || '');
+        known.set(f, { version: r.version, size: st.size, mtimeMs: st.mtimeMs });
+        lastSent.set(f, Date.now());
+        knownDirty = true;
+        sent++; sentSize += r.gz;
+      } catch (e) {
+        if (!e.conflict) throw e;
+        // written by another program in between: kept as it is in the database; this copy is not written over it
+        conflicts.push(f);
+        console.error('database: ' + e.message);
+        try { require('./events').record({ severity: 'error', service: 'db', code: 'DB_CONFLICT', message: e.message }); } catch (_) { /* fine */ }
+      }
+    }
+    // files that are no longer in the folder (removed competitors…) leave the database too
+    for (const f of [...known.keys()]) if (!names.includes(f) && !statOf(f)) { await db.docDelete(p, f); known.delete(f); }
+    if (conflicts.length) { state.conflicts = [...new Set(state.conflicts.concat(conflicts))]; state.error = `Δεν γράφτηκαν ${conflicts.length} αρχεία: άλλαξαν στο μεταξύ από άλλο πρόγραμμα (${conflicts.slice(0, 3).join(', ')}). Κάνε επανεκκίνηση για να φορτωθούν τα νεότερα.`; }
+    else state.error = '';
+    state.savedAt = new Date().toISOString();
+    state.files = known.size; state.sent = sent; state.sentSize = sentSize;
+    state.pending = changes !== at || later;
+    return { saved: true, files: known.size, sent, size: sentSize, later };
+  })().catch((e) => { state.error = 'Βάση: ' + e.message; state.pending = true; console.error('database save:', e.message); try { require('./events').record({ severity: 'error', service: 'db', code: 'DB_SAVE_FAILED', message: e.message }); } catch (_) { /* fine */ } return { error: e.message }; })
+    .finally(() => { saving = null; if (knownDirty) { knownDirty = false; saveKnown(); } });
+  return saving;
+}
+
+/** After the start: save after changes (every 30 s at most), and a daily copy to GitHub when it is set. */
+let daily = null;
+/** The daily copy to GitHub now (a safe self-repair when the last one is old): → { ok, error } */
+async function backupNow() {
+  const gh = require('./cloudsave');
+  if (!gh.status().enabled) return { ok: false, error: 'Δεν έχει ρυθμιστεί αντίγραφο στο GitHub.' };
+  if (!restored) return { ok: false, error: 'Τα δεδομένα δεν έχουν διαβαστεί ακόμα.' };
+  gh.backupOnly();
+  const r = await gh.save('ημερήσιο αντίγραφο (αυτοεπισκευή)');
+  if (r && !r.error) { state.backupAt = new Date().toISOString(); require('./health').backupDone(state.backupAt); return { ok: true }; }
+  return { ok: false, error: (r && r.error) || 'άγνωστο' };
+}
+function start() {
+  if (!state.enabled) return;
+  store.onWrite((name) => { if (name !== 'sessions') { changes++; state.pending = true; } });
+  setInterval(() => { if (state.pending) save('αλλαγές'); }, EVERY).unref();
+  setInterval(() => save('συνδέσεις'), 60 * 60000).unref();
+  const gh = require('./cloudsave');
+  if (gh.status().enabled) {
+    daily = async () => {
+      // (the time of the last good copy is kept in the data: a restart does not make one more, nor forget it)
+      if (!state.backupAt) { const m = store.read('backup-meta', null); if (m && m.at) state.backupAt = m.at; }
+      const last = state.backupAt ? new Date(state.backupAt).getTime() : 0;
+      if (Date.now() - last < 23 * 36e5 || !restored) return;
+      // near the month's allowance of outbound traffic: the GitHub copy waits (the database keeps everything meanwhile)
+      if (require('./bandwidth').strict()) { try { require('./events').record({ severity: 'warn', service: 'backup', code: 'BACKUP_SKIPPED_BANDWIDTH', message: 'Το αντίγραφο στο GitHub περιμένει: η κίνηση του μήνα είναι κοντά στο όριο του Render (η βάση έχει όλα τα δεδομένα).' }); } catch (_) { /* log only */ } return; }
+      gh.backupOnly();
+      const r = await gh.save('ημερήσιο αντίγραφο');
+      if (r && !r.error) { state.backupAt = new Date().toISOString(); require('./health').backupDone(state.backupAt); }
+    };
+    setTimeout(daily, 10 * 60000).unref();
+    setInterval(daily, 60 * 60000).unref();
+  }
+}
+
+function status() { return Object.assign({}, state, { tls: require('./db').tlsMode() }); }
+/** The shared database's pool (the coordinator and the audit log use the same one). */
+function poolNow() { return state.enabled ? getPool() : Promise.resolve(null); }
+
+module.exports = { _restoreOnce: (o) => restoreOnce(o), _known: known, recoverLater, restore, save, start, status, poolNow, backupNow, KEEP };

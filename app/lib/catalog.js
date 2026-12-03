@@ -7,7 +7,8 @@ const U = require('./util');
 const GREEK_WORDS = require('./greekwords');
 
 const SITES = ['sf', 'st'];
-const FIELDS = 'id,name,slug,parent,type,variation,permalink,sku,short_description,description,on_sale,prices,images,categories,tags,brands,attributes,variations,is_in_stock,is_purchasable,stock_availability';
+// global_unique_id: WooCommerce's own «GTIN, UPC, EAN or ISBN» field (9.2+), when the shop's API gives it
+const FIELDS = 'id,name,slug,parent,type,variation,permalink,sku,short_description,description,on_sale,prices,images,categories,tags,brands,attributes,variations,is_in_stock,is_purchasable,stock_availability,global_unique_id';
 const BRAND_ATTR = /κατασκευαστ|brand|μάρκ|μαρκ|manufacturer|εταιρ/i;
 
 function siteUrl(site) {
@@ -16,7 +17,110 @@ function siteUrl(site) {
 }
 
 function emptyCatalog() { return { syncedAt: null, source: null, products: [], categories: [], info: {} }; }
-function load(site) { return store.read('catalog-' + site, emptyCatalog); }
+// What was worked out from a catalog remembers the catalog's VERSION, never the catalog itself: a kept reference
+// would keep 30 MB of old products in memory after a new reading (two or three catalogs at once is more than a small
+// cloud machine has).
+const cver = (site) => store.ver('catalog-' + site);
+const bothVer = () => cver('sf') + '|' + cver('st');
+// With the engine on (lib/engine.js), the links between the two sites and the list of what is not allowed on the ads
+// site are answered from the last result while new ones are built in the background (never inside a request).
+let lazy = false, onDirty = null;
+function setLazy(on, fn) { lazy = !!on; onDirty = fn || null; }
+/** A site's catalog was replaced: what pointed into the old one is let go at once. */
+function release(site) { byIdMemo.delete(site); viewMemo.delete(site); idxCache.delete(site); brandsMemo = null; }
+function load(site) {
+  const c = store.read('catalog-' + site, emptyCatalog);
+  if (!c[PACKED]) {
+    for (const p of c.products) {
+      if (p.type !== 'variation') packProduct(p);
+      if (p.sku && p.sku.indexOf('&') >= 0) p.sku = cleanSku(p.sku); // read by an older version: codes were kept encoded
+    }
+    Object.defineProperty(c, PACKED, { value: true });
+  }
+  return c;
+}
+
+/**
+ * Both catalogs into memory in slices (the program keeps answering while 60 MB are read). After it, load() is
+ * instant. Also prepares what the screens ask for all the time (products by id, the list order, the links).
+ */
+async function preload() {
+  for (const site of SITES) { await store.readAsync('catalog-' + site, emptyCatalog, bg.breathe); load(site); await bg.breathe(); }
+  await bg.drain(warmGen());
+  writeMeta();
+}
+function* warmGen() {
+  for (const site of SITES) { byId(site); yield; }
+  yield* linksGen();
+}
+/** What only some screens need (the order and search text of the product list, what is not allowed on the ads site): after the start. */
+function* warmLateGen() {
+  for (const site of SITES) yield* viewIndexGen(site);
+}
+/** The saved list of what is not allowed on the ads site (it takes seconds to work out on a small cloud machine). */
+function warmBanned() { return bg.drain(bannedGen()); }
+/**
+ * What the program learns from the catalog at every reading (product types, accents). If the files are missing
+ * (data saved by an older version left them out) they are learned again now, in slices. Returns true if anything was made.
+ */
+async function warmLearned() {
+  let made = false;
+  if (!SITES.some((s) => load(s).products.length)) return made;
+  if (!store.exists('types')) { await bg.drain(learnTypesGen()); made = true; }
+  if (!store.exists('accents')) { await bg.drain(accentsGen()); made = true; }
+  return made;
+}
+function setBanned(ids) { bannedMemo = { v: bannedVer(), set: new Set(ids) }; }
+function warmLinks() { return bg.drain(linksGen()); }
+/** The few numbers every screen shows (how many products, when they were read), without opening the catalogs. */
+function writeMeta() {
+  const meta = {};
+  for (const site of SITES) {
+    const c = load(site);
+    let main = 0;
+    for (const p of c.products) if (p.type !== 'variation') main++;
+    meta[site] = { syncedAt: c.syncedAt, source: c.source, products: main, variations: c.products.length - main, categories: c.categories.length, info: c.info || {} };
+  }
+  if (JSON.stringify(store.read('catalog-meta', null)) !== JSON.stringify(meta)) store.write('catalog-meta', meta);
+  return meta;
+}
+
+// ---------- descriptions kept compressed ----------
+// A shop of ~10.000 products has ~100 MB of description HTML; Greek text takes 2 bytes a letter in memory, more
+// than a small cloud machine has. Each product keeps its description and short description compressed
+// (descZ / shortZ, about 1/4 of the size) and p.desc / p.short open them only when they are read.
+const zlib = require('zlib');
+const bg = require('./bg');
+const PACKED = Symbol('packed');
+const TEXTS = ['desc', 'short'];
+function packText(s) { s = String(s == null ? '' : s); return s ? zlib.deflateRawSync(Buffer.from(s, 'utf8'), { level: 6 }).toString('base64') : ''; }
+function unpackText(z) { return z ? zlib.inflateRawSync(Buffer.from(z, 'base64')).toString('utf8') : ''; }
+// p.desc / p.short live once, on a prototype shared by every product (a pair of functions on each product gave each
+// of the 17.000 products its own hidden shape: 30 MB of memory for nothing).
+const Packed = Object.create(Object.prototype, Object.fromEntries(TEXTS.map((k) => [k, {
+  configurable: true, enumerable: false,
+  get() { return unpackText(this[k + 'Z']); },
+  set(v) { this[k + 'Z'] = packText(v); textFacts(this, k, v); },
+}])));
+function packProduct(p) {
+  if (Object.getPrototypeOf(p) === Packed) return p;
+  for (const k of TEXTS) {
+    const d = Object.getOwnPropertyDescriptor(p, k);
+    if (!d) continue;
+    delete p[k]; // the text itself (or a getter of an older run) leaves the product; the compressed copy stays
+    if ('value' in d) { p[k + 'Z'] = packText(d.value); textFacts(p, k, d.value); }
+  }
+  Object.setPrototypeOf(p, Packed);
+  return p;
+}
+/** Length, Greek share and the start of the plain text: what the checks need, without opening the text again. */
+function textFacts(p, k, html) {
+  const t = U.stripTags(String(html || ''));
+  if (k === 'desc') { p.descLen = t.length; p.descGr = Math.round(U.greekShare(t) * 100) / 100; p.descHead = t.slice(0, 200); }
+  else p.shortLen = t.length;
+}
+/** A product for the screen: the texts opened, the compressed copies left out. */
+function withTexts(p) { const o = Object.assign({}, p, { desc: p.desc, short: p.short }); delete o.descZ; delete o.shortZ; return o; }
 
 // ---------- Normalization ----------
 function money(prices, key) {
@@ -25,6 +129,14 @@ function money(prices, key) {
   return U.r2(Number(prices[key]) / Math.pow(10, unit));
 }
 
+const EAN_ATTR = /^(ean|gtin|upc|barcode|ean-?13|κωδικός ean|κωδικοσ ean|γραμμωτός κώδικας)$/i;
+function eanOf(p, attrs) {
+  const g = require('./extract').validGtin;
+  const direct = g(p.global_unique_id || p.gtin || p.ean || '');
+  if (direct) return direct;
+  const a = (attrs || []).find((x) => EAN_ATTR.test(x.name) && x.terms.length === 1);
+  return a ? g(a.terms[0]) : '';
+}
 function fromStoreApi(p) {
   const prices = p.prices || {};
   const price = money(prices, 'price');
@@ -51,7 +163,7 @@ function fromStoreApi(p) {
     name: U.collapse(U.untexturize(U.decodeEntities(String(p.name || '').replace(/<[^>]+>/g, '')))),
     varLabel: p.variation ? U.untexturize(U.decodeEntities(p.variation)) : '',
     slug: safeDecode(p.slug || ''),
-    sku: String(p.sku || '').trim(),
+    sku: cleanSku(p.sku),
     url: p.permalink || '',
     price, regular,
     sale: onSale ? price : 0,
@@ -70,9 +182,20 @@ function fromStoreApi(p) {
     descLen: U.stripTags(desc).length,
     shortLen: U.stripTags(short).length,
     variations: (p.variations || []).map((v) => v.id),
+    // the EAN the shop itself keeps (its GTIN field, or an «EAN» attribute) — only a real one (check digit), never made up
+    ...(eanOf(p, attrs) ? { ean: eanOf(p, attrs) } : {}),
     status: 'publish',
   };
 }
+/**
+ * fromStoreApi with the texts compressed at once (a whole shop never sits in memory as plain text).
+ * The copy through JSON matters: a short piece of the site's answer (a link, a code) would otherwise keep the WHOLE
+ * answer of 100 products alive in memory (that is how JavaScript keeps parts of long texts).
+ */
+function fromStoreApiPacked(p) { return packProduct(fresh(packProduct(fromStoreApi(p)))); }
+function fresh(o) { return JSON.parse(JSON.stringify(o)); }
+/** A product code as it is written in the shop: «SE &#8211; 40403» is «SE – 40403» (the public API sends codes encoded). */
+function cleanSku(s) { s = String(s == null ? '' : s); return U.collapse(s.indexOf('&') < 0 ? s : U.untexturize(U.decodeEntities(s)).replace(/[–—]/g, '-')); }
 function safeDecode(s) { try { return decodeURIComponent(s); } catch (_) { return s; } }
 
 function catFromStoreApi(c) {
@@ -82,9 +205,29 @@ function catFromStoreApi(c) {
 // ---------- Store API sync ----------
 // First time: everything. Afterwards: only what changed since the last read (WooCommerce "modified" date),
 // plus a cheap count check to catch deleted / hidden products. A full read runs again every 7 days.
-const VAR_FIELDS = 'id,parent,type,variation,sku,prices,on_sale,is_in_stock,images';
+const VAR_FIELDS = 'id,parent,type,variation,sku,prices,on_sale,is_in_stock,images,global_unique_id';
 const ENGINE = 2;
-const CONCURRENCY = 4;
+// our own sites are read gently: 4 requests at once, 0,12″ apart, from one cloud server looked like an attack to
+// Cloudflare (24/11: «specialforces.gr μπλόκαρε την ανάγνωση») — 2 at once, 0,5″ apart (~1 min for 10.000 products)
+const CONCURRENCY = 2;
+const GAP = 500;
+// a page refused by Cloudflare's rate limit / bot check is asked again after a pause, instead of losing the whole
+// reading; a rule of the site (firewall 1020) or a ban does not change by waiting: said at once, with what to do
+const CF_WAITS = (process.env.SFK_CF_WAITS || '60000,180000').split(',').map(Number).filter((x) => x >= 0);
+async function getPage(url, opts, hooks) {
+  for (let i = 0; ; i++) {
+    try { return await http.getJson(url, Object.assign({ gap: GAP, timeout: 60000 }, opts)); } catch (e) {
+      const cf = e && e.cf;
+      if (!cf || cf.kind === 'firewall' || cf.kind === 'banned' || i >= CF_WAITS.length || (hooks && hooks.cancelled && hooks.cancelled())) {
+        if (cf) try { require('./events').record({ severity: 'warn', service: 'engine', code: 'CLOUDFLARE_BLOCK', message: `${U.hostOf(url)}: ${cf.kind}${cf.code ? ' ' + cf.code : ''} (HTTP ${cf.status}${cf.ray ? ', Ray ' + cf.ray : ''}) — η ανάγνωση σταμάτησε${i ? ` μετά από ${i} αναμονές` : ''}` }); } catch (_) { /* log only */ }
+        throw e;
+      }
+      try { require('./events').record({ severity: 'info', service: 'engine', code: 'CLOUDFLARE_WAIT', message: `${U.hostOf(url)}: ${cf.kind}${cf.code ? ' ' + cf.code : ''} (HTTP ${cf.status}) — αναμονή ${Math.round(CF_WAITS[i] / 1000)}″ και ξανά` }); } catch (_) { /* log only */ }
+      hooks && hooks.onWait && hooks.onWait(CF_WAITS[i], cf);
+      await http.nap(CF_WAITS[i], opts && opts.signal);
+    }
+  }
+}
 
 function apiUrl(base, path, query, page) {
   return `${base}/wp-json/wc/store/v1/${path}?per_page=100&page=${page}${query ? '&' + query : ''}`;
@@ -93,18 +236,29 @@ function apiUrl(base, path, query, page) {
 /** Fetch every page of a Store API list. onTotal(total) once, onItems(n) per page. */
 async function fetchAll(base, path, query, hooks) {
   hooks = hooks || {};
-  const first = await http.getJson(apiUrl(base, path, query, 1), { gap: 120, timeout: 60000 });
+  const first = await getPage(apiUrl(base, path, query, 1), { signal: hooks.signal }, hooks);
   if (!Array.isArray(first.json)) throw new Error('Μη αναμενόμενη απάντηση από ' + base);
   const pages = parseInt(first.headers.get('x-wp-totalpages') || '1', 10) || 1;
   const total = parseInt(first.headers.get('x-wp-total') || '0', 10) || first.json.length;
   hooks.onTotal && hooks.onTotal(total);
-  const out = first.json.slice();
+  // each page is converted as it arrives (hooks.map): the raw answers of the whole shop are never kept together
+  if (hooks.check) hooks.check(first.json);
+  // (in slices: converting 100 products packs 100 descriptions, too long for one go on a small machine)
+  const pace = bg.pacer();
+  const conv = async (list) => {
+    if (!hooks.map) return list;
+    const res = [];
+    for (const x of list) { res.push(hooks.map(x)); if (pace.due()) await pace.rest(); }
+    return res;
+  };
+  const out = await conv(first.json);
   hooks.onItems && hooks.onItems(first.json.length);
   const rest = [];
   for (let p = 2; p <= pages; p++) rest.push(p);
   await http.pool(rest, CONCURRENCY, async (pg) => {
-    const r = await http.getJson(apiUrl(base, path, query, pg), { gap: 120, timeout: 60000 });
-    if (Array.isArray(r.json)) { out.push(...r.json); hooks.onItems && hooks.onItems(r.json.length); }
+    const r = await getPage(apiUrl(base, path, query, pg), { signal: hooks.signal }, hooks);
+    if (!Array.isArray(r.json)) throw new Error(`Το ${U.hostOf(base)} έστειλε λάθος απάντηση στη σελίδα ${pg} από ${pages}: η ανάγνωση σταμάτησε για να μη φυλαχτεί μισός κατάλογος.`);
+    const n = r.json.length; for (const x of await conv(r.json)) out.push(x); hooks.onItems && hooks.onItems(n);
   }, hooks.cancelled);
   return { items: out, total };
 }
@@ -119,6 +273,28 @@ async function probe(site) {
   if (!base) throw new Error('Δεν έχει οριστεί διεύθυνση για το site.');
   const r = await http.getJson(`${base}/wp-json/wc/store/v1/products?per_page=1`, { retries: 1, timeout: 20000 });
   return { ok: true, total: parseInt(r.headers.get('x-wp-total') || '0', 10) };
+}
+
+// ---------- how the last reading of each site went ----------
+// Kept apart from the catalogs (a failed reading leaves the catalog of the last good one in place): the screens show,
+// for each site by itself, when it was read, how many products, and whether the reading finished or failed.
+const READS = 'sync-status';
+function readStatus() { const r = store.read(READS, null) || {}; const out = {}; for (const s of SITES) out[s] = r[s] || null; return out; }
+function setReadStatus(site, patch) {
+  store.update(READS, {}, (all) => { all[site] = Object.assign({}, all[site] || {}, patch); return all; });
+}
+/** A reading starts: remembered at once (if the program is stopped in the middle, the next start says so). */
+function readStarted(site, full) { setReadStatus(site, { state: 'running', startedAt: U.nowIso(), endedAt: null, full: !!full, error: '', done: 0, total: 0 }); }
+function readEnded(site, res, err, cancelled) {
+  const now = U.nowIso();
+  if (res && !err) setReadStatus(site, { state: 'ok', endedAt: now, mode: res.mode, products: res.count, variations: res.variations, expected: res.expected || 0, skipped: res.skipped || 0, seconds: res.seconds, error: '', lastOkAt: now, lastOkProducts: res.count, lastOkVariations: res.variations });
+  else setReadStatus(site, { state: cancelled ? 'cancelled' : 'failed', endedAt: now, error: cancelled ? 'Σταμάτησε πριν τελειώσει.' : String((err && err.message) || err || 'Άγνωστο σφάλμα') });
+}
+/** At start: a reading that was running when the program stopped did not finish. */
+function closeOpenReads() {
+  const r = store.read(READS, null);
+  if (!r) return;
+  for (const s of SITES) if (r[s] && r[s].state === 'running') setReadStatus(s, { state: 'failed', endedAt: U.nowIso(), error: 'Διακόπηκε: το πρόγραμμα έκλεισε ή ξεκίνησε ξανά πριν τελειώσει η ανάγνωση.' });
 }
 
 /** Shared progress for one sync job (both sites at once), with time left. */
@@ -159,7 +335,7 @@ function makeProgress(job) {
 
 function slimVariation(v) {
   const n = fromStoreApi(v);
-  return { id: n.id, type: 'variation', parent: n.parent, varLabel: n.varLabel, sku: n.sku, price: n.price, regular: n.regular, sale: n.sale, inStock: n.inStock, image: n.images[0] || '', thumb: n.thumb || '' };
+  return fresh(Object.assign({ id: n.id, type: 'variation', parent: n.parent, varLabel: n.varLabel, sku: n.sku, price: n.price, regular: n.regular, sale: n.sale, inStock: n.inStock, image: n.images[0] || '', thumb: n.thumb || '' }, n.ean ? { ean: n.ean } : {}));
 }
 
 function isoUtc(ms) { return new Date(ms).toISOString().slice(0, 19); }
@@ -186,26 +362,29 @@ async function syncSite(site, job, opts) {
   const categories = cats.items.map(catFromStoreApi);
   prog.note('');
 
-  const hooks = { onTotal: (n) => prog.addTotal(n), onItems: (n) => prog.add(n), cancelled };
-  let products, mode;
+  const hooks = { onTotal: (n) => prog.addTotal(n), onItems: (n) => prog.add(n), cancelled, signal: job && job.signal, onWait: (ms, cf) => { prog.note(`Cloudflare (${cf.kind}): αναμονή ${Math.round(ms / 1000)}″ και συνέχεια…`); job && job.log(`${name}: το Cloudflare ζήτησε παύση (${cf.kind}${cf.code ? ' ' + cf.code : ''}) — αναμονή ${Math.round(ms / 1000)}″, μετά συνεχίζει από την ίδια σελίδα`); } };
+  let products, mode, expected = 0, skipped = 0;
   if (full) {
     mode = 'full';
     let prods;
+    const ph = Object.assign({}, hooks, { map: fromStoreApiPacked, check: (raw) => { if (raw.length && !raw[0].prices) throw new Error('fields'); } });
     try {
-      prods = await fetchAll(base, 'products', '_fields=' + FIELDS, hooks);
-      if (prods.items.length && !prods.items[0].prices) throw new Error('fields');
+      prods = await fetchAll(base, 'products', '_fields=' + FIELDS, ph);
     } catch (e) {
       if (e.message !== 'fields' && e.status !== 400) throw e;
-      prods = await fetchAll(base, 'products', '', hooks);
+      prods = await fetchAll(base, 'products', '', Object.assign({}, ph, { check: null }));
     }
     if (cancelled()) return null;
-    products = prods.items.map(fromStoreApi);
+    products = prods.items;
+    expected = prods.total;
+    // every product the site says it has must be here: a reading that came short is not kept as a whole one
+    if (expected && products.length < expected - Math.max(5, Math.ceil(expected * 0.005))) throw new Error(`Διαβάστηκαν ${products.length} από ${expected} προϊόντα: η ανάγνωση δεν ολοκληρώθηκε και δεν φυλάχτηκε.`);
     job && job.log(`${name}: ${products.length} προϊόντα (${Math.round((Date.now() - t0) / 1000)} δευτ.).`);
     let vars = [];
     if (s.syncVariations && products.some((p) => p.type === 'variable')) {
       try {
         const t1 = Date.now();
-        vars = (await fetchAll(base, 'products', 'type=variation&_fields=' + VAR_FIELDS, hooks)).items.map(slimVariation);
+        vars = (await fetchAll(base, 'products', 'type=variation&_fields=' + VAR_FIELDS, Object.assign({}, hooks, { map: slimVariation }))).items;
         job && job.log(`${name}: ${vars.length} παραλλαγές (${Math.round((Date.now() - t1) / 1000)} δευτ.).`);
       } catch (e) {
         job && job.log(`${name}: οι παραλλαγές δεν διαβάστηκαν (${e.message}). Συνεχίζω χωρίς αυτές.`);
@@ -218,29 +397,31 @@ async function syncSite(site, job, opts) {
     for (const p of products) if (p.type === 'variable') for (const id of p.variations || []) listed.add(id);
     let orphans = 0;
     for (const v of vars) { if (seen.has(v.id)) continue; if (!listed.has(v.id)) { orphans++; continue; } products.push(v); }
+    skipped = orphans;
     if (orphans) job && job.log(`${name}: ${orphans} παραλλαγές αγνοήθηκαν (ανήκουν σε πρόχειρα ή διαγραμμένα προϊόντα).`);
   } else {
     mode = 'changes';
     const since = isoUtc(new Date(prev.syncStartedAt).getTime() - 2 * 3600e3);
     const q = `after=${encodeURIComponent(since)}&date_column=modified_gmt`;
-    const changed = (await fetchAll(base, 'products', q + '&_fields=' + FIELDS, hooks)).items.map(fromStoreApi);
+    const changed = (await fetchAll(base, 'products', q + '&_fields=' + FIELDS, Object.assign({}, hooks, { map: fromStoreApiPacked }))).items;
     if (cancelled()) return null;
     let changedVars = [];
-    if (s.syncVariations) changedVars = (await fetchAll(base, 'products', 'type=variation&' + q + '&_fields=' + VAR_FIELDS, hooks)).items.map(slimVariation);
+    if (s.syncVariations) changedVars = (await fetchAll(base, 'products', 'type=variation&' + q + '&_fields=' + VAR_FIELDS, Object.assign({}, hooks, { map: slimVariation }))).items;
     if (cancelled()) return null;
     const main = new Map(prev.products.filter((p) => p.type !== 'variation').map((p) => [p.id, p]));
     for (const p of changed) main.set(p.id, p);
     // Deleted or hidden products: the shop's total no longer matches.
     prog.note('έλεγχος για διαγραμμένα…');
     const total = await countOf(base, '');
+    expected = total;
     if (total !== main.size) {
       job && job.log(`${name}: ${total} στο site, ${main.size} εδώ — έλεγχος λίστας προϊόντων…`);
       const ids = new Set((await fetchAll(base, 'products', '_fields=id', { cancelled })).items.map((x) => x.id));
       for (const id of [...main.keys()]) if (!ids.has(id)) main.delete(id);
       const missing = [...ids].filter((id) => !main.has(id));
       for (let i = 0; i < missing.length; i += 100) {
-        const r = await http.getJson(`${base}/wp-json/wc/store/v1/products?per_page=100&include=${missing.slice(i, i + 100).join(',')}&_fields=${FIELDS}`, { gap: 120, timeout: 60000 });
-        for (const p of r.json || []) main.set(p.id, fromStoreApi(p));
+        const r = await http.getJson(`${base}/wp-json/wc/store/v1/products?per_page=100&include=${missing.slice(i, i + 100).join(',')}&_fields=${FIELDS}`, { gap: GAP, timeout: 60000 });
+        for (const p of r.json || []) main.set(p.id, fromStoreApiPacked(p));
       }
     }
     if (cancelled()) return null;
@@ -254,7 +435,7 @@ async function syncSite(site, job, opts) {
       const unknown = [...wanted].filter((id) => !vars.has(id));
       for (let i = 0; i < unknown.length; i += 100) {
         if (cancelled()) return null;
-        const r = await http.getJson(`${base}/wp-json/wc/store/v1/products?per_page=100&type=variation&include=${unknown.slice(i, i + 100).join(',')}&_fields=${VAR_FIELDS}`, { gap: 120, timeout: 60000 });
+        const r = await http.getJson(`${base}/wp-json/wc/store/v1/products?per_page=100&type=variation&include=${unknown.slice(i, i + 100).join(',')}&_fields=${VAR_FIELDS}`, { gap: GAP, timeout: 60000 });
         for (const v of r.json || []) vars.set(v.id, slimVariation(v));
       }
     }
@@ -264,7 +445,8 @@ async function syncSite(site, job, opts) {
   }
   let info = prev.info || {};
   if (full || !info.seo) { try { info = await siteInfo(base); } catch (_) { /* optional */ } }
-  const res = saveCatalog(site, { source: 'api', products, categories, info, meta: { syncStartedAt: new Date(startedAt).toISOString(), lastFullAt: full ? new Date(startedAt).toISOString() : prev.lastFullAt, engine: ENGINE, mode, withVariations: !!s.syncVariations, seconds: Math.round((Date.now() - t0) / 1000) } });
+  const res = await saveCatalogAsync(site, { source: 'api', products, categories, info, meta: { syncStartedAt: new Date(startedAt).toISOString(), lastFullAt: full ? new Date(startedAt).toISOString() : prev.lastFullAt, engine: ENGINE, mode, withVariations: !!s.syncVariations, seconds: Math.round((Date.now() - t0) / 1000) } });
+  res.expected = expected; res.skipped = skipped;
   console.log(`sync ${site} ${mode}: ${res.count} products, ${res.variations} variations in ${res.seconds}s`);
   return res;
 }
@@ -281,26 +463,54 @@ async function siteInfo(base) {
   return { seo, theme };
 }
 
-function saveCatalog(site, data) {
+function* prepareSave(site, data) {
   const prev = load(site);
   const cat = Object.assign({ syncedAt: U.nowIso(), source: data.source, products: data.products, categories: data.categories, info: Object.assign({}, prev.info || {}, data.info || {}) }, data.meta || {});
-  const byId = new Map(cat.products.map((p) => [p.id, p]));
+  const byIdMap = new Map(cat.products.map((p) => [p.id, p]));
+  yield;
   for (const p of cat.products) {
-    if (p.type !== 'variation') continue;
-    const par = byId.get(p.parent);
+    yield;
+    if (p.type !== 'variation') { packProduct(p); continue; }
+    const par = byIdMap.get(p.parent);
     // WooCommerce shows the parent's code on variations without their own: that is not a real code.
     if (par && p.sku && p.sku === par.sku) { p.sku = ''; p.skuInherited = true; }
     if (!p.thumb && p.image) p.thumb = p.image;
   }
-  inferBrands(cat);
+  Object.defineProperty(cat, PACKED, { value: true });
+  yield* inferBrandsGen(cat);
   const diff = diffCatalogs(prev, cat);
-  store.write('catalog-' + site, cat);
+  yield;
+  return { prev, cat, diff };
+}
+function afterSave(site, data, prev, cat, diff) {
   if (prev.syncedAt) {
     store.update('history', [], (h) => { h.unshift(Object.assign({ site, at: cat.syncedAt, source: data.source, mode: cat.mode || '' }, diff)); return h.slice(0, 40); });
   }
-  rebuildAccents();
-  learnTypes();
+}
+function savedResult(site, cat, diff) {
   return { site, mode: cat.mode || 'full', seconds: cat.seconds || 0, count: cat.products.filter((p) => p.type !== 'variation').length, variations: cat.products.filter((p) => p.type === 'variation').length, categories: cat.categories.length, diff };
+}
+function saveCatalog(site, data) {
+  const { prev, cat, diff } = bg.drainSync(prepareSave(site, data));
+  store.write('catalog-' + site, cat);
+  release(site);
+  afterSave(site, data, prev, cat, diff);
+  bg.drainSync(accentsGen());
+  bg.drainSync(learnTypesGen());
+  writeMeta();
+  return savedResult(site, cat, diff);
+}
+/** The same in slices: the program keeps answering while a 30 MB catalog is prepared and written. */
+async function saveCatalogAsync(site, data) {
+  const { prev, cat, diff } = await bg.drain(prepareSave(site, data));
+  await store.writeAsync('catalog-' + site, cat, bg.breathe);
+  release(site);
+  afterSave(site, data, prev, cat, diff);
+  await bg.drain(accentsGen());
+  await bg.drain(learnTypesGen());
+  await bg.drain(warmGen());
+  writeMeta();
+  return savedResult(site, cat, diff);
 }
 
 function diffCatalogs(prev, cur) {
@@ -322,13 +532,15 @@ function diffCatalogs(prev, cur) {
 // Titles follow ΕΙΔΟΣ ΜΑΡΚΑ ΜΟΝΤΕΛΟ…, and many also carry English words (ΖΩΝΗ PENTAGON MONTE BELT).
 // Counting which Greek type goes with which English word teaches us how to name supplier products.
 const TYPE_STOP = new Set(['THE', 'AND', 'FOR', 'WITH', 'PRO', 'NEW', 'MINI', 'MAX', 'PLUS', 'LITE', 'GEN', 'EDITION', 'SET', 'KIT', 'BLACK', 'WHITE', 'GREEN', 'OLIVE', 'COYOTE', 'BROWN', 'GREY', 'GRAY', 'TAN', 'KHAKI', 'NAVY', 'BLUE', 'RED', 'SAND', 'MULTICAM', 'WOODLAND', 'CAMO', 'LED', 'USB']);
-function learnTypes() {
+function learnTypes() { return bg.drainSync(learnTypesGen()); }
+function* learnTypesGen() {
   const votes = new Map();
   const first = new Map();
   const anyPos = new Map();
   for (const site of SITES) {
     for (const p of load(site).products) {
       if (p.type === 'variation') continue;
+      yield;
       const w = U.greekUpper(p.name).split(' ');
       if (!w[0] || !/[\u0370-\u03ff]/.test(w[0]) || w[0].length < 3) continue;
       const type = w[0];
@@ -370,13 +582,17 @@ function knownBrands() {
   return set;
 }
 /** Products without an explicit brand: find a known brand inside the title. */
-function inferBrands(cat) {
+function inferBrands(cat) { return bg.drainSync(inferBrandsGen(cat)); }
+function* inferBrandsGen(cat) {
   const brands = knownBrands();
+  yield;
   for (const p of cat.products) if (p.brand) brands.set(U.foldKey(p.brand), p.brand);
   const list = [...brands.entries()].filter(([k]) => k.length >= 2).sort((a, b) => b[0].length - a[0].length);
   for (const p of cat.products) {
     if (p.brand) continue;
-    const t = ' ' + U.foldKey(p.name).replace(/[^\p{L}\p{N}.\-&]+/gu, ' ') + ' ';
+    yield;
+    // (a title whose «&» was lost — «Hamp;N» — is read as it was meant: the brand H&N is still found)
+    const t = ' ' + U.foldKey(U.repairEntities(p.name) || p.name).replace(/[^\p{L}\p{N}.\-&]+/gu, ' ') + ' ';
     for (const [k, disp] of list) {
       if (t.includes(' ' + k + ' ')) { p.brand = disp; p.brandSource = 'title'; break; }
     }
@@ -385,7 +601,8 @@ function inferBrands(cat) {
 
 // ---------- Accents for Title Case ----------
 let accentCache = null;
-function rebuildAccents() {
+function rebuildAccents() { return bg.drainSync(accentsGen()); }
+function* accentsGen() {
   const counts = new Map();
   for (const site of SITES) {
     const c = load(site);
@@ -394,6 +611,7 @@ function rebuildAccents() {
     for (const p of c.products) {
       if (p.type === 'variation') continue;
       if (n++ > 6000) break;
+      yield;
       U.learnAccents(U.stripTags(p.desc).slice(0, 3000) + ' ' + U.stripTags(p.short), counts);
     }
   }
@@ -438,9 +656,9 @@ const idxCache = new Map();
 function idxFor(site) {
   const c = load(site);
   const hit = idxCache.get(site);
-  if (hit && hit.cat === c) return hit.idx;
+  if (hit && hit.v === cver(site)) return hit.idx;
   const idx = categoryIndex(site);
-  idxCache.set(site, { cat: c, idx });
+  idxCache.set(site, { v: cver(site), idx });
   return idx;
 }
 /** Ad status of a product. linked: the same product on the other site (its categories count too). */
@@ -450,6 +668,43 @@ function adStatus(site, p, linked, linkedSite) {
   if (linked && linkedSite) chains = chains.concat(chainsFor(idxFor(linkedSite), linked.cats));
   const r = adrules.evaluate({ name: p.name, brand: p.brand }, chains);
   return r;
+}
+/** Every product of a site by its id (built once per catalog). */
+const byIdMemo = new Map();
+function byId(site) {
+  const c = load(site);
+  const hit = byIdMemo.get(site);
+  if (hit && hit.v === cver(site)) return hit.map;
+  const map = new Map(c.products.map((p) => [p.id, p]));
+  byIdMemo.set(site, { v: cver(site), map });
+  return map;
+}
+/**
+ * Ids of the ads-site products that are not allowed there (weapons, magazines, ammunition…). The program never
+ * asks for work on them (texts, photos, prices): the only thing it proposes is to take them off the site.
+ */
+let bannedMemo = null;
+const bannedVer = () => bothVer() + '|' + store.ver('settings') + '|' + store.ver('links');
+function bannedOnAds() {
+  if (bannedMemo && bannedMemo.v === bannedVer()) return bannedMemo.set;
+  if (bannedMemo && lazy) { if (onDirty) onDirty('links'); return bannedMemo.set; }
+  return bg.drainSync(bannedGen());
+}
+function* bannedGen() {
+  const cst = load('st');
+  const v = bannedVer();
+  if (bannedMemo && bannedMemo.v === v) return bannedMemo.set;
+  const L = yield* linksGen();
+  const sfBy = byId('sf');
+  const set = new Set();
+  for (const p of cst.products) {
+    if (p.type === 'variation') continue;
+    yield;
+    const oid = L.stToSf.get(p.id);
+    if (adStatus('st', p, oid != null ? sfBy.get(oid) : null, 'sf').level === 'banned') set.add(p.id);
+  }
+  bannedMemo = { v, set };
+  return set;
 }
 /** Ad level of every category of a site (for the category lists). */
 function categoryAdLevels(site) {
@@ -463,19 +718,29 @@ function categoryAdLevels(site) {
 // ---------- Cross-site links ----------
 let linksCache = null;
 function links() {
+  const v = bothVer(), mv = store.ver('links');
+  if (linksCache && linksCache.v === v && linksCache.mv === mv) return linksCache.res;
+  // a catalog was read again: the last links are used until the new ones are built in the background
+  // (a link set by hand is worked out at once: the person is waiting to see it)
+  if (linksCache && lazy && linksCache.mv === mv) { if (onDirty) onDirty('links'); return linksCache.res; }
+  return bg.drainSync(linksGen());
+}
+function* linksGen() {
   const csf = load('sf'), cst = load('st');
   const manual = store.read('links', {}); // sfId -> stId | 0 (0 = "not the same")
-  const mk = JSON.stringify(manual);
-  if (linksCache && linksCache.sf === csf && linksCache.st === cst && linksCache.mk === mk) return linksCache.res;
-  const res = computeLinks(csf, cst, manual);
-  linksCache = { sf: csf, st: cst, mk, res };
+  const v = bothVer(), mv = store.ver('links');
+  if (linksCache && linksCache.v === v && linksCache.mv === mv) return linksCache.res;
+  const res = yield* computeLinksGen(csf, cst, manual);
+  linksCache = { v, mv, res };
   return res;
 }
-function computeLinks(csf, cst, manual) {
+function* computeLinksGen(csf, cst, manual) {
   const sf = csf.products.filter((p) => p.type !== 'variation');
   const st = cst.products.filter((p) => p.type !== 'variation');
+  yield;
   const bySku = new Map(), byName = new Map(), bySlug = new Map();
   for (const p of st) {
+    yield;
     if (p.sku) bySku.set(U.normSku(p.sku), p);
     byName.set(U.foldKey(p.name), p);
     if (p.slug) bySlug.set(p.slug, p);
@@ -483,6 +748,7 @@ function computeLinks(csf, cst, manual) {
   const sfToSt = new Map(), stToSf = new Map(), how = new Map();
   const stById = new Map(st.map((p) => [p.id, p]));
   for (const p of sf) {
+    yield;
     let m = null, h = '';
     if (Object.prototype.hasOwnProperty.call(manual, p.id)) {
       m = manual[p.id] ? stById.get(Number(manual[p.id])) : null; h = 'manual';
@@ -654,12 +920,34 @@ function csvImport(site, text, mappingOverride) {
 function summary() {
   const s = settings.all();
   const out = {};
-  for (const site of SITES) {
-    const c = load(site);
-    const main = c.products.filter((p) => p.type !== 'variation');
-    out[site] = { name: s.sites[site].name, url: s.sites[site].url, syncedAt: c.syncedAt, source: c.source, products: main.length, variations: c.products.length - main.length, categories: c.categories.length, info: c.info || {} };
-  }
+  const loaded = SITES.every((site) => store.loaded('catalog-' + site));
+  const meta = loaded ? writeMeta() : store.read('catalog-meta', null) || writeMeta();
+  const reads = readStatus();
+  for (const site of SITES) out[site] = Object.assign({ name: s.sites[site].name, url: s.sites[site].url }, meta[site], { read: reads[site] });
   return out;
+}
+
+/** The main products of a site in title order, with their search text: prepared once per catalog. */
+const viewMemo = new Map();
+function viewIndex(site) {
+  const hit = viewMemo.get(site);
+  if (hit && hit.v === cver(site)) return hit.rows;
+  return bg.drainSync(viewIndexGen(site));
+}
+function* viewIndexGen(site) {
+  const c = load(site);
+  const hit = viewMemo.get(site);
+  if (hit && hit.v === cver(site)) return hit.rows;
+  const v = cver(site);
+  const rows = [];
+  for (const p of c.products) {
+    if (p.type === 'variation') continue;
+    rows.push({ p, name: U.foldKey(p.name), brand: U.foldKey(p.brand || ''), text: U.foldKey(p.name + ' ' + p.sku + ' ' + p.brand) });
+    yield;
+  }
+  rows.sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
+  viewMemo.set(site, { v, rows });
+  return rows;
 }
 
 function productsView(q) {
@@ -667,24 +955,24 @@ function productsView(q) {
   const site = q.site === 'st' ? 'st' : 'sf';
   const other = site === 'sf' ? 'st' : 'sf';
   const c = load(site);
-  const oc = load(other);
   const L = links();
   const map = site === 'sf' ? L.sfToSt : L.stToSf;
-  const oById = new Map(oc.products.map((p) => [p.id, p]));
+  const oById = byId(other);
   const supp = require('./suppliers');
   const adOf = (p) => { const oid = map.get(p.id); return adStatus(site, p, oid ? oById.get(oid) : null, other); };
-  let list = c.products.filter((p) => p.type !== 'variation');
+  let rows0 = viewIndex(site); // already in title order
   const term = U.foldKey(q.search || '');
   if (term) {
     const parts = term.split(' ');
-    list = list.filter((p) => { const h = U.foldKey(p.name + ' ' + p.sku + ' ' + p.brand); return parts.every((t) => h.includes(t)); });
+    rows0 = rows0.filter((r) => parts.every((t) => r.text.includes(t)));
   }
+  if (q.brand) { const b = U.foldKey(q.brand); rows0 = rows0.filter((r) => r.brand === b); }
+  let list = rows0.map((r) => r.p);
   if (q.cat) {
     const id = Number(q.cat);
     const idx = categoryIndex(site);
-    list = list.filter((p) => p.cats.some((cid) => cid === id || idx.ancestors(cid).some((a) => a.id === id)));
+    list = list.filter((p) => p.cats.some((cid) => cid === id || idx.ancestors(cid).some((x) => x.id === id)));
   }
-  if (q.brand) { const b = U.foldKey(q.brand); list = list.filter((p) => U.foldKey(p.brand) === b); }
   if (q.only === 'missing') list = list.filter((p) => !map.has(p.id));
   if (q.only === 'both') list = list.filter((p) => map.has(p.id));
   if (q.only === 'sale') list = list.filter((p) => p.sale > 0);
@@ -696,12 +984,10 @@ function productsView(q) {
   if (q.supplier) { const sup = supp.get(q.supplier); list = sup ? list.filter((p) => supp.matches(sup, p)) : []; }
   const sort = q.sort || 'name';
   const dir = q.dir === 'desc' ? -1 : 1;
-  list.sort((a, b) => {
-    if (sort === 'price') return (a.price - b.price) * dir;
-    if (sort === 'id') return (a.id - b.id) * dir;
-    if (sort === 'brand') return a.brand.localeCompare(b.brand, 'el') * dir || a.name.localeCompare(b.name, 'el');
-    return a.name.localeCompare(b.name, 'el') * dir;
-  });
+  if (sort === 'price') list.sort((x, y) => (x.price - y.price) * dir);
+  else if (sort === 'id') list.sort((x, y) => (x.id - y.id) * dir);
+  else if (sort === 'brand') { const k = (p) => U.foldKey(p.brand || ''); const keyed = list.map((p) => [k(p), p]); keyed.sort((x, y) => (x[0] < y[0] ? -dir : x[0] > y[0] ? dir : 0)); list = keyed.map((x) => x[1]); }
+  else if (dir < 0) list.reverse();
   const total = list.length;
   const per = Math.min(500, Math.max(10, Number(q.per) || 50));
   const page = Math.max(1, Number(q.page) || 1);
@@ -734,7 +1020,7 @@ function productDetail(site, id) {
   const supp = require('./suppliers');
   const market = require('./market');
   return {
-    site, product: p, variations: vars,
+    site, product: withTexts(p), variations: vars,
     adminUrl: base ? `${base}/wp-admin/post.php?post=${p.id}&action=edit` : '',
     other: o ? { site: other, id: o.id, name: o.name, price: o.price, regular: o.regular, sale: o.sale, url: o.url, adminUrl: `${siteUrl(other)}/wp-admin/post.php?post=${o.id}&action=edit`, how: L.how.get(site === 'sf' ? p.id : oid) || '' } : null,
     supplier: supp.view(supp.forProduct(p)),
@@ -745,7 +1031,9 @@ function productDetail(site, id) {
   };
 }
 
+let brandsMemo = null;
 function brandsList() {
+  if (brandsMemo && brandsMemo.v === bothVer()) return brandsMemo.list;
   const m = new Map();
   for (const site of SITES) for (const p of load(site).products) {
     if (p.type === 'variation' || !p.brand) continue;
@@ -754,7 +1042,8 @@ function brandsList() {
     e[site]++;
     m.set(k, e);
   }
-  return [...m.values()].sort((a, b) => (b.sf + b.st) - (a.sf + a.st));
+  brandsMemo = { v: bothVer(), list: [...m.values()].sort((a, b) => (b.sf + b.st) - (a.sf + a.st)) };
+  return brandsMemo.list;
 }
 
 /** Attribute names used on a site, most common first (for size/colour/brand detection). */
@@ -778,7 +1067,9 @@ function detectAttribute(site, kind) {
   return hit ? hit.name : (kind === 'brand' ? 'Κατασκευαστής' : kind === 'size' ? 'Μέγεθος' : 'Χρώμα');
 }
 
-module.exports = {
+module.exports = { fetchAll,
+  warmLateGen, setBanned, warmBanned, warmLearned, warmLinks, setLazy, bothVer,
+  readStatus, readStarted, readEnded, closeOpenReads,
   SITES, load, siteUrl, probe, syncSite, makeProgress, fetchAll, csvDetect, csvImport, summary, productsView, productDetail, links, setManualLink,
-  categoryIndex, adStatus, categoryAdLevels, chainsFor, accents, rebuildAccents, brandsList, knownBrands, attributeNames, detectAttribute, fromStoreApi, learnTypes, learnedTypes,
+  categoryIndex, adStatus, bannedOnAds, byId, preload, writeMeta, saveCatalogAsync, viewIndex, categoryAdLevels, chainsFor, accents, rebuildAccents, brandsList, knownBrands, attributeNames, detectAttribute, fromStoreApi, learnTypes, learnedTypes,
 };
