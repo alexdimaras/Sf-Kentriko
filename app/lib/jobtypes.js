@@ -219,7 +219,12 @@ function cleanResearch(r) {
     out.queries = Number(r.queries) || 0;
     out.stop = str(r.stop, 10);
     out.needsLeft = (Array.isArray(r.needsLeft) ? r.needsLeft : []).filter((x) => ['sku', 'ean', 'images', 'brand', 'price'].includes(x));
-    if (r.sum && typeof r.sum === 'object') out.sum = JSON.parse(JSON.stringify(r.sum, (k, v) => (typeof v === 'string' ? v.slice(0, 40) : v)).slice(0, 3000));
+    if (r.sum && typeof r.sum === 'object') {
+      // (3/12) a summary over the size is kept without its detail — it was cut in the middle of the JSON, and the cut text
+      // could not be read back (the product's whole answer lost)
+      const j = JSON.stringify(r.sum, (k, v) => (typeof v === 'string' ? v.slice(0, 40) : v));
+      out.sum = j.length <= 3000 ? JSON.parse(j) : Object.fromEntries(Object.entries(JSON.parse(j)).filter(([k, v]) => typeof v === 'number' || k === 'time'));
+    }
     out.family = (Array.isArray(r.family) ? r.family : []).slice(0, 20).filter((x) => x && typeof x === 'object').map((x) => ({ host: str(x.host, 100), url: url(x.url), name: str(x.name, 200), colour: str(x.colour, 60), sku: str(x.sku, 60), ean: String(x.ean || '').replace(/\D/g, '').slice(0, 14), price: num(x.price), avail: avail(x.avail), img: url(x.img), cls: cls(x.cls), at: at(x.at),
       variants: (Array.isArray(x.variants) ? x.variants : []).slice(0, 8).map((v) => ({ colour: str(v.colour, 40), size: str(v.size, 20), sku: str(v.sku, 60), ean: String(v.ean || '').replace(/\D/g, '').slice(0, 14), price: num(v.price), avail: avail(v.avail), img: url(v.img) })) })).filter((x) => x.host && x.url);
     if (r.aiq && Array.isArray(r.aiq.list)) out.aiq = { at: at(r.aiq.at), list: r.aiq.list.slice(0, 6).map((q) => str(q, 120)).filter(Boolean), model: str(r.aiq.model, 60) };

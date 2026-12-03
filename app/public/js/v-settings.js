@@ -340,6 +340,7 @@
         // 2–4: the computers (one card each), the queue, the research — one refresh for all of them
         const hist = App.workerHist || (App.workerHist = new Map()); // id → last CPU readings (for the line)
         const nz = (v) => fmt.num(Number(v) || 0);
+        const sec = (v) => (Number(v) >= 90 ? String(Math.round(Number(v) / 6) / 10).replace('.', ',') + '′' : String(Math.round(Number(v) || 0)) + '″');
         const hours = (x) => (x == null ? '—' : x < 1 ? `${Math.max(1, Math.round(x * 60))} λεπτά` : Number(x) === 1 ? '1 ώρα' : `${String(x).replace('.', ',')} ώρες`);
         const pcHead = h('div', { class: 'row', style: { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px', margin: '4px 2px 0' } }, h('h2', { style: { margin: 0 } }, 'Υπολογιστές'), h('span', { class: 'faint lv-at' }, 'φόρτωση…'));
         const pcs = h('div', { class: 'stack lv' });
@@ -399,6 +400,8 @@
             ef && ef.n ? h('details', { class: 'lv-more', style: { marginTop: '8px' } }, h('summary', null, `Αποδοτικότητα (24 ώρες, ${nz(ef.n)} προϊόντα): ${String(ef.searchesPerProduct).replace('.', ',')} αναζητήσεις/προϊόν · ${ef.foundPct}% βρήκαν το ίδιο προϊόν`),
               h('ul', { class: 'hl-list' },
                 h('li', null, `Σελίδες ανά προϊόν: ${String(ef.pagesPerProduct).replace('.', ',')} — ${ef.pageHitPct}% από αυτές ήταν το ίδιο προϊόν`),
+                // (3/12) where the time of one product goes
+                ef.secondsPerProduct ? h('li', null, `Χρόνος ανά προϊόν: ${sec(ef.secondsPerProduct.total)} — αναμονή μηχανών ${sec(ef.secondsPerProduct.search)} · αναζήτηση μέσα στα καταστήματα ${sec(ef.secondsPerProduct.shops)} · σελίδες ${sec(ef.secondsPerProduct.pages)} (από αυτά AI ${sec(ef.secondsPerProduct.ai)})`) : null,
                 h('li', null, `Από τη μνήμη αναζητήσεων (χωρίς μηχανή): ${nz(ef.cacheHits)}`),
                 h('li', null, `Χωρίς εύρημα: ${nz(ef.nothing)} · τεχνική αποτυχία: ${nz(ef.failed)}`),
                 h('li', null, 'Γιατί σταμάτησαν: ' + Object.entries(ef.stops).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${STOP[k] || k} ${nz(n)}`).join(' · ')))) : null,

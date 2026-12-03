@@ -42,6 +42,9 @@ const WEIGHT = { sku: 5, price: 4, ean: 3, images: 2, brand: 1 };
 function aiNote(ai) {
   return Object.assign({ verdict: ai.verdict, reason: String(ai.reason || '').slice(0, 160), confidence: ai.confidence || 0 }, ai.by ? { by: String(ai.by).slice(0, 60) } : {}, ai.hard ? { hard: true, first: ai.first || null } : {}, ai.conflict ? { conflict: String(ai.conflict).slice(0, 20) } : {});
 }
+// (3/12) the shops of the brand asked at the same time (each still one request at a time) · the looks of the AI that
+// change nothing in a product's result (a «similar» page), at most this many a product and never waited for in line
+const SHOPS_AT_ONCE = 4, AI_LOOKS = 2;
 const DEFAULT_LIMITS = { maxQueries: 12, pagesPerQuery: 8, perHost: 4, maxPages: 60, minQueries: 4, minShops: 4, fullQueries: 20, fullPages: 120, minImages: 3, stale: 3 };
 // (29/11, έρευνα v2 — the speed is the pace of the engines: ~3.000 searches an hour on Bing for the whole computer; every
 //  product used almost all its 12 searches, so ~250–300 products an hour) A search that brings no new shop with the SAME
@@ -691,8 +694,10 @@ async function lookUp(it, io) {
   const tried = new Set(), perHost = new Map(), sameHost = new Set();
   const trace = { at: U.nowIso(), mode: full ? 'full' : 'auto', light: !!L.light, profile: L.profile || (L.light ? 'cloud-light' : ''), queries: [], results: [], pages: [] };
   const sum = { queries: 0, engines: {}, results: 0, opened: 0, read: 0, exact: 0, family: 0, rejected: 0, errors: 0, domains: 0, newShops: 0, reasons: {} };
-  let read = 0, queries = 0, status = '', engineOk = 0, engineErr = 0, stop = '', deadRun = 0, dry = 0, compared = false;
+  let read = 0, queries = 0, status = '', engineOk = 0, engineErr = 0, stop = '', deadRun = 0, dry = 0, compared = false, aiLooks = 0;
   const t0 = Date.now();
+  // (3/12) where the time of a product goes: waiting for the engines · the shops' own search · reading pages · the AI
+  const time = { search: 0, shops: 0, pages: 0, ai: 0 };
   const ourColours = market.coloursOf(it.name);
   const ourEan = gtin(it.ean);
   const our = { name: it.name, brand: it.brand, sku: it.sku || '', price: it.price, ean: it.ean || '' };
@@ -733,31 +738,41 @@ async function lookUp(it, io) {
     if (step.known) { results = step.known.map((x, i) => ({ url: x.url, title: x.shop, rank: i, engine: 'catalog' })); results.engines = [{ id: 'catalog', state: 'ok', n: results.length }]; }
     else if (step.shops) {
       results = [];
-      const st = [];
-      for (const host of step.shops) {
-        if (io.cancelled && io.cancelled()) break;
+      const t1 = Date.now();
+      // (3/12 «οι έρευνες κινούνται πολύ αργά») the shops are asked AT THE SAME TIME — each is still asked one request at
+      // a time (its own permit, as before), only one shop no longer waits for another. Their lists keep the shops' order.
+      const per = new Array(step.shops.length).fill(null);
+      await pool(step.shops.map((host, i) => [host, i]), SHOPS_AT_ONCE, async ([host, i]) => {
+        if (stop === 'cancelled' || (io.cancelled && io.cancelled())) return;
         act({ k: 'q', t: (host + ': ' + step.q).slice(0, 140), p: String(it.name || '').slice(0, 80) });
-        let r;
+        let r = { kind: '', list: [] };
         // (29/11: 37 searches, 1 result — a shop's search wants ALL the words: «PENTAGON KYLER 36L» finds nothing where the
         //  title says «36lt») nothing → once more, looser: the code, or the brand and the model's main word
         for (const q2 of [step.q].concat(step.loose || [])) {
-          try { r = await io.shopSearch(host, q2); } catch (e) { if (e && e.cancelled) { status = 'cancelled'; stop = 'cancelled'; break; } r = { kind: '', list: [], error: String(e.message || e) }; }
+          try { r = await io.shopSearch(host, q2); } catch (e) { if (e && e.cancelled) { status = 'cancelled'; stop = 'cancelled'; return; } r = { kind: '', list: [], error: String(e.message || e) }; }
           if ((r.list || []).length || r.kind === 'none' || r.error) break;
         }
-        if (stop === 'cancelled') break;
         const n = (r.list || []).length;
         act({ k: 'r', t: (host + ': ' + step.q).slice(0, 140), n, e: n ? ['shop'] : [], x: r.error ? ['shop'] : [] });
-        st.push({ host, kind: r.kind || '', n, error: r.error ? String(r.error).slice(0, 100) : undefined });
-        (r.list || []).forEach((x, i) => results.push({ url: x.url, title: x.title || '', rank: i, engine: 'shop' }));
-      }
+        per[i] = { host, r, n };
+      });
+      time.shops += Date.now() - t1;
       if (stop === 'cancelled') break;
+      const st = [];
+      for (const x of per) {
+        if (!x) continue;
+        st.push({ host: x.host, kind: x.r.kind || '', n: x.n, error: x.r.error ? String(x.r.error).slice(0, 100) : undefined });
+        (x.r.list || []).forEach((y, i) => results.push({ url: y.url, title: y.title || '', rank: i, engine: 'shop' }));
+      }
       results.engines = [{ id: 'shop', state: 'ok', n: results.length }];
       sum.shopSearch = st;
     }
     else {
       act({ k: 'q', t: String(step.q).slice(0, 140), p: String(it.name || '').slice(0, 80) });
       // (the first search of the product also asks Skroutz / BestPrice)
-      try { results = await io.search(step.q, { compare: !compared }); compared = true; } catch (e) {
+      const t1 = Date.now();
+      try { results = await io.search(step.q, { compare: !compared }); compared = true; time.search += Date.now() - t1; } catch (e) {
+        time.search += Date.now() - t1;
         if (e instanceof sfind.Blocked) {
           if (!queries) throw e; // nothing done yet: the job waits and asks again for this product
           status = 'blocked'; stop = 'blocked'; trace.queries.push({ q: step.q, why: step.why, n: 0, engines: e.engines || null, error: 'οι μηχανές αναζήτησης ζήτησαν παύση' }); break;
@@ -822,6 +837,7 @@ async function lookUp(it, io) {
     // (the answer of this search, said once its results were sorted: how many, which engines, how many will be opened and
     //  how many were left as unrelated — 29/11 «ανοίγει πολλές άκυρες σελίδες»)
     if (!step.shops) act({ k: 'r', t: String(step.q).slice(0, 140), n: (results || []).length, o: pages.length, s: (sum.notOpened || 0) - notOpenedBefore, e: (eng || []).filter((x) => x.state === 'ok' && x.id !== 'catalog').map((x) => x.id).slice(0, 6), x: (eng || []).filter((x) => x.state !== 'ok' && x.state !== 'paused' && x.state !== 'skipped' && x.id !== 'catalog').map((x) => x.id).slice(0, 6) });
+    const tp = Date.now();
     await pool(pages, io.parallel || 2, async (pg0) => {
       if (io.cancelled && io.cancelled()) return;
       let pg;
@@ -867,9 +883,16 @@ async function lookUp(it, io) {
       // a doubtful page: the AI of the computer may look at it — it can take a «same» away or propose one for a person's
       // yes, never make a page «the same» by itself
       let ai = null;
-      if (io.judge && (match === 'code' || (!match && chk.match === 'similar') || (match === 'exact' && how === 'words' && !view.ean && !facts.sku))) {
+      // (3/12 «οι έρευνες κινούνται πολύ αργά») a page the rules called «similar» stays «not the same» whatever the AI
+      // says (its answer is only noted): asked only when the AI is free at once, and at most AI_LOOKS times a product —
+      // it used to wait up to 45″ in the AI's line (12 runners, one Ollama) with a slot of pages held
+      const onlyNote = !match && chk.match === 'similar';
+      if (io.judge && (match === 'code' || (onlyNote && aiLooks < AI_LOOKS) || (match === 'exact' && how === 'words' && !view.ean && !facts.sku))) {
+        if (onlyNote) aiLooks++;
         act({ k: 'ai', u: String(pg0.url).slice(0, 200), t: String(pg.name || '').slice(0, 100) });
-        try { ai = await io.judge(our, { name: pg.name, brand: pg.brand || '', sku: pg.sku || pg.code || '', ean: view.ean, price: view.price, avail: view.avail, variants: (pg.variants || []).slice(0, 12).map((v) => [v.color, v.size, v.sku].filter(Boolean).join(' ')), url: pg0.url }, { match: match || chk.match, why: chk.why || '' }); } catch (_) { ai = null; }
+        const ta = Date.now();
+        try { ai = await io.judge(our, { name: pg.name, brand: pg.brand || '', sku: pg.sku || pg.code || '', ean: view.ean, price: view.price, avail: view.avail, variants: (pg.variants || []).slice(0, 12).map((v) => [v.color, v.size, v.sku].filter(Boolean).join(' ')), url: pg0.url }, { match: match || chk.match, why: chk.why || '' }, onlyNote ? { soon: true } : undefined); } catch (_) { ai = null; }
+        time.ai += Date.now() - ta;
         // (1/12 audit) the rules said «same», the AI does not: a CONFLICT of evidence — the careful side wins (no «same»), and it
         // is kept as such (ai.conflict → the list of hard cases for a person / Claude), «αβέβαιο» when the AI was only unsure
         if (ai && match === 'exact' && ai.verdict && ai.verdict !== 'exact') { ai = Object.assign({}, ai, { conflict: 'rules-exact' }); match = ai.verdict === 'family' ? 'family' : ''; why = 'το AI: ' + (ai.reason || ai.verdict); if (!match) { chk.match = 'similar'; chk.why = (ai.verdict === 'similar' ? 'αντίφαση: οι κανόνες «ίδιο», το AI «αβέβαιο»: ' : 'αντίφαση: οι κανόνες «ίδιο», το AI είδε διαφορά: ') + (ai.reason || ''); } }
@@ -906,6 +929,7 @@ async function lookUp(it, io) {
         ...(ai ? { ai: aiNote(ai) } : {}) });
       note(pg0, 'same', (how === 'ean' ? 'ίδιο EAN' : how === 'code' ? 'ίδιος κωδικός' : 'ίδιο προϊόν') + (view.avail === 'in' ? ' · διαθέσιμο' : view.avail === 'out' ? ' · εξαντλημένο' : ' · διαθεσιμότητα άγνωστη') + (euro ? '' : ' · τιμή όχι σε ευρώ') + (im.images.length ? ` · φωτογραφίες: ${im.images.length} (${{ variant: 'της παραλλαγής', page: 'σελίδα ενός χρώματος', filename: 'όνομα αρχείου' }[im.how]})` : ' · καμία σίγουρη φωτογραφία'), Object.assign({ title, facts, imgs: im.images.length, imgHow: im.how }, ai ? { ai: aiNote(ai) } : {}));
     });
+    time.pages += Date.now() - tp;
     if (!step.known && !step.shops) dry = new Set(hits.map((h) => U.shopOf(h.host))).size > hostsBefore ? 0 : dry + 1;
   }
   if (!stop && !status) stop = 'plan';
@@ -933,6 +957,8 @@ async function lookUp(it, io) {
   sum.domains = domains.size;
   trace.stop = stop;
   trace.ms = Date.now() - t0;
+  // (3/12) the seconds of each part (the AI is inside the pages: it is a part of their time, said apart)
+  sum.time = { total: Math.round(trace.ms / 100) / 10, search: Math.round(time.search / 100) / 10, shops: Math.round(time.shops / 100) / 10, pages: Math.round(time.pages / 100) / 10, ai: Math.round(time.ai / 100) / 10 };
   trace.domains = [...domains].slice(0, 120).map(([host, cls]) => ({ host, cls }));
   return { hits, family, read, queries, status, needsLeft: openNeeds(needs, hits), sum, trace, stop, coverage };
 }
@@ -1286,7 +1312,7 @@ function backlog() {
  */
 function efficiency(hours) {
   const since = Date.now() - (hours || 24) * 3600e3;
-  const out = { n: 0, searches: 0, pages: 0, exactPages: 0, found: 0, nothing: 0, failed: 0, stops: {}, cacheHits: 0, engines: {} };
+  const out = { n: 0, searches: 0, pages: 0, exactPages: 0, found: 0, nothing: 0, failed: 0, stops: {}, cacheHits: 0, engines: {}, time: { n: 0, total: 0, search: 0, shops: 0, pages: 0, ai: 0 } };
   for (const e of Object.values(data().products)) {
     if (!e.runAt || new Date(e.runAt).getTime() < since) continue;
     out.n++;
@@ -1295,9 +1321,14 @@ function efficiency(hours) {
     out.pages += sm.opened || 0; out.exactPages += sm.exact || 0;
     if ((sm.exact || 0) > 0) out.found++; else if (FAILED.has(e.status)) out.failed++; else out.nothing++;
     if (e.stop) out.stops[e.stop] = (out.stops[e.stop] || 0) + 1;
+    if (sm.time && sm.time.total > 0) { out.time.n++; for (const f of ['total', 'search', 'shops', 'pages', 'ai']) out.time[f] += Number(sm.time[f]) || 0; }
     for (const [k, v] of Object.entries(sm.engines || {})) { if (k === 'cache') { out.cacheHits += v.ok || 0; continue; } const E = out.engines[k] || (out.engines[k] = { ok: 0, results: 0, failed: 0, blocked: 0 }); E.ok += v.ok || 0; E.results += v.results || 0; E.failed += v.failed || 0; E.blocked += v.blocked || 0; }
   }
   const r = (a, b) => (b ? Math.round((a / b) * 10) / 10 : 0);
+  // (3/12) the seconds of one product on average, part by part (only the researches that measured them)
+  const T = out.time;
+  out.secondsPerProduct = T.n ? { n: T.n, total: r(T.total, T.n), search: r(T.search, T.n), shops: r(T.shops, T.n), pages: r(T.pages, T.n), ai: r(T.ai, T.n) } : null;
+  delete out.time;
   return Object.assign(out, { searchesPerProduct: r(out.searches, out.n), pagesPerProduct: r(out.pages, out.n), pageHitPct: out.pages ? Math.round((100 * out.exactPages) / out.pages) : 0, foundPct: out.n ? Math.round((100 * out.found) / out.n) : 0, stopLabels: STOP_LABEL });
 }
 /** How far the search has come (failed researches are counted apart: they are not «looked up»). */

@@ -128,7 +128,7 @@ function remember(task, text, v) {
 // ---------- one question at a time for the whole computer (its runners share one Ollama) ----------
 let lockSeq = 0;
 const waiting = new Map();
-let localBusy = Promise.resolve();
+let localBusy = Promise.resolve(), localPending = 0;
 // A runner waits for the computer's AI at most this long (28/11: 12 runners in a row behind ONE Ollama were all waiting
 // — the AI «always busy», the research slow). Not waited for = not asked: the page stays «doubtful» (never accepted).
 const AI_WAIT_MS = Math.max(5000, Number(process.env.SFK_AI_WAIT_MS) || 45000);
@@ -150,11 +150,17 @@ function withLock(fn, maxWait, model) {
       process.send({ t: 'ailock', id, model: model || '' });
     }).then(async (skip) => { if (skip === SKIP) return SKIP; try { return await fn(); } finally { try { process.send({ t: 'aiunlock' }); } catch (_) { /* parent gone */ } } });
   }
+  // (one process, no supervisor) a short wait asked while the AI is busy: skipped at once, like a refused turn
+  if (maxWait && localPending > 0) return Promise.resolve(SKIP);
+  localPending++;
   const run = localBusy.then(fn, fn);
   localBusy = run.catch(() => {});
+  run.then(() => { localPending--; }, () => { localPending--; });
   return run;
 }
 const SKIP = Symbol('ai-skipped');
+// how long a look that changes nothing may wait for the AI of the computer (the research does not wait in line for it)
+const SOON_MS = Math.max(500, Number(process.env.SFK_AI_SOON_MS) || 1500);
 
 /**
  * The AI of a shop's computer for its research jobs: that computer's Ollama, asked directly (no trip to the cloud).
@@ -187,7 +193,7 @@ function forWorker(api, wanted, roleWant) {
       return true;
     } catch (_) { off = true; return false; }
   };
-  const askJson = async (task, prompt, schema, validate, maxTokens, useModel) => {
+  const askJson = async (task, prompt, schema, validate, maxTokens, useModel, maxWait) => {
     if (!(await ready())) return null;
     const m = useModel || model;
     const hit = cached(task, m + '|' + prompt);
@@ -218,7 +224,7 @@ function forWorker(api, wanted, roleWant) {
         if (j.done_reason === 'length') opt = Object.assign({}, opt, { num_predict: Math.min(1200, (opt.num_predict || 300) * 2) }); // cut: more room
       }
       return null;
-    }, 0, m);
+    }, maxWait || 0, m);
     if (out === SKIP) { stats.skipped = (stats.skipped || 0) + 1; return null; }
     return out;
   };
@@ -239,12 +245,15 @@ function forWorker(api, wanted, roleWant) {
      * itself). Otherwise (the page stays not-the-same whatever the answer) the fast model's view is enough — noted.
      * Fast and strong disagree → «hard»: for a person / Claude (lib/aiescalate.js).
      */
-    async judge(our, page, det) {
+    async judge(our, page, det, o) {
       if (!(await ready())) return null;
       const matters = det && det.match === 'exact';
       const prompt = judgePrompt(our, page, det);
-      if (!fast) { const r = await askJson('judge', prompt, JUDGE_SCHEMA, cleanJudge, 220); return r ? Object.assign({ by: model }, r) : null; }
-      const f = await askJson('judge1', prompt, JUDGE_SCHEMA, cleanJudge, 220, fast);
+      // (3/12 «οι έρευνες κινούνται πολύ αργά») a look that changes nothing in the result (a page the rules already
+      // called «not the same»): only if the AI is free at once — never a research waiting in the AI's line for it
+      const wait = o && o.soon && !matters ? SOON_MS : 0;
+      if (!fast) { const r = await askJson('judge', prompt, JUDGE_SCHEMA, cleanJudge, 220, null, wait); return r ? Object.assign({ by: model }, r) : null; }
+      const f = await askJson('judge1', prompt, JUDGE_SCHEMA, cleanJudge, 220, fast, wait);
       if (!matters) return f ? Object.assign({ by: fast }, f) : null;
       if (f && f.verdict === 'exact' && f.confidence >= 0.8) return Object.assign({ by: fast }, f);
       stats.escalated++;
@@ -274,4 +283,4 @@ async function judgeFor(our, page, det) {
   return Object.assign({ model: a.model, ms: a.ms }, a.data);
 }
 
-module.exports = { withLock, SKIP, AI_WAIT_MS, suggestPrompt, forWorker, suggestFor, judgeFor, cleanQueries, cleanJudge, cleanSuggest, queryPrompt, judgePrompt, QUERY_SCHEMA, JUDGE_SCHEMA, SUGGEST_SCHEMA, withLock };
+module.exports = { SOON_MS, withLock, SKIP, AI_WAIT_MS, suggestPrompt, forWorker, suggestFor, judgeFor, cleanQueries, cleanJudge, cleanSuggest, queryPrompt, judgePrompt, QUERY_SCHEMA, JUDGE_SCHEMA, SUGGEST_SCHEMA, withLock };

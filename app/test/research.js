@@ -542,6 +542,45 @@ function page(o) {
     ok(asked[0].startsWith('shop:shop-x.gr:') && asked[1].startsWith('shop:shop-y.gr:') && r2.hits.some((h) => h.host === 'shop-x.gr' && h.how === 'ean'.replace('ean', h.how)) && (r2.sum.shopSearch || []).length === 2,
       'the shops that showed the brand before are asked first through their own search (no search engine), their page read and compared as always', JSON.stringify(asked.slice(0, 3)));
     ok(asked.filter((x) => x === 'engine').length <= 4 && r2.stop === 'stale', '…and the engines stop after the searches that bring nothing new («stale»), not after all 12', JSON.stringify([asked.filter((x) => x === 'engine').length, r2.stop]));
+    // (3/12 «οι έρευνες κινούνται πολύ αργά») the shops of the brand at the same time — their lists in the shops' order —
+    // and the time of each part kept with the product
+    {
+      let live = 0, most = 0;
+      const io5 = Object.assign({}, io2, { shopSearch: async (host) => { live++; most = Math.max(most, live); await new Promise((x) => setTimeout(x, 120)); live--; return { kind: 'woo', list: [{ url: 'https://' + host + '/p/kyler', title: 'Pentagon Kyler' }] }; },
+        page: async (u) => ({ url: u, isProduct: true, name: 'Pentagon Kyler 36L Black', brand: 'Pentagon', sku: 'K16110-01', ean: '5205550001117', price: 80, availability: 'in', images: [] }) });
+      const t5 = Date.now();
+      io5.limits = { shopsPerBrand: 4 };
+      const r5 = await cf2.lookUp(Object.assign({}, it2, { k: 'sf:79', shops: ['a1.gr', 'a2.gr', 'a3.gr', 'a4.gr'] }), io5);
+      const ms5 = Date.now() - t5;
+      ok(most >= 2 && most <= 4 && ms5 < 4 * 120 && (r5.sum.shopSearch || []).map((x) => x.host).join() === 'a1.gr,a2.gr,a3.gr,a4.gr',
+        'the shops of the brand are asked at the same time (at most 4), not one after the other — their lists kept in order', JSON.stringify([most, ms5, (r5.sum.shopSearch || []).map((x) => x.host)]));
+      const T = r5.sum.time || {};
+      ok(T.total > 0 && T.shops >= 0.1 && T.shops <= T.total && typeof T.search === 'number' && typeof T.pages === 'number' && typeof T.ai === 'number',
+        'the seconds of each part of a product are kept with it (engines · shops · pages · AI)', JSON.stringify(T));
+    }
+    // a «similar» page (not the same whatever the AI says): the AI only if free at once, and at most 2 a product; a page
+    // whose «same» the AI may take away: always asked, waited for
+    {
+      const calls = [];
+      const sim = ['https://s1.gr/p/1', 'https://s2.gr/p/1', 'https://s3.gr/p/1', 'https://s4.gr/p/1'];
+      const io6 = { own: new Set(), act: () => {}, search: async () => { const r = sim.map((u) => ({ url: u, title: 'Nitecore P10 V2' })); r.engines = [{ id: 'bing', state: 'ok', n: r.length }]; return r; },
+        page: async (u) => ({ url: u, isProduct: true, name: 'Nitecore P10 V2 Kit', brand: 'Nitecore', price: 90, availability: 'in', images: [] }),
+        judge: async (our, pg, det, o) => { calls.push({ match: det.match, soon: !!(o && o.soon) }); return { verdict: 'similar', reason: 'άλλο μέγεθος', confidence: 0.7 }; } };
+      const r6 = await cf2.lookUp({ k: 'sf:80', name: 'ΦΑΚΟΣ NITECORE P10 V2', brand: 'NITECORE', sku: '', ean: '', price: 79, needs: ['sku'], shops: [] }, io6);
+      const simCalls = calls.filter((c) => c.match === 'similar');
+      ok(simCalls.length === 2 && simCalls.every((c) => c.soon) && !r6.hits.length,
+        'the AI on «similar» pages: asked only if free at once (soon), at most 2 a product — the result stays «not the same»', JSON.stringify(calls));
+    }
+    {
+      const ar = require('../lib/airesearch');
+      let release;
+      const first = ar.withLock(() => new Promise((x) => { release = x; }));
+      const t7 = Date.now();
+      const second = await ar.withLock(async () => 'ran', 1500);
+      ok(second === ar.SKIP && Date.now() - t7 < 200, 'a short wait asked while the AI is busy (one process): skipped at once, never queued behind it');
+      release('done'); await first;
+      ok((await ar.withLock(async () => 'ran', 1500)) === 'ran', '…and asked when the AI is free');
+    }
     ok(cf2.shopQueryOf({ name: 'ΣΑΚΙΔΙΟ PENTAGON KYLER 36L ΜΑΥΡΟ', brand: 'PENTAGON' }, cf2.planOf({ name: 'ΣΑΚΙΔΙΟ PENTAGON KYLER 36L ΜΑΥΡΟ', brand: 'PENTAGON' })) === 'PENTAGON KYLER 36L', 'a shop\'s search is asked the brand and the model (no colour, no quotes)');
     // Skroutz / BestPrice: one search per product (the first), their page of ONE product read; their price never a shop's
     const sk = sf2.parseCompare(/^\/s\/\d+\/[^"#?\s]+\.html/, 'https://www.skroutz.gr/');
