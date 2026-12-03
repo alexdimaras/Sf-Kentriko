@@ -450,7 +450,8 @@ async function unpack(buf, opts) {
   if (!(opts && opts.fresh)) safetyCopy();
   const gun = zlib.createGunzip();
   let pending = Buffer.alloc(0), magic = false, cur = null, fd = null, names = [];
-  const finishFile = () => { fs.closeSync(fd); fd = null; fs.renameSync(cur.tmp, cur.target); names.push(cur.name); cur = null; };
+  const completed = [];
+  const finishFile = () => { fs.closeSync(fd); fd = null; completed.push({ name: cur.name, tmp: cur.tmp, target: cur.target }); cur = null; };
   const take = (chunk) => {
     pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
     for (;;) {
@@ -486,6 +487,18 @@ async function unpack(buf, opts) {
     if (opts && opts.file) fs.createReadStream(opts.file).on('error', reject).pipe(gun); else gun.end(buf);
   });
   if (cur) throw new Error('Το αντίγραφο είναι κομμένο (δεν κατέβηκε ολόκληρο).');
+  // Antivirus/indexing can briefly hold a freshly written file on Windows. Retry its atomic replace so
+  // one transient EPERM does not abort an otherwise complete restore. The safety copy above remains intact.
+  const locked = new Set(['EBUSY', 'EPERM', 'EACCES']);
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  for (const f of completed) {
+    for (let attempt = 0; ; attempt++) {
+      try { fs.renameSync(f.tmp, f.target); names.push(f.name); break; } catch (e) {
+        if (!locked.has(e.code) || attempt >= 5) throw e;
+        await wait(200 * (attempt + 1));
+      }
+    }
+  }
   forgetAll();
   if (!names.length) throw new Error('Το αντίγραφο είναι άδειο.');
   for (const n of names) for (const fn of listeners) { try { fn(n); } catch (_) { /* ignore */ } }

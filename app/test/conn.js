@@ -1,8 +1,7 @@
 'use strict';
 // SF Κέντρο — η σύνδεση με το πρόγραμμα, σε πραγματικό browser (30/11, «ξυπνάει… → δεν απαντά»).
-// Ο πραγματικός server (server.js, λειτουργία server με σύνδεση χρήστη) πίσω από διευθύνσεις που προσομοιώνονται με
-// το δίκτυο του Chromium: η πόρτα του Render (ζωντανή / σε αναστολή — η ΑΚΡΙΒΗΣ απάντηση της 30/11 — / πόρτα προς το
-// PC), παλιός σύνδεσμος Cloudflare (530 / 1033), νέος σύνδεσμος. Μετριούνται οι χρόνοι.
+// Ο πραγματικός server (server.js, λειτουργία server με σύνδεση χρήστη) πίσω από διευθύνσεις Cloudflare Tunnel που
+// προσομοιώνονται με το δίκτυο του Chromium: παλιός σύνδεσμος (530 / 1033), νέος σύνδεσμος και εκκίνηση.
 // Επίσης: ο επόπτης του συνδέσμου (lib/tunnel.js) με ψεύτικο cloudflared.
 process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS = '1';
 const fs = require('fs');
@@ -16,13 +15,12 @@ let fails = 0, passes = 0;
 function ok(cond, name, detail) { if (cond) passes++; else fails++; console.log((cond ? '  ok   ' : '  FAIL ') + name + (cond || detail === undefined ? '' : ' — ' + detail)); }
 const section = (t) => console.log('\n' + t);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const SUSPENDED = '<!DOCTYPE html>\n<html lang="en">\n<head>\n    <meta charset="UTF-8">\n    <meta name="viewport" content="width=device-width, initial-scale=1" />\n    <title>Service Suspended</title>\n</head>\n<body>\nThis service has been suspended by its owner.\n</body>\n</html>\n';
 const CF1033 = '<!DOCTYPE html><html><head><title>Cloudflare Tunnel error | old.trycloudflare.com | Cloudflare</title></head><body>error code: 1033</body></html>';
 
 function startServer(dataDir, port, extra) {
   fs.mkdirSync(dataDir, { recursive: true });
   const env = Object.assign({}, process.env, { SFK_DATA: dataDir, APPDATA: dataDir + '-cfg', SFK_MODE: 'server', SFK_PORT: String(port), SFK_NO_AUTOSYNC: '1', SFK_NO_OPEN: '1', SFK_ADMIN_USER: 'admin', SFK_ADMIN_PASSWORD: 'Test-pass-123456', SFK_PHOTO_HASH: '0', SFK_TUNNEL: '0' }, extra || {});
-  delete env.SFK_LOCAL; delete env.RENDER;
+  delete env.SFK_LOCAL;
   const c = spawn(process.execPath, [path.join(APP, 'server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   c.out = ''; c.stdout.on('data', (d) => { c.out += d; }); c.stderr.on('data', (d) => { c.out += d; });
   return c;
@@ -49,7 +47,7 @@ const freePort = () => new Promise((r) => { const s = http.createServer().listen
     ok(per < 50, `/healthz γρήγορο: ${per.toFixed(1)} ms ανά αίτημα`);
   }
 
-  // the door (Render) and the PC links, simulated in the browser's network
+  // the old and current PC links, simulated in the browser's network
   let chromium = null;
   try { ({ chromium } = require('playwright')); } catch (_) { /* below */ }
   if (!chromium) {
@@ -59,7 +57,7 @@ const freePort = () => new Promise((r) => { const s = http.createServer().listen
   }
   if (chromium) {
   const browser = await chromium.launch();
-  const state = { door: 'app', old: 'gone', sessionHits: 0, starting: 0, gwPhone: 'https://new-pc.trycloudflare.com', gwFresh: true };
+  const state = { door: 'app', sessionHits: 0, starting: 0 };
   const proxy = async (route, base) => {
     const req = route.request();
     const u = new URL(req.url());
@@ -72,20 +70,12 @@ const freePort = () => new Promise((r) => { const s = http.createServer().listen
   };
   async function newPage() {
     const ctx = await browser.newContext({ serviceWorkers: 'allow', viewport: { width: 390, height: 780 } });
-    await ctx.route('https://sf-kentro.onrender.com/**', async (route) => {
+    await ctx.route('https://old-address.trycloudflare.com/**', async (route) => {
       const u = new URL(route.request().url());
       if (state.door === 'app') return proxy(route);
-      if (state.door === 'suspended') return route.fulfill({ status: 503, contentType: 'text/html; charset=utf-8', body: SUSPENDED });
-      if (state.door === 'gateway') {
-        const st = { app: 'sf-kentro', gateway: true, phone: state.gwPhone, fresh: state.gwFresh, at: new Date().toISOString(), host: 'STUDIODESKTOP' };
-        if (u.pathname.startsWith('/api/')) return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify(Object.assign({ error: 'Το πρόγραμμα τρέχει στον υπολογιστή.' }, st)) });
-        if (u.pathname === '/healthz' || u.pathname === '/ping') return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(st) });
-        if (u.pathname === '/sw.js') return route.fulfill({ status: 200, contentType: 'text/javascript', body: require(APP + '/lib/gateway').retireWorker() });
-        return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: require(APP + '/lib/gateway').page({ mode: 'pc', phone: state.gwPhone, at: new Date().toISOString() }) });
-      }
+      if (state.door === 'suspended') return route.fulfill({ status: 503, contentType: 'text/html; charset=utf-8', body: 'saved address unavailable' });
       return route.abort('connectionrefused');
     });
-    await ctx.route('https://old-pc.trycloudflare.com/**', (route) => (state.old === 'gone' ? route.fulfill({ status: 530, contentType: 'text/html', body: CF1033 }) : proxy(route)));
     await ctx.route('https://new-pc.trycloudflare.com/**', (route) => {
       const u = new URL(route.request().url());
       if (state.starting > Date.now() && u.pathname === '/api/session') { state.sessionHits++; return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'ξεκινάει', starting: true, stage: 'φέρνει τα δεδομένα από τη βάση', since: 3 }) }); }
@@ -109,14 +99,14 @@ const freePort = () => new Promise((r) => { const s = http.createServer().listen
     await ctx.close();
   }
 
-  section('2. Το cloud σε αναστολή (η ακριβής απάντηση της 30/11), η σελίδα από τη μνήμη του κινητού → ο υπολογιστής κατευθείαν');
+  section('2. Παλιός σύνδεσμος δεν απαντά, η συσκευή ξέρει τον νέο → πηγαίνει στο PC');
   {
     const { ctx, page } = await newPage();
     state.door = 'app';
-    await page.goto('https://sf-kentro.onrender.com/');
+    await page.goto('https://old-address.trycloudflare.com/');
     await loginShown(page, 15000);
     // the PC's link is known to this device (learnt at an earlier connection)
-    await page.evaluate(() => localStorage.setItem('sfk:addrs', JSON.stringify({ door: 'https://sf-kentro.onrender.com', pcs: [{ url: 'https://new-pc.trycloudflare.com', at: new Date().toISOString() }] })));
+    await page.evaluate(() => localStorage.setItem('sfk:addrs', JSON.stringify({ door: 'https://old-address.trycloudflare.com', pcs: [{ url: 'https://new-pc.trycloudflare.com', at: new Date().toISOString() }] })));
     await page.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: 15000 }).catch(() => null);
     const cached = await page.evaluate(() => !!(navigator.serviceWorker && navigator.serviceWorker.controller));
     state.door = 'suspended';
@@ -129,55 +119,23 @@ const freePort = () => new Promise((r) => { const s = http.createServer().listen
     await ctx.close();
   }
 
-  section('2β. Το cloud σε αναστολή και ΚΑΜΙΑ γνωστή διεύθυνση: λέει την αιτία, δεν λέει «ξυπνάει», έχει «Σύνδεση τώρα» / «Νέος σύνδεσμος»');
+  section('2β. Η διεύθυνση δεν απαντά και δεν υπάρχει αποθηκευμένος σύνδεσμος: δίνει χειροκίνητη επιλογή');
   {
     const { ctx, page } = await newPage();
     state.door = 'app';
-    await page.goto('https://sf-kentro.onrender.com/');
+    await page.goto('https://old-address.trycloudflare.com/');
     await loginShown(page, 15000);
     await page.evaluate(() => localStorage.removeItem('sfk:addrs'));
     await page.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: 15000 }).catch(() => null);
     state.door = 'suspended';
     await page.reload();
     const txt = await page.waitForSelector('.connbar', { timeout: 15000 }).then((e) => e.textContent()).catch(() => '');
-    ok(/αναστολή/.test(txt) && !/ξυπνάει/.test(txt), 'η μπάρα λέει «σε αναστολή», όχι «ξυπνάει»', txt);
+    ok(/διεύθυνση δεν είναι πια το πρόγραμμα/.test(txt) && !/cloud|Render|ξυπνάει/.test(txt), 'η μπάρα εξηγεί ότι ο αποθηκευμένος σύνδεσμος δεν είναι το πρόγραμμα', txt);
     ok(/Σύνδεση τώρα/.test(txt) && /Νέος σύνδεσμος/.test(txt), 'κουμπιά επανασύνδεσης και νέου συνδέσμου');
     // the owner pastes the PC's link (from the PC's Σύστημα)
     page.once('dialog', (d) => d.accept('https://new-pc.trycloudflare.com'));
     await page.click('.connbar button:nth-of-type(2)');
     ok(await page.waitForURL(/new-pc/, { timeout: 15000 }).then(() => true).catch(() => false), '«Νέος σύνδεσμος…» → ανοίγει τον υπολογιστή');
-    await ctx.close();
-  }
-
-  section('3. Η πόρτα του cloud (το PC είναι το πρόγραμμα): από σελίδα κρατημένη στο κινητό → στον σύνδεσμο του PC');
-  {
-    const { ctx, page } = await newPage();
-    state.door = 'app';
-    await page.goto('https://sf-kentro.onrender.com/');
-    await loginShown(page, 15000);
-    await page.evaluate(() => localStorage.removeItem('sfk:addrs'));
-    await page.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: 15000 }).catch(() => null);
-    state.door = 'gateway'; state.gwFresh = true;
-    const t0 = Date.now();
-    await page.reload();
-    const moved = await page.waitForURL(/new-pc\.trycloudflare\.com/, { timeout: 20000 }).then(() => true).catch(() => false);
-    ok(moved, `από την πόρτα στον υπολογιστή σε ${Date.now() - t0} ms (πριν: 3 λεπτά «ξυπνάει» και «δεν απαντά»)`);
-    await ctx.close();
-  }
-
-  section('4. Παλιός σύνδεσμος του PC (Cloudflare 530/1033 μετά από επανεκκίνηση) → η πόρτα δίνει τον νέο');
-  {
-    const { ctx, page } = await newPage();
-    state.old = 'alive';
-    await page.goto('https://old-pc.trycloudflare.com/');
-    await loginShown(page, 15000);
-    await page.evaluate(() => localStorage.setItem('sfk:addrs', JSON.stringify({ door: 'https://sf-kentro.onrender.com', pcs: [{ url: 'https://old-pc.trycloudflare.com', at: new Date().toISOString() }] })));
-    await page.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: 15000 }).catch(() => null);
-    state.old = 'gone'; state.door = 'gateway';
-    const t0 = Date.now();
-    await page.reload();
-    const moved = await page.waitForURL(/new-pc\.trycloudflare\.com/, { timeout: 30000 }).then(() => true).catch(() => false);
-    ok(moved, `παλιός σύνδεσμος → νέος σε ${Date.now() - t0} ms`, page.url());
     await ctx.close();
   }
 
@@ -271,12 +229,11 @@ const freePort = () => new Promise((r) => { const s = http.createServer().listen
     const realFetch = global.fetch;
     let probes = 0;
     global.fetch = async (u) => { const s = String(u); if (s.includes('cdn-cgi/trace')) return new Response('ok', { status: 200 }); if (s.includes('dead-link')) { probes++; return new Response(CF1033, { status: 530 }); } if (s.includes('fresh-link')) return new Response(JSON.stringify({ app: 'sf-kentro', ok: true }), { status: 200 }); return realFetch(u); };
-    let beats = 0; const gw = require(APP + '/lib/gateway'); const ob = gw.beat; gw.beat = () => { beats++; };
+
     for (let i = 0; i < 3; i++) await T.check();
     const v = T.view();
     ok(probes === 3 && v.restarts === 1, `3 αποτυχίες (530) με internet → μία επανεκκίνηση του συνδέσμου (${v.restarts})`, JSON.stringify(v));
     ok(/fresh-link-\d+\.trycloudflare\.com/.test(fs.readFileSync(kin, 'utf8')), 'ο νέος σύνδεσμος γράφτηκε');
-    ok(beats >= 1, 'η πόρτα του cloud ενημερώθηκε αμέσως (σήμα)');
     const v2 = await T.check();
     ok(v2.ok === true && v2.fails === 0, 'ο έλεγχος μετά: απαντά από έξω');
     // no internet: no restart
@@ -285,7 +242,7 @@ const freePort = () => new Promise((r) => { const s = http.createServer().listen
     const r0 = T.view().restarts;
     for (let i = 0; i < 4; i++) await T.check();
     ok(T.view().restarts === r0 && /χωρίς internet/.test(T.view().error), 'χωρίς internet στο PC: κανένα άσκοπο restart, το λέει', T.view().error);
-    global.fetch = realFetch; gw.beat = ob; T.stop();
+    global.fetch = realFetch; await T.stop();
     if (had === null) fs.unlinkSync(kin); else fs.writeFileSync(kin, had);
     try { fs.unlinkSync(path.join(la.HOME, 'kinito.txt.bak-test')); } catch (_) { /* gone */ }
     try { fs.unlinkSync(path.join(la.HOME, 'tunnel.log')); } catch (_) { /* gone */ }

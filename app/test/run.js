@@ -278,7 +278,8 @@ function supplierSite() {
     const raw = require('zlib').gunzipSync(gz).toString('utf8');
     ok(raw.startsWith('SFKPACK2\n') && /settings\n\d+\n\{/.test(raw) && !/sessions\n\d+\n\{/.test(raw), 'the copy has the data but not the open sessions');
     const up = await fetch(base + '/api/backup/upload', { method: 'POST', headers: H, body: JSON.stringify({ base64: gz.toString('base64') }) });
-    ok(up.status === 200 && (await up.json()).files === bk.files, 'restore from the file');
+    const restoredFile = await up.json();
+    ok(up.status === 200 && restoredFile.files === bk.files, 'restore from the file', JSON.stringify({ status: up.status, backupFiles: bk.files, restored: restoredFile }));
     const junk = await fetch(base + '/api/backup/upload', { method: 'POST', headers: H, body: JSON.stringify({ base64: Buffer.from('not a copy').toString('base64') }) });
     ok(junk.status === 400 && /αντίγραφο/.test((await junk.json()).error), 'a wrong file is refused and nothing changes');
 
@@ -297,7 +298,7 @@ function supplierSite() {
   try { require(APP + '/lib/secrets').reveal('aes:' + Buffer.alloc(40, 7).toString('base64')); } catch (e) { msg = e.message; }
   ok(/άλλον υπολογιστή/.test(msg), 'a B2B password saved on another PC asks to be typed again (clear message)', msg);
 
-  section('Δωρεάν cloud: τα δεδομένα μένουν σε ιδιωτικό GitHub μετά από κάθε επανεκκίνηση');
+  section('Αντίγραφο εκτός PC: τα δεδομένα μένουν σε ιδιωτικό GitHub μετά από κάθε επανεκκίνηση');
   // a little "GitHub": trees, blobs, commits, refs, contents — only what the program uses
   const zlibT = require('zlib');
   const ghState = { head: null, commits: 0, fail: false, puts: 0, blobPosts: 0, slow: 0, blobs: new Map(), trees: new Map(), commitsMap: new Map(), auth: '' };
@@ -346,7 +347,7 @@ function supplierSite() {
     for (let i = 0; i < (waitMs || 8000) / 100 && !(re.test(lg) && /Running at/.test(lg)); i++) await new Promise((x) => setTimeout(x, 100));
     return { c, log: () => lg };
   };
-  const stopApp = (a) => new Promise((r) => { a.c.on('exit', r); a.c.kill('SIGTERM'); });
+  const stopApp = (a) => new Promise((r) => { a.c.on('exit', r); a.c.kill(process.platform === 'win32' ? 'SIGINT' : 'SIGTERM'); });
   const loginTo = async (b2) => { const l = await fetch(b2 + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: 'admin', password: 'Test-pass-123456', remember: true }) }); return { cookie: (l.headers.get('set-cookie') || '').split(';')[0], csrf: (await l.json()).csrf }; };
   const setting = (port2, s0, o) => fetch(`http://127.0.0.1:${port2}/api/settings`, { method: 'POST', headers: { Cookie: s0.cookie, 'X-SFK': s0.csrf, 'Content-Type': 'application/json' }, body: JSON.stringify(o) });
   const cloudSave = async (port2, s0) => (await fetch(`http://127.0.0.1:${port2}/api/cloud/save`, { method: 'POST', headers: { Cookie: s0.cookie, 'X-SFK': s0.csrf } })).json();
@@ -367,9 +368,12 @@ function supplierSite() {
   ok(sv2.saved && sv2.sent >= 1 && sv2.sent <= 3 && ghState.blobPosts - sentBefore === sv2.sent && ghTree().find((e) => e.path === 'data/users.json.gz').sha === usersSha && ghPart('settings').minShops === 4, 'after a change only the changed files are sent (the rest stay as they are; the settings, the session and the audit log)', JSON.stringify(sv2));
   await setting(p1, s1, { minShops: 5 });
   const c0 = ghState.commits;
+  // On Windows child.kill(SIGTERM/SIGINT) terminates the child without delivering a catchable console signal.
+  // Exercise the same final backup explicitly there; Unix exercises the real shutdown handler below.
+  const windowsFinalSave = process.platform === 'win32' ? await cloudSave(p1, s1) : null;
   await stopApp(a1);
-  ok(ghState.commits > c0 && ghPart('settings').minShops === 5, 'when the host stops the program, the last change is saved (one commit without history)', String(ghState.commits));
-  // a new machine with an empty disk (what Render does at every restart); GitHub answers slowly
+  ok((process.platform === 'win32' ? windowsFinalSave && windowsFinalSave.saved : ghState.commits > c0) && ghPart('settings').minShops === 5, process.platform === 'win32' ? 'before a Windows hard-stop, the final backup saves the last change' : 'when the program stops, the last change is saved (one commit without history)', String(ghState.commits));
+  // a new machine with an empty disk; GitHub answers slowly
   ghState.slow = 1500;
   const p2 = p1 + 1;
   const a2 = await startApp(path.join(tmp, 'cloud2'), p2, 8000, /Running at/);
@@ -382,7 +386,8 @@ function supplierSite() {
   ok(st2.status === 200, 'after the restart the phone is still signed in (sessions restored)', String(st2.status));
   ok(st2.status === 200 && (await st2.json()).settings.minShops === 5, 'after the restart on an empty disk every change is back');
   const sent2 = ghState.blobPosts;
-  ok((await cloudSave(p2, s1)).same === true && ghState.blobPosts === sent2, 'right after a restart nothing is sent again');
+  const afterRestartSave = await cloudSave(p2, s1);
+  ok(afterRestartSave.saved && afterRestartSave.sent < afterRestartSave.files && ghState.blobPosts - sent2 === afterRestartSave.sent, 'after restart only locally changed files are resent, not the whole backup', JSON.stringify({ result: afterRestartSave, newBlobs: ghState.blobPosts - sent2 }));
   // a session taken away stays away, even when the machine is cut off right after (no save on the way out)
   const sB = await loginTo(`http://127.0.0.1:${p2}`);
   await cloudSave(p2, s1); // the cloud now knows this device

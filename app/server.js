@@ -1,7 +1,7 @@
 'use strict';
 // The program on a shop's PC (SF-Kentro-Topiko.cmd): the address of the shared database and the secret key are read
 // from files on that PC (never typed on a command line, never in the repository or a chat)
-for (const [env, file] of [['SFK_DATABASE_URL', 'SFK_DATABASE_URL_FILE'], ['SFK_SECRET_KEY', 'SFK_SECRET_KEY_FILE']]) {
+for (const [env, file] of [['SFK_DATABASE_URL', 'SFK_DATABASE_URL_FILE'], ['SFK_SECRET_KEY', 'SFK_SECRET_KEY_FILE'], ['SFK_DB_CA', 'SFK_DB_CA_FILE']]) {
   if (!process.env[env] && process.env[file]) { try { const v = require('fs').readFileSync(process.env[file], 'utf8').replace(/^\uFEFF/, '').trim(); if (v) process.env[env] = v; } catch (_) { /* not there: without it */ } }
 }
 // SF Κέντρο — back-office app.
@@ -16,8 +16,8 @@ const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 
 const VERSION = '1.6.0';
-// Render (free cloud host) tells the program its port in PORT
-const PORT0 = Number(process.env.RENDER && process.env.PORT ? process.env.PORT : process.env.SFK_PORT) || 17321;
+// The main program runs on the shop PC. Workers and phones connect to it through LAN or Cloudflare Tunnel.
+const PORT0 = Number(process.env.SFK_PORT) || 17321;
 const MODE = process.env.SFK_MODE === 'server' ? 'server' : 'local';
 const SERVER = MODE === 'server';
 const BIND = process.env.SFK_HOST || (SERVER ? '0.0.0.0' : '127.0.0.1');
@@ -25,9 +25,8 @@ const BIND = process.env.SFK_HOST || (SERVER ? '0.0.0.0' : '127.0.0.1');
 const ALLOWED_HOSTS = String(process.env.SFK_ALLOWED_HOSTS || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
 // GitHub Codespaces forwards the port under its own https name: that one address is also accepted (and shown for the phone)
 const CODESPACE_HOST = process.env.CODESPACE_NAME ? `${process.env.CODESPACE_NAME}-${PORT0}.${process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN || 'app.github.dev'}`.toLowerCase() : '';
-// Render: its own https name (e.g. sf-kentro.onrender.com) is accepted the same way
-const PLATFORM_HOST = CODESPACE_HOST || String(process.env.RENDER_EXTERNAL_HOSTNAME || '').toLowerCase();
-const TRUST_PROXY = process.env.SFK_TRUST_PROXY === '1' || !!process.env.RENDER; // behind Caddy / nginx: trust X-Forwarded-For / -Proto
+const PLATFORM_HOST = CODESPACE_HOST;
+const TRUST_PROXY = process.env.SFK_TRUST_PROXY === '1'; // only trust a proxy when explicitly configured
 // a small machine (free cloud: 512 MB): heavy work one piece at a time
 const SMALL = typeof process.constrainedMemory === 'function' && process.constrainedMemory() > 0 && process.constrainedMemory() < 1.5e9 || process.env.SFK_SMALL === '1';
 const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
@@ -70,8 +69,7 @@ const MIME = { '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadshe
 let port = PORT0;
 
 // ---------- helpers ----------
-// what is sent out is compressed when the other side takes it (texts: about 5–10 times smaller) and counted: Render's
-// free plan has 5 GB of outbound traffic a month (28/11: the workspace was suspended when it ran out)
+// what is sent out is compressed when the other side takes it (texts: about 5–10 times smaller) and counted for diagnostics
 const zlibS = require('zlib');
 const COMPRESSIBLE = /json|javascript|css|html|text|svg|xml|csv|markdown/i;
 function send(res, code, body, type, extra) {
@@ -1414,7 +1412,7 @@ function servicesView() {
   out.db = H.db ? { state: H.db.level, text: H.db.text, at: H.db.at } : { state: 'unknown', text: 'Δεν έχει ελεγχθεί ακόμα' };
   out.backup = H.backup ? { state: H.backup.level, text: H.backup.text, at: H.backup.at } : { state: 'unknown', text: 'Δεν έχει ελεγχθεί ακόμα' };
   const m = process.memoryUsage();
-  out.cloud = { state: 'ok', text: `Render · έκδοση ${VERSION}${build.sha ? ' · ' + build.sha.slice(0, 7) : ''} · μνήμη ${Math.round(m.rss / 1048576)} MB · καθυστέρηση έως ${lagMax()} ms στο τελευταίο λεπτό`, lag: lagMax() };
+  out.cloud = { state: 'ok', text: `Τοπικό πρόγραμμα · έκδοση ${VERSION}${build.sha ? ' · ' + build.sha.slice(0, 7) : ''} · μνήμη ${Math.round(m.rss / 1048576)} MB · καθυστέρηση έως ${lagMax()} ms στο τελευταίο λεπτό`, lag: lagMax() };
   // engines: what the research saw today and yesterday (all machines), and whether a computer has one paused now
   let ev = {};
   try { ev = require('./lib/codefind').engineView(); } catch (_) { ev = {}; }
@@ -1478,7 +1476,7 @@ async function systemStatus() {
   const items = [];
   const add = (id, label, ok, state, text) => items.push({ id, label, ok, state, text });
   const m = process.memoryUsage();
-  add('cloud', 'Πρόγραμμα (cloud)', true, 'ok', `Έκδοση ${VERSION}${build.sha ? ' · ' + build.sha.slice(0, 7) : ''} · μνήμη ${Math.round(m.rss / 1048576)} MB · σε λειτουργία ${Math.round(process.uptime() / 60)}′`);
+  add('cloud', 'Κεντρικό PC', true, 'ok', `Τοπικό πρόγραμμα · έκδοση ${VERSION}${build.sha ? ' · ' + build.sha.slice(0, 7) : ''} · μνήμη ${Math.round(m.rss / 1048576)} MB · σε λειτουργία ${Math.round(process.uptime() / 60)}′`);
   // the data: proved by the last real checks (the database answers and writes, the saving, the daily copy, the queue)
   const H = require('./lib/health').view();
   const HL = { db: 'Βάση δεδομένων', save: 'Αποθήκευση δεδομένων', backup: 'Ημερήσιο αντίγραφο (GitHub)', queue: 'Ουρά εργασιών' };
@@ -1498,14 +1496,7 @@ async function systemStatus() {
     add('computer', 'Υπολογιστής', !old.length, old.length ? 'updating' : act.length ? 'working' : 'stopped',
       on.map((w) => { const u = updateSent.get(w.id); return `${w.name}: ${workerActive(w) ? 'δουλεύει' : w.mode === 'app' ? 'περιμένει (δουλεύει μόνο με ανοιχτό πρόγραμμα)' : 'σταματημένος — δεν χρησιμοποιεί πόρους'} · έκδοση ${w.caps.rev || '—'}${(w.caps.rev || '') < WORKER_REV ? updateWord(w, u) : ''}`; }).join(' · '));
   }
-  // the outbound traffic of the month (Render free: 5 GB, then the whole workspace is suspended — 28/11)
-  { const bw = require('./lib/bandwidth').view(); const mb = (x) => (x >= 1073741824 ? (x / 1073741824).toFixed(2).replace('.', ',') + ' GB' : Math.round(x / 1048576) + ' MB');
-    const CAT = { 'http.screens': 'οθόνες', 'http.workers': 'υπολογιστές', 'http.files': 'αρχεία εφαρμογής', 'http.live': 'ζωντανές ειδοποιήσεις', 'db.jobs': 'βάση: ουρά', 'db.docs': 'βάση: δεδομένα', github: 'αντίγραφο GitHub' };
-    const top = Object.entries(bw.by).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${CAT[k] || k} ${mb(v)}`).join(' · ');
-    add('bandwidth', 'Κίνηση προς τα έξω (Render)', bw.level === 'ok', bw.level === 'ok' ? 'ok' : bw.level === 'economy' ? 'warn' : 'error',
-      `${mb(bw.used)} από ${mb(bw.limit)} αυτόν τον μήνα (εκτίμηση) · ~${mb(bw.perDay)}/μέρα → ~${mb(bw.projected)} ως το τέλος του μήνα${top ? ' · ' + top : ''}${bw.level === 'economy' ? ' · ΟΙΚΟΝΟΜΙΑ: τα μεγάλα αρχεία γράφονται σπανιότερα, οι οθόνες ανανεώνονται πιο αργά' : bw.level === 'strict' ? ' · ΚΟΝΤΑ ΣΤΟ ΟΡΙΟ: μόνο τα απαραίτητα, το αντίγραφο GitHub περιμένει τον επόμενο μήνα' : ''}`); }
-  // the update of the computers: can the cloud build it? (24/11: it never could on Render — worker.js was not in the
-  // image — and every computer got «HTTP 400»)
+  // The worker update package is built from this PC's running source.
   // SearXNG on the PC: running, being set up (and which step), or why not
   { const sx = require('./lib/searxng').view();
     // (what it really did, the last 24 hours: its searches and what each engine inside it brought — 29/11 «να είναι
@@ -1619,7 +1610,7 @@ async function healthProbe() {
 // (29/11 master §15 · 30/11) the PC's own daily copy (without GitHub): made, opened once to see it is readable, and a
 // failure said in Συμβάντα / Υγεία — used at the start, every hour, and by the repair «Ημερήσιο αντίγραφο τώρα»
 function verifyCopy() { const days = store.listBackups(); const v = store.read('backup-verify', null); if (!days[0] || (v && v.day === days[0])) return null; return store.verifyBackup(days[0]).then((r) => { store.write('backup-verify', r); if (!r.ok) events.record({ severity: 'error', service: 'backup', code: 'BACKUP_UNREADABLE', message: `Το αντίγραφο ${r.day} δεν διαβάζεται ολόκληρο: ${r.bad.join(', ')}` }); }); }
-const localCopyOn = () => require('./lib/health').localCopyWanted({ github: require('./lib/cloudsave').status().enabled, cloudHost: !!process.env.RENDER });
+const localCopyOn = () => require('./lib/health').localCopyWanted({ github: require('./lib/cloudsave').status().enabled, cloudHost: false });
 function dailyCopy() { if (localCopyOn()) return store.backupAsync(14).then((r) => { const L = store.read('backup-last', null); if (r && L && L.skipped && L.skipped.length) events.record({ severity: 'warn', service: 'backup', code: 'BACKUP_SKIPPED_FILES', message: `Ημερήσιο αντίγραφο: ${L.skipped.length} αρχεία ήταν κλειδωμένα και έμειναν έξω (${L.skipped.slice(0, 6).join(', ')}) — μπαίνουν στο επόμενο` }); return verifyCopy(); }).catch((e) => { console.error('backup:', e.message); try { store.write('backup-last', { at: new Date().toISOString(), ok: false, error: String((e.code ? e.code + ': ' : '') + e.message).slice(0, 240) }); } catch (_) { /* fine */ } events.record({ severity: 'error', service: 'backup', code: 'BACKUP_FAILED', message: 'Το ημερήσιο αντίγραφο στον υπολογιστή δεν έγινε: ' + String((e.code ? e.code + ': ' : '') + e.message).slice(0, 200) }); }); return Promise.resolve(); }
 function repairDeps() {
   const health = require('./lib/health');
@@ -1862,7 +1853,7 @@ async function handleApi(req, res, url) {
   }
   const ctx = { ip: clientIp(req), ua: String(req.headers['user-agent'] || ''), client: String(req.headers['x-client'] || '').slice(0, 40), cookies: [],
     // the address people use for this program (for the installer of a computer)
-    origin: String(process.env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '') || `${String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() || 'http'}://${String(req.headers.host || '').replace(/[^\w.:-]/g, '')}` };
+    origin: `${String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() || 'http'}://${String(req.headers.host || '').replace(/[^\w.:-]/g, '')}` };
   ctx.setCookie = (sid) => ctx.cookies.push(sessionCookie(req, sid));
   if (SERVER) {
     // every call needs a logged-in user and the session's own token; settings and users only for administrators
@@ -1923,8 +1914,6 @@ async function handleApi(req, res, url) {
 function knownAddrs() {
   const out = {};
   try { const la = require('./lib/localapp'); const v = la.view(); if (v.phone) out.pc = v.phone; if (la.fixedLink()) out.fixed = la.fixedLink(); } catch (_) { /* not on the PC */ }
-  const door = String(process.env.RENDER_EXTERNAL_URL || process.env.SFK_DOOR_URL || 'https://sf-kentro.onrender.com').replace(/\/+$/, '');
-  if (/^https:\/\//.test(door)) out.door = door;
   return out;
 }
 // what never needs the products in memory (sign-in, settings, jobs, phones)
@@ -1943,11 +1932,10 @@ function serveStatic(req, res, url) {
       const sess = SERVER ? sessionOf(req, false) : null;
       data = Buffer.from(String(data).replace('__SFK_TOKEN__', SERVER ? (sess ? sess.csrf : '') : TOKEN).replace('__SFK_VERSION__', VERSION).replace('__SFK_MODE__', MODE));
     }
-    send(res, 200, data, MIME[ext] || 'application/octet-stream', ext === '.woff2' ? { 'Cache-Control': 'max-age=31536000' } : { 'Content-Security-Policy': "default-src 'self'; img-src * data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://*.trycloudflare.com https://*.onrender.com https://*.specialforces.gr https://*.stratiotikaeidi.gr; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" });
+    send(res, 200, data, MIME[ext] || 'application/octet-stream', ext === '.woff2' ? { 'Cache-Control': 'max-age=31536000' } : { 'Content-Security-Policy': "default-src 'self'; img-src * data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://*.trycloudflare.com https://*.specialforces.gr https://*.stratiotikaeidi.gr; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" });
   });
 }
 
-let GATEWAY = false;
 const BOOT_AT = Date.now();
 function bootStage() {
   if (starting) { let r = null; try { r = require('./lib/pgsave').status().restoring; } catch (_) { r = null; } return 'φέρνει τα δεδομένα από τη βάση' + (r && r.of ? ` (${r.done} / ${r.of} αρχεία· μόνο όσα άλλαξαν)` : ''); }
@@ -1956,7 +1944,6 @@ function bootStage() {
 }
 function sendHealth(req, res, pth) {
   const h = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' };
-  if (GATEWAY) { const gw = require('./lib/gateway'); return send(res, pth === '/readyz' ? 409 : 200, Object.assign({ app: 'sf-kentro', gateway: true }, gw.status()), null, h); }
   const stage = bootStage();
   const ready = !stage;
   const out = { app: 'sf-kentro', ok: true, ready, starting: !ready, stage, up: Math.round(process.uptime()), version: VERSION };
@@ -1984,14 +1971,6 @@ const server = http.createServer((req, res) => {
     if (origin && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) return send(res, 403, 'Forbidden', 'text/plain');
   }
   const url = new URL(req.url, 'http://127.0.0.1');
-  if (GATEWAY) {
-    if (url.pathname === '/ping') return send(res, 200, Object.assign({ app: 'sf-kentro', gateway: true, version: VERSION }, require('./lib/gateway').status()));
-    // (30/11) a screen kept on a phone asks /api/… here: data that says «I am the door, the program is at …» — never
-    // a page of HTML it would read as «waking up» for minutes; and the phone's kept copy of the program is retired
-    if (url.pathname.startsWith('/api/')) return send(res, 409, Object.assign({ gateway: true, error: 'Το πρόγραμμα τρέχει στον υπολογιστή του μαγαζιού.' }, require('./lib/gateway').status()), null, { 'Cache-Control': 'no-store' });
-    if (url.pathname === '/sw.js') return send(res, 200, require('./lib/gateway').retireWorker(), 'text/javascript; charset=utf-8', { 'Cache-Control': 'no-store' });
-    return send(res, 200, require('./lib/gateway').page(), 'text/html; charset=utf-8', { 'Cache-Control': 'no-store' });
-  }
   if (url.pathname === '/ping') { const e = engine.status(); return send(res, 200, { app: 'sf-kentro', version: VERSION, sha: build.sha.slice(0, 12), local: require('./lib/localapp').view().current, branch: build.branch, workerRev: WORKER_REV, up: Math.round(process.uptime()), starting, ready: e.ready, busy: e.busy, step: e.step || '', buildMs: e.buildMs || 0, bootMs: e.bootMs, mem: Math.round(process.memoryUsage().rss / 1048576), heap: Math.round(process.memoryUsage().heapUsed / 1048576), ext: Math.round(process.memoryUsage().external / 1048576), lag: lagMax(), store: (() => { const c = cloudsave.status(); return !c.enabled ? 'disk' : c.where === 'βάση δεδομένων' ? (c.error ? 'db-error' : c.loadedAt ? 'db' : 'db-starting') : 'github'; })() }); }
   if (url.pathname.startsWith('/r/')) return serveReport(req, res, url);
   if (url.pathname.startsWith('/api/')) { uiSeen = true; return handleApi(req, res, url); }
@@ -2020,10 +1999,6 @@ function listen(p, tries) {
     console.log('  Running at ' + url + (SERVER ? '  (listening on ' + BIND + ':' + p + ')' : ''));
     console.log('  Data folder: ' + store.dir());
     if (SERVER) return cloudData().then(() => {
-      // the program lives on the shop's PC: the cloud is only its fixed door for the phone (lib/gateway.js) — no second
-      // program on the same data, no research, no writes
-      const gw = require('./lib/gateway');
-      if (gw.shouldGateway()) { GATEWAY = true; gw.start(); console.log('  Gateway: the program runs on the shop PC — this is only the fixed address for the phone.'); return; }
       const code = users.ensureAdmin();
       if (code) { console.log(''); console.log('  FIRST START: open the program in a browser and use this setup code: ' + code); console.log('  ΠΡΩΤΗ ΕΚΚΙΝΗΣΗ: άνοιξε το πρόγραμμα στον browser και γράψε τον κωδικό: ' + code); }
       const others = connectUrls();
@@ -2051,10 +2026,10 @@ const STARTED_AT = Date.now();
 let lastUiAt = 0;
 // the newest worker (app/worker.js REV): an older one on a computer is said so in Ρυθμίσεις → Υπολογιστές
 const WORKER_REV = require('./lib/workerrev');
-// The worker's folder: the zip of exactly the code this server runs (Render says which repository and branch).
+// The worker's folder: the zip of exactly the source branch this PC runs.
 function workerZip() {
-  const slug = /^[\w.-]+\/[\w.-]+$/.test(process.env.RENDER_GIT_REPO_SLUG || '') ? process.env.RENDER_GIT_REPO_SLUG : 'alexdimaras/Sf-Kentriko';
-  const branch = /^[\w./-]+$/.test(process.env.RENDER_GIT_BRANCH || '') ? process.env.RENDER_GIT_BRANCH : 'claude/friendly-sagan-bfjrkj';
+  const slug = /^[\w.-]+\/[\w.-]+$/.test(process.env.SFK_SOURCE_REPO || '') ? process.env.SFK_SOURCE_REPO : 'alexdimaras/Sf-Kentriko';
+  const branch = /^[\w./-]+$/.test(process.env.SFK_SOURCE_BRANCH || '') ? process.env.SFK_SOURCE_BRANCH : 'local-first-no-render';
   return `https://github.com/${slug}/archive/refs/heads/${branch}.zip`;
 }
 /**
@@ -2067,8 +2042,8 @@ const UI_GRACE_MS = Number(process.env.SFK_UI_GRACE_MS) || 5 * 60000;
 function uiOpen() { return Date.now() - lastUiAt < UI_GRACE_MS || [...streams].some((st) => st.sid && alive(st)); }
 /** Should this computer TAKE work now? 'off' (the default: a new computer uses nothing until it is switched on) · 'app': while the program is open · 'always'. */
 function workerActive(w) { const m = (w && w.mode) || 'off'; return m === 'off' ? false : m === 'app' ? uiOpen() : true; }
-// which change of the code runs here: from the host (Render gives the commit), its title and date from GitHub (public)
-const build = { version: VERSION, sha: String(process.env.RENDER_GIT_COMMIT || process.env.SFK_GIT_COMMIT || '').slice(0, 40), branch: process.env.RENDER_GIT_BRANCH || '', startedAt: new Date(STARTED_AT).toISOString(), message: '', committedAt: '' };
+// which change of the code runs here: the commit, title and date from GitHub (public)
+const build = { version: VERSION, sha: String(process.env.SFK_GIT_COMMIT || '').slice(0, 40), branch: process.env.SFK_SOURCE_BRANCH || 'local-first-no-render', startedAt: new Date(STARTED_AT).toISOString(), message: '', committedAt: '' };
 function buildInfo() { return Object.assign({}, build, { url: build.sha ? 'https://github.com/alexdimaras/Sf-Kentriko/commit/' + build.sha : '' }); }
 if (build.sha) {
   setTimeout(() => {
@@ -2093,14 +2068,6 @@ async function heldWhile(fn) {
 
 function afterStart() {
   cloudsave.start();
-  // stopped by the host (a deploy, a restart): everything not yet written goes to the database first (big files are
-  // written less often while running), within the host's grace time
-  if (SERVER) for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => {
-    console.log('stopping: writing the data first…');
-    try { require('./lib/bandwidth').flush(); } catch (_) { /* a counter only */ }
-    try { require('./lib/photohash').flush(); } catch (_) { /* a cache only */ }
-    Promise.race([cloudsave.save('τέλος', { force: true }), new Promise((r) => setTimeout(r, 20000))]).catch(() => {}).finally(() => process.exit(0));
-  });
   // the shared queue: in the database when there is one, else in the data folder
   (async () => {
     const pool = cloudsave.poolNow ? await cloudsave.poolNow().catch((e) => { console.error('database:', e.message); return null; }) : null;
@@ -2134,19 +2101,12 @@ function afterStart() {
       update: (why) => { events.record({ severity: 'info', service: 'server', code: 'LOCAL_AUTO_UPDATE', message: 'Αυτόματη ενημέρωση του προγράμματος: ' + why }); routes['POST /api/system/update-now']().catch((e) => console.error('auto update:', e.message)); } });
   } catch (_) { /* never stops the program */ }
   // (the PC is the program: its phone link to the database, for the cloud's fixed door)
-  try { if (require('./lib/localapp').canRestart()) require('./lib/gateway').startBeat(); } catch (_) { /* never stops the program */ }
   // (30/11) the phone's link watched end to end (PC → Cloudflare → PC) and brought back by itself (lib/tunnel.js)
   try { if (require('./lib/localapp').canRestart()) require('./lib/tunnel').start(port); } catch (_) { /* never stops the program */ }
   // SearXNG on the shop's PC (Windows, the program on the PC only): set up by itself once, started with the program
   engine.ready().then(() => { try { require('./lib/searxng').start(); } catch (_) { /* said in Σύστημα */ } }).catch(() => {});
   process.on('exit', () => { try { require('./lib/searxng').stop(); } catch (_) { /* nothing running */ } });
   engine.onChange(() => { for (const st of [...streams]) if (alive(st)) sse(st.res, { keys: ['derived-meta'] }); });
-  if (SERVER) {
-    // free cloud plan (Render): it sleeps after 15 minutes without visits and then needs a minute or more to wake
-    // up — a visit to itself every 10 minutes keeps it awake (one program stays within the free monthly hours)
-    const self = String(process.env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '');
-    if (self && process.env.SFK_KEEP_AWAKE !== '0') setInterval(() => { fetch(self + '/ping').catch(() => {}); }, 10 * 60 * 1000).unref();
-  }
   // the daily copy of the data — not on a free cloud host: its disk is erased at every restart, the copy that counts
   // is the one in the private GitHub repository (and compressing 60 MB there would take all the processor for a minute)
   // (29/11 master §15) after the daily copy: is it really readable? Opened and read whole once (a light restore drill)
@@ -2249,8 +2209,15 @@ function afterStart() {
 }
 
 process.on('uncaughtException', (e) => { console.error('Error:', e && e.stack ? e.stack : e); try { events.record({ severity: 'error', service: 'server', code: 'UNCAUGHT', message: e && e.message ? e.message : String(e), detail: e && e.stack ? String(e.stack).split('\n').slice(1, 4).join(' | ') : '' }); } catch (_) { /* fine */ } });
-// on a cloud host the data is saved before it stops (at most 20 seconds)
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, async () => { try { users.flush(); } catch (_) { /* ignore */ } try { events.flush(); } catch (_) { /* ignore */ } try { await Promise.race([cloudsave.save('κλείσιμο'), new Promise((x) => setTimeout(x, 20000))]); } catch (_) { /* ignore */ } process.exit(0); });
+// One shutdown path: flush local notes and wait for the configured database/backup before stopping (up to 20 seconds).
+for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, async () => {
+  try { users.flush(); } catch (_) { /* ignore */ }
+  try { events.flush(); } catch (_) { /* ignore */ }
+  try { require('./lib/bandwidth').flush(); } catch (_) { /* a counter only */ }
+  try { require('./lib/photohash').flush(); } catch (_) { /* a cache only */ }
+  try { await Promise.race([cloudsave.save('κλείσιμο'), new Promise((x) => setTimeout(x, 20000))]); } catch (_) { /* ignore */ }
+  process.exit(0);
+});
 process.on('unhandledRejection', (e) => { console.error('Error:', e && e.stack ? e.stack : e); try { events.record({ severity: 'error', service: 'server', code: 'UNHANDLED_REJECTION', message: e && e.message ? e.message : String(e), detail: e && e.stack ? String(e.stack).split('\n').slice(1, 4).join(' | ') : '' }); } catch (_) { /* fine */ } });
 
 void execFile;

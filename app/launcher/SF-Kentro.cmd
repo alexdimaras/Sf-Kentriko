@@ -1,9 +1,9 @@
 @echo off
-rem SF Kentro - TO ENA arxeio gia na mpaineis (28/11). Enimeronetai mono tou: den xanakatevazeis tipota.
+rem SF Kentro - PC-first program with Supabase, daily GitHub backup, Cloudflare Tunnel and remote workers.
 rem  - Ti proti fora: bainei sto %LOCALAPPDATA%\SF-Kentro-Topiko kai vazei eikonidio «SF Kentro» stin epifaneia ergasias.
 rem  - Kathe fora: koitaei an yparxei nea ekdosi (katevazei MONO an yparxei), ksekinaei to programma, to kinito, ton worker.
 rem  - «Enimerosi tora» mesa sto programma (Systima): kleinei, enimeronetai kai ksanaanoigei mono tou.
-rem  - SF-Kentro.cmd epistrofi : o worker gyrizei sto cloud (Render). Den grafei pote sta sites.
+rem  - The shop PC is the main program; other workers connect to it through LAN or Cloudflare Tunnel.
 rem  - SF-Kentro.cmd kryfa : xoris parathyro (to kanei to eikonidio, SF-Kentro.vbs) - logs\server.log, logs\launcher.log
 rem (a copy saved with bare LF line ends — e.g. «Download raw» of GitHub — makes Windows jump to wrong labels: it is
 rem  written again with Windows line ends and started again, in one block that is read whole before it runs)
@@ -27,13 +27,12 @@ title SF Kentro
 set "DEST=%LOCALAPPDATA%\SF-Kentro-Topiko"
 set "CFG=%DEST%\config"
 set "SFK_REPO=alexdimaras/Sf-Kentriko"
-set "SFK_BRANCH=claude/friendly-sagan-bfjrkj"
+set "SFK_BRANCH=local-first-no-render"
 set "WCONF=%APPDATA%\SF-Kentro-Worker\worker.json"
 set "PORT=17321"
 set "LOGS=%DEST%\logs"
 if not exist "%CFG%" mkdir "%CFG%"
 if not exist "%LOGS%" mkdir "%LOGS%"
-if /i "%~1"=="epistrofi" goto back
 rem ---- «kryfa»: started by the icon (SF-Kentro.vbs) with no window: everything goes to logs\launcher.log ----
 if /i "%~1"=="kryfa" (
   set "HIDDEN=1"
@@ -84,8 +83,8 @@ if defined HIDDEN (
   exit /b 0
 )
 echo.
-echo  2/4 Xreiazetai MIA fora i dieuthynsi tis vasis (SFK_DATABASE_URL).
-echo      Pou ti vriskeis: supabase.com - to project sou - Connect - Session pooler (i Render - Environment).
+echo  2/5 Xreiazetai MIA fora i dieuthynsi tis vasis (SFK_DATABASE_URL).
+echo      Pou ti vriskeis: Supabase - Project - Connect - Session pooler.
 echo      Kanti epikollisi EDO (deksi klik) kai Enter. Menei MONO se ayton ton ypologisti. POTE se chat.
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$u = Read-Host ' SFK_DATABASE_URL'; $u = $u.Trim(); if ($u -notmatch '^postgres(ql)?://') { Write-Host ' Den moiazei me dieuthynsi vasis (prepei na ksekinaei me postgres://).'; exit 1 }; Set-Content -Path (Join-Path $env:CFG 'db.txt') -Value $u -NoNewline -Encoding ASCII"
 if errorlevel 1 goto nodb
@@ -93,6 +92,15 @@ echo.
 echo      Proairetiko: to SFK_SECRET_KEY gia tous kodikous B2B ton antiprosopon. An den to exeis, patise apla Enter.
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$u = Read-Host ' SFK_SECRET_KEY (i Enter)'; $u = $u.Trim(); if ($u) { Set-Content -Path (Join-Path $env:CFG 'secret.txt') -Value $u -NoNewline -Encoding ASCII }"
 :haveDb
+if exist "%CFG%\github-repo.txt" if exist "%CFG%\github-token.dpapi" goto haveGitHub
+if defined HIDDEN (
+  start "" "%DEST%\SF-Kentro.cmd"
+  exit /b 0
+)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%DEST%\app\launcher\Set-GitHub-Backup.ps1" -ConfigDir "%CFG%"
+if errorlevel 1 goto nogithub
+if not exist "%CFG%\github-token.dpapi" goto nogithub
+:haveGitHub
 rem (what only a window can ask was asked: from here on without a window)
 if not defined HIDDEN if exist "%DEST%\SF-Kentro.vbs" (
   echo.
@@ -102,12 +110,13 @@ if not defined HIDDEN if exist "%DEST%\SF-Kentro.vbs" (
   exit /b 0
 )
 
-rem ---- the worker of this computer: it talks to the program HERE (its old address is kept for «epistrofi») ----
-echo  3/4 O worker aytou tou ypologisti syndeetai edo...
-if exist "%WCONF%" powershell -NoProfile -ExecutionPolicy Bypass -Command "$f=$env:WCONF; $c=Get-Content $f -Raw | ConvertFrom-Json; if ($c.server -like 'http://127.0.0.1*') { exit 0 }; Set-Content -Path ($f + '.cloud') -Value $c.server -NoNewline; $c.server='http://127.0.0.1:' + $env:PORT; [IO.File]::WriteAllText($f, ($c | ConvertTo-Json -Depth 10)); Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*worker.js*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+rem ---- the worker of this computer always talks to this PC's program ----
+echo  4/5 O worker aytou tou ypologisti syndeetai edo...
+if exist "%WCONF%" powershell -NoProfile -ExecutionPolicy Bypass -Command "$f=$env:WCONF; $c=Get-Content $f -Raw | ConvertFrom-Json; if ($c.server -like 'http://127.0.0.1*') { exit 0 }; $c.server='http://127.0.0.1:' + $env:PORT; [IO.File]::WriteAllText($f, ($c | ConvertTo-Json -Depth 10)); Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*worker.js*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+del /q "%WCONF%.cloud" >nul 2>&1
 
 rem ---- the phone: a free Cloudflare link (no account) — started once, kept while the program restarts ----
-echo  4/4 Syndesi gia to kinito (Cloudflare, dorean)...
+echo  5/5 Syndesi gia to kinito (Cloudflare, dorean)...
 tasklist /fi "imagename eq cloudflared.exe" 2>nul | find /i "cloudflared.exe" >nul && goto tunnelOn
 if not exist "%DEST%\cloudflared.exe" powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile (Join-Path $env:DEST 'cloudflared.exe')"
 if not exist "%DEST%\cloudflared.exe" goto run
@@ -134,8 +143,9 @@ set "SFK_DATA=%DEST%\data"
 set "APPDATA=%CFG%"
 set "SFK_DATABASE_URL_FILE=%CFG%\db.txt"
 set "SFK_SECRET_KEY_FILE=%CFG%\secret.txt"
-set "SFK_BANDWIDTH_GB=100000"
-set "SFK_KEEP_AWAKE=0"
+set "SFK_DB_CA_FILE=%CFG%\db-ca.txt"
+for /f "usebackq delims=" %%a in ("%CFG%\github-repo.txt") do set "SFK_GITHUB_DATA=%%a"
+set "SFK_GITHUB_TOKEN_FILE=%CFG%\github-token.dpapi"
 :runNode
 if defined HIDDEN (
   rem (the log of the program: kept at ~5 MB, the previous one beside it)
@@ -176,18 +186,6 @@ if errorlevel 1 exit /b 1
 start "" "http://127.0.0.1:%PORT%"
 exit /b 0
 
-:back
-if not exist "%WCONF%.cloud" (
-  echo  Den vrethike i palia dieuthynsi tou worker: tipota na gyrisei.
-  pause
-  exit /b 1
-)
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$f=$env:WCONF; $c=Get-Content $f -Raw | ConvertFrom-Json; $c.server=(Get-Content ($f + '.cloud') -Raw).Trim(); [IO.File]::WriteAllText($f, ($c | ConvertTo-Json -Depth 10)); Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*worker.js*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
-taskkill /im cloudflared.exe /f >nul 2>&1
-echo  O worker gyrise sto cloud (ksekinaei mono tou se ena lepto).
-pause
-exit /b 0
-
 :nodl
 echo.
 echo  Den katevike to programma (internet?). Dokimase ksana.
@@ -196,5 +194,10 @@ exit /b 1
 :nodb
 echo.
 echo  Den apothikeytike i dieuthynsi tis vasis. Trekse ksana to SF Kentro.
+pause
+exit /b 1
+:nogithub
+echo.
+echo  To GitHub backup den ry8mistike. Xreiazetai private repository kai token Contents: Read and write.
 pause
 exit /b 1

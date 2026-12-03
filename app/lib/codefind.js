@@ -55,13 +55,13 @@ function data() { const d = store.read(KEY, null) || {}; d.products = d.products
 function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, '').toLowerCase(); } catch (_) { return ''; } }
 const gtin = (v) => require('./market').gtinOf(v);
 const days = (iso) => (iso ? (Date.now() - new Date(iso).getTime()) / 864e5 : Infinity);
-// The small cloud machine (Render free: 1/10 of a core, one research at a time) when no computer is on: a lighter plan —
+// An explicitly configured small server without a worker: a lighter plan —
 // fewer searches and pages, and it stops as soon as what is missing is confirmed by 2 independent shops (the rule for
 // «sure»). A product left partial is searched again in full by a computer later (`dueAt`). SFK_LIGHT=1 / 0 forces it.
 // Measured 24/11 (test/bench/research-bench.js --light, a world with a known answer): searches −46%, pages −55% (about
 // twice as fast); right shops found 60.9% → 57.6%, new codes 9 → 7, photos 33 → 30, EANs the same, no wrong match more.
 const LIGHT = { maxQueries: 5, pagesPerQuery: 4, perHost: 2, maxPages: 12, minQueries: 2, minShops: 2, fullQueries: 12, fullPages: 40 };
-function lightMachine() { if (process.env.SFK_LIGHT === '0') return false; return process.env.SFK_LIGHT === '1' || !!process.env.RENDER; }
+function lightMachine() { return process.env.SFK_LIGHT === '1'; }
 function lightLimits(lim) {
   const o = Object.assign({}, DEFAULT_LIMITS, lim || {});
   for (const [k, v] of Object.entries(LIGHT)) o[k] = Math.min(Number(o[k]) || v, v);
@@ -70,7 +70,7 @@ function lightLimits(lim) {
 }
 // (30/11 §10.3) THREE explicit profiles of the research, chosen in ONE place by where the work runs — never the cloud's
 // cut-down plan on the PC by accident:
-//   cloud-light  — the free cloud (Render: 0,1 CPU / 512 MB / 5 GB outgoing a month): LIGHT above
+//   cloud-light  — an explicitly configured small server: LIGHT above
 //   local-full   — a computer of the shop: more searches, more pages, more shops of the brand asked directly (8, not 3),
 //                  never stopped by a ceiling while searches still bring new shops — but no forced searches either. The PACE of the
 //                  engines does NOT change (one search at a time per engine, its pause after a refusal, 429 backoff).

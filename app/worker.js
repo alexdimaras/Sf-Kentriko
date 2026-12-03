@@ -4,7 +4,7 @@
 // back the result. It never decides which data is right and never holds the database password: it only talks to the
 // cloud program, with its own token (given once, with a pairing code from Settings → Υπολογιστές).
 //
-//   node worker.js pair <address> <code>    once: e.g. node worker.js pair https://sf-kentro.onrender.com ABCD-2345
+//   node worker.js pair <address> <code>    once: e.g. node worker.js pair https://kentro.specialforces.gr ABCD-2345
 //   node worker.js                           works (in the background: low priority, steps aside on battery)
 //   node worker.js status [--all]            what it is (and, with --all, what it tells the cloud)
 //   node worker.js ai-test [model]           the AI (Ollama) of this computer, step by step, with a real answer
@@ -209,37 +209,19 @@ async function hwProbe() {
   return v;
 }
 
-// ---------- talking to the cloud ----------
-// (30/11, «ξυπνάει → δεν απαντά») the address in worker.json may be the cloud's while the program now runs on THIS PC
-// (the cloud suspended / only a door to the PC): every 503 used to be «the cloud is starting», for ever — the PC looked
-// offline while it worked. Now: «suspended» and «door» are told apart, and after 3 such answers (or no answer) the
-// program of this computer (127.0.0.1, /healthz) is used, if one runs here — the same data, the same pairing.
-async function localProgram() {
-  for (let p = 17321; p <= 17326; p++) {
-    try { const r = await fetch(`http://127.0.0.1:${p}/healthz`, { signal: AbortSignal.timeout(3000) }); const j = await r.json(); if (j && j.app === 'sf-kentro' && !j.gateway) return `http://127.0.0.1:${p}`; } catch (_) { /* not on this port */ }
-  }
-  return '';
-}
+// ---------- talking to the PC-first program ----------
 function client(conf) {
   const token = secrets.reveal(conf.token);
-  let base = conf.server, bad = 0, lastTry = 0;
-  const away = async (why) => {
-    if (++bad < 3 || /^http:\/\/(127\.0\.0\.1|localhost)/.test(base) || Date.now() - lastTry < 60000) return;
-    lastTry = Date.now();
-    const l = await localProgram();
-    if (l) { try { log(`Η διεύθυνση ${base} δεν είναι το πρόγραμμα (${why}) — συνεχίζω με το πρόγραμμα αυτού του υπολογιστή (${l}).`); } catch (_) { /* log */ } base = l; bad = 0; }
-  };
+  const base = conf.server;
   const call = async (method, p, body, raw) => {
     let r;
-    try { r = await fetch(base + p, { method, headers: Object.assign({ Authorization: 'Bearer ' + token, 'User-Agent': 'sf-kentro-worker/' + VERSION }, body ? { 'Content-Type': 'application/json' } : {}), body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(raw ? 300000 : 120000) }); } catch (e) { await away('δεν απαντά'); throw e; }
+    try { r = await fetch(base + p, { method, headers: Object.assign({ Authorization: 'Bearer ' + token, 'User-Agent': 'sf-kentro-worker/' + VERSION }, body ? { 'Content-Type': 'application/json' } : {}), body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(raw ? 300000 : 120000) }); } catch (e) { throw e; }
     if (r.status === 401 || r.status === 403) { const e = new Error('Ο υπολογιστής δεν αναγνωρίζεται πια (αφαιρέθηκε;). Κάνε ξανά σύζευξη.'); e.fatal = true; throw e; }
     if (r.status === 503) {
       const t = await r.text().catch(() => '');
-      if (/Service Suspended|suspended by its owner/i.test(t)) { await away('σε αναστολή'); const e = new Error('Η διεύθυνση του cloud είναι σε αναστολή (Render)· ψάχνω το πρόγραμμα σε αυτόν τον υπολογιστή.'); e.retry = true; throw e; }
+      if (/unavailable|connection refused|temporarily unavailable/i.test(t)) { const e = new Error('Η αποθηκευμένη διεύθυνση δεν είναι διαθέσιμη. Έλεγξε ότι ο κεντρικός υπολογιστής και το Cloudflare Tunnel λειτουργούν.'); e.retry = true; throw e; }
       const e = new Error('Το πρόγραμμα ξεκινάει.'); e.retry = true; throw e;
     }
-    if (r.status === 409) { const t = await r.clone().text().catch(() => ''); if (/"gateway":true/.test(t)) { await away('είναι η πόρτα προς τον υπολογιστή'); const e = new Error('Η διεύθυνση του cloud είναι μόνο η πόρτα προς τον υπολογιστή· ψάχνω το πρόγραμμα εδώ.'); e.retry = true; throw e; } }
-    bad = 0;
     // (the cloud's own words for an error, also for a file it could not give: «HTTP 400» alone said nothing — 24/11)
     if (raw) { if (!r.ok) { const t = await r.text().catch(() => ''); let m = ''; try { m = JSON.parse(t).error || ''; } catch (_) { m = ''; } throw Object.assign(new Error((m ? m + ' ' : '') + '(HTTP ' + r.status + ')'), { status: r.status }); } return { buf: Buffer.from(await r.arrayBuffer()), etag: r.headers.get('etag') || '' }; }
     const j = await r.json().catch(() => ({}));
@@ -667,7 +649,7 @@ function cpuTimes() {
 
 async function pair(server, code) {
   const url = String(server || '').replace(/\/+$/, '');
-  if (!/^https?:\/\//.test(url)) throw new Error('Γράψε τη διεύθυνση, π.χ. https://sf-kentro.onrender.com');
+  if (!/^https?:\/\//.test(url)) throw new Error('Γράψε τη διεύθυνση του κεντρικού PC (Ρυθμίσεις → Σύστημα → Από το κινητό).');
   if (!/^https:\/\//.test(url) && !/^http:\/\/(127\.0\.0\.1|localhost|192\.168\.|10\.)/.test(url)) throw new Error('Μόνο με https (εκτός από το τοπικό δίκτυο).');
   const name = os.hostname();
   const r = await fetch(url + '/api/worker/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name, caps: caps() }), signal: AbortSignal.timeout(60000) });

@@ -1,4 +1,4 @@
-// A day of the program inside the Render box: how fast does it answer, how much memory, what is it doing?
+// A day of the program on a constrained PC profile: response time, memory and activity.
 //   node watch.js <data folder> <seconds> [KEY=value …]      (root: uses box.sh; BOX=0 runs without limits)
 // Prints one line every few seconds: time, ping answer time (ms, or TIMEOUT), memory (MB), the running job.
 // At the end: the longest time without an answer, peak memory, restarts.
@@ -10,7 +10,7 @@ const [data, secs, ...kv] = process.argv.slice(2);
 const port = 17700 + Math.floor(Math.random() * 200);
 const extra = Object.fromEntries(kv.map((x) => x.split(/=(.*)/s).slice(0, 2)));
 const env = Object.assign({}, process.env, {
-  SFK_MODE: 'server', RENDER: 'true', PORT: String(port), RENDER_EXTERNAL_HOSTNAME: 'sf-kentro.onrender.com', SFK_KEEP_AWAKE: '0',
+  SFK_MODE: 'server', SFK_PORT: String(port),
   SFK_DATA: data, APPDATA: path.join(data, 'cfg'), SFK_ADMIN_USER: 'alex', SFK_ADMIN_PASSWORD: 'Kentro-Test-12345', SFK_SECRET_KEY: 'k'.repeat(40),
   NODE_OPTIONS: '--max-old-space-size=280', NODE_USE_ENV_PROXY: '1', NODE_EXTRA_CA_CERTS: '/root/.ccr/ca-bundle.crt', NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost',
 }, extra);

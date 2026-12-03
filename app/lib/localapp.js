@@ -1,5 +1,5 @@
 'use strict';
-// SF Κέντρο — the program on the shop's own PC (SF-Kentro.cmd, asked 28/11: «ένα αρχείο που θα ενημερώνεται μόνιμα,
+// SF Κέντρο — the program on the shop's own PC (asked 28/11: «ένα αρχείο που θα ενημερώνεται μόνιμα,
 // να μην κατεβάζω 15 αρχεία»). One file, one icon on the desktop:
 //   - the launcher (app/launcher/SF-Kentro.cmd) is kept in %LOCALAPPDATA%\SF-Kentro-Topiko with the icon «SF Kentro»
 //     on the desktop — put there by the program itself, also when it was started by the older SF-Kentro-Topiko.cmd;
@@ -12,7 +12,7 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');           // …\SF-Kentro-Topiko\app
 const HOME = path.dirname(ROOT);                   // …\SF-Kentro-Topiko
 const REPO = process.env.SFK_REPO || 'alexdimaras/Sf-Kentriko';
-const BRANCH = process.env.SFK_BRANCH || 'claude/friendly-sagan-bfjrkj';
+const BRANCH = process.env.SFK_BRANCH || 'local-first-no-render';
 const state = { checkedAt: null, latest: '', error: '', launcher: '', shortcut: '', newerSince: 0, usedAt: 0, postAt: 0, auto: '' };
 
 /** Started by the launcher that can update and start again (exit code 4). */

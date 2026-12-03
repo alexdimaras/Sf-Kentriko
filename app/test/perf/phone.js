@@ -1,6 +1,6 @@
 // The phone, for real (Playwright, iPhone 13): how fast does each screen show, is an approval instant, does the
 // program open at once when it is reopened — also while the cloud program is down or waking up?
-//   node phone.js <data folder> [BOX=1 to run the program inside the Render box]
+//   node phone.js <data folder> [BOX=1 to run the program with a 512 MB memory cap]
 const { chromium, devices } = require('playwright');
 const { spawn } = require('child_process');
 const path = require('path');

@@ -152,11 +152,11 @@ async function call(method, path, body, o) {
       const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const to = ac ? setTimeout(() => ac.abort(), method === 'GET' ? 45000 : 120000) : null;
       try { res = await fetch(path, Object.assign({}, opt, ac ? { signal: ac.signal } : {})); } catch (_) { netErr = true; res = undefined; } finally { if (to) clearTimeout(to); }
-      // (30/11) an answer that is not the program (the cloud suspended, an old link of the PC, the cloud's door): not
+      // An answer that is not the program (for example an expired tunnel link): not
       // «it is starting» — the connection is looked for again (public/js/conn.js) and this request says so at once
       if (MODE === 'server' && window.Conn && res && !res.ok && res.status !== 401 && res.status !== 423) {
         const peek = Conn.classify({ res: res.clone(), text: await res.clone().text().catch(() => ''), ms: 0 });
-        if (['suspended', 'tunnel', 'gateway', 'not_app'].includes(peek.kind)) { Conn.lost(peek.kind); throw new Error('Χάθηκε η σύνδεση με το πρόγραμμα — ψάχνω τη σωστή διεύθυνση (δες την μπάρα κάτω).'); }
+        if (['tunnel', 'not_app'].includes(peek.kind)) { Conn.lost(peek.kind); throw new Error('Χάθηκε η σύνδεση με το πρόγραμμα — ψάχνω τη σωστή διεύθυνση (δες την μπάρα κάτω).'); }
       }
       // 502/503/504 = the program is (re)starting: nothing was done yet, so trying again is safe
       const restarting = (netErr && method === 'GET') || (res && (res.status === 502 || res.status === 503 || (res.status === 504 && method === 'GET')));

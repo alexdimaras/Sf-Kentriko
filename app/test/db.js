@@ -85,7 +85,7 @@ const ok = (c, n, d) => { if (c) passes++; else fails++; console.log((c ? '  ok 
   }
   {
     // a «still working» sends only the few fields that change, merged into the row: the job's list of products is not
-    // sent again (28/11: whole jobs every 15″ used up Render's free outbound traffic) — and nothing of it is lost
+    // sent again (a small progress update avoids resending the full product list) — and nothing of it is lost
     const be = db.coordBackend(pool);
     const j = { id: 'bw-test-1', type: 'codes.web', status: 'assigned', priority: 0, auto: true, dedupKey: '', workerId: 'w1', workerName: 'PC', leaseUntil: Date.now() + 90000, attempts: 1, createdAt: new Date().toISOString(), payload: { items: Array.from({ length: 40 }, (_, i) => ({ k: 'sf:' + i, name: 'ΣΑΚΙΔΙΟ ' + 'X'.repeat(200) })) }, progress: { done: 0, total: 40, msg: 'x' }, log: [] };
     await be.save(j);

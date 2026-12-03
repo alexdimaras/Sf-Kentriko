@@ -1,4 +1,4 @@
-// How long does every screen's data take, inside the Render box (0.1 CPU, 512 MB)?
+// How long does each screen's data take on a constrained PC profile?
 //   node routes.js <data folder> [KEY=value …]      BOX=0 for no limits
 // Starts the program on the data, waits until it is ready, then calls every screen's requests three times and
 // tries one approval. Prints wall time (what the phone feels), server CPU (from the Server-Timing header) and size.
@@ -8,7 +8,7 @@ const app = path.join(__dirname, '..', '..');
 const [data, ...kv] = process.argv.slice(2);
 const port = 17400 + Math.floor(Math.random() * 200);
 const env = Object.assign({}, process.env, {
-  SFK_MODE: 'server', RENDER: 'true', PORT: String(port), RENDER_EXTERNAL_HOSTNAME: 'sf-kentro.onrender.com', SFK_KEEP_AWAKE: '0', SFK_NO_AUTOSYNC: '1',
+  SFK_MODE: 'server', SFK_PORT: String(port), SFK_NO_AUTOSYNC: '1',
   SFK_DATA: data, APPDATA: path.join(data, 'cfg'), SFK_ADMIN_USER: 'alex', SFK_ADMIN_PASSWORD: 'Kentro-Test-12345', SFK_SECRET_KEY: 'k'.repeat(40),
   NODE_OPTIONS: '--max-old-space-size=280',
 }, Object.fromEntries(kv.map((x) => x.split(/=(.*)/s).slice(0, 2))));

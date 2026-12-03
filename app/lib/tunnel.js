@@ -11,7 +11,7 @@
 //     σύνδεσμος γράφεται και η πόρτα του cloud ενημερώνεται ΑΜΕΣΩΣ (όχι σε 2′). Χωρίς internet: περιμένει, δεν
 //     ξαναξεκινά τίποτα άσκοπα. Ποτέ δύο εκκινήσεις μαζί· το πολύ μία ανά 2′.
 //   • Σταθερή διεύθυνση (named tunnel του καταστήματος, config\tunnel-host.txt + tunnel-token.txt): ο σύνδεσμος δεν
-//     αλλάζει ποτέ, δεν χρειάζεται το Render. Το κλειδί μένει στο PC (μεταβλητή TUNNEL_TOKEN του cloudflared, ποτέ
+//     αλλάζει ποτέ. Το κλειδί μένει στο PC (μεταβλητή TUNNEL_TOKEN του cloudflared, ποτέ
 //     σε γραμμή εντολής, ποτέ σε log).
 // Τίποτα του υπολογιστή δεν ανοίγει προς το internet πέρα από το πρόγραμμα που ήδη έβλεπε το κινητό (127.0.0.1:port).
 const fs = require('fs');
@@ -54,8 +54,6 @@ async function internet() { const r = await get(process.env.SFK_NET_CHECK_URL ||
 function setLink(u) {
   try { fs.writeFileSync(path.join(la().HOME, 'kinito.txt'), u); } catch (e) { state.error = 'kinito.txt: ' + e.message; }
   state.link = u;
-  // the cloud's door learns the new link NOW (not in up to 2′)
-  try { require('./gateway').beat(); } catch (_) { /* next beat */ }
 }
 function killAll() {
   return new Promise((resolve) => {
@@ -77,7 +75,11 @@ function spawnTunnel() {
     const env = Object.assign({}, process.env, named ? { TUNNEL_TOKEN: token } : {});
     let done = false;
     const finish = (u) => { if (!done) { done = true; resolve(u); } };
-    try { child = spawn(b, args, { env, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] }); } catch (e) { state.error = e.message; return finish(''); }
+    try {
+      // Test/dev wrappers can be JavaScript files on Windows, where spawn cannot execute a .js path directly.
+      const jsWrapper = process.platform === 'win32' && /\.c?js$/i.test(b);
+      child = spawn(jsWrapper ? process.execPath : b, jsWrapper ? [b, ...args] : args, { env, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    } catch (e) { state.error = e.message; return finish(''); }
     state.own = true; state.mode = named ? 'fixed' : 'quick';
     const logF = path.join(la().HOME, 'tunnel.log');
     let buf = '';
@@ -140,9 +142,8 @@ function start(p) {
   port = p;
   let lastSeen = la().phoneLink();
   const tick = async () => {
-    // the launcher wrote a new link (a new start): the door learns it at once
     const cur = la().phoneLink();
-    if (cur && cur !== lastSeen) { lastSeen = cur; try { require('./gateway').beat(); } catch (_) { /* next */ } }
+    if (cur && cur !== lastSeen) lastSeen = cur;
     await check().catch(() => {});
   };
   setTimeout(async () => {
@@ -151,6 +152,19 @@ function start(p) {
   }, 20000).unref();
   timer = setInterval(tick, CHECK_MS); timer.unref();
 }
-function stop() { stopping = true; if (timer) clearInterval(timer); timer = null; if (child) { try { child.kill(); } catch (_) { /* gone */ } } }
+function stop() {
+  stopping = true;
+  if (timer) clearInterval(timer);
+  timer = null;
+  const c = child;
+  if (!c) return Promise.resolve();
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => { if (done) return; done = true; if (child === c) child = null; resolve(); };
+    c.once('close', finish);
+    try { c.kill(); } catch (_) { /* gone */ finish(); }
+    setTimeout(finish, 2000).unref();
+  });
+}
 
 module.exports = { start, stop, check, probe, restart, view, state, _setPort: (p) => { port = p; } };

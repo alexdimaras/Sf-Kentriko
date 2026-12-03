@@ -1,7 +1,7 @@
 # SF Κέντρο — Project
 
 > Εφαρμογή back office για **specialforces.gr** και **stratiotikaeidi.gr**.
-> Έκδοση **1.6.0** · Node 22 · χωρίς paid AI · κοινός διακομιστής στο cloud (Render + Supabase) με υπολογιστές-βοηθούς, ή τοπικά σε ένα PC.
+> Έκδοση **1.6.0** · Node 22 · χωρίς paid AI · ενεργή αρχιτεκτονική PC-first: κύριο PC + Supabase + ιδιωτικό GitHub backup + Cloudflare Tunnel + workers από άλλα PC. Οι παλιές περιγραφές Render πιο κάτω είναι ιστορικό.
 > Τρέχουσα κατάσταση και γνωστά θέματα: **docs/STATE.md** · αποφάσεις: **docs/DECISIONS.md** · κίνδυνοι: **docs/BUGS.md** · τι κάνω όταν…: **docs/RUNBOOKS.md** · χάρτης για κάθε AI: **AGENTS.md**.
 
 ---
@@ -53,7 +53,15 @@
 
 ## 2. Αρχιτεκτονική
 
-**Δύο λειτουργίες, ίδιος κώδικας:**
+### Ενεργή αρχιτεκτονική PC-first (3/12/2026)
+- Το κύριο PC εκτελεί το `app/server.js`, UI, ουρά και τοπικές εργασίες. Εκκίνηση από `SF-Kentro.cmd` / `app/launcher/SF-Kentro.cmd`.
+- Supabase (`SFK_DATABASE_URL`) παραμένει η κοινή βάση. Η μετάβαση αλλάζει μόνο τον κώδικα· δεν εκτελείται migration ή εγγραφή δεδομένων Supabase.
+- Το ημερήσιο backup παραμένει σε ιδιωτικό GitHub repo. Ο launcher συλλέγει repo και token κρυφά, αποθηκεύει token DPAPI για τον τρέχοντα λογαριασμό Windows και περνά στο πρόγραμμα μόνο διαδρομή αρχείου.
+- Cloudflare Tunnel παραμένει για πρόσβαση κινητού. Οι άλλοι workers παίρνουν τη διεύθυνση του κύριου PC/Tunnel από την εγκατάσταση και δεν κάνουν fallback σε άλλη υπηρεσία.
+- Δεν υπάρχει ενεργό Render gateway/configuration. Δεν έγινε cloud deployment. Το `SF-Kentro-Cloud.cmd` έχει αποσυρθεί ως εκκινητής.
+- Οι υποενότητες της παλιάς αρχιτεκτονικής cloud και οι μετρήσεις Render παρακάτω κρατούνται μόνο ως ιστορικό/τεχνικό υπόβαθρο και δεν περιγράφουν τη λειτουργία που εγκαθίσταται σήμερα.
+
+**Παλαιότερες επιλογές ανάπτυξης (ιστορικό, δεν είναι ενεργές):**
 - **Τοπική** (προεπιλογή): όπως παρακάτω — ένα PC, `127.0.0.1`, token ανά εκκίνηση, PIN.
 - **Διακομιστή** (`SFK_MODE=server`, `SF-Kentro-Server.cmd` ή Docker): ακούει στο δίκτυο, χρήστες με κωδικό, sessions
   (cookie HttpOnly/SameSite=Strict + CSRF token), ρόλοι, ζωντανές ενημερώσεις (SSE `/api/events`) σε όλες τις οθόνες.
@@ -118,7 +126,7 @@
   αυτόματες (`auto`)· `cancel` απαντά αμέσως (`cancelling`) και κόβει τα αιτήματα (`job.signal` → `http.get({signal})`).
 - **Packaging:** φορητό zip = `runtime\node.exe` (Node 22) + `app\` (κώδικας + `node_modules`).
 
-### 2β. Υβριδική αρχιτεκτονική (1.6.0): Cloud Core + κοινή βάση + Local Workers
+### 2β. Ιστορική υβριδική αρχιτεκτονική (1.6.0, αντικαταστάθηκε 3/12/2026)
 
 ```
  κινητά / PC (browser) ──https──► Cloud Core (Render, server.js)  ◄──https, Bearer sfkw_…── Local Workers (PC μαγαζιών, worker.js)

@@ -195,7 +195,7 @@ async function makeBackend() {
     coord.setActiveCheck(null);
 
     const inst = require(APP + '/lib/installer');
-    const txt = inst.cmdText({ server: 'https://sf-kentro.onrender.com', code: 'ABCD-EF23', zip: 'https://github.com/a/b/archive/refs/heads/x.zip', until: '24/11' });
+    const txt = inst.cmdText({ server: 'https://kentro.specialforces.gr', code: 'ABCD-EF23', zip: 'https://github.com/a/b/archive/refs/heads/x.zip', until: '24/11' });
     ok(/set "CODE=ABCD-EF23"/.test(txt) && /worker\.js" ensure/.test(txt) && /SF-Kentro-Worker\.vbs/.test(txt) && /\r\n/.test(txt) && /STAMATIMENOS/.test(txt), 'installer: address + one-time code, «ensure» (no second pairing), starts with Windows, says it starts stopped');
     // (seen 24/11: run again on an installed computer, it did not download — the old worker stayed)
     ok(!/goto connect\r\n[\s\S]*Katevasma/.test(txt.split(':connect')[0].replace(/:nodl[\s\S]*/, '')) && !/if exist "%DEST%\\runtime\\node\.exe" if exist/.test(txt) && txt.indexOf('Invoke-WebRequest') < txt.indexOf(':connect'), 'installer: always downloads the current program, also over an older installation');

@@ -1,8 +1,8 @@
-// Like Render: small memory, empty disk at every start, data kept in (a fake) GitHub. node e2e.js <app> <mockA> <mockB>
+// Small-memory PC profile with an empty disk, data kept in a fake GitHub backup.
 const http = require('http'), fs = require('fs'), path = require('path'), os = require('os'), crypto = require('crypto');
 const { spawn } = require('child_process');
-// node render-sim.js <app folder> <site A url> <site B url>   (HEAP=280 TRACE=1 for the memory of each step)
-// Like Render's free plan: 512 MB, an EMPTY disk at every start, data kept in a fake GitHub; real or mock shops.
+// node pc-load-sim.js <app folder> <site A url> <site B url>   (HEAP=280 TRACE=1 for the memory of each step)
+// A 512 MB constrained PC profile, an EMPTY disk at every start, data kept in a fake GitHub; real or mock shops.
 const [app, mA, mB] = process.argv.slice(2);
 const gh = { file: null, commits: 0, blobs: new Map(), trees: new Map(), cm: new Map() };
 const ghSrv = http.createServer((req, res) => { const ch = []; req.on('data', (c) => ch.push(c)); req.on('end', () => {
@@ -17,7 +17,7 @@ const ghSrv = http.createServer((req, res) => { const ch = []; req.on('data', (c
 const port = 17900 + Math.floor(Math.random() * 50);
 function start(dataDir) {
   fs.rmSync(dataDir, { recursive: true, force: true }); fs.mkdirSync(dataDir, { recursive: true });
-  const c = spawn(process.execPath, ['--max-old-space-size=' + (process.env.HEAP || 360), path.join(app, 'server.js')], { env: Object.assign({}, process.env, { SFK_MODE: 'server', RENDER: 'true', PORT: String(port), RENDER_EXTERNAL_HOSTNAME: 'sf-kentro.onrender.com', SFK_SMALL: '1', SFK_DATA: dataDir, APPDATA: dataDir + '/cfg', SFK_NO_AUTOSYNC: '1', SFK_ADMIN_USER: 'alex', SFK_ADMIN_PASSWORD: 'Kentro-Test-12345', SFK_SECRET_KEY: 'k'.repeat(40), NODE_USE_ENV_PROXY: '1', NODE_EXTRA_CA_CERTS: '/root/.ccr/ca-bundle.crt', NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost', SFK_GITHUB_DATA: 'alexdimaras/sf-kentro-data', SFK_GITHUB_TOKEN: 't', SFK_GITHUB_API: 'http://127.0.0.1:' + ghSrv.address().port }), stdio: ['ignore', 'pipe', 'pipe'] });
+  const c = spawn(process.execPath, ['--max-old-space-size=' + (process.env.HEAP || 360), path.join(app, 'server.js')], { env: Object.assign({}, process.env, { SFK_MODE: 'server', SFK_PORT: String(port), SFK_SMALL: '1', SFK_DATA: dataDir, APPDATA: dataDir + '/cfg', SFK_NO_AUTOSYNC: '1', SFK_ADMIN_USER: 'alex', SFK_ADMIN_PASSWORD: 'Kentro-Test-12345', SFK_SECRET_KEY: 'k'.repeat(40), NODE_USE_ENV_PROXY: '1', NODE_EXTRA_CA_CERTS: '/root/.ccr/ca-bundle.crt', NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost', SFK_GITHUB_DATA: 'alexdimaras/sf-kentro-data', SFK_GITHUB_TOKEN: 't', SFK_GITHUB_API: 'http://127.0.0.1:' + ghSrv.address().port }), stdio: ['ignore', 'pipe', 'pipe'] });
   const st = { c, log: '', peak: 0, exit: null }; c.stdout.on('data', (b) => { st.log += b; }); c.stderr.on('data', (b) => { st.log += b; }); c.on('exit', (code, sig) => { st.exit = code + '/' + sig; });
   st.t = setInterval(() => { try { st.peak = Math.max(st.peak, Number((fs.readFileSync(`/proc/${c.pid}/status`, 'utf8').match(/VmRSS:\s+(\d+)/) || [])[1]) / 1024); } catch (_) { /* gone */ } }, 100);
   return st;
@@ -42,7 +42,7 @@ const login = async () => { const l = await fetch(B + '/api/login', { method: 'P
   const p1 = await (await fetch(B + '/api/products?site=sf&per=1', { headers: H })).json();
   console.log('   products on 1st machine:', p1.total, '| saved in GitHub:', gh.file ? (gh.file.length / 1e6).toFixed(1) + ' MB, commits ' + gh.commits : 'NOTHING');
   await new Promise((r) => { s1.c.on('exit', r); s1.c.kill('SIGTERM'); }); clearInterval(s1.t);
-  // Render restarts on an EMPTY disk
+  // The simulation restarts on an EMPTY disk.
   const s2 = start(path.join(os.tmpdir(), 'e2e-2')); await wait(s2);
   const st2 = await fetch(B + '/api/state', { headers: H });
   const p2 = await (await fetch(B + '/api/products?site=sf&per=1', { headers: H })).json().catch(() => ({}));

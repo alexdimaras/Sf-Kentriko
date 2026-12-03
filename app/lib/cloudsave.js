@@ -1,6 +1,6 @@
 'use strict';
-// Data that survives restarts on a free cloud host (Render's disk is wiped at every restart): the data folder is
-// kept in a PRIVATE GitHub repository of the shop, ONE COMPRESSED FILE PER DATA FILE (data/<name>.json.gz).
+// A daily backup of the data is kept in a PRIVATE GitHub repository of the shop, ONE COMPRESSED FILE PER DATA FILE
+// (data/<name>.json.gz). Supabase remains the live source of truth when it is configured.
 //  • a save sends only the files that changed since the last one (a decision: a few KB — not the 60 MB of products);
 //  • the results the screens need (checks, ready fixes) are saved too, so a restart loads them instead of
 //    calculating them again for minutes;
@@ -17,7 +17,12 @@ const { Readable } = require('stream');
 const store = require('./store');
 
 const REPO = String(process.env.SFK_GITHUB_DATA || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/+$/, '');
-const TOKEN = String(process.env.SFK_GITHUB_TOKEN || '').trim();
+const TOKEN = (() => {
+  if (String(process.env.SFK_GITHUB_TOKEN || '').trim()) return String(process.env.SFK_GITHUB_TOKEN).trim();
+  const file = String(process.env.SFK_GITHUB_TOKEN_FILE || '').trim();
+  if (!file) return '';
+  try { return require('./secrets').reveal(fs.readFileSync(file, 'utf8').trim()); } catch (e) { console.error('GitHub backup credentials could not be opened:', e.message); return ''; }
+})();
 const API = String(process.env.SFK_GITHUB_API || 'https://api.github.com').replace(/\/+$/, '');
 const BRANCH = String(process.env.SFK_GITHUB_BRANCH || 'main').trim();
 // a restore from a dated copy (SFK_RESTORE_FROM=backup-YYYY-MM-DD): read from there once; the saves keep going to BRANCH

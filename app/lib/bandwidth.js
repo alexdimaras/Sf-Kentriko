@@ -1,18 +1,15 @@
 'use strict';
-// SF Κέντρο — how much the cloud SENDS out (28/11: Render suspended the whole workspace after the 5 GB of free
-// outbound bandwidth of the month). Counted where it is sent: the answers to the screens and the computers (after
-// compression), the writes to the database, the daily copy to GitHub. An estimate (Render also counts its own
-// headers and encryption): shown as such, with a margin.
+// SF Κέντρο — estimated network traffic for diagnostics. Counted at the application layer: screens, workers,
+// database writes, and GitHub backups. It does not impose a service quota or delay backups.
 //
-// Over a share of the month's allowance the program saves on its own (economy): the big data files are written to the
-// database less often, the screens refresh more slowly, the GitHub copy waits — never a change of data, never a stop.
+// The counters remain available for diagnosis; PC-first mode has no monthly hosting allowance.
 const store = require('./store');
 
 const KEY = 'bandwidth'; // { months: { 'YYYY-MM': { total, by: { cat: bytes }, days: { 'DD': bytes } } } }
-const LIMIT = (Number(process.env.SFK_BANDWIDTH_GB) || 5) * 1073741824;
+const LIMIT = (Number(process.env.SFK_BANDWIDTH_GB) || 100000) * 1073741824;
 const ECONOMY_AT = 0.6;  // from 60% of the allowance: economy (more slowly, the same work)
 const STRICT_AT = 0.85;  // from 85%: only what must be sent (the GitHub copy waits for the next month)
-const OVERHEAD = 1.08;   // headers, TLS, retries: what is counted here is a little less than what Render counts
+const OVERHEAD = 1.08;   // allowance for protocol overhead
 
 let pending = {}, pendingTotal = 0, lastFlush = 0, cache = null;
 const month = (d) => (d || new Date()).toISOString().slice(0, 7);

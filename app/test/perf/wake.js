@@ -27,7 +27,7 @@ const start = () => { const c = spawn(process.execPath, ['--max-old-space-size=2
   const bar = await pg.evaluate(() => (document.querySelector('.wakebar') || {}).textContent || '');
   await pg.screenshot({ path: __dirname + '/wake-1.png' });
   console.log('while asleep the screen says:', JSON.stringify(bar));
-  srv = start(); // Render wakes it up
+  srv = start(); // The server starts
   await pg.waitForFunction(() => !document.querySelector('.wakebar') && document.querySelector('main .fx-card, main .panel, main .note'), null, { timeout: 180000 });
   console.log('back with the screen filled in', ((Date.now() - t) / 1000).toFixed(1), 's after coming back; errors on screen:', await pg.evaluate(() => [...document.querySelectorAll('main .note.crit')].map((e) => e.textContent).join(' | ') || 'none'));
   await pg.waitForTimeout(8000);

@@ -133,16 +133,12 @@ function loadKnown() { try { const o = JSON.parse(fs.readFileSync(KNOWN_FILE(), 
 function saveKnown() { try { const o = {}; for (const [k, v] of known) if (v && v.size >= 0) o[k] = v; fs.writeFileSync(KNOWN_FILE(), JSON.stringify(o)); } catch (_) { /* the next save tries again */ } }
 
 /** Write back what changed since the last time (nothing is sent when nothing changed). */
-// Big files are written less often (28/11: a few MB of «market» every 30″ during the research used up the free outbound
-// traffic of Render): ≥2 MB every 15′ (in economy 60′), ≥300 KB every 5′ (15′); the small ones as before. Everything
-// is written at once when the program stops (SIGTERM: a deploy, a restart) and on «save now».
+// Large files are paced to avoid repeated full uploads while research is running; small changes save immediately.
 const lastSent = new Map();
 let knownDirty = false;
 function due(f, size, force) {
   if (force) return true;
-  const bw = require('./bandwidth');
-  const eco = bw.economy(), strict = bw.strict();
-  const gap = size >= 2e6 ? (strict ? 180 : eco ? 60 : 15) * 60000 : size >= 3e5 ? (strict ? 60 : eco ? 15 : 5) * 60000 : 0;
+  const gap = size >= 2e6 ? 15 * 60000 : size >= 3e5 ? 5 * 60000 : 0;
   return !gap || Date.now() - (lastSent.get(f) || 0) >= gap;
 }
 function save(reason, opts) {
@@ -214,8 +210,6 @@ function start() {
       if (!state.backupAt) { const m = store.read('backup-meta', null); if (m && m.at) state.backupAt = m.at; }
       const last = state.backupAt ? new Date(state.backupAt).getTime() : 0;
       if (Date.now() - last < 23 * 36e5 || !restored) return;
-      // near the month's allowance of outbound traffic: the GitHub copy waits (the database keeps everything meanwhile)
-      if (require('./bandwidth').strict()) { try { require('./events').record({ severity: 'warn', service: 'backup', code: 'BACKUP_SKIPPED_BANDWIDTH', message: 'Το αντίγραφο στο GitHub περιμένει: η κίνηση του μήνα είναι κοντά στο όριο του Render (η βάση έχει όλα τα δεδομένα).' }); } catch (_) { /* log only */ } return; }
       gh.backupOnly();
       const r = await gh.save('ημερήσιο αντίγραφο');
       if (r && !r.error) { state.backupAt = new Date().toISOString(); require('./health').backupDone(state.backupAt); }

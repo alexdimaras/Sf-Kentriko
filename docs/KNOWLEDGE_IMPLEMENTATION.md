@@ -1,5 +1,7 @@
 # Κατανόηση καταλόγου, σύνδεση, PC πλήρους απόδοσης — αναφορά υλοποίησης (30/11/2026)
 
+> Ιστορική αναφορά. Η αρχιτεκτονική Render/gateway που περιγράφεται πιο κάτω αντικαταστάθηκε στις 3/12/2026 από το PC-first branch `local-first-no-render`.
+
 Master prompt «LOCAL PC-FIRST INTELLIGENCE» + διευκρίνιση «τα παραδείγματα δεν είναι λίστα» + addendum «σύνδεση &
 specialforces πρώτα». Καταστάσεις: **IMPLEMENTED** (κώδικας) · **TESTED** (τεστ πράσινα) · **MEASURED** (μετρήθηκε στον
 πραγματικό δημόσιο κατάλογο 9.897 sf + 7.412 st) · **VERIFIED ON REAL PC** (στο STUDIODESKTOP) · **BLOCKED** · **NOT YET**.

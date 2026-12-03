@@ -132,7 +132,7 @@ function web() {
     const chk = await post('/api/system/check');
     ok(chk.checked && chk.steps.some((x) => x.id === 'queue' && x.ok) && (process.env.COORD_PG
       ? chk.steps.some((x) => x.id === 'db' && x.ok && /γράφει και διαβάζει/.test(x.text)) && chk.steps.some((x) => x.id === 'save' && ['ok', 'unknown'].includes(x.state))
-      : chk.steps.some((x) => x.id === 'save' && x.state === 'warn' && /δίσκο/.test(x.text))), '«Έλεγχος όλων»: real checks — the queue answers; the database answers and writes (or: data only on the server\'s disk is said plainly, ΠΡΟΣΟΧΗ, not a green «ok»)', JSON.stringify(chk.steps));
+      : chk.steps.some((x) => x.id === 'save' && x.state === 'warn' && /Supabase|GitHub/.test(x.text))), '«Έλεγχος όλων»: real checks — the queue answers; missing Supabase/GitHub settings are plainly warned about (never a green «ok»)', JSON.stringify(chk.steps));
     ok(['ok', 'warn', 'crit', 'unknown'].includes(chk.level) && chk.items.every((x) => ['ok', 'warn', 'crit', 'unknown'].includes(x.level)), 'every line of «Σύστημα» has one of four levels: ΟΚ · ΠΡΟΣΟΧΗ · ΚΡΙΣΙΜΟ · ΑΓΝΩΣΤΟ', JSON.stringify(chk.items.map((x) => x.id + ':' + x.level)));
     // phase 2: the shared log and the bundle for an AI
     const bun = await get('/api/diagnostics/bundle');
@@ -227,6 +227,7 @@ function web() {
     ok(mk.rows.filter((r) => r.competitors.some((o) => o.shop === 'shop-a')).length === 5 && mk.rows.length === 6 && offers.length === 5 && offers.every((o) => o.match === 'exact') && others.every((n) => /GLOVE POUCH/.test(n)), 'every product has the competitor\'s offer, written by the cloud from the computer\'s result', JSON.stringify([mk.rows.length, offers.length, others]));
     const qj = (await get('/api/jobs')).find((x) => x.distributed && !/internet|codes/i.test(String(x.type || '') + ' ' + String(x.label || '')));
     ok(qj && qj.worker === os.hostname() && qj.status === 'completed', 'the job of the competitor was done by the computer (not by the cloud)', JSON.stringify(qj && [qj.worker, qj.status, qj.type, qj.label]));
+    await until(() => /εργασία .* παραδόθηκε/.test(r1.out()), 5000);
     ok(/εργασία .* παραδόθηκε/.test(r1.out()), 'the computer reports that it handed in the result');
 
     section('Έρευνα στο internet από τον υπολογιστή (κωδικός, EAN, φωτογραφίες)');

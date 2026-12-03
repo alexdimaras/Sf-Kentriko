@@ -21,7 +21,7 @@ a programmer: answers to them in Greek, simple, step by step.
   only from external proof (supplier, or the same code for the same variant in ≥2 independent shops).
 - Titles: CAPITALS, KIND BRAND MODEL [COLOUR], no code inside.
 - «The same product» only with proof (code / EAN, or brand + model + colour + quantity); a price action needs ≥2 shops.
-- Free only: Render free (0.1 CPU / 512 MB), Supabase free (500 MB), no paid AI. Secrets never in logs / chat / repo.
+- PC-first: the main PC runs the server and workers; Supabase is the shared database, GitHub is the off-PC backup, and Cloudflare Tunnel gives mobile access. Render is not part of the active architecture. No paid AI. Secrets never in logs / chat / repo.
 - An AI may propose code changes and run tests; it never changes the shops' data or prices by itself.
 
 ## Where things are
@@ -47,7 +47,7 @@ node app/test/bench/live-research.js    # live, on real shops (where the network
 ```
 
 ## How work is delivered
-- Branch `claude/friendly-sagan-bfjrkj`: **every push deploys to Render** (the owner chose this, 23/11).
+- Branch `local-first-no-render`: PC-first transition. Do not deploy to any cloud service. Pushes to this branch are code delivery only; never push the old Render-linked branch for this work.
 - Before a push: `npm test` green (and with `COORD_PG` for the database parts) and a phone-size screen check (Playwright).
 - Update `docs/BACKLOG.md` / `docs/STATE.md` / `docs/BUGS.md` when something closes or is found.
 - Never claim a thing works without a test or an observation; say plainly what was not checked.

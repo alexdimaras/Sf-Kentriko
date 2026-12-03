@@ -1,13 +1,21 @@
-# Κατάσταση (STATE) — ενημερώθηκε 30/11/2026
+# Κατάσταση (STATE) — ενημερώθηκε 3/12/2026
+
+## Ενεργή αρχιτεκτονική (3/12/2026)
+- Κύριο PC: εκτελεί το `app/server.js` και τις τοπικές εργασίες. Branch μετάβασης: `local-first-no-render`.
+- Supabase παραμένει η κοινή βάση δεδομένων. Δεν έγινε καμία σύνδεση/μεταβολή δεδομένων κατά τη μετάβαση.
+- Ιδιωτικό GitHub repo παραμένει το ημερήσιο αντίγραφο. Το token φυλάσσεται τοπικά κρυπτογραφημένο με DPAPI για τον τρέχοντα λογαριασμό Windows.
+- Cloudflare Tunnel παραμένει για πρόσβαση από κινητό. Οι workers από άλλα PC συνδέονται στη διεύθυνση του κύριου PC/Tunnel· δεν υπάρχει αυτόματη επιστροφή σε Render.
+- Αφαιρέθηκαν από τον κώδικα το Render gateway, η ρύθμιση Render και το `render.yaml`. Δεν έγινε deploy σε υπηρεσία cloud και δεν άλλαξαν τα sites.
+- Δεν έχει επιβεβαιωθεί ακόμη λειτουργία σε πραγματικό PC/κινητό ή απομακρυσμένο worker. Εκκρεμεί πλήρης εκτέλεση των tests παρακάτω.
 
 | | |
 |---|---|
 | Έκδοση εφαρμογής | 1.6.0 |
-| Branch | `claude/friendly-sagan-bfjrkj` (κάθε push = deploy στο Render) |
-| Worker (υπολογιστές) | rev `2026-12-03a` — ενημερώνεται μόνος του (και το μενού `SF-Kentro-Worker.cmd`) |
+| Branch | `local-first-no-render` (PC-first, χωρίς cloud deploy) |
+| Worker (υπολογιστές) | rev `2026-12-03b` — ενημερώνεται μόνος του (και το μενού `SF-Kentro-Worker.cmd`) |
 | CI | `.github/workflows/test.yml`: `npm test` + ουρά/workers/βάση σε PostgreSQL 16 |
-| Τεστ | run 98 · rules 179 · knowledge 56 · units 162 · brain 53 · images 21 · conn 29 · jobs 37 · integrity 46 · coord 85 · workers 55 · ai 104 · research 132 · variants 73 · db 13 (PG) |
-| Πώς βλέπω τι τρέχει | `https://sf-kentro.onrender.com/ping` → `sha`, `workerRev`, `ready`, `busy`, `step` |
+| Τεστ (3/12/2026, `npm test`) | Πράσινα: run 98 · rules 179 · knowledge 65 · units 161 · brain 68 · images 21 · conn 9 · jobs 38 · integrity 46 · coord 85 · workers 55 · ai 150 · research 178 · variants 75 · identity 48 · extai 52. `db`: 0 (δεν υπάρχει `COORD_PG`). Browser μέρος `conn`: παραλείφθηκε (δεν υπάρχει Playwright). |
+| Πώς βλέπω τι τρέχει | Στο κύριο PC: `http://127.0.0.1:17321/ping` → `sha`, `workerRev`, `ready`, `busy`, `step` |
 
 ## 3/12/2026 (β) — «Φορτώνει…» συνέχεια (B116)
 - Αιτία (πακέτο 10:38): 3 συνδέσεις στη βάση για όλα → ουρά. Τώρα 8 στο PC, 4 στο Render. MEASURED: οι οθόνες με τους

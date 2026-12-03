@@ -257,9 +257,8 @@ function sxView() { return { stat: JSON.parse(JSON.stringify(sx.stat)), dead: sx
 function apiEngines(cfg) {
   const c = cfg || {};
   const out = [];
-  // (the SearXNG of the shop's PC — 127.0.0.1 — is that computer's: the cloud never asks its own loopback for it)
-  const loop = (u) => /^https?:\/\/(127\.|localhost|\[::1\])/i.test(String(u || ''));
-  if (c.searxng && /^https?:\/\//.test(String(c.searxng.url || '')) && !(loop(c.searxng.url) && process.env.RENDER)) {
+  // SearXNG may run on this PC (127.0.0.1) or elsewhere on the trusted LAN.
+  if (c.searxng && /^https?:\/\//.test(String(c.searxng.url || ''))) {
     const base = String(c.searxng.url).replace(/\/+$/, '');
     out.push({ id: 'searxng', name: 'SearXNG', api: true, own: true, perDay: Number(c.searxng.perDay) || 0, url: (q) => `${base}/search?format=json&language=el&q=${encodeURIComponent(q)}${sxEnginesParam()}`, parse: (j) => {
       // (which engine inside SearXNG brought each result, and which did not answer: shown in Σύστημα — 28/11

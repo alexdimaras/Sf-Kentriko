@@ -1,6 +1,6 @@
 @echo off
-rem SF Kentro - o ypologistis tou magaziou doulevei gia to programma sto cloud (erevna timon, sto paraskinio).
-rem Den xreiazetai kodiko diaxeiristi ton Windows. Den grafei pote sta sites. Kanei mono ti douleia pou tou dinei to cloud.
+rem SF Kentro - o ypologistis syndeetai sto kyrio PC (erevna timon, sto paraskinio).
+rem Den xreiazetai kodiko diaxeiristi ton Windows. Den grafei pote sta sites. Kanei mono ti douleia pou tou dinei to kyrio PC.
 title SF Kentro - Ypologistis
 cd /d "%~dp0"
 chcp 65001 >nul
@@ -23,8 +23,8 @@ echo  2. Grapse edo ti dieythynsi kai ton kodiko pou deixnei.
 echo.
 set "ADDR="
 set "CODE="
-set /p ADDR=  Dieythynsi (p.x. https://sf-kentro.onrender.com): 
-set /p CODE=  Kodikos (p.x. ABCD-2345): 
+set /p ADDR=  Dieythynsi (p.x. http://ONOMA-I-IP-TOU-KYRIOU-PC:17321 i Cloudflare Tunnel):
+set /p CODE=  Kodikos (p.x. ABCD-2345):
 "%NODE%" "%~dp0app\worker.js" pair "%ADDR%" "%CODE%"
 if errorlevel 1 (
   echo.

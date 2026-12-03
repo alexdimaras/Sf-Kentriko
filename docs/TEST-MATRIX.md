@@ -66,4 +66,6 @@
 | Εικόνες για AI όρασης: WebP/GIF/AVIF/PNG διαφάνεια/EXIF, σπασμένα, μεγάλα, HTML αντί εικόνας, μνήμη, όρια | `test/images.js` |
 | ΔΙΟΠΤΡΑ = ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ (και ανάποδα), μάθηση από αλλαγές τίτλων με το χέρι → κανόνας | `test/knowledge.js` |
 | Ουρά: συνεχές γέμισμα, «Έρευνα τώρα» βγάζει το προϊόν από ομάδα που περιμένει, παράδοση cloud → PC | `test/coord.js` · `test/workers.js` |
-| Σύνδεση: ενεργό, αναστολή Render, πόρτα, παλιός σύνδεσμος, εκκίνηση, χωρίς internet, ταυτόχρονα, επανεκκίνηση, επόπτης συνδέσμου | `test/conn.js` (Chromium· στο CI με SFK_REQUIRE_BROWSER=1) |
+| Σύνδεση PC/Tunnel: app health, παλιός σύνδεσμος, restart, χωρίς internet, browser reconnect | `test/conn.js` (browser μέρος παραλείπεται αν λείπει Playwright) |
+| Worker άλλου PC: σύζευξη, κοινή ουρά, παράδοση εργασίας, χωρίς cloud fallback | `test/workers.js`, `test/coord.js` |
+| Supabase/GitHub: προειδοποίηση όταν λείπουν ρυθμίσεις, προστατευμένα μυστικά και backup | `test/workers.js`, `test/units.js`, `test/db.js` (με `COORD_PG`) |

@@ -53,7 +53,7 @@ async function probeDb(pool) {
 /** The program's own saving to the database (or GitHub): last success, conflicts, a blocked start. */
 function probeSave(saveStatus) {
   const c = saveStatus || {};
-  if (!c.enabled) return set('save', 'warn', 'Τα δεδομένα μένουν μόνο στον δίσκο του διακομιστή (στο δωρεάν Render χάνονται σε κάθε επανεκκίνηση).');
+  if (!c.enabled) return set('save', 'warn', 'Δεν είναι ενεργή η αποθήκευση σε Supabase ή GitHub· έλεγξε τις ρυθμίσεις του κεντρικού PC.');
   if (c.blocked) return set('save', 'crit', 'Η αποθήκευση είναι σταματημένη: ' + (c.error || 'τα δεδομένα δεν διαβάστηκαν στην εκκίνηση'));
   if ((c.conflicts || []).length) return set('save', 'crit', `Δεν γράφτηκαν ${c.conflicts.length} αρχεία (τα άλλαξε κάποιος άλλος στο μεταξύ): ${c.conflicts.slice(0, 3).join(', ')}.`);
   if (c.error) return set('save', 'crit', c.error);

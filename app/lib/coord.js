@@ -262,7 +262,7 @@ function setAliveCheck(fn) { aliveCheck = typeof fn === 'function' ? fn : null; 
 // a computer that says its runner still works on the job, while its «still working» does not arrive (a slow answer of
 // the cloud, a request that hangs): the job waits up to 10 minutes since its last «still working», not 90 seconds
 const ALIVE_GRACE_MS = Number(process.env.SFK_ALIVE_GRACE_MS) || 10 * 60000;
-// A restart of the program (every deploy on Render): the computers could not reach us meanwhile — no «still working»,
+// A restart of the central PC: the computers could not reach it meanwhile — no «still working»,
 // no result delivered. A job that was running when this program started gets ONE more lease of this length, counted
 // from the start, instead of being taken away at the first sweep (24/11: LEASE_EXPIRED / JOB_FAILED after deploys).
 const RESTART_GRACE_MS = Number(process.env.SFK_RESTART_GRACE_MS) || 3 * 60000;
