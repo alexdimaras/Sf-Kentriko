@@ -385,9 +385,10 @@ function supplierSite() {
   const st2 = await fetch(`http://127.0.0.1:${p2}/api/state`, { headers: { Cookie: s1.cookie, 'X-SFK': s1.csrf } });
   ok(st2.status === 200, 'after the restart the phone is still signed in (sessions restored)', String(st2.status));
   ok(st2.status === 200 && (await st2.json()).settings.minShops === 5, 'after the restart on an empty disk every change is back');
+  const changedAfterRestart = await setting(p2, s1, { minShops: 6 }); // deterministic local edit: exercise the changed-file path after restore
   const sent2 = ghState.blobPosts;
   const afterRestartSave = await cloudSave(p2, s1);
-  ok(afterRestartSave.saved && afterRestartSave.sent < afterRestartSave.files && ghState.blobPosts - sent2 === afterRestartSave.sent, 'after restart only locally changed files are resent, not the whole backup', JSON.stringify({ result: afterRestartSave, newBlobs: ghState.blobPosts - sent2 }));
+  ok(changedAfterRestart.status === 200 && afterRestartSave.saved && afterRestartSave.sent >= 1 && afterRestartSave.sent < afterRestartSave.files && ghState.blobPosts - sent2 === afterRestartSave.sent, 'after restart only the locally changed file is resent, not the whole backup', JSON.stringify({ result: afterRestartSave, newBlobs: ghState.blobPosts - sent2 }));
   // a session taken away stays away, even when the machine is cut off right after (no save on the way out)
   const sB = await loginTo(`http://127.0.0.1:${p2}`);
   await cloudSave(p2, s1); // the cloud now knows this device

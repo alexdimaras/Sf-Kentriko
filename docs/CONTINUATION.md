@@ -30,6 +30,7 @@ Ollama ή GitHub, ούτε αλλαγή δεδομένων / τιμών / ρυθ
 - `app/test/ai.js` και `app/test/rules.js`: regression tests επιβεβαιώνουν ότι HTTP 404 εικόνας γίνεται `image_gone`, δεν γίνεται `modelError`/AI failure, και η URL αφαιρείται από τις προτάσεις φωτογραφιών.
 - Lease behavior: `app/test/coord.js` καλύπτει ληγμένο lease, επανάθεση, απόρριψη καθυστερημένου αποτελέσματος και προστασία από διπλή εκτέλεση. Τα tests workers καλύπτουν επίσης επανεκκίνηση και παράδοση εργασίας.
 - Backup: τα tests `units`, `workers` και `db` ελέγχουν αντίγραφο που ανοίγει/διαβάζεται και διαδρομές restore. Αυτό είναι mock/local evidence· δεν ελέγχθηκε online GitHub backup από το PC.
+- Το πρώτο GitHub CI (`afd551b`) βρήκε εύθραυστη προσδοκία στο backup test: μετά την επαναφορά δεν υπήρχε τοπική αλλαγή, άρα σωστά επιστράφηκε `same`. Το test τώρα κάνει ρητή αλλαγή ρύθμισης μετά το restart και επιβεβαιώνει ότι ανεβαίνει μόνο το αλλαγμένο αρχείο· `node test/run.js` πέρασε 98/98.
 - Πλήρες `npm test`: πράσινο (run 98, rules 180, knowledge 65, units 161, brain 68, images 21, conn 9, jobs 38, integrity 46, coord 85, workers 55, ai 150, research 178, variants 75, identity 48, extai 52). `db` παραλείφθηκε χωρίς `COORD_PG`; browser scenarios παραλείφθηκαν χωρίς Playwright/Chromium.
 - Δεν υπάρχει αξιόπιστη μέτρηση «πριν/μετά» για τα live συμπτώματα, επειδή δεν άλλαξε η ενεργή εγκατάσταση και δεν έγινε σύνδεση στα συστήματα του χρήστη.
 
