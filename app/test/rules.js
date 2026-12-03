@@ -348,6 +348,13 @@ function shop() {
         const PC = require(APP + '/lib/photocheck');
         const ph = (im2.photos || [])[0];
         ok(ph && ph.category === 'right' && ph.src && /EAN/.test(ph.why), 'every proposed photo says its category, why and its source', JSON.stringify(ph));
+      if (ph) {
+        store.write(PC.VKEY, { items: { ['sf:15|' + ph.u]: { model: 'gemma3:4b', error: 'image_gone' } } });
+        fixes.invalidate();
+        const gone = fixes.compute().items.find((c) => c.pid === 15 && c.field === 'images');
+        ok(!gone || !gone.to.includes(ph.u), 'a candidate returning 404 in the vision check is removed from image proposals', JSON.stringify(gone && gone.to));
+        store.write(PC.VKEY, { items: {} }); fixes.invalidate();
+      }
         const smp = PC.sample(10);
         ok(smp.rows.some((r) => r.k === 'sf:15' && r.url === ph.u && r.category === 'right'), 'the photo sample: the proposed photos one by one, with what the program said');
         PC.check({ k: 'sf:15', url: ph.u, category: 'other_colour', sample: true, prog: 'right' }, 'alex');

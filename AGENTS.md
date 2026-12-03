@@ -16,13 +16,14 @@ a programmer: answers to them in Greek, simple, step by step.
 
 ## Rules that never change (summary — the full text is in CLAUDE.md)
 - The program **never writes to the shops**: it makes CSV files the owner imports in WooCommerce.
-- **Nothing changes without approval** (Διορθώσεις → Έγκριση); every proposal shows before / after, why, source, how sure.
+- **Product data changes require owner approval** (Διορθώσεις → Έγκριση); every proposal shows before / after, why, source, how sure. Normal software, test, and documentation work does not need separate approval.
 - **No made-up codes** (never parent code + size, never a «cleaned» junk code, never a brand as a code); a code / EAN
   only from external proof (supplier, or the same code for the same variant in ≥2 independent shops).
 - Titles: CAPITALS, KIND BRAND MODEL [COLOUR], no code inside.
 - «The same product» only with proof (code / EAN, or brand + model + colour + quantity); a price action needs ≥2 shops.
 - PC-first: the main PC runs the server and workers; Supabase is the shared database, GitHub is the off-PC backup, and Cloudflare Tunnel gives mobile access. Render is not part of the active architecture. No paid AI. Secrets never in logs / chat / repo.
 - An AI may propose code changes and run tests; it never changes the shops' data or prices by itself.
+- Git delivery: active branch is `local-first-no-render`; autonomous commits and pushes to `origin/local-first-no-render` are allowed after appropriate checks. Never push to `main` or `claude/friendly-sagan-bfjrkj`, never merge PR #1, and never deploy to Render or another cloud service. A branch push is for source delivery and GitHub Actions CI only.
 
 ## Where things are
 | Part | Files |
@@ -48,7 +49,8 @@ node app/test/bench/live-research.js    # live, on real shops (where the network
 
 ## How work is delivered
 - Branch `local-first-no-render`: PC-first transition. Do not deploy to any cloud service. Pushes to this branch are code delivery only; never push the old Render-linked branch for this work.
-- Before a push: `npm test` green (and with `COORD_PG` for the database parts) and a phone-size screen check (Playwright).
+- Before a push: `npm test` green, `git diff --check`, and a check for secrets/unrelated files. Run the PostgreSQL and phone-size Playwright checks locally when available. If they are unavailable locally, state that clearly, push only to `origin/local-first-no-render`, and wait for the full GitHub Actions workflow before calling the work complete.
+- Source, test, and documentation changes need no separate owner approval. Approval is required for commercial product data, prices, or decisions. A push to the active branch runs GitHub Actions; it never authorizes or triggers a cloud deployment.
 - Update `docs/BACKLOG.md` / `docs/STATE.md` / `docs/BUGS.md` when something closes or is found.
 - Never claim a thing works without a test or an observation; say plainly what was not checked.
 - Any change to code the computers run (`app/worker.js`, `app/lib/*` used by jobs, `SF-Kentro-Worker.cmd`) → raise `app/lib/workerrev.js`, or the computers never take it. A new KIND of file in the update pack must be served only to workers that know it (`selfupdate.build(appDir, { forRev })`) — an older worker refuses the whole pack.
