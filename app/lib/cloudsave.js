@@ -65,7 +65,17 @@ async function gh(method, p, body, accept) {
   return denied(r);
 }
 function tmpFile() { return path.join(os.tmpdir(), `sfk-cloud-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.gz`); }
-function statOf(f) { try { const s = fs.statSync(path.join(store.dir(), f)); return { size: s.size, mtimeMs: s.mtimeMs }; } catch (_) { return null; } }
+async function statOf(f) { try { const s = await fs.promises.stat(path.join(store.dir(), f)); return { size: s.size, mtimeMs: s.mtimeMs }; } catch (_) { return null; } }
+/** Hash a data file without reading its full contents synchronously into the server's event loop. */
+function hashFile(file) {
+  return new Promise((resolve, reject) => {
+    const hash = require('crypto').createHash('sha256');
+    const input = fs.createReadStream(file);
+    input.on('error', reject);
+    input.on('data', (chunk) => hash.update(chunk));
+    input.on('end', () => resolve(hash.digest('hex')));
+  });
+}
 
 // ---------- at start: the data saved last time ----------
 /** At start, before anything else: the data saved last time (nothing when this is the first start). */
@@ -117,7 +127,7 @@ async function restoreOnce() {
       if (!r.ok) throw new Error(`GitHub: δεν διαβάστηκε το ${name} (${r.status}).`);
       const target = path.join(store.dir(), name), tmp = target + '.cloud-' + process.pid;
       try { await pipeline(Readable.fromWeb(r.body), zlib.createGunzip(), fs.createWriteStream(tmp)); fs.renameSync(tmp, target); } catch (err) { try { fs.unlinkSync(tmp); } catch (_) { /* none */ } throw new Error(`GitHub: το ${name} δεν διαβάστηκε ολόκληρο (${err.message}).`); }
-      const st = statOf(name);
+      const st = await statOf(name);
       known.set(name, { sha: e.sha, gz: e.size || 0, size: st.size, mtimeMs: st.mtimeMs });
       size += e.size || 0;
     }
@@ -182,7 +192,7 @@ async function sendPart(name) {
   const tmp = tmpFile();
   try {
     // big files a little lighter on the processor (a small cloud machine has a tenth of one)
-    const big = (statOf(name) || { size: 0 }).size > 4e6;
+    const big = ((await statOf(name)) || { size: 0 }).size > 4e6;
     await pipeline(fs.createReadStream(path.join(store.dir(), name)), zlib.createGzip({ level: big ? 4 : 6 }), fs.createWriteStream(tmp));
     const gz = fs.statSync(tmp).size;
     const r = await sendFile('POST', `/repos/${REPO}/git/blobs`, '{"encoding":"base64","content":"', tmp, '"}');
@@ -206,7 +216,7 @@ function save(reason) {
     const now = new Map(); // what the repository will hold after this save
     const send = [];
     for (const f of names) {
-      const st = statOf(f);
+      const st = await statOf(f);
       if (!st || !st.size) continue;
       const k = known.get(f);
       if (k && k.size === st.size && k.mtimeMs === st.mtimeMs) now.set(f, k); else send.push([f, st]);
@@ -217,7 +227,7 @@ function save(reason) {
     const memoNew = {};
     let uploaded = 0; // (only what was really sent: a file whose content did not change is not)
     for (const [f, st] of send) {
-      const h = require('crypto').createHash('sha256').update(fs.readFileSync(path.join(store.dir(), f))).digest('hex');
+      const h = await hashFile(path.join(store.dir(), f));
       if (memo[f] && memo[f].h === h && memo[f].sha) { now.set(f, { sha: memo[f].sha, gz: memo[f].gz || 0, size: st.size, mtimeMs: st.mtimeMs }); memoNew[f] = memo[f]; continue; }
       let r = await sendPart(f);
       if (r.empty) {
@@ -312,4 +322,4 @@ function keepOf(days) {
   return keep;
 }
 
-module.exports = { RESTORE_FROM, restoreFrom, keepOf, restore, save, start, status, backupOnly, FILE, DIR, KEEP };
+module.exports = { RESTORE_FROM, restoreFrom, keepOf, restore, save, start, status, backupOnly, FILE, DIR, KEEP, hashFile };

@@ -111,6 +111,27 @@ function shop() {
   section('Τίτλοι: σπασμένοι χαρακτήρες και «είδος πρώτο» με απόδειξη');
   const all = fixes.compute().items;
   const one = (pid, field) => all.find((c) => c.site === 'sf' && c.pid === pid && c.field === field);
+  {
+    const cat = all.find((c) => c.site === 'sf' && c.field === 'cats' && c.to && Number(c.to.id) > 0);
+    if (cat) {
+      const before = store.read('fixes', {});
+      const decision = { status: 'approved', hash: 'older-evidence-hash', tv: cat.to.path, raw: { id: cat.to.id, path: cat.to.path }, at: new Date().toISOString(), by: 'test' };
+      store.write('fixes', Object.assign({}, before, { [cat.id]: decision })); fixes.invalidate();
+      const same = fixes.compute().items.find((c) => c.id === cat.id);
+      ok(same && same.status === 'approved' && !same.prior, 'a changed category source with the same category id retains approval and is not reported as a contradiction', JSON.stringify(same && { status: same.status, prior: same.prior }));
+      let exported = null, exportError = '';
+      try { exported = fixes.exportFile('sf', 'test-category'); } catch (e) { exportError = e.message; }
+      ok(!!exported && /Categories/.test(exported.csv) && exported.csv.includes(cat.to.path.split(' › ').slice(-1)[0]), 'the unchanged approved category still produces a WooCommerce CSV category value', exportError || (exported && exported.csv.slice(0, 200)));
+      store.write('fixes', Object.assign({}, before, { [cat.id]: Object.assign({}, decision, { status: 'exported', exportedAt: new Date().toISOString() }) })); fixes.invalidate();
+      const afterReload = fixes.compute().items.find((c) => c.id === cat.id);
+      ok(afterReload && afterReload.status === 'exported' && !afterReload.prior, 'the same category decision survives recomputation/restart state without a false contradiction', JSON.stringify(afterReload && { status: afterReload.status, prior: afterReload.prior }));
+      const other = CATS.find((x) => x.id !== Number(cat.to.id));
+      store.write('fixes', Object.assign({}, before, { [cat.id]: Object.assign({}, decision, { raw: { id: other.id, path: other.name } }) })); fixes.invalidate();
+      const changed = fixes.compute().items.find((c) => c.id === cat.id);
+      ok(changed && changed.status === 'pending' && changed.prior && changed.prior.status === 'approved', 'a genuinely different category remains a pending contradiction against the earlier approval', JSON.stringify(changed && { status: changed.status, prior: changed.prior && changed.prior.tv }));
+      store.write('fixes', before); fixes.invalidate();
+    } else ok(false, 'category proposal fixture exists to exercise same and changed prior decisions');
+  }
   const broken = checks.cached().checks.find((c) => c.id === 'sf-broken');
   ok(broken && broken.items.length === 1 && broken.items[0].id === 267335, 'check «Τίτλοι με σπασμένους χαρακτήρες» finds the Hamp;N title and nothing else', broken ? broken.items.map((i) => i.name).join(' | ') : 'no check');
   ok(one(267335, 'name') && one(267335, 'name').to === 'ΒΟΛΙΔΕΣ H&N SILVER POINT 4.5MM (400PCS)' && one(267335, 'name').level === 'high', 'ready fix: ΒΟΛΙΔΕΣ H&N SILVER POINT… (sure)', one(267335, 'name') && one(267335, 'name').to);

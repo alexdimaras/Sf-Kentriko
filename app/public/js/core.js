@@ -569,7 +569,10 @@ async function saveNow() {
     if (!r.enabled) toast('✓ Αποθηκευμένα (σε αυτόν τον υπολογιστή).');
     else if (r.ok) toast(`✓ Αποθηκεύτηκαν όλα ${r.where === 'βάση δεδομένων' ? 'στη βάση δεδομένων' : 'στο GitHub'}` + (r.savedAt ? ' · ' + new Date(r.savedAt).toLocaleTimeString('el-GR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '') + '.');
     else toast('Δεν αποθηκεύτηκε: ' + (r.error || 'άγνωστο σφάλμα') + '. Τα δεδομένα μένουν στον διακομιστή· ξαναδοκιμάζει μόνο του.', { err: true, ms: 9000 });
-  } catch (e) { fail(e); }
+  } catch (e) {
+    saveSt = Object.assign({}, saveSt || {}, { error: e && e.message ? e.message : 'Η αποθήκευση δεν επιβεβαιώθηκε.', pending: true });
+    fail(e);
+  }
   saveBusy = false; drawSave(true);
 }
 function startSaveSign() {

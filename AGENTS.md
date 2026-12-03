@@ -54,3 +54,8 @@ node app/test/bench/live-research.js    # live, on real shops (where the network
 - Update `docs/BACKLOG.md` / `docs/STATE.md` / `docs/BUGS.md` when something closes or is found.
 - Never claim a thing works without a test or an observation; say plainly what was not checked.
 - Any change to code the computers run (`app/worker.js`, `app/lib/*` used by jobs, `SF-Kentro-Worker.cmd`) → raise `app/lib/workerrev.js`, or the computers never take it. A new KIND of file in the update pack must be served only to workers that know it (`selfupdate.build(appDir, { forRev })`) — an older worker refuses the whole pack.
+
+## Autonomous engineering policy (3/12/2026)
+- The active branch remains `local-first-no-render`. Code, tests, benchmarks, and documentation may change without separate approval; commits and pushes are allowed only to `origin/local-first-no-render`, after checks. No cloud deployment.
+- Owner approval is for commercial product data, prices, and product decisions, not ordinary software development. Never write to either WooCommerce shop or production data as part of tests.
+- Report evidence as TESTED, MEASURED, VERIFIED (real PC/service), or UNVERIFIED. Synthetic tests are not live performance measurements.

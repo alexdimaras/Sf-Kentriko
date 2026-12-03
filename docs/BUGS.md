@@ -1,5 +1,12 @@
 # Γνωστά σφάλματα και κίνδυνοι (BUGS) — ενημερώθηκε 3/12/2026
 
+## Νέα διάγνωση (3/12/2026, master engineering)
+- TESTED fix: στο `app/lib/cloudsave.js` ο υπολογισμός hash διαβάζει πλέον αρχεία μέσω stream και το `app/lib/pgsave.js` χρησιμοποιεί async `stat/readFile` στο save path. Regression test `app/test/cloudsave.js`; πλήρη suite rerun σε εξέλιξη. Δεν υπάρχει ακόμη live latency measurement.
+- TESTED fix pending full-suite confirmation: `app/lib/fixes.js` δεν αναφέρει ψεύτικη αντίφαση όταν το hash/πηγή της κατηγορίας αλλάξει αλλά η category ID είναι ίδια. Το `app/test/rules.js` καλύπτει ίδια και διαφορετική category ID. Δεν καλύφθηκε ακόμη όλη η requested matrix (restart, duplicate decisions, DB write failure).
+- Ανοιχτό P1: το σύμπτωμα «Save παγώνει το UI» δεν αναπαράχθηκε εδώ σε πραγματικό PC/Supabase. Εντοπίστηκαν και αφαιρούνται blocking file reads στο save path· πιθανότατη αιτία κώδικα, αλλά επιπτώσεις/latency στο PC UNVERIFIED.
+- Ανοιχτό P1: η αναφορά κατηγορίας που είναι ίδια αλλά δεν έχει εφαρμοστεί απαιτεί end-to-end αναπαραγωγή με CSV/export και catalog refresh. Δεν άλλαξαν εμπορικά δεδομένα.
+- Ανοιχτό P2: τιμές / External AI / dynamic throughput χρειάζονται πραγματικές μετρήσεις. Η τιμολογιακή ουρά ανά κατάστημα έχει checkpoint/partial merge στα tests· δεν αποδείχθηκε γενικό stall. External AI είναι επίτηδες clipboard flow· δεν υπάρχουν live provider credentials και δεν προστέθηκε paid API.
+
 Σοβαρότητα: P1 (λάθος απόφαση / απώλεια) · P2 (ελλιπές / παραπλανητικό) · P3 (μικρό). Κατάσταση: ανοιχτό · διορθώθηκε (commit).
 
 | # | Σοβ. | Τι | Απόδειξη | Κατάσταση |

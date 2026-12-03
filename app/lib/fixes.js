@@ -1250,6 +1250,9 @@ function compute() {
       if (c0.ign && c0.ign.some((id) => ignored(id, key))) continue;
       const c = Object.assign({}, c0);
       const d = dec[c.id];
+      // The evidence/source hash can change while the proposed category stays identical. Compare the stored semantic
+      // category value so a new source for the same category does not become a false contradiction.
+      const sameValue = d && d.hash !== c.hash && sameDecisionValue(c, d);
       c.status = 'pending';
       // (29/11 master §3.4) the state of a decision, told apart:
       //   valid    — decided, and the proposal is still the same one
@@ -1258,10 +1261,10 @@ function compute() {
       if (d && d.edited !== undefined && d.hash !== c.hash && ['approved', 'exported'].includes(d.status) && d.ack !== c.hash) {
         c.review = { at: d.at, by: d.by || '', to: c0.to, why: c0.why, source: c0.source || null, confidence: c0.confidence || 0, level: c0.level };
       }
-      if (d && d.hash !== c.hash && d.edited === undefined && ['approved', 'exported', 'rejected'].includes(d.status)) {
+      if (d && d.hash !== c.hash && !sameValue && d.edited === undefined && ['approved', 'exported', 'rejected'].includes(d.status)) {
         c.prior = { status: d.status, at: d.at, by: d.by || '', tv: d.tv !== undefined ? d.tv : c.field === 'images' && Array.isArray(d.to) ? require('./decisionlog').short(d.to) : undefined, raw: d.raw !== undefined ? d.raw : c.field === 'images' && Array.isArray(d.to) ? d.to : undefined, exportedAt: d.exportedAt || null };
       }
-      if (d && (d.hash === c.hash || d.edited !== undefined)) {
+      if (d && (d.hash === c.hash || d.edited !== undefined || sameValue)) {
         c.status = d.status; c.at = d.at; c.by = d.by || '';
         if (d.why) c.why0 = d.why;
         if (d.edited !== undefined) { c.edited = true; c.to = d.edited; }
@@ -1312,6 +1315,16 @@ function compute() {
   }
   memo = { at: P.at, items: out, cacheAt: P.cacheAt, P, rev: P.rev, dv, iv };
   return memo;
+}
+function sameDecisionValue(c, d) {
+  if (!c || !d || c.field !== 'cats' || d.edited !== undefined) return false;
+  const prior = d.raw !== undefined ? d.raw : d.to;
+  const current = c.to;
+  if (!prior || !current || typeof prior !== 'object' || typeof current !== 'object') return false;
+  if (Number(prior.id) > 0 && Number(current.id) > 0) return Number(prior.id) === Number(current.id);
+  const foldPath = (x) => U.foldKey(String(x && x.path || '')).replace(/[›>\\/]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const a = foldPath(prior), b = foldPath(current);
+  return !!a && a === b;
 }
 /** Was this site's catalog read again (15 minutes or more) after that moment? */
 function syncedAfter(site, iso) {

@@ -23,7 +23,7 @@ const state = { enabled: !!URL_, where: 'βάση δεδομένων', loadedAt:
 const known = new Map(); // 'name.json' → { version, size, mtimeMs }
 let pool = null, restored = false, saving = null, changes = 0;
 
-function statOf(f) { try { const s = fs.statSync(path.join(store.dir(), f)); return { size: s.size, mtimeMs: s.mtimeMs }; } catch (_) { return null; } }
+async function statOf(f) { try { const s = await fs.promises.stat(path.join(store.dir(), f)); return { size: s.size, mtimeMs: s.mtimeMs }; } catch (_) { return null; } }
 const keepNames = () => { let extra = []; try { extra = fs.readdirSync(store.dir()).filter((f) => f.endsWith('.json') && COMP.test(f.slice(0, -5))).map((f) => f.slice(0, -5)); } catch (_) { /* none */ } return KEEP.concat(extra); };
 
 async function getPool() { if (!pool) pool = await db.connect(URL_); return pool; }
@@ -83,7 +83,7 @@ async function restoreOnce(o) {
   state.restoring = { done: 0, of: list.length };
   for (const d of list) {
     state.restoring.done = n++;
-    const was = pk[d.name], st0 = statOf(d.name);
+    const was = pk[d.name], st0 = await statOf(d.name);
     if (keepAfter && st0 && st0.mtimeMs >= keepAfter) { known.set(d.name, { version: d.version, size: -1, mtimeMs: -1 }); skipped++; continue; }
     // (2/12 «κάνει ώρα όταν ανοίγω») the first start after this change has no «.pg-known» yet: a local file of exactly the
     // size the database keeps for it is the same file (saved / brought here before) — not brought again
@@ -100,7 +100,7 @@ async function restoreOnce(o) {
     if (!r) continue;
     const target = path.join(store.dir(), d.name), tmp = target + '.db-' + process.pid;
     fs.writeFileSync(tmp, r.buf); fs.renameSync(tmp, target);
-    const st = statOf(d.name);
+    const st = await statOf(d.name);
     known.set(d.name, { version: r.version, size: st.size, mtimeMs: st.mtimeMs });
     size += r.buf.length;
   }
@@ -152,14 +152,14 @@ function save(reason, opts) {
     let sent = 0, sentSize = 0, later = false;
     const conflicts = [];
     for (const f of names) {
-      const st = statOf(f);
+      const st = await statOf(f);
       if (!st || !st.size) continue;
       const k = known.get(f);
       if (k && k.size === st.size && k.mtimeMs === st.mtimeMs) continue;
       if (state.conflicts.includes(f)) continue; // somebody else changed it: not overwritten (see below)
       if (!due(f, st.size, force)) { later = true; continue; }
       try {
-        const buf = fs.readFileSync(path.join(store.dir(), f));
+        const buf = await fs.promises.readFile(path.join(store.dir(), f));
         const r = await db.docPutRaw(p, f, buf, k ? k.version : 0, reason || '');
         known.set(f, { version: r.version, size: st.size, mtimeMs: st.mtimeMs });
         lastSent.set(f, Date.now());
@@ -174,7 +174,7 @@ function save(reason, opts) {
       }
     }
     // files that are no longer in the folder (removed competitors…) leave the database too
-    for (const f of [...known.keys()]) if (!names.includes(f) && !statOf(f)) { await db.docDelete(p, f); known.delete(f); }
+    for (const f of [...known.keys()]) if (!names.includes(f) && !await statOf(f)) { await db.docDelete(p, f); known.delete(f); }
     if (conflicts.length) { state.conflicts = [...new Set(state.conflicts.concat(conflicts))]; state.error = `Δεν γράφτηκαν ${conflicts.length} αρχεία: άλλαξαν στο μεταξύ από άλλο πρόγραμμα (${conflicts.slice(0, 3).join(', ')}). Κάνε επανεκκίνηση για να φορτωθούν τα νεότερα.`; }
     else state.error = '';
     state.savedAt = new Date().toISOString();

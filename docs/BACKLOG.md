@@ -1,5 +1,11 @@
 # SF Κέντρο — λίστα εργασιών (από τον χρήστη, 17/11/2026)
 
+## Master engineering (3/12/2026)
+- 🟡 M0 Save/UI: async file I/O και UI error indication υλοποιήθηκαν· εκκρεμεί πλήρης suite και live μέτρηση σε PC/Supabase.
+- 🟡 Κατηγορίες: semantic equality regression διορθώθηκε· εκκρεμεί end-to-end proof για μη εφαρμοσμένη κατηγορία, restart, duplicate decision και failed write.
+- ⬜ Τιμές, External AI live behavior και συστημική latency: αναπαραγωγή/trace λείπουν. External AI παραμένει clipboard-only βάσει πολιτικής χωρίς πληρωμές.
+- ⬜ Milestones 1–9 (baseline ≥200 πραγματικά συγκρίσιμα προϊόντα, scheduling benchmark, engines, hardware, families, AI, accuracy, τιμές, final benchmark): απαιτούν δεδομένα/εκτέλεση στο πραγματικό PC. Μην αντικαταστήσεις με συνθετικές επιδόσεις.
+
 Κατάσταση: ✅ έγινε · 🟡 μερικώς · ⬜ εκκρεμεί. Προτεραιότητα: P1 (πρώτα) … P3. Κράτα αυτό ενημερωμένο.
 
 ## Έρευνα / δεδομένα (ο πυρήνας)

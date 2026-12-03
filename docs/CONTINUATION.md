@@ -1,5 +1,12 @@
 # Συνέχεια — audit ενεργών θεμάτων (3/12/2026)
 
+## Συνέχεια master engineering (3/12/2026)
+- Αφετηρία ήταν καθαρό `local-first-no-render` στο `809fd92c68004934ecfbb6a29a617d76cd781e05`. Τρέχουσες τοπικές αλλαγές αφορούν async save I/O, Save error UI, semantic category equality και regression tests. Διατήρησέ τες· μη reset/checkout.
+- Το πρώτο `npm test` απέτυχε επειδή το patch αφαίρεσε το `save` από το export του `cloudsave`. Το export διορθώθηκε. Απαιτείται δεύτερο πλήρες `npm test` από την αρχή πριν commit.
+- Verified in code/tests only: `cloudsave.hashFile` stream SHA-256, `pgsave` async file stat/read, category same-ID vs changed-ID logic. Δεν έχει επιβεβαιωθεί πραγματικό UI responsiveness ή Supabase latency.
+- Ολοκλήρωσε: full suite, `git diff --check`, διαθέσιμα PostgreSQL/Playwright checks, docs review, secret scan, commit/push μόνο στο `origin/local-first-no-render`, και έλεγχο GitHub Actions για το exact SHA. Καμία παραγωγική βάση ή WooCommerce αλλαγή, κανένα deploy.
+- Ανοιχτά: live PC timing, benchmark ≥200 προϊόντων, τιμές/provider trace, dynamic codes.web benchmark, hardware/engine metrics, families reuse, AI queue, accuracy known-answer. Μην τα δηλώσεις ως ολοκληρωμένα.
+
 > Για νέα συνεδρία: διάβασε πρώτα `CLAUDE.md`, μετά `AGENTS.md`, `docs/STATE.md`, `docs/BUGS.md` και αυτό.
 > Ενεργό branch: `local-first-no-render`. Κώδικας/τεστ/τεκμηρίωση μπορούν να αλλάζουν χωρίς ξεχωριστή έγκριση. Commit και push επιτρέπονται αυτόνομα μόνο σε `origin/local-first-no-render` μετά τους ελέγχους. Δεν γίνεται deploy σε Render ή άλλη υπηρεσία cloud. Αλλαγές εμπορικών δεδομένων προϊόντων απαιτούν έγκριση ιδιοκτήτη.
 
