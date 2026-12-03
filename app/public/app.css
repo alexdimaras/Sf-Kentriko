@@ -704,6 +704,11 @@ main:empty::before { content: ""; display: block; height: min(70vh, 560px); bord
 @keyframes skel { from { opacity: .55; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { main:empty::before { animation: none; } }
 /* the note "the data is being prepared" sits under the waking note, in the calmer colour */
+/* (3/12) a slow answer a person waits for: a thin moving line at the very top, no words */
+.loadline { position: fixed; left: 0; right: 0; top: 0; height: 3px; z-index: 95; overflow: hidden; pointer-events: none; background: transparent; }
+.loadline::after { content: ''; position: absolute; top: 0; bottom: 0; width: 35%; border-radius: 3px; background: var(--coyote, #C9A86A); box-shadow: 0 0 6px var(--coyote, #C9A86A); animation: loadline 1.1s ease-in-out infinite; }
+@keyframes loadline { from { left: -35%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .loadline::after { animation: none; left: 0; width: 100%; opacity: .6; } }
 .wakebar.prep { top: auto; bottom: calc(18px + env(safe-area-inset-bottom)); background: var(--coyote); color: var(--coyote-ink); }
 @media (max-width: 860px) { .wakebar.prep { bottom: calc(76px + env(safe-area-inset-bottom)); } }
 /* a change that was just decided leaves the list at once */

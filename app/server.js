@@ -828,6 +828,7 @@ const routes = {
       build: buildInfo(), workerRev: WORKER_REV, status, health: require('./lib/health').view(),
       workers: coordReady ? await coord.workersView() : [], queue: coordReady ? await coord.healthOf() : null,
       failed: coordReady ? (await coord.recent(80)).filter((j) => j.status === 'failed') : [], settings: settings.all(),
+      speed: require('./lib/reqtime').view(15),
     });
   },
   // «Δεδομένα για ανάλυση»: the numbers and samples of the research, the approvals and the learning, for an AI to look at
@@ -1892,10 +1893,12 @@ async function handleApi(req, res, url) {
   let done = () => {};
   const rid = crypto.randomBytes(4).toString('hex'); // the request's id: an error on the screen and in the log share it
   const cpu0 = process.cpuUsage();
-  const timing = () => { const c = process.cpuUsage(cpu0); return { 'Server-Timing': `cpu;dur=${((c.user + c.system) / 1000).toFixed(1)}` }; };
+  const t0 = Date.now();
+  let waitMs = 0;
+  const timing = () => { const c = process.cpuUsage(cpu0); return { 'Server-Timing': `cpu;dur=${((c.user + c.system) / 1000).toFixed(1)}, ready;dur=${waitMs}, total;dur=${Date.now() - t0}` }; };
   try {
     // the data of the screens is loaded once at start, in the background: the first requests wait for it (seconds)
-    if (!NO_DATA.test(url.pathname)) await engine.ready();
+    if (!NO_DATA.test(url.pathname)) { await engine.ready(); waitMs = Date.now() - t0; }
     // (counted only now: a request waiting for that work must not slow the very work it waits for)
     done = bg.request(); // the background work steps aside while somebody waits for an answer
     // before login only small bodies are read
@@ -1913,7 +1916,7 @@ async function handleApi(req, res, url) {
       return send(res, 400, { error: (e && e.message ? e.message : String(e)) + ` (κωδικός σφάλματος ${rid})`, rid }, null, Object.assign({ 'X-Request-Id': rid }, ctx.cookies.length ? { 'Set-Cookie': ctx.cookies } : null));
     }
     send(res, 400, { error: e && e.message ? e.message : String(e) }, null, ctx.cookies.length ? { 'Set-Cookie': ctx.cookies } : null);
-  } finally { done(); }
+  } finally { done(); try { require('./lib/reqtime').record(key0, Date.now() - t0, waitMs); } catch (_) { /* a clock only */ } }
 }
 /** The addresses a device should remember to find the program again: the fixed one (named tunnel), the cloud's door,
  *  the PC's link of this start. */

@@ -57,7 +57,7 @@ function bundle(d) {
     health: d.health || {}, workers, queue: d.queue || null,
     failedJobs: (d.failed || []).slice(0, 15).map((j) => ({ type: j.type, label: j.label, error: j.error, attempts: j.attempts, at: j.endedAt ? new Date(j.endedAt).toISOString() : null })),
     events: ev,
-    eventSummary24h: sum, settings: safeSettings,
+    eventSummary24h: sum, settings: safeSettings, speed: d.speed || null,
   };
   const L = (x) => events.redact(x, 4000);
   const lines = [];
@@ -78,6 +78,12 @@ function bundle(d) {
   if (!ev.length) lines.push('- κανένα');
   for (const e of ev) lines.push(`- [${e.severity}] ${e.service}/${e.code} ×${e.count} · ${e.at === e.last ? e.last : e.at + ' → ' + e.last}: ${L(e.message)}${e.jobs.length ? ' · jobs ' + e.jobs.join(', ') : ''}${e.rid ? ' · request ' + e.rid : ''}`);
   lines.push('');
+  // (3/12) how long the screens waited for the program, slowest first (since the last start)
+  if (d.speed && (d.speed.routes || []).length) {
+    lines.push(`## Ταχύτητα απαντήσεων (από ${d.speed.since}, πιο αργές πρώτα)`);
+    for (const r of d.speed.routes) lines.push(`- ${r.route}: ×${r.n} · μέσος ${r.avgMs} ms · πιο αργό ${r.maxMs} ms · αργά (>${d.speed.slowMs / 1000}″) ${r.slow}${r.waitMs ? ` · αναμονή προετοιμασίας ${r.waitMs} ms` : ''}`);
+    lines.push('');
+  }
   lines.push('## Ρυθμίσεις (μόνο όσες δεν είναι μυστικές)', '```json', JSON.stringify(safeSettings, null, 2), '```', '');
   const rb = runbookSections(ev.map((e) => e.code));
   if (rb.length) { lines.push('## Σχετικές οδηγίες (docs/RUNBOOKS.md)', ''); for (const r of rb) lines.push(r, ''); }

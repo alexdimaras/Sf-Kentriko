@@ -28,6 +28,8 @@ async function probeDb(pool) {
   if (!pool) return set('db', 'unknown', 'Δεν χρησιμοποιείται βάση δεδομένων (τα δεδομένα είναι σε αρχεία).');
   const db = require('./db');
   const t0 = Date.now();
+  // (3/12) how full the pool was at the moment of the check: a slow «ping» with others waiting is the line, not the base
+  const busy = { waiting: pool.waitingCount || 0, inUse: Math.max(0, (pool.totalCount || 0) - (pool.idleCount || 0)), max: (pool.options && pool.options.max) || 0 };
   try {
     await pool.query('SELECT 1');
     const ping = Date.now() - t0;
@@ -40,7 +42,8 @@ async function probeDb(pool) {
     let sizeMB = 0;
     try { sizeMB = Math.round((await db.size(pool)) / 1048576); } catch (_) { /* not allowed: fine */ }
     const level = sizeMB > 480 ? 'crit' : sizeMB > 400 ? 'warn' : 'ok';
-    return set('db', level, `Η βάση απαντά (${ping} ms), γράφει και διαβάζει σωστά${sizeMB ? ` · μέγεθος ${sizeMB} MB από 500 MB${level !== 'ok' ? ' — κοντά στο όριο του δωρεάν πλάνου' : ''}` : ''}.`, { ping, sizeMB }, Date.now() - t0);
+    const line = busy.max ? ` · συνδέσεις σε χρήση ${busy.inUse}/${busy.max}${busy.waiting ? `, ${busy.waiting} περίμεναν σειρά` : ''}` : '';
+    return set('db', level, `Η βάση απαντά (${ping} ms${line}), γράφει και διαβάζει σωστά${sizeMB ? ` · μέγεθος ${sizeMB} MB από 500 MB${level !== 'ok' ? ' — κοντά στο όριο του δωρεάν πλάνου' : ''}` : ''}.`, { ping, sizeMB, pool: busy }, Date.now() - t0);
   } catch (e) {
     if (e && e.conflict) return set('db', 'warn', 'Δοκιμαστική εγγραφή: άλλη εγγραφή στο μεταξύ (ξαναδοκιμάζει).', null, Date.now() - t0);
     return set('db', 'crit', 'Η βάση δεν απαντά ή δεν γράφει: ' + String(e && e.message || e).slice(0, 160), null, Date.now() - t0);

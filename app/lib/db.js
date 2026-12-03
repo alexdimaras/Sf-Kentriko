@@ -36,7 +36,12 @@ async function connect(url) {
   // the ssl settings of a pasted address (?sslmode=require) would replace ours: they are taken out
   let clean = url;
   try { const u = new URL(url); for (const k of [...u.searchParams.keys()]) if (/^ssl/i.test(k)) u.searchParams.delete(k); clean = u.toString(); } catch (_) { /* not a URL: as given */ }
-  const pool = new Pool({ connectionString: clean, ssl, max: Number(process.env.SFK_DB_POOL) || 3, idleTimeoutMillis: 30000, connectionTimeoutMillis: 15000, application_name: 'sf-kentro' });
+  // (3/12, πακέτο 10:38: «η βάση απαντά 1066 ms», «timeout exceeded when trying to connect», οι οθόνες «Φορτώνει…»)
+  // 3 connections were shared by the 12 runners of the PC (their «still working» / results), the saves of big files and
+  // every screen: everything waited in line for one of the 3. The PC (the program now): 8; the small cloud: 4 — together
+  // within the free pooler (15). An idle connection is kept 5′ (a new one costs a TLS handshake to the pooler, ~0,5″).
+  const max = Number(process.env.SFK_DB_POOL) || (local ? 5 : process.env.RENDER ? 4 : 8);
+  const pool = new Pool({ connectionString: clean, ssl, max, idleTimeoutMillis: 300000, connectionTimeoutMillis: 15000, keepAlive: true, application_name: 'sf-kentro' });
   pool.on('error', (e) => console.error('database:', e.message));
   await migrate(pool);
   return pool;

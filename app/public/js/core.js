@@ -127,14 +127,24 @@ const waking = {
 // for the sign-in check (it brings the token the requests need)
 let gate = Promise.resolve();
 async function api(method, path, body) { return (await call(method, path, body)).data; }
-async function call(method, path, body) {
+// (3/12 «λέει συνέχεια Φορτώνει… — σπαστικό») the note of a slow answer only when a PERSON waits for it (just clicked,
+// opened a screen, sent a change) — never for the refreshes behind a screen that is already shown — and first only a
+// thin line at the top; words only if it takes long
+const loadLine = {
+  n: 0, el: null,
+  on() { this.n++; if (!this.el) { this.el = h('div', { class: 'loadline', role: 'progressbar', 'aria-label': 'Φορτώνει' }); document.body.appendChild(this.el); } },
+  off() { this.n = Math.max(0, this.n - 1); if (!this.n && this.el) { this.el.remove(); this.el = null; } },
+};
+async function call(method, path, body, o) {
   await gate;
   const opt = { method, headers: { 'X-SFK': TOKEN, 'X-Client': CLIENT, 'X-Active': Date.now() - lastInput < 60000 ? '1' : '0' }, credentials: 'same-origin' };
   if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   let res;
-  // a slow answer (the program is busy or waking up) shows a small note after 3 seconds
-  let slowShown = false;
-  const slowTimer = setTimeout(() => { slowShown = true; waking.slow++; if (!waking.n) waking.show('Φορτώνει… το πρόγραμμα δουλεύει, περίμενε λίγο.'); }, 3000);
+  // a slow answer a person waits for: a thin line after 0,6″, a few words only after 12″
+  const waited = !(o && o.quiet) && (method !== 'GET' || Date.now() - lastInput < 2500 || Date.now() - kept.routeAt < 2500);
+  let slowShown = false, lineShown = false;
+  const lineTimer = waited ? setTimeout(() => { lineShown = true; loadLine.on(); }, 600) : null;
+  const slowTimer = waited ? setTimeout(() => { slowShown = true; waking.slow++; if (!waking.n) waking.show('Αργεί λίγο να απαντήσει — συνεχίζει μόνο του.'); }, 12000) : null;
   try {
     for (let tryNo = 0; ; tryNo++) {
       let netErr = false;
@@ -158,7 +168,8 @@ async function call(method, path, body) {
       waking.n--;
     }
   } finally {
-    clearTimeout(slowTimer);
+    clearTimeout(slowTimer); clearTimeout(lineTimer);
+    if (lineShown) loadLine.off();
     if (slowShown) waking.slow--;
     waking.hide();
   }
@@ -224,7 +235,7 @@ const kept = {
   /** Ask again behind the screen; if the answer changed, the screen is drawn again (or a small bar offers it). */
   refresh(path, token) {
     const before = (this.mem.get(path) || {}).text;
-    return call('GET', path).then((r) => {
+    return call('GET', path, undefined, { quiet: true }).then((r) => {
       if (!r.text) return false;
       this.put(path, r.text);
       if (r.text === before) return false;

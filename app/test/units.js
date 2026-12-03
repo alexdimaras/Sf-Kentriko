@@ -730,6 +730,20 @@ const section = (t) => console.log('\n' + t);
     if (keepLocal == null) delete process.env.SFK_LOCAL; else process.env.SFK_LOCAL = keepLocal;
   }
 
+  section('(3/12) Πόσο περιμένουν οι οθόνες: χρόνος ανά είδος αιτήματος, η αναμονή προετοιμασίας χωριστά');
+  {
+    const rt = require('../lib/reqtime');
+    rt.reset();
+    rt.record('GET /api/fixes', 120, 0); rt.record('GET /api/fixes', 80, 0); rt.record('GET /api/work', 3500, 3000);
+    const v = rt.view();
+    const w = v.routes.find((r) => r.route === 'GET /api/work'), f = v.routes.find((r) => r.route === 'GET /api/fixes');
+    ok(v.routes[0].route === 'GET /api/work' && w.slow === 1 && w.waitMs === 3000 && f.n === 2 && f.avgMs === 100 && f.slow === 0 && f.maxMs === 120,
+      'the slowest kind first · how many slow (>2″) · how much was waiting for the data after a start', JSON.stringify(v.routes));
+    const ev = require('../lib/events').query({ limit: 50 }).filter((e) => e.code === 'SLOW_REQUEST');
+    rt.record('GET /api/work', 2600, 0);
+    ok(ev.length === 1 && /GET \/api\/work/.test(ev[0].message) && require('../lib/events').query({ limit: 50 }).filter((e) => e.code === 'SLOW_REQUEST').length === 1, 'a slow answer is written once an hour per kind (not every time)');
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);
