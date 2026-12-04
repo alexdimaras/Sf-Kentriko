@@ -297,21 +297,33 @@ function closeOpenReads() {
   for (const s of SITES) if (r[s] && r[s].state === 'running') setReadStatus(s, { state: 'failed', endedAt: U.nowIso(), error: 'Διακόπηκε: το πρόγραμμα έκλεισε ή ξεκίνησε ξανά πριν τελειώσει η ανάγνωση.' });
 }
 
-/** Shared progress for one sync job (both sites at once), with time left. */
+/**
+ * Shared progress for one sync job (both sites at once), with time left.
+ * Only the download has a measurable total: a site that has finished downloading no longer counts towards it, and
+ * the stages after the downloads (preparing, saving, rebuilding, prices) are shown as «still working», without a
+ * percentage — the screen shows progress without a total when done = total = 0. The job never looks 100% done
+ * while work of its own is still running.
+ */
 function makeProgress(job) {
   const parts = {};
   const t0 = Date.now();
+  let phase = '';
   const fmt = (n) => Number(n).toLocaleString('el-GR');
+  const say = (text) => { job && job.progress(0, 0, text); };
   function render() {
+    if (phase) { say(phase); return; }
     let done = 0, total = 0;
     const msgs = [];
     const list = Object.values(parts);
-    for (const p of list) { done += p.done; total += Math.max(p.total, p.done); }
+    const moving = list.filter((p) => !p.sent); // only what is still being downloaded is counted
+    for (const p of moving) { done += p.done; total += Math.max(p.total, p.done); }
     // with many parts (competitors) show the ones still running, the rest as a count
-    const open = list.filter((p) => !/^(έτοιμο|σφάλμα)$/.test(p.note) && !(p.total && p.done >= p.total && !p.note));
+    const open = moving.filter((p) => !/^(έτοιμο|σφάλμα)$/.test(p.note) && !(p.total && p.done >= p.total && !p.note));
     const show = list.length > 3 ? open.slice(0, 3) : list;
-    for (const p of show) msgs.push(p.note ? `${p.name}: ${p.note}` : `${p.name}: ${fmt(p.done)}/${fmt(Math.max(p.total, p.done))}`);
+    for (const p of show) msgs.push(p.note ? `${p.name}: ${p.note}` : p.sent ? `${p.name}: λήψη έτοιμη` : `${p.name}: ${fmt(p.done)}/${fmt(Math.max(p.total, p.done))}`);
     if (list.length > 3) msgs.push(`${list.length - open.length}/${list.length} έτοιμα`);
+    // nothing is downloading any more: whatever comes next has no reliable total, so no percentage and no time left
+    if (!moving.length) { say(msgs.join(' · ') || 'Λήψη έτοιμη…'); return; }
     let eta = '';
     const el = (Date.now() - t0) / 1000;
     if (done > 50 && total > done && el > 5) {
@@ -322,14 +334,18 @@ function makeProgress(job) {
   }
   return {
     site(key, name) {
-      parts[key] = parts[key] || { name, done: 0, total: 0, note: '' };
+      parts[key] = parts[key] || { name, done: 0, total: 0, note: '', sent: false };
       const p = parts[key];
       return {
         addTotal(n) { p.total += n; render(); },
         add(n) { p.done += n; render(); },
         note(t) { p.note = t; render(); },
+        /** This site's download is over: the rest of its work (preparing, saving) is not counted as download. */
+        downloaded() { p.sent = true; p.note = ''; render(); },
       };
     },
+    /** A stage of the whole job after the downloads: it has no reliable total, so it is shown without a percentage. */
+    phase(t) { phase = t; render(); },
   };
 }
 
@@ -445,7 +461,8 @@ async function syncSite(site, job, opts) {
   }
   let info = prev.info || {};
   if (full || !info.seo) { try { info = await siteInfo(base); } catch (_) { /* optional */ } }
-  const res = await saveCatalogAsync(site, { source: 'api', products, categories, info, meta: { syncStartedAt: new Date(startedAt).toISOString(), lastFullAt: full ? new Date(startedAt).toISOString() : prev.lastFullAt, engine: ENGINE, mode, withVariations: !!s.syncVariations, seconds: Math.round((Date.now() - t0) / 1000) } });
+  prog.downloaded(); // from here on, what this site does is preparing and saving, not downloading
+  const res = await saveCatalogAsync(site, { source: 'api', products, categories, info, meta: { syncStartedAt: new Date(startedAt).toISOString(), lastFullAt: full ? new Date(startedAt).toISOString() : prev.lastFullAt, engine: ENGINE, mode, withVariations: !!s.syncVariations, seconds: Math.round((Date.now() - t0) / 1000) } }, (t) => prog.note(t), opts);
   res.expected = expected; res.skipped = skipped;
   console.log(`sync ${site} ${mode}: ${res.count} products, ${res.variations} variations in ${res.seconds}s`);
   return res;
@@ -495,22 +512,66 @@ function saveCatalog(site, data) {
   store.write('catalog-' + site, cat);
   release(site);
   afterSave(site, data, prev, cat, diff);
-  bg.drainSync(accentsGen());
-  bg.drainSync(learnTypesGen());
+  bg.drainSync(learnedGen()); // the accents and the types together: one walk of the catalogs
   writeMeta();
   return savedResult(site, cat, diff);
 }
-/** The same in slices: the program keeps answering while a 30 MB catalog is prepared and written. */
-async function saveCatalogAsync(site, data) {
+/**
+ * The same in slices: the program keeps answering while a 30 MB catalog is prepared and written.
+ * `phase` (optional) is told the stage, for the progress of a sync job.
+ */
+async function saveCatalogAsync(site, data, phase, opts) {
+  const say = (t) => { try { phase && phase(t); } catch (_) { /* progress only */ } };
+  say('Προετοιμασία καταλόγου…');
   const { prev, cat, diff } = await bg.drain(prepareSave(site, data));
+  say('Φύλαξη καταλόγου…');
   await store.writeAsync('catalog-' + site, cat, bg.breathe);
   release(site);
   afterSave(site, data, prev, cat, diff);
-  await bg.drain(accentsGen());
-  await bg.drain(learnTypesGen());
+  // a sync of both shops hands in its batch: the work that reads BOTH catalogs is done once, by the job, after the
+  // last shop is saved (the shop's own release() above is not postponed)
+  const batch = opts && opts.batch;
+  if (batch) { say('Φυλάχτηκε.'); batch.saved(); return savedResult(site, cat, diff); }
+  say('Ξαναχτίσιμο βοηθητικών…');
+  await bg.drain(learnedGen()); // the accents and the types together: one walk of the catalogs
   await bg.drain(warmGen());
   writeMeta();
   return savedResult(site, cat, diff);
+}
+/**
+ * What reads BOTH catalogs (accents, types, the products by id, the links, the few numbers), done ONCE when a job
+ * saves both shops. The handle belongs to the job that made it — never to the module — so two jobs can never share
+ * or overwrite each other's state.
+ *   saved(): a shop's catalog is on disk (saveCatalogAsync calls it, after that shop's own release())
+ *   flush(): that one walk over the two catalogs; calling it twice gives the same result, it is not repeated
+ * A failure is RETURNED, not thrown: the catalogs are already saved, and the caller decides how to show it (the job
+ * reports it — a silent success would leave the screens showing old accents as if the reading had gone through).
+ */
+function beginBatch(phase) {
+  const say = (t) => { try { phase && phase(t); } catch (_) { /* progress only */ } };
+  let saved = 0, run = null, error = '';
+  return {
+    saved() { saved++; },
+    savedCount() { return saved; },
+    error() { return error; },
+    flush() {
+      if (run) return run;
+      // no shop was saved yet: nothing to refresh. It is NOT remembered — a later save may still need it (and a
+      // flush before the saves must never turn the real one into a no-op).
+      if (!saved) return Promise.resolve({ ran: false, error: '' });
+      return (run = (async () => {
+        try {
+          say('Ενημέρωση βοηθητικών…');
+          await bg.drain(learnedGen()); // the accents and the types together: one walk of the two catalogs
+          await bg.drain(warmGen()); // the products by id and the links between the shops
+          writeMeta();
+        } catch (e) {
+          error = e && e.message ? e.message : String(e);
+        }
+        return { ran: true, error };
+      })());
+    },
+  };
 }
 
 function diffCatalogs(prev, cur) {
@@ -533,31 +594,27 @@ function diffCatalogs(prev, cur) {
 // Counting which Greek type goes with which English word teaches us how to name supplier products.
 const TYPE_STOP = new Set(['THE', 'AND', 'FOR', 'WITH', 'PRO', 'NEW', 'MINI', 'MAX', 'PLUS', 'LITE', 'GEN', 'EDITION', 'SET', 'KIT', 'BLACK', 'WHITE', 'GREEN', 'OLIVE', 'COYOTE', 'BROWN', 'GREY', 'GRAY', 'TAN', 'KHAKI', 'NAVY', 'BLUE', 'RED', 'SAND', 'MULTICAM', 'WOODLAND', 'CAMO', 'LED', 'USB']);
 function learnTypes() { return bg.drainSync(learnTypesGen()); }
-function* learnTypesGen() {
-  const votes = new Map();
-  const first = new Map();
-  const anyPos = new Map();
-  for (const site of SITES) {
-    for (const p of load(site).products) {
-      if (p.type === 'variation') continue;
-      yield;
-      const w = U.greekUpper(p.name).split(' ');
-      if (!w[0] || !/[\u0370-\u03ff]/.test(w[0]) || w[0].length < 3) continue;
-      const type = w[0];
-      first.set(type, (first.get(type) || 0) + 1);
-      for (const x of new Set(w)) if (/^[\u0391-\u03a9]{3,}$/.test(x)) anyPos.set(x, (anyPos.get(x) || 0) + 1);
-      const brandToks = new Set(U.greekUpper(p.brand || '').split(/[\s\-.]+/));
-      const seen = new Set();
-      for (const t of w.slice(1)) {
-        const k = t.replace(/[^A-Z]/g, '');
-        if (k.length < 3 || k !== t.replace(/[-.,()\/"']/g, '') || TYPE_STOP.has(k) || brandToks.has(k) || seen.has(k)) continue;
-        seen.add(k);
-        let m = votes.get(k);
-        if (!m) { m = new Map(); votes.set(k, m); }
-        m.set(type, (m.get(type) || 0) + 1);
-      }
-    }
+function* learnTypesGen() { return (yield* learnedGen({ accents: false, types: true })).types; }
+/** What one product teaches about the product types (its English words → the Greek type in front of them). */
+function typeVote(p, votes, first, anyPos) {
+  const w = U.greekUpper(p.name).split(' ');
+  if (!w[0] || !/[\u0370-\u03ff]/.test(w[0]) || w[0].length < 3) return;
+  const type = w[0];
+  first.set(type, (first.get(type) || 0) + 1);
+  for (const x of new Set(w)) if (/^[\u0391-\u03a9]{3,}$/.test(x)) anyPos.set(x, (anyPos.get(x) || 0) + 1);
+  const brandToks = new Set(U.greekUpper(p.brand || '').split(/[\s\-.]+/));
+  const seen = new Set();
+  for (const t of w.slice(1)) {
+    const k = t.replace(/[^A-Z]/g, '');
+    if (k.length < 3 || k !== t.replace(/[-.,()\/"']/g, '') || TYPE_STOP.has(k) || brandToks.has(k) || seen.has(k)) continue;
+    seen.add(k);
+    let m = votes.get(k);
+    if (!m) { m = new Map(); votes.set(k, m); }
+    m.set(type, (m.get(type) || 0) + 1);
   }
+}
+/** The votes of all products → the saved table, exactly as it always was worked out. */
+function writeTypes(votes, first, anyPos) {
   const map = {};
   for (const [k, m] of votes) {
     let tot = 0, best = '', bn = 0;
@@ -569,6 +626,45 @@ function* learnTypesGen() {
   const nouns = [...first.entries()].filter(([t, n]) => n >= 8 && n / (anyPos.get(t) || n) >= 0.6).sort((a, b) => b[1] - a[1]).map(([t]) => t);
   store.write('types', { map, list, nouns, at: U.nowIso() });
   return { words: Object.keys(map).length, types: list.length };
+}
+/**
+ * Everything the program learns from the catalogs, in ONE walk of them.
+ * The product types (from the titles) and the accents (from the descriptions) read the same products in the same
+ * order — sf first, then st, categories before products, variations skipped — and they used to walk the catalogs
+ * twice, once each. Nothing else about them changes: the accents stop at the 6.001st product of a site (the types do
+ * not stop with them), one `yield` for every product read (the same slicing of the background work), and the same
+ * files written in the same order: the accents first, then the types.
+ * `what` picks one of the two only (the separate calls that still exist); with no argument it makes both.
+ */
+const ACCENT_CAP = 6000; // the first 6.001 products of a site (the counter is read before it grows — as it always was)
+function* learnedGen(what) {
+  const want = Object.assign({ accents: true, types: true }, what || {});
+  const counts = want.accents ? new Map() : null;
+  const votes = want.types ? new Map() : null;
+  const first = want.types ? new Map() : null;
+  const anyPos = want.types ? new Map() : null;
+  for (const site of SITES) {
+    const c = load(site);
+    if (counts) for (const cat of c.categories) U.learnAccents(cat.name, counts);
+    let n = 0;
+    for (const p of c.products) {
+      if (p.type === 'variation') continue;
+      const acc = !!counts && n++ <= ACCENT_CAP;
+      if (!acc && !votes) break; // only the accents are wanted: the rest of this site is not opened at all
+      yield;
+      if (acc) U.learnAccents(U.stripTags(p.desc).slice(0, 3000) + ' ' + U.stripTags(p.short), counts);
+      if (votes) typeVote(p, votes, first, anyPos);
+    }
+  }
+  const out = {};
+  if (counts) {
+    const map = U.accentMapFrom(counts, GREEK_WORDS);
+    accentCache = map;
+    store.write('accents', Object.fromEntries(map));
+    out.accents = map;
+  }
+  if (votes) out.types = writeTypes(votes, first, anyPos);
+  return out;
 }
 function learnedTypes() { return store.read('types', { map: {}, list: [] }); }
 
@@ -602,24 +698,7 @@ function* inferBrandsGen(cat) {
 // ---------- Accents for Title Case ----------
 let accentCache = null;
 function rebuildAccents() { return bg.drainSync(accentsGen()); }
-function* accentsGen() {
-  const counts = new Map();
-  for (const site of SITES) {
-    const c = load(site);
-    for (const cat of c.categories) U.learnAccents(cat.name, counts);
-    let n = 0;
-    for (const p of c.products) {
-      if (p.type === 'variation') continue;
-      if (n++ > 6000) break;
-      yield;
-      U.learnAccents(U.stripTags(p.desc).slice(0, 3000) + ' ' + U.stripTags(p.short), counts);
-    }
-  }
-  const map = U.accentMapFrom(counts, GREEK_WORDS);
-  accentCache = map;
-  store.write('accents', Object.fromEntries(map));
-  return map;
-}
+function* accentsGen() { return (yield* learnedGen({ accents: true, types: false })).accents; }
 function accents() {
   if (accentCache) return accentCache;
   const o = store.read('accents', null);
@@ -1071,5 +1150,6 @@ module.exports = { fetchAll,
   warmLateGen, setBanned, warmBanned, warmLearned, warmLinks, setLazy, bothVer,
   readStatus, readStarted, readEnded, closeOpenReads,
   SITES, load, siteUrl, probe, syncSite, makeProgress, fetchAll, csvDetect, csvImport, summary, productsView, productDetail, links, setManualLink,
-  categoryIndex, adStatus, bannedOnAds, byId, preload, writeMeta, saveCatalogAsync, viewIndex, categoryAdLevels, chainsFor, accents, rebuildAccents, brandsList, knownBrands, attributeNames, detectAttribute, fromStoreApi, learnTypes, learnedTypes,
+  categoryIndex, adStatus, bannedOnAds, byId, preload, writeMeta,   saveCatalogAsync, beginBatch, viewIndex, categoryAdLevels, chainsFor, accents, rebuildAccents, brandsList, knownBrands, attributeNames, detectAttribute, fromStoreApi, learnTypes, learnedTypes,
+  _learnedGen: learnedGen, // (tests: the one walk of the catalogs, so what it yields can be counted)
 };

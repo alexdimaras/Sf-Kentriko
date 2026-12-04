@@ -199,14 +199,18 @@ const routes = {
     const sites = (b.sites && b.sites.length ? b.sites : ['sf', 'st']).filter((x) => catalog.SITES.includes(x)).sort((x, y) => age(x) - age(y));
     return jobs.start('sync', b.full ? 'Πλήρης ανάγνωση προϊόντων' : 'Ανάγνωση προϊόντων', async (job) => {
       const out = {};
+      let derivedError = '';
       await engine.ready();
       const progress = catalog.makeProgress(job);
+      // what reads BOTH catalogs (accents, types, the products by id, the links, the few numbers) is done once, by
+      // this job, after the last shop is saved: the handle lives here, so no other job can share it
+      const batch = catalog.beginBatch((t) => progress.phase(t));
       // both shops at the same time: the total time is that of the bigger shop (one after the other on a small cloud machine: half the memory)
       const one = async (site) => {
         // each shop has its own record: when it was read, how many products, whether it finished or failed
         catalog.readStarted(site, !!b.full);
         try {
-          out[site] = await catalog.syncSite(site, job, { full: !!b.full, progress });
+          out[site] = await catalog.syncSite(site, job, { full: !!b.full, progress, batch });
           catalog.readEnded(site, out[site], null, !out[site]);
           if (out[site]) job.log(`${settings.all().sites[site].name}: έτοιμο.`);
           // free cloud: each shop is kept in GitHub as soon as it is read (whatever happens next, it is not read again)
@@ -218,17 +222,29 @@ const routes = {
         }
       };
       engine.hold(); // nothing is rebuilt while the shops are being read; once, at the end
-      try { if (SMALL) { for (const site of sites) { if (job.cancelled()) { catalog.readEnded(site, null, null, true); out[site] = { error: 'Σταμάτησε πριν ξεκινήσει.' }; continue; } await one(site); } } else await Promise.all(sites.map(one)); } finally { engine.release(); }
+      try {
+        if (SMALL) { for (const site of sites) { if (job.cancelled()) { catalog.readEnded(site, null, null, true); out[site] = { error: 'Σταμάτησε πριν ξεκινήσει.' }; continue; } await one(site); } } else await Promise.all(sites.map(one));
+        // once, after the last save — and before the engine is let go: whatever was written to disk is in the
+        // derived files too. It runs also when the job was stopped in the middle: a saved shop must not be left
+        // with the other shop's old accents, types, links or numbers.
+        const derived = await batch.flush();
+        if (derived.error) { derivedError = derived.error; job.log('Βοηθητικά (accents, τύποι, σύνδεσμοι): ' + derived.error); }
+      } finally { engine.release(); }
       checks.invalidate(); suppliers.resetIndex(); fixes.invalidate();
       if (job.cancelled()) return out;
       if (sites.every((s) => out[s] && out[s].error)) throw new Error(sites.map((s) => `${settings.all().sites[s].name}: ${out[s].error}`).join(' / '));
       // free cloud: what was read is kept in GitHub at once, before anything else can go wrong
-      if (cloudsave.status().enabled) { job.progress(null, null, 'Φύλαξη στο GitHub…'); const sv = await cloudsave.save('ανάγνωση sites'); if (sv && sv.error) job.log('Φύλαξη στο GitHub: ' + sv.error); else job.log('Φυλάχτηκαν στο GitHub.'); }
+      if (cloudsave.status().enabled) { progress.phase('Φύλαξη στο GitHub…'); const sv = await cloudsave.save('ανάγνωση sites'); if (sv && sv.error) job.log('Φύλαξη στο GitHub: ' + sv.error); else job.log('Φυλάχτηκαν στο GitHub.'); }
       // checks, fixes and the work flow are built again in the background, in slices; the job ends when they are ready
-      await engine.settle((stepText) => job.progress(null, null, stepText));
-      job.progress(null, null, 'Τιμές αγοράς…');
+      // from here on nothing has a measurable total: the progress stays «still working», with the real step
+      progress.phase('Ξαναχτίσιμο ελέγχων…');
+      await engine.settle((stepText) => progress.phase(stepText || 'Ξαναχτίσιμο ελέγχων…'));
+      progress.phase('Επανυπολογισμός τιμών αγοράς…');
       await market.recomputeAsync();
+      progress.phase('Ολοκλήρωση…');
       if (cloudsave.status().enabled) await cloudsave.save('έλεγχοι');
+      // the shops are saved, but the work done for both of them failed: the job says so, it does not report success
+      if (derivedError) throw new Error('Οι κατάλογοι αποθηκεύτηκαν, αλλά τα βοηθητικά δεν ενημερώθηκαν: ' + derivedError);
       return out;
     }, { heavy: true, auto: !!(o && o.auto) });
   },

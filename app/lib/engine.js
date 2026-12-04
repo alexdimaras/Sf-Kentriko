@@ -15,7 +15,7 @@ const flow = require('./flow');
 const U = require('./util');
 
 const FORMAT = 3; // bump when saved results must NOT be shown any more (3: no codes made from the product's code)
-const state = { started: false, loaded: false, ready: false, busy: false, step: '', gen: 0, bootMs: 0, buildMs: 0, error: '' };
+const state = { started: false, loaded: false, ready: false, busy: false, step: '', gen: 0, bootMs: 0, buildMs: 0, error: '', runs: { builds: 0, links: 0, checks: 0, fixes: 0, flow: 0 } };
 let readyResolve, loadedResolve;
 const readyP = new Promise((r) => { readyResolve = r; });
 const loadedP = new Promise((r) => { loadedResolve = r; }); // the products are in memory (the checks may still be on their way)
@@ -133,6 +133,40 @@ function schedule() {
   clearTimeout(timer);
   timer = setTimeout(() => { run().catch((e) => console.error('engine:', e)); }, 250);
 }
+
+// ---------- what depends on what (read from the code, not assumed) ----------
+// links : catalog.warmLinks() + warmBanned() — the pairs of the two sites, and what may not be on the ads site.
+// checks: reads the catalogs, the links, the banned list, the settings and the price research (its x-price checks),
+//         and its items become the problems of the flow.
+// fixes : reads the catalogs, the links, the checks and the market — the proposals. They are laid OVER the flow at
+//         compute() time (dyn), never into its rows: a change of the proposals alone does not change the rows.
+// flow  : rows from the catalogs, the links, the banned list, the checks and the market.
+// `needs`: refreshed before this layer runs · `then`: layers that read it and must be built again.
+const LAYERS = {
+  links: { needs: ['links'], then: ['checks'] },
+  checks: { needs: ['links', 'checks'], then: ['fixes', 'flow'] },
+  fixes: { needs: ['fixes'], then: [] },
+  flow: { needs: ['flow'], then: [] },
+};
+const FULL = 'checks'; // (a mark with no kind, or one nobody knows: the whole chain, exactly as it always was)
+/**
+ * Which stages a set of invalidations really needs: the closure of LAYERS. Unknown kinds are treated as a full mark,
+ * so a new caller can never end up with less than the old behaviour.
+ */
+function planOf(requested) {
+  const want = [];
+  for (const k of requested || []) want.push(LAYERS[k] ? k : FULL);
+  if (!want.length) want.push(FULL);
+  const out = new Set();
+  const walk = (k) => {
+    if (out.has(k)) return;
+    out.add(k);
+    for (const n of LAYERS[k].needs) out.add(n);
+    for (const t of LAYERS[k].then) walk(t);
+  };
+  for (const k of want) walk(k);
+  return out;
+}
 function run() {
   if (running) return running;
   running = build().catch((e) => { state.error = e.message; console.error('engine build:', e); try { require('./events').record({ severity: 'error', service: 'engine', code: 'ENGINE_BUILD', message: e.message, detail: e.stack ? String(e.stack).split('\n').slice(1, 4).join(' | ') : '' }); } catch (_) { /* fine */ } }).finally(() => { running = null; if (pending.size && !holds) schedule(); });
@@ -141,30 +175,33 @@ function run() {
 async function build() {
   const t0 = Date.now();
   state.busy = true;
+  state.runs.builds++;
   try {
     while (pending.size) {
-      const kinds = new Set(pending);
+      // only what this invalidation really needs: a change of the proposals alone does not rebuild the links, the
+      // checks or the flow's rows; anything upstream still brings everything that reads it
+      const kinds = planOf(pending);
       pending.clear();
       if (!hasProducts()) break;
-      if (kinds.has('links')) kinds.add('checks'); // the links between the sites changed: everything is checked again
       // a job that replaces the catalogs has started (reading the shops): this build stops at the next step and
       // is done once, whole, when the job ends — two heavy works at once are more than a small machine has
       const stop = () => { if (!holds) return false; for (const k of kinds) pending.add(k); return true; };
-      step('Αντιστοίχιση των δύο sites…');
-      await catalog.warmLinks();
-      await catalog.warmBanned();
-      if (stop()) break;
+      if (kinds.has('links')) {
+        step('Αντιστοίχιση των δύο sites…');
+        await catalog.warmLinks();
+        await catalog.warmBanned();
+        state.runs.links++;
+        if (stop()) break;
+      }
       if (kinds.has('checks')) {
         step('Λέξεις για την ορθογραφία…'); await checks.warmWords();
         if (stop()) break;
-        step('Έλεγχοι καταλόγου…'); await checks.rebuild();
-        kinds.add('fixes');
+        step('Έλεγχοι καταλόγου…'); await checks.rebuild(); state.runs.checks++;
         if (stop()) break;
       }
-      if (kinds.has('fixes')) { step('Έτοιμες διορθώσεις…'); await checks.warmWords(); await fixes.rebuild(); }
+      if (kinds.has('fixes')) { step('Έτοιμες διορθώσεις…'); await checks.warmWords(); await fixes.rebuild(); state.runs.fixes++; }
       if (stop()) break;
-      step('Ροή εργασίας…');
-      await flow.rebuild();
+      if (kinds.has('flow')) { step('Ροή εργασίας…'); await flow.rebuild(); state.runs.flow++; }
       if (kinds.has('checks') || kinds.has('fixes')) { step('Φύλαξη…'); await saveDerived(); }
     }
     if (bg.small) require('./spell').release(); // the dictionary (38 MB) is only needed while the checks are built
@@ -195,6 +232,6 @@ async function settle(say) {
 
 function ready() { return readyP; }
 function loaded() { return loadedP; }
-function status() { return { loaded: state.loaded, ready: state.ready, busy: state.busy || pending.size > 0, step: state.step, gen: state.gen, bootMs: state.bootMs, buildMs: state.buildMs, error: state.error }; }
+function status() { return { loaded: state.loaded, ready: state.ready, busy: state.busy || pending.size > 0, step: state.step, gen: state.gen, bootMs: state.bootMs, buildMs: state.buildMs, error: state.error, runs: Object.assign({}, state.runs) }; }
 
-module.exports = { start, ready, loaded, mark, hold, release, settle, status, onChange, signature };
+module.exports = { start, ready, loaded, mark, hold, release, settle, status, onChange, signature, _planOf: planOf };

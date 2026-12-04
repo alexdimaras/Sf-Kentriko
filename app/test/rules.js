@@ -758,6 +758,221 @@ function shop() {
     ok(fixes.junkSku('K16107-1755357657').base === 'K16107' && fixes.junkSku('Mora-1755379572') && !fixes.junkSku('14002001') && !fixes.junkSku('K05001-2.0-MC-1'), 'a code with the date of a copy at its end is told apart from a real code');
   }
 
+  // ---------- P2-2: τα «μαθημένα» (accents + είδη) από ΜΙΑ διαδρομή των καταλόγων ----------
+  section('Μαθαίνω από τους καταλόγους: μία διαδρομή, ίδιο αρχείο με την παλιά υλοποίηση');
+  {
+    const GREEK_WORDS = require(APP + '/lib/greekwords');
+    // ΑΝΕΞΑΡΤΗΤΗ ΑΝΑΦΟΡΑ της ΠΑΛΙΑΣ λογικής — αντιγραμμένη εδώ, δεν καλεί το learnedGen του catalog.js:
+    // δύο χωριστές διαδρομές (sf → st, κατηγορίες πριν από τα προϊόντα), όριο 6.001 προϊόντων ανά site για τα accents.
+    // Κάθε αλλαγή στο catalog.js που θα άλλαζε το αποτέλεσμα φαίνεται εδώ.
+    const OLD_STOP = new Set(['THE', 'AND', 'FOR', 'WITH', 'PRO', 'NEW', 'MINI', 'MAX', 'PLUS', 'LITE', 'GEN', 'EDITION', 'SET', 'KIT', 'BLACK', 'WHITE', 'GREEN', 'OLIVE', 'COYOTE', 'BROWN', 'GREY', 'GRAY', 'TAN', 'KHAKI', 'NAVY', 'BLUE', 'RED', 'SAND', 'MULTICAM', 'WOODLAND', 'CAMO', 'LED', 'USB']);
+    function oldAccents() {
+      const counts = new Map();
+      for (const site of ['sf', 'st']) {
+        const c = catalog.load(site);
+        for (const cat of c.categories) U.learnAccents(cat.name, counts);
+        let n = 0;
+        for (const p of c.products) {
+          if (p.type === 'variation') continue;
+          if (n++ > 6000) break;
+          U.learnAccents(U.stripTags(p.desc).slice(0, 3000) + ' ' + U.stripTags(p.short), counts);
+        }
+      }
+      return Object.fromEntries(U.accentMapFrom(counts, GREEK_WORDS));
+    }
+    function oldTypes() {
+      const votes = new Map(), first = new Map(), anyPos = new Map();
+      for (const site of ['sf', 'st']) {
+        for (const p of catalog.load(site).products) {
+          if (p.type === 'variation') continue;
+          const w = U.greekUpper(p.name).split(' ');
+          if (!w[0] || !/[\u0370-\u03ff]/.test(w[0]) || w[0].length < 3) continue;
+          const type = w[0];
+          first.set(type, (first.get(type) || 0) + 1);
+          for (const x of new Set(w)) if (/^[\u0391-\u03a9]{3,}$/.test(x)) anyPos.set(x, (anyPos.get(x) || 0) + 1);
+          const brandToks = new Set(U.greekUpper(p.brand || '').split(/[\s\-.]+/));
+          const seen = new Set();
+          for (const t of w.slice(1)) {
+            const k = t.replace(/[^A-Z]/g, '');
+            if (k.length < 3 || k !== t.replace(/[-.,()\/"']/g, '') || OLD_STOP.has(k) || brandToks.has(k) || seen.has(k)) continue;
+            seen.add(k);
+            let m = votes.get(k);
+            if (!m) { m = new Map(); votes.set(k, m); }
+            m.set(type, (m.get(type) || 0) + 1);
+          }
+        }
+      }
+      const map = {};
+      for (const [k, m] of votes) {
+        let tot = 0, best = '', bn = 0;
+        for (const [t, n] of m) { tot += n; if (n > bn) { bn = n; best = t; } }
+        if (tot >= 3 && bn / tot >= 0.6) map[k] = { type: best, share: Math.round((bn / tot) * 100) / 100, n: tot };
+      }
+      const list = [...first.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).map(([t]) => t);
+      const nouns = [...first.entries()].filter(([t, n]) => n >= 8 && n / (anyPos.get(t) || n) >= 0.6).sort((a, b) => b[1] - a[1]).map(([t]) => t);
+      return { map, list, nouns };
+    }
+    const storedTypes = () => { const t = store.read('types', {}); return { map: t.map, list: t.list, nouns: t.nouns }; }; // (χωρίς το «at»: η ώρα δεν συγκρίνεται)
+
+    // (α) Ο κατάλογος που υπάρχει ήδη (έχει αποθηκευτεί μόνο το sf): ίδιο αρχείο με την παλιά υλοποίηση
+    ok(JSON.stringify(store.read('accents', {})) === JSON.stringify(oldAccents()), 'accents (ένα site): ίδιο αρχείο — και ίδια σειρά κλειδιών — με την παλιά υλοποίηση');
+    ok(JSON.stringify(storedTypes()) === JSON.stringify(oldTypes()), 'είδη (ένα site): ίδιος πίνακας με την παλιά υλοποίηση');
+
+    // (β) Συνθετικός κατάλογος πάνω από το όριο: 6.350 κύρια προϊόντα στο sf, 300 στο st. Τα τελευταία 50 του sf
+    // έχουν είδος («ΟΨΙΜΟΣ») που υπάρχει ΜΟΝΟ μετά το όριο των accents: τα είδη πρέπει να το μάθουν, τα accents όχι.
+    const school = (n, prefix) => {
+      const out = [];
+      const heads = ['ΜΠΟΥΦΑΝ', 'ΠΑΝΤΕΛΟΝΙ', 'ΣΑΚΙΔΙΟ', 'ΓΑΝΤΙΑ'];
+      for (let i = 0; i < n; i++) {
+        const head = i >= 6300 ? 'ΟΨΙΜΟΣ' : heads[i % 4];
+        out.push({
+          id: 900000 + i, type: 'simple', parent: 0, name: head + ' PENTAGON MODEL' + prefix + i, brand: 'PENTAGON',
+          sku: prefix + '-' + i, slug: prefix + i, cats: [11], catNames: ['Ρουχισμός'], regular: 50, sale: 0, price: 50, priceMax: 0,
+          inStock: true, purchasable: true, status: 'publish', attrs: [], images: [], thumb: '', variations: [],
+          short: '<p>Σύντομη περιγραφή.</p>',
+          desc: '<p>' + 'Ποιοτικό προϊόν για καθημερινή και επαγγελματική χρήση, με ανθεκτικά υλικά και προσεγμένες ραφές. '.repeat(5) + '</p>',
+        });
+        if (i % 100 === 0) out.push({ id: 800000 + i, type: 'variation', parent: 900000 + i, name: 'ΠΑΡΑΛΛΑΓΗ', sku: '', regular: 50, sale: 0, price: 50, cats: [11], attrs: [] });
+      }
+      return out;
+    };
+    const manyCats = () => CATS.map((c) => ({ id: c.id, name: c.name, slug: c.slug, parent: c.parent, count: c.count, url: '' }));
+    const bigSf = school(6350, 'sf'), bigSt = school(300, 'st');
+    const saveBig = (site, products, batch) => catalog.saveCatalogAsync(site, { source: 'api', products, categories: manyCats(), info: { seo: 'yoast' }, meta: { mode: 'full', engine: 2, withVariations: true } }, null, batch ? { batch } : undefined);
+    await saveBig('sf', bigSf);
+    await saveBig('st', bigSt);
+
+    // (γ) Πόσα προϊόντα αγγίζει κάθε στάδιο, μετρημένο (όχι χρόνοι): accents = κατηγορίες + 6.001 του sf + 300 του st,
+    //     είδη = ΟΛΑ τα κύρια προϊόντα (2 κλήσεις ανά προϊόν: όνομα + μάρκα), δηλαδή και μετά το όριο.
+    const C = { acc: 0, up: 0 };
+    const lA = U.learnAccents, gU = U.greekUpper;
+    U.learnAccents = (t, m) => { C.acc++; return lA(t, m); };
+    U.greekUpper = (s) => { C.up++; return gU(s); };
+    try { await saveBig('st', bigSt); } finally { U.learnAccents = lA; U.greekUpper = gU; }
+    const nCats = manyCats().length; // (η ίδια λίστα κατηγοριών και στα δύο sites)
+    ok(C.acc === nCats * 2 + 6001 + 300, `accents: ${nCats * 2} κατηγορίες + 6.001 προϊόντα του sf (όριο) + 300 του st`, String(C.acc));
+    ok(C.up === 2 * (6350 + 300), 'είδη: και τα 6.650 κύρια προϊόντα, και όσα είναι μετά το όριο των accents', String(C.up));
+    ok((storedTypes().list || []).includes('ΟΨΙΜΟΣ'), 'τα είδη έμαθαν είδος που υπάρχει ΜΟΝΟ μετά το όριο των accents');
+
+    // (δ) Ίδιο αρχείο με την ανεξάρτητη αναφορά, τώρα με δύο sites και πάνω από το όριο
+    ok(JSON.stringify(store.read('accents', {})) === JSON.stringify(oldAccents()), 'accents (δύο sites, πάνω από το όριο): ίδιο αρχείο με την παλιά υλοποίηση');
+    ok(JSON.stringify(storedTypes()) === JSON.stringify(oldTypes()), 'είδη (δύο sites, πάνω από το όριο): ίδιος πίνακας με την παλιά υλοποίηση');
+
+    // (ε) Η συχνότητα των yield μένει ίδια — και οι παραλλαγές δεν προσθέτουν yield
+    const yields = (gen) => { let y = 0; for (;;) { const r = gen.next(); if (r.done) return y; y++; } };
+    // (οι γεννήτριες γράφουν και τα δύο αρχεία στο τέλος: τελευταία τρέχει η ενιαία, ώστε το τέλος να είναι το σωστό)
+    const yAcc = yields(catalog._learnedGen({ accents: true, types: false }));
+    ok(yAcc === 6001 + 300, 'accents μόνα: ένα yield ανά προϊόν που διαβάζεται (6.001 sf + 300 st), σταματούν στο όριο', String(yAcc));
+    const yTyp = yields(catalog._learnedGen({ accents: false, types: true }));
+    ok(yTyp === 6350 + 300, 'είδη μόνα: ένα yield ανά κύριο προϊόν και των δύο sites, χωρίς τις παραλλαγές', String(yTyp));
+    const yBoth = yields(catalog._learnedGen());
+    ok(yBoth === 6350 + 300, 'και τα δύο μαζί: όσα και τα είδη (το όριο των accents δεν κόβει τη διαδρομή), χωρίς τις παραλλαγές', String(yBoth));
+    ok(JSON.stringify(store.read('accents', {})) === JSON.stringify(oldAccents()) && JSON.stringify(storedTypes()) === JSON.stringify(oldTypes()), 'μετά και τις τρεις διαδρομές: τα αρχεία είναι πάλι αυτά της παλιάς υλοποίησης');
+
+    // ---------- P2-3: τα κοινά (accents, είδη, byId, σύνδεσμοι, αριθμοί) ΜΙΑ φορά ανά sync δύο site ----------
+    // Ντετερμινιστικοί μετρητές: πόσες φορές γράφτηκε κάθε αρχείο, πόσες φορές διαβάστηκαν οι σύνδεσμοι
+    // (μία ανά linksGen) και πόσα προϊόντα αγγίχτηκαν. Καμία μέτρηση χρόνου.
+    const measure = () => {
+      const C = { accents: 0, types: 0, meta: 0, links: 0, acc: 0, up: 0, verAt: null };
+      const w = store.write, r = store.read, lA = U.learnAccents, gU = U.greekUpper;
+      store.write = function (k, v) {
+        // η στιγμή που ξεκινά η κοινή εργασία: τα δύο αρχεία καταλόγων πρέπει να είναι ήδη γραμμένα (ίδιες εκδόσεις)
+        if (k === 'accents') { C.accents++; if (!C.verAt) C.verAt = { sf: store.ver('catalog-sf'), st: store.ver('catalog-st') }; }
+        else if (k === 'types') C.types++;
+        else if (k === 'catalog-meta') C.meta++;
+        return w.call(store, k, v);
+      };
+      store.read = function (k, d) { if (k === 'links') C.links++; return r.call(store, k, d); };
+      U.learnAccents = (t, m) => { C.acc++; return lA(t, m); };
+      U.greekUpper = (s) => { C.up++; return gU(s); };
+      C.stop = () => { store.write = w; store.read = r; U.learnAccents = lA; U.greekUpper = gU; return C; };
+      return C;
+    };
+    // μία διαδρομή και των δύο καταλόγων (όπως στο P2-2: όνομα και μάρκα για κάθε κύριο προϊόν)
+    const ONE = { acc: nCats * 2 + 6001 + 300, up: 2 * (6350 + 300) };
+    const right = () => JSON.stringify(store.read('accents', {})) === JSON.stringify(oldAccents()) && JSON.stringify(storedTypes()) === JSON.stringify(oldTypes());
+
+    // (1) Δύο σκέτα save, χωρίς batch: η κοινή εργασία γίνεται δύο φορές — η βάση σύγκρισης
+    let m = measure();
+    await saveBig('sf', bigSf); await saveBig('st', bigSt);
+    m.stop();
+    ok(m.accents === 2 && m.types === 2 && m.meta === 2 && m.links === 2, 'χωρίς batch: accents / είδη / αριθμοί / σύνδεσμοι δύο φορές (μία ανά save)', [m.accents, m.types, m.meta, m.links].join('/'));
+    ok(m.acc === 2 * ONE.acc && m.up === 2 * ONE.up, 'χωρίς batch: τα προϊόντα διαβάζονται δύο φορές από κάθε στάδιο', `${m.acc}/${m.up}`);
+
+    // (2) Sync δύο site (όπως στη διαδρομή: και τα δύο save, μετά ένα flush)
+    m = measure();
+    const h = catalog.beginBatch();
+    ok(h.savedCount() === 0 && (await h.flush()).ran === false, 'flush χωρίς αποθηκευμένο κατάλογο: δεν κάνει τίποτα');
+    await Promise.all([saveBig('sf', bigSf, h), saveBig('st', bigSt, h)]);
+    const ver = { sf: store.ver('catalog-sf'), st: store.ver('catalog-st') };
+    ok(h.savedCount() === 2, 'το batch είδε και τις δύο αποθηκεύσεις', String(h.savedCount()));
+    ok(m.accents === 0 && m.types === 0 && m.meta === 0 && m.links === 0, 'μετά τις δύο αποθηκεύσεις: ΚΑΜΙΑ κοινή εργασία δεν έχει τρέξει ακόμη (είναι του job, μετά την τελευταία)', [m.accents, m.types, m.meta, m.links].join('/'));
+    const r1 = await h.flush();
+    ok(r1.ran && !r1.error, 'το flush έτρεξε χωρίς σφάλμα', r1.error);
+    ok(m.accents === 1 && m.types === 1 && m.meta === 1 && m.links === 1, 'flush: accents / είδη / αριθμοί / σύνδεσμοι ΜΙΑ φορά', [m.accents, m.types, m.meta, m.links].join('/'));
+    ok(m.acc === ONE.acc && m.up === ONE.up, 'flush: μία διαδρομή των δύο καταλόγων — τα μισά από πριν', `${m.acc}/${m.up}`);
+    ok(JSON.stringify(m.verAt) === JSON.stringify(ver), 'η κοινή εργασία ξεκίνησε αφού ΚΑΙ ΟΙ ΔΥΟ κατάλογοι ήταν γραμμένοι', JSON.stringify(m.verAt) + ' ≠ ' + JSON.stringify(ver));
+    const r1b = await h.flush();
+    ok(r1b === r1 && m.accents === 1 && m.up === ONE.up, 'δεύτερο flush: η ίδια απάντηση, καμία νέα δουλειά (δεν ξανατρέχει)', [m.accents, m.up].join('/'));
+    ok(right(), 'μετά το flush: ίδια αρχεία με την ανεξάρτητη αναφορά της παλιάς υλοποίησης');
+    const mapSf = catalog.byId('sf'), mapSt = catalog.byId('st');
+    ok(mapSf.size === 6414 && mapSt.size === 303, 'μετά το flush: το byId και των δύο sites είναι το ΝΕΟ (release ανά site, ένα χτίσιμο)', `${mapSf.size}/${mapSt.size}`);
+    m.stop();
+
+    // (3) Ένα save χωρίς batch: ακριβώς όπως πριν (μία κοινή εργασία, σωστά αρχεία)
+    m = measure();
+    await saveBig('sf', bigSf);
+    m.stop();
+    ok(m.accents === 1 && m.types === 1 && m.meta === 1 && m.links === 1 && m.acc === ONE.acc && m.up === ONE.up, 'ένα save χωρίς batch: μία κοινή εργασία, όπως πάντα', [m.accents, m.types, m.meta, m.links].join('/'));
+    ok(right(), 'ένα save χωρίς batch: ίδια αρχεία με την παλιά υλοποίηση');
+
+    // (4) Το ένα site αποτυγχάνει: το άλλο (γραμμένο) ενημερώνεται κανονικά, τίποτα δεν χάνεται
+    const h4 = catalog.beginBatch();
+    await saveBig('sf', bigSf, h4);
+    let failed = null;
+    try { await catalog.saveCatalogAsync('st', { source: 'api', products: 'όχι λίστα', categories: [], info: {} }, null, { batch: h4 }); } catch (e) { failed = e; }
+    ok(!!failed && h4.savedCount() === 1, 'μερική αποτυχία: το δεύτερο site δεν γράφτηκε, το batch ξέρει ότι γράφτηκε ένα', String(h4.savedCount()));
+    const r4 = await h4.flush();
+    const meta4 = store.read('catalog-meta', {});
+    ok(r4.ran && !r4.error, 'μερική αποτυχία: η κοινή εργασία τρέχει με ό,τι γράφτηκε', r4.error);
+    ok(meta4.sf && meta4.sf.products === 6350 && meta4.st && meta4.st.products === 300, 'μερική αποτυχία: οι αριθμοί του sf νέοι, του st όπως ήταν (τίποτα δεν χάθηκε)', JSON.stringify([meta4.sf && meta4.sf.products, meta4.st && meta4.st.products]));
+    ok(catalog.load('st').products.length === 303 && right(), 'μερική αποτυχία: ο κατάλογος του st και τα κοινά αρχεία είναι σωστά');
+
+    // (5) Ακύρωση μετά την πρώτη αποθήκευση: η κοινή εργασία τρέχει ΠΑΡ' ΟΛΑ ΑΥΤΑ (η διαδρομή δεν ρωτά
+    //     «cancelled» πριν το flush — ό,τι γράφτηκε δεν μένει με τα παλιά των δύο sites)
+    const h5 = catalog.beginBatch();
+    await saveBig('sf', bigSf, h5);
+    const stopped = true; // το job σταμάτησε πριν το δεύτερο site
+    const r5 = stopped ? await h5.flush() : null;
+    ok(r5 && r5.ran && !r5.error && right(), 'ακύρωση μετά την πρώτη αποθήκευση: το flush τρέχει, τα αρχεία μένουν σωστά', r5 && r5.error);
+
+    // (6) Σφάλμα της κοινής εργασίας: οι κατάλογοι μένουν, το σφάλμα ΕΠΙΣΤΡΕΦΕΤΑΙ (δεν κρύβεται, δεν ρίχνεται)
+    const h6 = catalog.beginBatch();
+    await saveBig('sf', bigSf, h6);
+    const wKeep = store.write;
+    store.write = (k, v) => { if (k === 'accents') throw new Error('δοκιμή: αποτυχία δίσκου'); return wKeep.call(store, k, v); };
+    let r6;
+    try { r6 = await h6.flush(); } finally { store.write = wKeep; }
+    ok(r6.ran && /αποτυχία δίσκου/.test(r6.error) && h6.error() === r6.error, 'σφάλμα στα βοηθητικά: επιστρέφεται καθαρά (το job το δείχνει ως αποτυχία), δεν ρίχνεται', r6.error);
+    ok(catalog.load('sf').products.length === 6414 && catalog.load('st').products.length === 303, 'σφάλμα στα βοηθητικά: οι κατάλογοι είναι γραμμένοι και διαβάζονται');
+    const r6b = await h6.flush();
+    ok(r6b === r6 && /αποτυχία δίσκου/.test(r6b.error), 'δεύτερο flush μετά το σφάλμα: δεν ξανατρέχει, δίνει το ίδιο σφάλμα');
+
+    // (7) Δύο batches (δύο jobs): καμία κατάσταση δεν μοιράζεται
+    const A = catalog.beginBatch(), B = catalog.beginBatch();
+    await saveBig('sf', bigSf, A);
+    ok(A.savedCount() === 1 && B.savedCount() === 0, 'κάθε batch μετρά μόνο τις δικές του αποθηκεύσεις');
+    const rA = await A.flush();
+    const rB = await B.flush();
+    ok(rA.ran && !rB.ran && A.error() === '' && B.error() === '' && A.savedCount() === 1 && B.savedCount() === 0, 'το flush του ενός δεν τρέχει για το άλλο και δεν μοιράζονται σφάλμα', `${rA.ran}/${rB.ran}`);
+
+    // (8) Τελική κατάσταση: ένα πλήρες sync δύο site αφήνει τα αρχεία της παλιάς υλοποίησης
+    const h8 = catalog.beginBatch();
+    await Promise.all([saveBig('sf', bigSf, h8), saveBig('st', bigSt, h8)]);
+    const r8 = await h8.flush();
+    ok(r8.ran && !r8.error && right() && store.read('catalog-meta', {}).sf.products === 6350, 'τελικό sync δύο site: σωστά αρχεία και αριθμοί');
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);

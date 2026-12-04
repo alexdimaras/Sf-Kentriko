@@ -53,7 +53,15 @@ function run(job) {
   job.status = 'running'; job.startedAt = Date.now(); job.msg = 'Ξεκινάει…';
   changed();
   const api = {
+    /** The numbers of the work: a null value is ignored (the counters keep what they had). */
     progress(done, total, msg) { if (job.cancel) return; if (done != null) job.done = done; if (total != null) job.total = total; if (msg) job.msg = msg; },
+    /**
+     * A stage of the work that has no measurable count (saving, rebuilding, recalculating, finalising). The numbers
+     * go back to 0/0 EXPLICITLY: `progress(null, null, …)` could not clear them (a null is ignored), so the screen
+     * kept showing «480/480» and 100% while the work was still going on. With 0/0 the screen shows progress without
+     * a number, with the real stage; the job stays running, and a later progress(done, total) brings the numbers back.
+     */
+    phase(text) { if (job.cancel) return; job.done = 0; job.total = 0; if (text) job.msg = text; },
     log(line) { job.log.push(line); if (job.log.length > 200) job.log.shift(); },
     cancelled() { return job.cancel; },
     signal: job.ctl.signal,
@@ -91,7 +99,9 @@ function next() {
 
 function view(j) {
   if (!j) return null;
-  return { id: j.id, type: j.type, label: j.label, status: j.status, cancelling: !!j.cancelling, heavy: j.heavy, auto: j.auto, done: j.done, total: j.total, msg: j.msg, log: j.log.slice(-30), result: j.result, error: j.error, startedAt: j.startedAt, endedAt: j.endedAt };
+  // `indet`: no measurable count right now (a phase, or a job that only says «still working») — the screen shows
+  // progress without a number. One rule, read by the screen instead of it guessing from `total`.
+  return { id: j.id, type: j.type, label: j.label, status: j.status, cancelling: !!j.cancelling, heavy: j.heavy, auto: j.auto, done: j.done, total: j.total, indet: !(Number(j.total) > 0), msg: j.msg, log: j.log.slice(-30), result: j.result, error: j.error, startedAt: j.startedAt, endedAt: j.endedAt };
 }
 function get(id) { return view(jobs.get(id)); }
 /**

@@ -27,10 +27,27 @@
 |---|---|
 | Έκδοση εφαρμογής | 1.6.0 |
 | Branch | `local-first-no-render` (PC-first, χωρίς cloud deploy) |
-| Worker (υπολογιστές) | rev `2026-12-03b` — ενημερώνεται μόνος του (και το μενού `SF-Kentro-Worker.cmd`) |
+| Worker (υπολογιστές) | rev `2026-12-04b` — ενημερώνεται μόνος του (και το μενού `SF-Kentro-Worker.cmd`) |
 | CI | `.github/workflows/test.yml`: `npm test` + ουρά/workers/βάση σε PostgreSQL 16 |
 | Τεστ (3/12/2026, `npm test`) | Πράσινα: run 98 · rules 180 · knowledge 65 · units 161 · brain 68 · images 21 · conn 9 · jobs 38 · integrity 46 · coord 85 · workers 55 · ai 150 · research 178 · variants 75 · identity 48 · extai 52. `db`: 0 (δεν υπάρχει `COORD_PG`). Browser μέρος `conn`: παραλείφθηκε (δεν υπάρχει Playwright). |
 | Πώς βλέπω τι τρέχει | Στο κύριο PC: `http://127.0.0.1:17321/ping` → `sha`, `workerRev`, `ready`, `busy`, `step` |
+
+## 4/12/2026 — ταχύτητα: πρόοδος, προγραμματισμός του engine, ένα πέρασμα στους δύο καταλόγους
+- TESTED (P1/P1-1): η εργασία δείχνει πραγματική φάση χωρίς ψεύτικο ποσοστό (`jobs.phase`, `indet` στο `view`, `core.js`):
+  το «480/480» δεν μένει στην οθόνη όσο η δουλειά συνεχίζει, και δεν εμφανίζονται δύο εκτιμήσεις χρόνου.
+- TESTED (P2-1): το `engine` χτίζει μόνο ό,τι χρειάζεται (`LAYERS`/`planOf`, `state.runs`), με κλείσιμο της εξάρτησης
+  προς τα πάνω· άγνωστο είδος = ολόκληρη η αλυσίδα, όπως πριν. 22 έλεγχοι στο `test/engine.js`.
+- TESTED (P2-2): ένα πέρασμα στους δύο καταλόγους για accents + τύπους (`learnedGen`), ίδια αρχεία με ίδια σειρά·
+  MEASURED σε σταθερό dataset (sf 6.350+64, st 300+3): 12.654 → 6.327 κλήσεις `learnAccents`, 26.600 → 13.300 `greekUpper`.
+- TESTED (P2-3): ένα `sync` και των δύο sites κάνει μία φορά ό,τι διαβάζει **και τους δύο** καταλόγους
+  (`catalog.beginBatch()`, `opts.batch` στο `saveCatalogAsync`/`syncSite`, σύνδεση στο `POST /api/sync`): 2/2/2 → 1/1/1
+  γραφές accents/types/meta, links 2 → 1, και το `byId` μία φορά. Το σφάλμα των βοηθητικών **δεν κρύβεται** (το job
+  αποτυγχάνει με μήνυμα ότι οι κατάλογοι σώθηκαν), τρέχει ακόμη και με ακυρωμένη εργασία αν γράφτηκε κατάλογος, και
+  το `flush()` γίνεται μέσα στο `engine.hold()` πριν το `release()`.
+- Πλήρης σουίτα: run 98 · rules 220 · knowledge 65 · units 161 · brain 68 · images 21 · conn 9 · jobs 46 · engine 22 ·
+  integrity 46 · coord 85 · ai 150 · variants 75 · identity 48 · extai 52 · cloudsave 2 · db 0. Αποτυχίες μόνο οι
+  προϋπάρχουσες (workers 3, research 1 — ίδιες σε καθαρό worktree του HEAD).
+- UNVERIFIED: καμία μέτρηση σε πραγματικό χρόνο/CPU στο PC· τα νούμερα είναι μετρήσεις κλήσεων, όχι δευτερολέπτων.
 
 ## 3/12/2026 (β) — «Φορτώνει…» συνέχεια (B116)
 - Αιτία (πακέτο 10:38): 3 συνδέσεις στη βάση για όλα → ουρά. Τώρα 8 στο PC, 4 στο Render. MEASURED: οι οθόνες με τους

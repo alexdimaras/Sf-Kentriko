@@ -78,6 +78,38 @@ function shop(n, tag) {
   await sleep(40);
   ok(sawAbort && jobs.get(slow.id).status === 'cancelled', 'its open requests are cut and it ends as «cancelled», not as an error', jobs.get(slow.id).status);
 
+  section('Πρόοδος: μετρημένη · φάση χωρίς αριθμό · συνέχεια με αριθμό');
+  {
+    // one job, its own progress api: the numbers, a phase (saving / rebuilding), and the numbers again
+    const g = gate();
+    let api = null;
+    const pj = jobs.start('phase-test', 'Φάσεις προόδου', async (job) => { api = job; await g.p; return 'ok'; });
+    await sleep(10);
+    ok(!!api && jobs.get(pj.id).status === 'running', 'the work of a job gets the shared progress api (progress · phase)', api && jobs.get(pj.id).status);
+    api.progress(3, 10, 'Διαβάζει…');
+    let v = jobs.get(pj.id);
+    ok(v.done === 3 && v.total === 10 && v.indet === false && /Διαβάζει/.test(v.msg), 'numeric progress: done / total and the message are kept', JSON.stringify([v.done, v.total, v.indet, v.msg]));
+    api.phase('Φύλαξη καταλόγου…');
+    v = jobs.get(pj.id);
+    ok(v.done === 0 && v.total === 0, 'phase(text) clears the old numbers explicitly (no «10/10» while saving)', JSON.stringify([v.done, v.total]));
+    ok(v.indet === true && v.status === 'running' && v.msg === 'Φύλαξη καταλόγου…', 'the screen shows progress WITHOUT a number, the job still runs and says the stage', JSON.stringify([v.indet, v.status, v.msg]));
+    api.progress(4, 10, 'Ξανά μέτρηση…');
+    v = jobs.get(pj.id);
+    ok(v.done === 4 && v.total === 10 && v.indet === false && v.status === 'running', 'numeric progress resumes normally after a phase', JSON.stringify([v.done, v.total, v.indet]));
+    api.progress(null, null, 'μόνο μήνυμα');
+    v = jobs.get(pj.id);
+    ok(v.done === 4 && v.total === 10 && v.msg === 'μόνο μήνυμα', 'existing callers keep working unchanged: null numbers are still ignored', JSON.stringify([v.done, v.total, v.msg]));
+    // after a stop, nothing new is written on the card (it says «σταματάει…» until the work ends)
+    jobs.cancel(pj.id);
+    const before = jobs.get(pj.id);
+    api.phase('Αργότερα…');
+    api.progress(9, 10, 'Αργότερα…');
+    v = jobs.get(pj.id);
+    ok(v.done === before.done && v.total === before.total && v.msg === before.msg && v.cancelling === true, 'after a stop, phase() and progress() change nothing (the card keeps «σταματάει…»)', JSON.stringify([v.done, v.total, v.msg]));
+    g.open(); await sleep(40);
+    ok(jobs.get(pj.id).status === 'cancelled', 'and the job ends as «cancelled»', jobs.get(pj.id).status);
+  }
+
   // an http request is cut by the stop (no waiting for a slow shop)
   const hang = http.createServer(() => { /* never answers */ });
   await new Promise((r) => hang.listen(0, '127.0.0.1', r));
