@@ -225,3 +225,12 @@
 - Το AI δεν εκπαιδεύεται· «εκμάθηση» = κανόνες, Σιγουριά % και καταστήματα με λάθη από τις αποφάσεις.
 - Φωτογραφίες WebP: «ίδια εικόνα» μόνο με ίδια bytes.
 - Recall (πόσα ΔΕΝ βρέθηκαν ενώ υπάρχουν) δεν μετριέται αυτόματα· θέλει δείγμα του ιδιοκτήτη (`DATA_QUALITY.md`).
+## 5/12/2026 — εγκατάσταση `71ddfa2` στο κύριο PC (VERIFIED στο μηχάνημα)
+- Remote: `origin/local-first-no-render` = `71ddfa2fe1551af2e34deebe446ba1e4e4d6a459` πριν και μετά την εγκατάσταση· working tree καθαρό.
+- Η ενημέρωση έγινε με το **ίδιο update block του launcher** (zip του branch από GitHub → αντικατάσταση `app` + `runtime`, `ekdosi.txt` = SHA). Ο παλιός server και το launcher-cmd σταμάτησαν ελεγχόμενα· το `cloudflared` **δεν** αγγίχτηκε (ίδιο PID/URL).
+- Launcher: άλλαξε **μόνο** η γραμμή 30 της εγκατεστημένης έκδοσης (`SFK_BRANCH=local-first-no-render`)· ίδιο ακριβώς αντίγραφο στο `app/launcher/SF-Kentro.cmd`, ώστε τα hashes να ταιριάζουν και να μην ενεργοποιείται το exit 3 που φέρνει τον launcher του 71ddfa2 (απαιτεί GitHub token — βλ. BUGS B19).
+- `/ping` από 127.0.0.1, LAN (`192.168.1.75`) και tunnel: `local:"71ddfa2"`, `branch:"local-first-no-render"`, `workerRev:"2026-12-04b"`, `ready:true`, `store:"db"`, boot 5,8 s.
+- Σερβιρισμένα `js/core.js` και `js/v-settings.js` byte-ίδια με τον δίσκο· το P2-3 υπάρχει στον τρέχοντα backend (`catalog.beginBatch` στο `POST /api/sync`, `opts.batch` στο `syncSite`).
+- Tunnel: `https://peripherals-contemporary-special-begin.trycloudflare.com` (ίδιο PID 17788) απαντά `local:"71ddfa2"`· `kinito.txt` αμετάβλητο.
+- Worker tree (`%LOCALAPPDATA%\SF-Kentro`) rev `2026-12-04b` (αυτο-ενημερώθηκε), 15 διεργασίες `worker.js` ζωντανές, `worker.json` → `http://127.0.0.1:17321`.
+- Δεδομένα: 151 αρχεία στο `data`, ίδιος αριθμός γραμμών σφάλματος στο `server.log` πριν/μετά (31) — κανένα νέο σφάλμα. UNVERIFIED: η λίστα εργασιών/checkpoints δεν ελέγχθηκε από την οθόνη (θέλει σύνδεση διαχειριστή)· η ανάκτηση διακοπτόμενων εργασιών βασίζεται στον σχεδιασμό της ουράς.

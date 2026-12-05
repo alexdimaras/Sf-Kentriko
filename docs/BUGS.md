@@ -1,4 +1,4 @@
-# Γνωστά σφάλματα και κίνδυνοι (BUGS) — ενημερώθηκε 3/12/2026
+# Γνωστά σφάλματα και κίνδυνοι (BUGS) — ενημερώθηκε 5/12/2026
 
 ## Νέα διάγνωση (3/12/2026, master engineering)
 - TESTED fix: στο `app/lib/cloudsave.js` ο υπολογισμός hash διαβάζει πλέον αρχεία μέσω stream και το `app/lib/pgsave.js` χρησιμοποιεί async `stat/readFile` στο save path. Regression test `app/test/cloudsave.js`; πλήρη suite rerun σε εξέλιξη. Δεν υπάρχει ακόμη live latency measurement.
@@ -143,3 +143,6 @@
 ## Έλεγχος εξαρτήσεων (3/12/2026)
 
 Το `npm ci` ενημέρωσε το lockfile ώστε να συμφωνεί με το `package.json` 1.6.0 και πήγε το `fast-xml-parser` από 5.3.0 σε 5.12.1. Ο τρέχων `npm audit` εξακολουθεί να αναφέρει υψηλής σοβαρότητας advisory για το `tar` 7.5.24 μέσω του dev εργαλείου `@yao-pkg/pkg`, καθώς και μέτριο advisory για `uuid` μέσω `exceljs`. Η προτεινόμενη αυτόματη διόρθωση για το δεύτερο απαιτεί ασύμβατη αλλαγή του `exceljs` σε 3.4.0· δεν εφαρμόστηκε. Το `tar` δεν χρησιμοποιείται στην εκτέλεση της εφαρμογής, αλλά χρειάζεται ξεχωριστή αξιολόγηση/ενημέρωση του εργαλείου συσκευασίας πριν από χρήση του για build.
+## Εγκατάσταση 5/12/2026 (71ddfa2 στο κύριο PC)
+- **B19 · P2 · ανοιχτό** — Ο launcher που έρχεται με το 71ddfa2 μπλοκάρει την εκκίνηση αν δεν υπάρχει GitHub backup: `:haveDb` → `Set-GitHub-Backup.ps1` (ζητά repo + token, χωρίς δυνατότητα παράλειψης) και μετά `if not exist github-token.dpapi goto nogithub` → `pause`/`exit 1`, δηλαδή το πρόγραμμα δεν ξεκινά. Απόδειξη: `app/launcher/SF-Kentro.cmd` του branch + `app/launcher/Set-GitHub-Backup.ps1` (`throw 'Token is required…'`), και το `config` αυτού του PC δεν έχει `github-repo.txt`/`github-token.dpapi`. Αντιμετώπιση στην εγκατάσταση: κρατήθηκε ο παλιός launcher με διορθωμένο branch και συγχρονίστηκε στο `app/launcher/SF-Kentro.cmd` (ίδιο hash → δεν γίνεται exit 3). Απόφαση ιδιοκτήτη: να στηθεί GitHub backup ή να μη μπλοκάρει ο launcher.
+- **B20 · P2 · ανοιχτό** — Αν η εφαρμογή είναι κλειστή αλλά το `cloudflared` τρέχει, η κρυφή εκκίνηση από το εικονίδιο δεν κάνει τίποτα: το `>> "%LOGS%\launcher.log"` της διαδρομής `kryfa` αποτυγχάνει, γιατί το `tunnel.cmd`/`cloudflared` (ξεκινούν με `start /b` από τον launcher) κληρονομούν το ανοιχτό handle του log. Απόδειξη: Restart Manager για το `launcher.log` → holders τα PID του `tunnel.cmd` και του `cloudflared`· `Add-Content`/`cmd >>` αποτυγχάνουν όσο τρέχει το tunnel. Προσωρινή λύση: εκκίνηση με `kryfa2` (χωρίς το redirect) ή τερματισμός του tunnel πριν. Δεν άλλαξε ο κώδικας του launcher.
