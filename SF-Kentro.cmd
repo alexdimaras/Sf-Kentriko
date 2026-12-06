@@ -178,16 +178,15 @@ pause >nul
 exit /b 0
 
 rem ---- the window-less start, with a log of THIS start that nothing can block ----
-rem (B20, 6/12) Windows passes the log's open handle to every child (cloudflared, the program, SearXNG). The tunnel
-rem  outlives a crash, and while it lives launcher.log cannot be written; a redirect to a file that cannot be opened
-rem  makes cmd skip its command IN SILENCE, so the icon did nothing at all. Now the log of the previous start is moved
-rem  aside; if it cannot be moved, this start writes launcher.busy.log (then %TEMP%): the program always starts.
+rem (B20, 6/12) Windows passes the log's open handle to every child (cloudflared, the program, SearXNG): the tunnel
+rem  outlives a crash, and while it lives launcher.log cannot be written — and a redirect to a file that cannot be
+rem  opened makes cmd skip its command IN SILENCE, so the icon did nothing at all. Now the log of the previous start
+rem  is moved aside; if a process of a crashed run still holds it, this start writes its OWN file: the program always
+rem  starts. (A fixed fallback name would be inherited by this run's children and block the start after that one.)
 :startHidden
 set "LLOG=%LOGS%\launcher.log"
 if exist "%LLOG%" move /y "%LLOG%" "%LOGS%\launcher.prev.log" >nul 2>&1
-if exist "%LLOG%" set "LLOG=%LOGS%\launcher.busy.log"
-if exist "%LLOG%" move /y "%LLOG%" "%LOGS%\launcher.busy.prev.log" >nul 2>&1
-if exist "%LLOG%" set "LLOG=%TEMP%\sfk-launcher.log"
+if exist "%LLOG%" set "LLOG=%LOGS%\launcher-%RANDOM%%RANDOM%.log"
 call "%~f0" kryfa2 >> "%LLOG%" 2>&1
 exit /b
 
