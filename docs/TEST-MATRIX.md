@@ -69,3 +69,12 @@
 | Σύνδεση PC/Tunnel: app health, παλιός σύνδεσμος, restart, χωρίς internet, browser reconnect | `test/conn.js` (browser μέρος παραλείπεται αν λείπει Playwright) |
 | Worker άλλου PC: σύζευξη, κοινή ουρά, παράδοση εργασίας, χωρίς cloud fallback | `test/workers.js`, `test/coord.js` |
 | Supabase/GitHub: προειδοποίηση όταν λείπουν ρυθμίσεις, προστατευμένα μυστικά και backup | `test/workers.js`, `test/units.js`, `test/db.js` (με `COORD_PG`) |
+
+| Απαίτηση (B23, 6/12/2026) | Τεστ |
+|---|---|
+| Μία εκκίνηση τη φορά (lock με pid+ticks, stale ανάκαμψη, release), κρυφή και ορατή (B23-2) | `app/test/launcher.js` |
+| Δεύτερο κλικ όσο η πρώτη εκκίνηση ελέγχει για ενημέρωση δεν ξεκινά δεύτερο server (B23-2) | `app/test/launcher.js` |
+| Κλειδωμένο `launcher.log`/`server.log`: εναλλακτικό `launcher-<run>`/`server-<run>` και η εκκίνηση προχωρά· το `logTail` τα βρίσκει (B23-1, B23-4) | `app/test/launcher.js` · `app/test/units.js` |
+| Tunnel: σταματά μόνο το δικό μας· PID που ξαναχρησιμοποιήθηκε ή άλλη διαδρομή = κανένα kill (B23-3) | `app/test/launcher.js` |
+| Αποτυχημένη αντικατάσταση `SF-Kentro.new.cmd`: η παλιά έκδοση συνεχίζει, τίποτα δεν χάνεται (B23-5) | `app/test/launcher.js` |
+| Καθαρισμός παλιών logs: κρατούνται τα νεότερα + τα τρέχοντα, δεν σβήνεται αρχείο ενεργής διεργασίας (B23-6) | `app/test/launcher.js` |

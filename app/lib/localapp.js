@@ -101,13 +101,25 @@ function fixedLink() {
 }
 function tunnelToken() { try { const t = fs.readFileSync(path.join(HOME, 'config', 'tunnel-token.txt'), 'utf8').trim(); return /^[A-Za-z0-9_=+/.-]{40,}$/.test(t) ? t : ''; } catch (_) { return ''; } }
 /** The last lines of the program's log (logs\server.log of the window-less start). */
-function logTail(n) {
-  try {
-    const f = path.join(HOME, 'logs', 'server.log');
+/**
+ * The last lines of the program's log. The window-less start writes logs/server.log; when a crashed run still holds
+ * that file (B20/B23-1) the start writes its own server-<run id>.log, so the newest one that can be read is used.
+ */
+function logTail(n, dir) {
+  dir = dir || path.join(HOME, 'logs');
+  const take = (f) => {
     const st = fs.statSync(f), len = Math.min(st.size, 200000), fd = fs.openSync(f, 'r'), buf = Buffer.alloc(len);
     fs.readSync(fd, buf, 0, len, st.size - len); fs.closeSync(fd);
     return buf.toString('utf8').split(/\r?\n/).slice(-(n || 300)).join('\n');
-  } catch (_) { return ''; }
+  };
+  try {
+    const files = fs.readdirSync(dir)
+      .filter((f) => /^server(\.old|-[A-Za-z0-9-]+)?\.log$/.test(f))
+      .map((f) => { const p = path.join(dir, f); return { p, t: fs.statSync(p).mtimeMs }; })
+      .sort((a, b) => b.t - a.t);
+    for (const f of files) { try { const t = take(f.p); if (t) return t; } catch (_) { /* held by an old run: the next */ } }
+  } catch (_) { }
+  return '';
 }
 
 /** Is there a newer version on GitHub? (one small question: the newest commit's id, nothing downloaded) */
