@@ -389,6 +389,12 @@ const section = (t) => console.log('\n' + t);
     ok(L.indexOf('(?<!\\r)\\n') > 0 && L.indexOf('(?<!\\r)\\n') < L.indexOf(':installed') && /if errorlevel 9 \(/.test(L), 'a copy saved with bare LF (GitHub «raw») is written again with Windows line ends before any label is used');
     ok(L.includes('start "" wscript.exe "%DEST%\\SF-Kentro.vbs"') && /:haveGitHub\r?\nrem \(what only a window can ask/.test(L), 'the local setup checks Supabase and GitHub backup first, then continues without a window');
     ok(/CreateShortcut/.test(L) && /goto installed/.test(L) && !/wp-admin|consumer_secret|password/i.test(L), 'the first time: its permanent place and the desktop icon; never a password of the sites');
+    // (6/12 «when I start SF-Kentro many CMD open»: a copy started from the window-less one inherited «hidden», so it
+    //  started another copy — a new window each time, without end; a copy that needs something typed must open ONE)
+    ok(/^set "HIDDEN="\r?$/m.test(L) && L.indexOf('set "HIDDEN="') < L.indexOf('if /i "%~1"=="kryfa"'), 'the «window-less» flag is never inherited: a copy started by a window-less one is not window-less itself');
+    ok(/if defined HIDDEN \(\r?\n  call :handOver\r?\n  exit \/b 0\r?\n\)/.test(L) && /:handOver\r?\nif defined SFK_ONE_WINDOW exit \/b 1\r?\nset "SFK_ONE_WINDOW=1"\r?\nset "HIDDEN="\r?\nstart "" "%DEST%\\SF-Kentro\.cmd"/.test(L), 'a window opens only for the database, and only once (never again from the window it opened)');
+    ok(/if defined HIDDEN goto haveGitHub/.test(L) && !/:nogithub/.test(L), 'the GitHub backup is optional: a window-less start never opens a window to ask for it and never waits');
+    ok(/:startHidden/.test(L) && L.includes('launcher.busy.log') && L.includes('call "%~f0" kryfa2 >> "%LLOG%" 2>&1') && /move \/y "%LLOG%"/.test(L), 'the log of each start is a file nothing can block: if an old process still holds launcher.log, this start writes launcher.busy.log (before, the redirect failed in silence and the icon did nothing)');
     const V = fs.readFileSync(path.join(APP, 'launcher', 'SF-Kentro.vbs'), 'utf8');
     ok(V.includes('sh.Run "cmd /c """"" & cmdFile & """ kryfa""", 0, False') && /db\.txt/.test(V) && !/[^\x00-\x7f]/.test(V), 'the icon opens the program with NO window (only the first time, to ask the database, a window); the .vbs is ASCII (read in the code page of Windows)');
     ok(L.includes('call :alreadyOn && exit /b 0') && L.includes('server.log" 2>&1') && L.includes('start "" /b cmd /c "%DEST%\\tunnel.cmd"'), 'a second click only opens the browser · the program\'s log in logs\\server.log · the phone link with no second window');
@@ -401,6 +407,23 @@ const section = (t) => console.log('\n' + t);
     ok(LA.ensureLauncher({ home, shortcut: () => 'there' }).launcher === 'same' && !fs.existsSync(path.join(home, 'SF-Kentro.new.cmd')), 'the same launcher: nothing written');
     fs.writeFileSync(path.join(home, 'SF-Kentro.cmd'), '@echo old\r\n');
     ok(LA.ensureLauncher({ home, shortcut: () => 'there' }).launcher === 'newer' && fs.readFileSync(path.join(home, 'SF-Kentro.new.cmd'), 'utf8') === placed && fs.readFileSync(path.join(home, 'SF-Kentro.cmd'), 'utf8') === '@echo old\r\n', 'an older launcher is not touched while it runs: the newer one waits beside it');
+    // (the worker at login: a line left by an older copy of the program pointed at the OLD folder — two supervisors,
+    //  two pools of runners for the same pairing)
+    {
+      const wasApp = process.env.APPDATA;
+      const fake = path.join(tmp, 'appdata-cfg');
+      const startup = path.join(fake, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
+      fs.mkdirSync(startup, { recursive: true });
+      process.env.APPDATA = fake;
+      try {
+        const home2 = path.join(tmp, 'topiko2');
+        ok(LA.ensureWorkerStartup(home2) === 'none', 'the worker is not paired here: nothing is added at the login (the person\'s choice stays)');
+        const f = path.join(startup, 'SF-Kentro-Worker.vbs');
+        fs.writeFileSync(f, 'Set sh = CreateObject("WScript.Shell")\r\nDo\r\n  rc = sh.Run("""C:\\Users\\x\\AppData\\Local\\SF-Kentro\\runtime\\node.exe"" ""C:\\Users\\x\\AppData\\Local\\SF-Kentro\\app\\worker.js""", 0, True)\r\nLoop\r\n');
+        ok(LA.ensureWorkerStartup(home2) === 'fixed' && fs.readFileSync(f, 'utf8').includes(path.join(home2, 'app', 'worker.js')) && fs.readFileSync(f, 'utf8').includes(path.join(home2, 'runtime', 'node.exe')), 'a login line left by an older copy is pointed at this instal (two supervisors = two pools of runners)');
+        ok(LA.ensureWorkerStartup(home2) === 'same', 'already this instal: the login line is left alone');
+      } finally { process.env.APPDATA = wasApp; }
+    }
     process.env.SFK_ALLOW_PRIVATE = '1';
     let asked = '';
     const gh = http.createServer((q, r) => { asked = q.url + ' ' + q.headers.accept; r.end('b'.repeat(40)); });

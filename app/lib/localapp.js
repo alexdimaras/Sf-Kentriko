@@ -49,6 +49,31 @@ function ensureLauncher(opts) {
   state.launcher = launcher; state.shortcut = shortcut;
   return { launcher, shortcut };
 }
+/**
+ * The line of Windows that starts THIS computer's worker at login ("Startup\SF-Kentro-Worker.vbs"): it exists only when
+ * the worker was paired here, so a missing one is never added by us. A line left by an OLDER copy of the program
+ * (…\SF-Kentro\… instead of …\SF-Kentro-Topiko\…) is pointed at this install: two supervisors would run two pools of
+ * runners for the same pairing — twice the processes, half the order in which the work is taken.
+ * → 'same' | 'fixed' | 'none' (not paired here) | '' (not written)
+ */
+function workerStartupPath() {
+  const appdata = process.env.APPDATA || '';
+  return appdata ? path.join(appdata, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'SF-Kentro-Worker.vbs') : '';
+}
+function workerStartupText(home) {
+  const node = path.join(home, 'runtime', 'node.exe');
+  const app = path.join(home, 'app', 'worker.js');
+  return 'Set sh = CreateObject("WScript.Shell")\r\nDo\r\n  rc = sh.Run("""' + node + '"" ""' + app + '""", 0, True)\r\n  If rc = 2 Or rc = 3 Then Exit Do\r\n  If rc = 4 Then WScript.Sleep 3000 Else WScript.Sleep 60000\r\nLoop\r\n';
+}
+function ensureWorkerStartup(home) {
+  const o = home || HOME;
+  const f = workerStartupPath();
+  if (!f) return '';
+  let have = '';
+  try { have = fs.readFileSync(f, 'utf8'); } catch (_) { return 'none'; }
+  if (have.includes(path.join(o, 'runtime', 'node.exe')) && have.includes(path.join(o, 'app', 'worker.js'))) return 'same';
+  try { fs.writeFileSync(f, workerStartupText(o)); return 'fixed'; } catch (_) { return ''; }
+}
 function makeShortcut(target, home) {
   if (process.platform !== 'win32') return '';
   // (the same flag as the launcher's: the icon points at the window-less start once, never made again over the person's)
@@ -129,6 +154,7 @@ function start(opts) {
   const o = opts || {};
   if (!isLocal() || timer) return;
   try { ensureLauncher(); } catch (_) { /* never stops the program */ }
+  try { ensureWorkerStartup(); } catch (_) { /* the worker keeps the line it has */ }
   if (!canRestart()) return;
   state.usedAt = state.postAt = Date.now(); // (a fresh start: somebody may be about to use it)
   const tick = () => { checkUpdate().then(() => {
@@ -142,4 +168,4 @@ function start(opts) {
   timer = setInterval(tick, 5 * 60000); timer.unref();
 }
 
-module.exports = { touch, autoPlan, HOME, phoneLink, quickLink, fixedLink, tunnelToken, logTail, isLocal, canRestart, ensureLauncher, launcherText, checkUpdate, view, start, state, REPO, BRANCH };
+module.exports = { touch, autoPlan, HOME, phoneLink, quickLink, fixedLink, tunnelToken, logTail, isLocal, canRestart, ensureLauncher, ensureWorkerStartup, workerStartupPath, launcherText, checkUpdate, view, start, state, REPO, BRANCH };

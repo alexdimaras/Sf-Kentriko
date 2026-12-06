@@ -7,6 +7,10 @@ rem  - The shop PC is the main program; other workers connect to it through LAN 
 rem  - SF-Kentro.cmd kryfa : xoris parathyro (to kanei to eikonidio, SF-Kentro.vbs) - logs\server.log, logs\launcher.log
 rem (a copy saved with bare LF line ends — e.g. «Download raw» of GitHub — makes Windows jump to wrong labels: it is
 rem  written again with Windows line ends and started again, in one block that is read whole before it runs)
+rem (6/12) A copy started from a window-less one (start / SF-Kentro.vbs) INHERITS the flag HIDDEN. It is cleared
+rem  here, so only the argument below can make this start window-less. Before, the inherited flag made every copy
+rem  start another copy: a new visible window each time, without end ("when I start SF-Kentro many CMD open").
+set "HIDDEN="
 set "SFK_SELF=%~f0"
 (
   powershell -NoProfile -ExecutionPolicy Bypass -Command "$f=$env:SFK_SELF; $t=[IO.File]::ReadAllText($f); if ($t -match '(?<!\r)\n') { [IO.File]::WriteAllText($f, ($t -replace '\r?\n', [Environment]::NewLine)); exit 9 }; exit 0"
@@ -37,7 +41,7 @@ rem ---- «kryfa»: started by the icon (SF-Kentro.vbs) with no window: everythi
 if /i "%~1"=="kryfa" (
   set "HIDDEN=1"
   call :alreadyOn && exit /b 0
-  call "%~f0" kryfa2 >> "%LOGS%\launcher.log" 2>&1
+  call :startHidden
   exit /b
 )
 if /i "%~1"=="kryfa2" set "HIDDEN=1"
@@ -79,7 +83,7 @@ if not exist "%CFG%\eikonidio-kryfo.txt" call :icon
 rem ---- the address of the database: asked ONCE, kept only in this computer ----
 if exist "%CFG%\db.txt" goto haveDb
 if defined HIDDEN (
-  start "" "%DEST%\SF-Kentro.cmd"
+  call :handOver
   exit /b 0
 )
 echo.
@@ -93,13 +97,12 @@ echo      Proairetiko: to SFK_SECRET_KEY gia tous kodikous B2B ton antiprosopon.
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$u = Read-Host ' SFK_SECRET_KEY (i Enter)'; $u = $u.Trim(); if ($u) { Set-Content -Path (Join-Path $env:CFG 'secret.txt') -Value $u -NoNewline -Encoding ASCII }"
 :haveDb
 if exist "%CFG%\github-repo.txt" if exist "%CFG%\github-token.dpapi" goto haveGitHub
-if defined HIDDEN (
-  start "" "%DEST%\SF-Kentro.cmd"
-  exit /b 0
-)
+rem (6/12) The GitHub backup is OPTIONAL: nothing can be typed in a window-less start, and the icon must never open
+rem  a window to ask for it. It is asked once from a visible start; the program runs without it and says so in Systima.
+if defined HIDDEN goto haveGitHub
 powershell -NoProfile -ExecutionPolicy Bypass -File "%DEST%\app\launcher\Set-GitHub-Backup.ps1" -ConfigDir "%CFG%"
-if errorlevel 1 goto nogithub
-if not exist "%CFG%\github-token.dpapi" goto nogithub
+if errorlevel 1 goto haveGitHub
+if not exist "%CFG%\github-token.dpapi" goto haveGitHub
 :haveGitHub
 rem (what only a window can ask was asked: from here on without a window)
 if not defined HIDDEN if exist "%DEST%\SF-Kentro.vbs" (
@@ -144,7 +147,7 @@ set "APPDATA=%CFG%"
 set "SFK_DATABASE_URL_FILE=%CFG%\db.txt"
 set "SFK_SECRET_KEY_FILE=%CFG%\secret.txt"
 set "SFK_DB_CA_FILE=%CFG%\db-ca.txt"
-for /f "usebackq delims=" %%a in ("%CFG%\github-repo.txt") do set "SFK_GITHUB_DATA=%%a"
+if exist "%CFG%\github-repo.txt" for /f "usebackq delims=" %%a in ("%CFG%\github-repo.txt") do set "SFK_GITHUB_DATA=%%a"
 set "SFK_GITHUB_TOKEN_FILE=%CFG%\github-token.dpapi"
 :runNode
 if defined HIDDEN (
@@ -174,6 +177,29 @@ echo  To programma stamatise. Patise ena koumpi gia na kleisei.
 pause >nul
 exit /b 0
 
+rem ---- the window-less start, with a log of THIS start that nothing can block ----
+rem (B20, 6/12) Windows passes the log's open handle to every child (cloudflared, the program, SearXNG). The tunnel
+rem  outlives a crash, and while it lives launcher.log cannot be written; a redirect to a file that cannot be opened
+rem  makes cmd skip its command IN SILENCE, so the icon did nothing at all. Now the log of the previous start is moved
+rem  aside; if it cannot be moved, this start writes launcher.busy.log (then %TEMP%): the program always starts.
+:startHidden
+set "LLOG=%LOGS%\launcher.log"
+if exist "%LLOG%" move /y "%LLOG%" "%LOGS%\launcher.prev.log" >nul 2>&1
+if exist "%LLOG%" set "LLOG=%LOGS%\launcher.busy.log"
+if exist "%LLOG%" move /y "%LLOG%" "%LOGS%\launcher.busy.prev.log" >nul 2>&1
+if exist "%LLOG%" set "LLOG=%TEMP%\sfk-launcher.log"
+call "%~f0" kryfa2 >> "%LLOG%" 2>&1
+exit /b
+
+rem ---- a copy of itself IN A WINDOW: only for what a person must type (the database, the first time) ----
+rem (never from that copy: it was started by the window-less one and would start another window in turn, without end)
+:handOver
+if defined SFK_ONE_WINDOW exit /b 1
+set "SFK_ONE_WINDOW=1"
+set "HIDDEN="
+start "" "%DEST%\SF-Kentro.cmd"
+exit /b 0
+
 rem ---- the desktop icon «SF Kentro»: the window-less start when it exists (else this file) ----
 :icon
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); $s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'SF Kentro.lnk')); $v=Join-Path $env:DEST 'SF-Kentro.vbs'; if (Test-Path $v) { $s.TargetPath=(Join-Path $env:SystemRoot 'System32\wscript.exe'); $s.Arguments=[char]34 + $v + [char]34 } else { $s.TargetPath=(Join-Path $env:DEST 'SF-Kentro.cmd'); $s.Arguments='' }; $s.WorkingDirectory=$env:DEST; $s.IconLocation=(Join-Path $env:SystemRoot 'System32\shell32.dll') + ',13'; $s.Description='SF Kentro'; $s.Save(); if (Test-Path $v) { Set-Content -Path (Join-Path $env:CFG 'eikonidio-kryfo.txt') -Value 'ok' }"
@@ -196,8 +222,4 @@ echo.
 echo  Den apothikeytike i dieuthynsi tis vasis. Trekse ksana to SF Kentro.
 pause
 exit /b 1
-:nogithub
-echo.
-echo  To GitHub backup den ry8mistike. Xreiazetai private repository kai token Contents: Read and write.
-pause
-exit /b 1
+rem (no "nogithub": the backup is optional - a start is never stopped for it)
