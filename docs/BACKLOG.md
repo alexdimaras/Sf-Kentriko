@@ -2,7 +2,9 @@
 
 ## Master engineering (3/12/2026)
 - 🟡 M0 Save/UI: async file I/O και UI error indication υλοποιήθηκαν· εκκρεμεί πλήρης suite και live μέτρηση σε PC/Supabase.
-- 🟡 Κατηγορίες: semantic equality regression διορθώθηκε· εκκρεμεί end-to-end proof για μη εφαρμοσμένη κατηγορία, restart, duplicate decision και failed write.
+- ✅ Κατηγορίες (7/12): end-to-end απόδειξη για αποθήκευση, CSV, μη εφαρμοσμένη κατηγορία, επανεκκίνηση (νέα διεργασία), διπλή απόφαση, αποτυχία εγγραφής (`test/rules.js`)· διορθώθηκαν 3 σφάλματα (μνήμη ≠ δίσκος σε άρνηση εγγραφής, «στο αρχείο» πριν σωθεί το CSV, διπλή γραμμή ιστορικού).
+- ⬜ `node app/test/launcher.js` στο PC (Windows): B23 + νέο σενάριο B24 — δεν μπορεί να τρέξει στο cloud/CI (Linux).
+- 🟡 Benchmark έρευνας ≥200: σχέδιο `docs/BENCHMARK-RESEARCH.md` (7/12)· επόμενο: οι 6 μετρήσεις του §8 (μόνο μέτρηση, όχι αλλαγή λογικής), μετά baseline A/A στο PC.
 - ⬜ Τιμές, External AI live behavior και συστημική latency: αναπαραγωγή/trace λείπουν. External AI παραμένει clipboard-only βάσει πολιτικής χωρίς πληρωμές.
 - ⬜ Milestones 1–9 (baseline ≥200 πραγματικά συγκρίσιμα προϊόντα, scheduling benchmark, engines, hardware, families, AI, accuracy, τιμές, final benchmark): απαιτούν δεδομένα/εκτέλεση στο πραγματικό PC. Μην αντικαταστήσεις με συνθετικές επιδόσεις.
 

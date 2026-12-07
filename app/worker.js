@@ -385,6 +385,10 @@ async function runnerLoop() {
 async function supervise() {
   const conf = readConf();
   if (!conf || !conf.token) { console.error('Δεν έχει γίνει σύζευξη. Τρέξε: node worker.js pair <διεύθυνση> <κωδικός>'); process.exit(2); }
+  // (7/12) one supervisor per pairing on this computer: a second one leaves at once (5: the login line waits a minute
+  //  and tries again, so the work goes on if the first one stops)
+  const only = await require('./lib/onlyone').take(HOME);
+  if (!only.ok) { log('ένας επόπτης worker τρέχει ήδη σε αυτόν τον υπολογιστή: αυτό το αντίγραφο σταματά (κανένα δεύτερο σύνολο εργατών)'); process.exit(5); }
   try { os.setPriority(0, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch (_) { /* not allowed: fine */ }
   const api = client(conf);
   // what goes wrong on this computer goes to the program's log too (one per kind every 10 minutes; never a secret)

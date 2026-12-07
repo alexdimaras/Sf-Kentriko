@@ -1581,6 +1581,10 @@ function decide0(ids, status, by, edited) {
       if (status === 'pending' && c.source && c.source.kind === 'manual') forgetHand.push(c);
       if (status === 'pending') { if (c.field === 'images' && d[id] && (d[id].status === 'rejected' || d[id].dropped)) photoQueue.push(() => require('./photocheck').forgetFromFixes(c.site + ':' + c.pid)); delete d[id]; n++; continue; }
       const prev = d[id] || {};
+      // (7/12) the SAME decision again on the same proposal (a double click, a request sent twice by a weak phone link):
+      // nothing changes — not its moment, not the history of decisions (before: a second line in «Πρόσφατα» and in the
+      // data the certainty is learned from). A different value written by hand is a new decision.
+      if (prev.status === status && prev.hash === c.hash && (edited === undefined || edited === null || ids.length !== 1 || JSON.stringify(editedValue(c, edited)) === JSON.stringify(prev.edited))) continue;
       // (with the certainty it was given and where it came from: «we said 98% — how often was it approved?»)
       d[id] = { status, hash: c.hash, at: U.nowIso(), by: by || '', cf: c.confidence0 || c.confidence || 0, og: c.origin || '', fd: c.field,
         // (for «where are the mistakes»: the source's site, the kind of source, the product's category, the version of the rules)
@@ -1757,7 +1761,12 @@ function exportGate(site, list) {
   }
   return out;
 }
-function exportFile(site, by) {
+/**
+ * The WooCommerce update file of a site's approved changes. o.save(name, csv) — the program's own saving of the file —
+ * runs BEFORE the changes are marked «in a file» (7/12): a file that could not be saved leaves them approved, ready for
+ * the next try (before, they were marked first and a failed save left them out of the list with no file to import).
+ */
+function exportFile(site, by, o) {
   const catalog = require('./catalog');
   const wx = require('./wooexport');
   const s = settings.all();
@@ -1835,9 +1844,11 @@ function exportFile(site, by) {
   const all = [...rows.values()].filter((r) => Object.keys(r).length > 1).concat(extraRows);
   if (!all.length) throw new Error('Δεν βγήκε καμία γραμμή για το αρχείο.');
   const csv = wx.updateFile(all, columns);
+  const name = `diorthoseis-${site}.csv`;
+  const saved = o && typeof o.save === 'function' ? o.save(name, csv) : undefined;
   const at = U.nowIso();
   store.update(KEY, {}, (d) => { for (const c of items) d[c.id] = Object.assign({}, d[c.id] || { hash: c.hash }, { status: 'exported', at, by: by || '', exportedAt: at }); return d; });
-  return { csv, count: all.length, products: rows.size, changes: items.length, site, name: `diorthoseis-${site}.csv`, gtin: cols.has('GTIN, UPC, EAN, or ISBN'), gate: { ok: gate.ok.length, notes: gate.notes, held: gate.held, blocked: gate.blocked } };
+  return { saved, csv, count: all.length, products: rows.size, changes: items.length, site, name, gtin: cols.has('GTIN, UPC, EAN, or ISBN'), gate: { ok: gate.ok.length, notes: gate.notes, held: gate.held, blocked: gate.blocked } };
 }
 
 // ---------- finding the sources (background job: supplier price lists + supplier pages) ----------

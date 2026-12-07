@@ -130,8 +130,20 @@ function write(name, value) {
   bump(name);
   const f = file(name);
   const tmp = f + '.tmp-' + process.pid + '-s' + (++tmpSeq);
-  if (isBig(value)) writeStreamed(tmp, value); else fs.writeFileSync(tmp, JSON.stringify(value));
-  fs.renameSync(tmp, f);
+  try {
+    if (isBig(value)) writeStreamed(tmp, value); else fs.writeFileSync(tmp, JSON.stringify(value));
+    fs.renameSync(tmp, f);
+  } catch (e) {
+    // (7/12) the disk refused (full, or the file held by another program — antivirus / backup on Windows): memory must
+    // not keep a value the disk does not have. Before, the screen showed a decision «saved» that a restart lost, and an
+    // export marked «in a file» whose file was never given. The file is read again from disk (the value that is really
+    // saved; an update() changes the object in memory in place, so only a fresh read is the truth), and the version
+    // moves so that nothing calculated from the refused value is kept. The caller gets the error.
+    try { fs.rmSync(tmp, { force: true }); } catch (_) { /* nothing was written */ }
+    cache.delete(name);
+    bump(name);
+    throw e;
+  }
   for (const fn of listeners) { try { fn(name); } catch (_) { /* a listener never breaks a save */ } }
   return value;
 }

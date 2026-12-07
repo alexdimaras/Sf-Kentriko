@@ -10,6 +10,7 @@ process.env.SFK_ALLOW_PRIVATE = '1';
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 
 const APP = path.join(__dirname, '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sfk-rules-'));
@@ -131,6 +132,86 @@ function shop() {
       ok(changed && changed.status === 'pending' && changed.prior && changed.prior.status === 'approved', 'a genuinely different category remains a pending contradiction against the earlier approval', JSON.stringify(changed && { status: changed.status, prior: changed.prior && changed.prior.tv }));
       store.write('fixes', before); fixes.invalidate();
     } else ok(false, 'category proposal fixture exists to exercise same and changed prior decisions');
+  }
+  section('Κατηγορία: απόφαση → CSV → επανυπολογισμός, από άκρη σε άκρη (7/12: επανεκκίνηση, διπλή απόφαση, αποτυχία εγγραφής)');
+  {
+    // (only the test's own data folder: no shop, no real decision is touched)
+    const DL = require(APP + '/lib/decisionlog');
+    const cat = fixes.compute().items.find((c) => c.site === 'sf' && c.field === 'cats' && c.status === 'pending' && c.to && Number(c.to.id) > 0);
+    if (!cat) ok(false, 'a pending category proposal exists for the end-to-end check');
+    else {
+      const before = JSON.parse(JSON.stringify(store.read('fixes', {})));
+      const dataFile = path.join(process.env.SFK_DATA, 'fixes.json');
+      const onDisk = () => { try { return JSON.parse(fs.readFileSync(dataFile, 'utf8'))[cat.id] || null; } catch (_) { return null; } };
+      const now = () => fixes.compute().items.find((c) => c.id === cat.id);
+      const lines = () => DL.recent({ field: 'cats', n: 5000, learn: true }).filter((r) => r.id === cat.id);
+      // a disk that refuses the decisions file (full, or held by an antivirus on Windows) — only while `refuse` is on
+      const realRename = fs.renameSync;
+      let refuse = false;
+      fs.renameSync = function (from, to) { if (refuse && String(to) === dataFile) { const e = new Error('EPERM: operation not permitted (test)'); e.code = 'EPERM'; throw e; } return realRename.apply(this, arguments); };
+      try {
+        // 1 · the decision is saved — on disk, not only in memory — with one line of history
+        const l0 = lines().length;
+        const r1 = fixes.decide([cat.id], 'approved', 'test');
+        const d1 = onDisk();
+        ok(r1.count === 1 && d1 && d1.status === 'approved' && d1.raw && Number(d1.raw.id) === Number(cat.to.id) && now().status === 'approved', 'the category approval is written to disk with the category it chose (id + path)', JSON.stringify(d1));
+        ok(lines().length === l0 + 1, 'one line in the history of decisions', String(lines().length - l0));
+        // 2 · the same decision again (double click / a request sent twice): nothing changes
+        const r2 = fixes.decide([cat.id], 'approved', 'test');
+        ok(r2.count === 0 && onDisk().at === d1.at && lines().length === l0 + 1, 'the same decision twice: no new moment, no second line in the history', JSON.stringify({ count: r2.count, at: onDisk().at, lines: lines().length - l0 }));
+        // 3 · a write the disk refuses: the error reaches the caller and memory keeps what the disk has
+        refuse = true;
+        let err = '';
+        try { fixes.decide([cat.id], 'rejected', 'test'); } catch (e) { err = e.message; }
+        refuse = false;
+        ok(/EPERM/.test(err) && now().status === 'approved' && onDisk().status === 'approved', 'a refused write: the error is said and the screen shows what is really saved (still approved — before, «rejected» stood in memory and a restart lost it)', JSON.stringify({ err, mem: now().status, disk: onDisk().status }));
+        ok(lines().length === l0 + 1, 'and no line of history for a decision that was not saved');
+        ok(!fs.readdirSync(process.env.SFK_DATA).some((f) => /^fixes\.json\.tmp-/.test(f)), 'no temporary file left behind');
+        // 4 · the CSV: a file that cannot be saved leaves the approval as it is (ready for the next try)
+        let e2 = '';
+        try { fixes.exportFile('sf', 'test', { save: () => { throw new Error('ENOSPC (test)'); } }); } catch (e) { e2 = e.message; }
+        ok(/ENOSPC/.test(e2) && now().status === 'approved' && onDisk().status === 'approved', 'the CSV could not be saved: the change is NOT marked «in a file», it stays approved', JSON.stringify({ e2, mem: now().status }));
+        // 5 · the CSV saved, but marking it «in a file» refused: still approved (the next file carries it again)
+        refuse = true;
+        let e3 = '', savedOnce = null;
+        try { fixes.exportFile('sf', 'test', { save: (name, csv) => { savedOnce = csv; return { name }; } }); } catch (e) { e3 = e.message; }
+        refuse = false;
+        ok(/EPERM/.test(e3) && !!savedOnce && now().status === 'approved', 'the marking refused after the file: the change stays approved, nothing is lost', JSON.stringify({ e3, mem: now().status }));
+        // 6 · the CSV for real: the category column, then «in a file»
+        let csvOut = null;
+        const ex = fixes.exportFile('sf', 'test', { save: (name, csv) => { csvOut = csv; return { name, saved: true }; } });
+        const leaf = String(cat.to.path).split(' › ').slice(-1)[0];
+        ok(ex.saved && ex.saved.saved && /Categories/.test(csvOut) && csvOut.includes(leaf) && csvOut.includes(String(cat.pid)), 'the CSV carries the product ID and its category (WooCommerce «Categories»)', csvOut && csvOut.slice(0, 160));
+        const d6 = onDisk();
+        ok(d6.status === 'exported' && !!d6.exportedAt && Number(d6.raw.id) === Number(cat.to.id) && now().status === 'exported', 'after the file: «in a file» on disk, the decided category kept', JSON.stringify(d6 && { s: d6.status, raw: d6.raw }));
+        // 7 · a restart: a NEW process reads the same data folder and sees the same decision, history unbroken
+        const child = spawnSync(process.execPath, ['-e', [
+          "const store = require(" + JSON.stringify(APP + '/lib/store') + "); store.init();",
+          "const fixes = require(" + JSON.stringify(APP + '/lib/fixes') + ");",
+          "const DL = require(" + JSON.stringify(APP + '/lib/decisionlog') + ");",
+          "const c = fixes.compute().items.find((x) => x.id === " + JSON.stringify(cat.id) + ");",
+          "process.stdout.write(JSON.stringify({ status: c && c.status, prior: !!(c && c.prior), to: c && c.to && c.to.id, chain: DL.verify().ok }));"
+        ].join('\n')], { env: process.env, encoding: 'utf8', timeout: 120000 });
+        let after = null; try { after = JSON.parse(String(child.stdout || '').trim().split('\n').pop()); } catch (_) { after = null; }
+        ok(after && after.status === 'exported' && after.prior === false && Number(after.to) === Number(cat.to.id) && after.chain === true, 'after a restart (new process): still «in a file», no false contradiction, the history chain intact', (child.stderr || '').slice(-300) + ' ' + JSON.stringify(after));
+        // 8 · the file was made, but the shop read 20′ later still has the old category: NOT applied → waiting again, said
+        const sync = new Date(catalog.load('sf').syncedAt || Date.now()).getTime();
+        store.update('fixes', {}, (d) => { d[cat.id] = Object.assign({}, d[cat.id], { exportedAt: new Date(sync - 20 * 60000).toISOString() }); return d; }); fixes.invalidate();
+        const na = now();
+        ok(na.status === 'pending' && !!na.notApplied && !na.prior, 'in a file but not on the shop after the next read: «waiting» again with «not applied» (not a contradiction)', JSON.stringify(na && { s: na.status, na: na.notApplied, prior: !!na.prior }));
+        const r8 = fixes.decide([cat.id], 'approved', 'test');
+        let csv2 = null;
+        fixes.exportFile('sf', 'test', { save: (name, csv) => { csv2 = csv; return { name }; } });
+        ok(r8.count === 1 && csv2 && csv2.includes(leaf) && now().status === 'exported', 'approved once more → in the next file again (recompute after not applied)', JSON.stringify({ count: r8.count }));
+        // 9 · undo of the decision written by mistake: back to waiting, with a line saying so
+        const l9 = lines().length;
+        fixes.decide([cat.id], 'pending', 'test');
+        ok(now().status === 'pending' && !onDisk() && lines().length === l9 + 1 && lines()[0].status === 'undo', 'undo: back to «waiting», gone from disk, a line «undo» in the history');
+      } finally {
+        fs.renameSync = realRename;
+        store.write('fixes', before); fixes.invalidate();
+      }
+    }
   }
   const broken = checks.cached().checks.find((c) => c.id === 'sf-broken');
   ok(broken && broken.items.length === 1 && broken.items[0].id === 267335, 'check «Τίτλοι με σπασμένους χαρακτήρες» finds the Hamp;N title and nothing else', broken ? broken.items.map((i) => i.name).join(' | ') : 'no check');
