@@ -413,6 +413,12 @@ const section = (t) => console.log('\n' + t);
       ok(U.length < 8000 && !/%/.test(U.replace(/%[A-Z_]+%/g, '')) && !/"[^"]*"[^"]*"/.test(U.slice(U.indexOf('"') + 1, U.lastIndexOf('"'))), 'B24: the update line fits a cmd line (under 8191 characters, no stray % or ")');
       ok(L.includes('if errorlevel 1 if not exist "%DEST%\\app\\server.js" goto nodl'), 'B24: a failed update with the program still in place starts the program that is there');
     }
+    {
+      // (7/12: the owner typed the program's login name «admin» to an English question and got an error)
+      const G = fs.readFileSync(path.join(APP, 'launcher', 'Set-GitHub-Backup.ps1'), 'utf8');
+      ok(!/[^\x00-\x7f]/.test(G) && /DEN einai to onoma syndesis/.test(G) && /alexdimaras\/sf-kentro-data/.test(G) && /if \(-not \$repo\) \{[^}]*exit 1 \}/.test(G) && /for \(\$i = 0; \$i -lt 3/.test(G) && !/throw 'Repository must/.test(G) && L.includes('if errorlevel 1 goto haveGitHub'),
+        'the optional GitHub backup question says what it is (not the login name), gives an example, Enter skips it, a wrong form is asked again; ASCII only');
+    }
     ok(/\[guid\]::NewGuid\(\)/.test(L) && /:probeLog/.test(L) && /:pickServerLog/.test(L) && !/>> "%LOGS%\\server\.log" 2>&1/.test(L), 'B23-4/B23-1: a real run id (GUID) and a checked log per start, never a blind redirect');
     ok(L.includes('CRASHES% LEQ 3') && /MessageBox/.test(L) && L.includes('"%CODE%"=="0" goto stopped'), 'it stopped by itself → started again up to 3 times, then a message (never silently); «Τερματισμός» (0) ends it');
     const home = path.join(tmp, 'topiko'); fs.mkdirSync(path.join(home, 'config'), { recursive: true });
