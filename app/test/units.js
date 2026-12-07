@@ -400,6 +400,25 @@ const section = (t) => console.log('\n' + t);
     ok(L.includes('call :alreadyOn && exit /b 0') && L.includes('"%SLOG%" 2>&1') && /-Action tunnel-find/.test(L) && /:claimTunnel/.test(L) && L.includes('call :releaseLock') && !/taskkill \/im cloudflared/.test(L) && /:stopTunnel/.test(L) && L.includes('start "" /b cmd /c "%DEST%\\tunnel.cmd"'), 'a second click only opens the browser · the program\'s log in logs\\server.log · the phone link started through its own pid with no second window');
     ok(/:takeLock/.test(L) && /-Action lock/.test(L) && /if errorlevel 3 goto secondStart/.test(L) && /:releaseLock/.test(L), 'B23-2: the lock is taken before the version check/download and a second start only opens the program');
     ok(/:replaceLauncher/.test(L) && /fc \/b "%NEW%" "%TRY%"/.test(L) && /SF-Kentro\.update-failed\.txt/.test(L) && !/copy \/y "%~dp0SF-Kentro\.new\.cmd" "%~f0" >nul/.test(L), 'B23-5: the newer launcher is copied, compared byte for byte and kept when the copy fails (no silent loss)');
+    // (B24, 7/12 «η ενημέρωση απέτυχε και η εγκατάσταση είναι ελλιπής»: runtime\node.exe is held by this PC's worker,
+    //  the old update DELETED runtime and stopped halfway — new app, old version file, the same failure at every start)
+    {
+      const U = (L.split(/\r?\n/).find((l) => /katevasma tis neas ekdosis/.test(l)) || '');
+      ok(U && !/foreach \(\$d in 'app','runtime'\)/.test(U) && !/Remove-Item -Recurse -Force \$rd/.test(U) && /Get-FileHash \$d\)\.Hash -eq \(Get-FileHash \$f\.FullName\)\.Hash\)\) \{ continue \}/.test(U),
+        'B24: runtime is never deleted — copied file by file, and a file that did not change (the node.exe the worker runs) is left alone');
+      ok(/Copy-Item -Recurse \(Join-Path \$src 'app'\) \$an/.test(U) && /Rename-Item \$a 'app\.palia'/.test(U) && /Rename-Item \$an 'app'/.test(U) && /Rename-Item \$ao 'app'/.test(U),
+        'B24: the new app is built beside (app.nea) and swapped in by a rename, put back when the swap fails');
+      ok(U.indexOf('Set-Content -Path $v -Value $sha') > U.indexOf("$step='runtime'") && /Add-Content -Path \$fail/.test(U) && /SF-Kentro\.update-failed\.txt/.test(U) && /exit 2 \}; exit 1 \}/.test(U),
+        'B24: the version file is written only after every step; a failure is written in SF-Kentro.update-failed.txt and the installed version goes on');
+      ok(U.length < 8000 && !/%/.test(U.replace(/%[A-Z_]+%/g, '')) && !/"[^"]*"[^"]*"/.test(U.slice(U.indexOf('"') + 1, U.lastIndexOf('"'))), 'B24: the update line fits a cmd line (under 8191 characters, no stray % or ")');
+      ok(L.includes('if errorlevel 1 if not exist "%DEST%\\app\\server.js" goto nodl'), 'B24: a failed update with the program still in place starts the program that is there');
+    }
+    {
+      // (7/12: the owner typed the program's login name «admin» to an English question and got an error)
+      const G = fs.readFileSync(path.join(APP, 'launcher', 'Set-GitHub-Backup.ps1'), 'utf8');
+      ok(!/[^\x00-\x7f]/.test(G) && /DEN einai to onoma syndesis/.test(G) && /alexdimaras\/sf-kentro-data/.test(G) && /if \(-not \$repo\) \{[^}]*exit 1 \}/.test(G) && /for \(\$i = 0; \$i -lt 3/.test(G) && !/throw 'Repository must/.test(G) && L.includes('if errorlevel 1 goto haveGitHub'),
+        'the optional GitHub backup question says what it is (not the login name), gives an example, Enter skips it, a wrong form is asked again; ASCII only');
+    }
     ok(/\[guid\]::NewGuid\(\)/.test(L) && /:probeLog/.test(L) && /:pickServerLog/.test(L) && !/>> "%LOGS%\\server\.log" 2>&1/.test(L), 'B23-4/B23-1: a real run id (GUID) and a checked log per start, never a blind redirect');
     ok(L.includes('CRASHES% LEQ 3') && /MessageBox/.test(L) && L.includes('"%CODE%"=="0" goto stopped'), 'it stopped by itself → started again up to 3 times, then a message (never silently); «Τερματισμός» (0) ends it');
     const home = path.join(tmp, 'topiko'); fs.mkdirSync(path.join(home, 'config'), { recursive: true });

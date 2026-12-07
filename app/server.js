@@ -342,7 +342,7 @@ const routes = {
     if (b.field) { const n = fixes.sureOf(String(b.field), site).length; if (b.expect != null && Number(b.expect) !== n) { const e = new Error(`Άλλαξαν στο μεταξύ: τώρα είναι ${n}. Ξαναδές τη λίστα.`); e.status = 409; throw e; } }
     return fixes.approveSure(site, b.group || '', ctx.user ? ctx.user.name : '', b.field ? String(b.field) : '');
   },
-  'POST /api/fixes/export': (b, _, ctx) => { const site = b.site === 'st' ? 'st' : 'sf'; const r = fixes.exportFile(site, ctx.user ? ctx.user.name : ''); return Object.assign({ count: r.count, products: r.products, changes: r.changes, site, gtin: r.gtin, gate: r.gate }, saveExport(r.name, r.csv)); },
+  'POST /api/fixes/export': (b, _, ctx) => { const site = b.site === 'st' ? 'st' : 'sf'; const r = fixes.exportFile(site, ctx.user ? ctx.user.name : '', { save: saveExport }); return Object.assign({ count: r.count, products: r.products, changes: r.changes, site, gtin: r.gtin, gate: r.gate }, r.saved); },
   'POST /api/fixes/find': (b) => jobs.start('fixes', 'Αναζήτηση στοιχείων στους αντιπροσώπους', (job) => heldWhile(() => fixes.findSources(job, { maxPages: Math.min(1000, Number(b.maxPages) || 150) })), { heavy: true }),
   'POST /api/fixes/page': (b) => fixes.fromPage(b.site === 'st' ? 'st' : 'sf', b.id, b.url),
   'POST /api/fixes/translate': (b) => fixes.translate(b.site === 'st' ? 'st' : 'sf', b.id),

@@ -330,6 +330,49 @@ function slowApi(ms) {
     } finally { killTree(second); await sleep(300); }
   }
 
+  section('B24 · ενημέρωση ενώ ο worker του PC τρέχει το runtime\\node.exe: ολοκληρώνεται, τίποτα μισό');
+  sb = sandbox('update-busy-node');
+  {
+    // (ένα «GitHub» τοπικά: νεότερη έκδοση + zip με app/ και runtime/ — ίδιο node.exe, ένα νέο αρχείο στο runtime)
+    const NEW_SHA = 'b'.repeat(40);
+    const kit = path.join(TMP, 'gh-kit', 'y-b');
+    fs.mkdirSync(path.join(kit, 'app', 'launcher'), { recursive: true });
+    fs.mkdirSync(path.join(kit, 'runtime'), { recursive: true });
+    fs.writeFileSync(path.join(kit, 'app', 'server.js'), FAKE_SERVER);
+    fs.writeFileSync(path.join(kit, 'app', 'nea-ekdosi.txt'), 'nea');
+    fs.writeFileSync(path.join(kit, 'app', 'launcher', 'SF-Kentro.cmd'), LAUNCHER);
+    fs.copyFileSync(HELPER, path.join(kit, 'app', 'launcher', 'SFK-Launcher.ps1'));
+    fs.copyFileSync(VBS, path.join(kit, 'app', 'launcher', 'SF-Kentro.vbs'));
+    fs.copyFileSync(process.execPath, path.join(kit, 'runtime', 'node.exe'));
+    fs.writeFileSync(path.join(kit, 'runtime', 'neo-arxeio.txt'), 'neo');
+    const zip = path.join(TMP, 'gh-kit.zip');
+    const z = spawnSync(PS, ['-NoProfile', '-Command', 'Compress-Archive -Path $env:K -DestinationPath $env:Z -Force'], { env: Object.assign({}, process.env, { K: kit, Z: zip }), encoding: 'utf8' });
+    const gh = await new Promise((resolve) => {
+      const s = http.createServer((q, r) => {
+        if (/\/commits\//.test(q.url)) { r.writeHead(200, { 'content-type': 'application/json' }); r.end(JSON.stringify({ sha: NEW_SHA })); return; }
+        if (/\.zip$/.test(q.url)) { r.writeHead(200, { 'content-type': 'application/zip' }); fs.createReadStream(zip).pipe(r); return; }
+        r.writeHead(404); r.end();
+      });
+      s.listen(0, '127.0.0.1', () => { apiServers.push(s); resolve('http://127.0.0.1:' + s.address().port); });
+    });
+    // (ο worker του PC: τρέχει το ΙΔΙΟ runtime\node.exe, όπως η γραμμή login του B22 — Windows δεν το αφήνει να σβηστεί)
+    const worker = spawn(path.join(sb.dest, 'runtime', 'node.exe'), [path.join(sb.dest, 'keep.js')], { stdio: 'ignore', windowsHide: true });
+    sb.children.push(worker);
+    try {
+      ok(z.status === 0 && fs.existsSync(zip), 'το δοκιμαστικό πακέτο έκδοσης φτιάχτηκε', (z.stderr || '').slice(0, 200));
+      await withLauncher(sb, { SFK_GITHUB_API: gh, SFK_GITHUB_ARCHIVE: gh }, async () => {
+        const up = await waitFor(() => starts(sb) === 1, 180000);
+        ok(up, 'ο server ξεκίνησε μετά την ενημέρωση', 'starts=' + starts(sb) + ' :: ' + readLog(sb, 'launcher.log').slice(-700));
+        const ver = (() => { try { return fs.readFileSync(path.join(sb.dest, 'ekdosi.txt'), 'utf8').trim(); } catch (_) { return ''; } })();
+        ok(ver === NEW_SHA, 'το ekdosi.txt γράφτηκε με τη νέα έκδοση (πριν: έμενε το παλιό και κάθε εκκίνηση αποτύγχανε ξανά)', ver);
+        ok(fs.existsSync(path.join(sb.dest, 'app', 'nea-ekdosi.txt')) && !fs.existsSync(path.join(sb.dest, 'app.nea')) && !fs.existsSync(path.join(sb.dest, 'app.palia')), 'το νέο app μπήκε ολόκληρο και δεν έμειναν app.nea / app.palia');
+        ok(fs.existsSync(path.join(sb.dest, 'runtime', 'node.exe')) && fs.existsSync(path.join(sb.dest, 'runtime', 'neo-arxeio.txt')), 'το runtime ενημερώθηκε αρχείο-αρχείο και το node.exe είναι στη θέση του');
+        ok(alive(worker.pid), 'ο worker δεν σταμάτησε (το node.exe δεν άλλαξε, άρα δεν αγγίχτηκε)');
+        ok(!fs.existsSync(path.join(sb.dest, 'SF-Kentro.update-failed.txt')), 'καμία αποτυχία γραμμένη', (() => { try { return fs.readFileSync(path.join(sb.dest, 'SF-Kentro.update-failed.txt'), 'utf8'); } catch (_) { return ''; } })());
+      });
+    } finally { killPid(worker.pid); }
+  }
+
   section('B23-1/B23-6 · το πρόγραμμα βρίσκει και τα εναλλακτικά logs, τα παλιά καθαρίζονται');
   {
     const home = path.join(TMP, 'logtail', 'SF-Kentro-Topiko');
