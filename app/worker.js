@@ -35,6 +35,8 @@ const coord = require('./lib/coord');
 const jobtypes = require('./lib/jobtypes');
 const secrets = require('./lib/secrets');
 
+// (7/12) a closed window / pipe (EPIPE) is not an error of the worker: nothing to say, nothing to stop
+for (const st of [process.stdout, process.stderr]) { try { st.on('error', () => {}); } catch (_) { /* (no stream) */ } }
 // the log of this computer: at most 2 × 5 MB (the full one becomes worker.log.1, the older one goes)
 let logN = 0;
 const log = (...a) => {

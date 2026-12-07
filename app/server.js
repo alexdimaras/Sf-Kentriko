@@ -2260,10 +2260,23 @@ function setupLog() {
     fs.mkdirSync(store.appConfigDir(), { recursive: true });
     logFile = path.join(store.appConfigDir(), 'log.txt');
     try { if (fs.statSync(logFile).size > 2 * 1024 * 1024) fs.renameSync(logFile, logFile + '.old'); } catch (_) { /* new file */ }
-    const write = (lvl, args) => { try { fs.appendFileSync(logFile, `[${new Date().toISOString()}] ${lvl} ${args.map((a) => (a && a.stack) || (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')}\n`); } catch (_) { /* ignore */ } };
+    // (7/12) at most ~2 × 10 MB while running too: a full file becomes log.txt.old (a message repeated without end —
+    //  seen: 2,5 GB in a minute — never fills the disk)
+    let written = 0;
+    const write = (lvl, args) => {
+      try {
+        const line = `[${new Date().toISOString()}] ${lvl} ${args.map((a) => (a && a.stack) || (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')}\n`;
+        written += line.length;
+        if (written > 10 * 1024 * 1024) { written = 0; try { fs.renameSync(logFile, logFile + '.old'); } catch (_) { /* (new file) */ } }
+        fs.appendFileSync(logFile, line);
+      } catch (_) { /* ignore */ }
+    };
+    // (7/12) a window / pipe that is closed (EPIPE) is no error of the program: before, each failed write was an
+    //  «uncaught» error, written to the console again → a loop that wrote gigabytes to log.txt
+    for (const st of [process.stdout, process.stderr]) { try { st.on('error', () => {}); } catch (_) { /* (no stream) */ } }
     const ol = console.log.bind(console), oe = console.error.bind(console);
-    console.log = (...a) => { write('INFO', a); ol(...a); };
-    console.error = (...a) => { write('ERROR', a); oe(...a); };
+    console.log = (...a) => { write('INFO', a); try { ol(...a); } catch (_) { /* (closed console) */ } };
+    console.error = (...a) => { write('ERROR', a); try { oe(...a); } catch (_) { /* (closed console) */ } };
   } catch (_) { /* logging is optional */ }
 }
 function fatal(e) {

@@ -449,6 +449,28 @@ function supplierSite() {
   ok(ghState.commits === before && (await sv3.json()) === null, 'then nothing is saved over the good data (until a restart reads it)');
   ghSrv.close();
 
+  section('Κλειστή κονσόλα: ο server συνεχίζει, το log δεν γεμίζει τον δίσκο (7/12)');
+  {
+    // (7/12) a server whose console / parent is gone wrote every console line to a closed pipe: EPIPE → «uncaught» →
+    // console again → a loop (seen: 3 GB of log.txt in seconds, the server not answering)
+    const dir = path.join(tmp, 'epipe');
+    const pe = 19000 + Math.floor(Math.random() * 500);
+    const c = spawn(process.execPath, [path.join(APP, 'server.js')], { env: Object.assign({}, process.env, { SFK_MODE: 'server', SFK_PORT: String(pe), SFK_DATA: path.join(dir, 'data'), APPDATA: path.join(dir, 'cfg'), SFK_NO_AUTOSYNC: '1', SFK_ADMIN_USER: 'admin', SFK_ADMIN_PASSWORD: 'Test-pass-123456' }), stdio: ['ignore', 'pipe', 'pipe'] });
+    c.stdout.destroy(); c.stderr.destroy(); // (the other end closed before the server says anything)
+    const logF = path.join(dir, 'cfg', 'SF-Kentro', 'log.txt');
+    const size = () => { try { return fs.statSync(logF).size; } catch (_) { return 0; } };
+    let up = false, big = 0;
+    for (let i = 0; i < 75 && !up; i++) {
+      await new Promise((x) => setTimeout(x, 200));
+      big = Math.max(big, size());
+      if (big > 20 * 1048576) break; // (the loop is back: stop at once, before the disk fills)
+      try { up = (await fetch(`http://127.0.0.1:${pe}/healthz`)).ok; } catch (_) { up = false; }
+    }
+    if (up) { await new Promise((x) => setTimeout(x, 1500)); big = Math.max(big, size()); }
+    try { c.kill('SIGKILL'); } catch (_) { /* gone */ }
+    ok(up && big < 1048576, 'its console closed: the server starts and answers, its log stays small (no EPIPE loop)', JSON.stringify({ up, logBytes: big }));
+  }
+
   srv.close();
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`\n${passes} ok, ${fails} failed`);

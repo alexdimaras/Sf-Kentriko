@@ -50,6 +50,12 @@ try { fs.writeFileSync(LOCK, String(process.pid), { flag: 'wx' }); } catch (_) {
   fs.writeFileSync(LOCK, String(process.pid));
 }
 process.on('exit', () => { try { if (fs.readFileSync(LOCK, 'utf8') === String(process.pid)) fs.rmSync(LOCK); } catch (_) { /* gone */ } });
+// (7/12) every server / worker this benchmark started ends with it — however it ends (Ctrl+C, kill, an error). A server
+//  left without its parent writes to a closed pipe: before the fix in server.js that was a loop that filled the disk.
+const kids = new Set();
+const killKids = () => { for (const pid of kids) { try { for (const p of tree(pid).reverse()) process.kill(p, 'SIGKILL'); } catch (_) { /* gone */ } } kids.clear(); };
+process.on('exit', killKids);
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { killKids(); process.exit(130); });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- a seeded world ----------
@@ -231,6 +237,7 @@ async function oneRun(runNo) {
     SFK_DATABASE_URL: proxy.url, NO_PROXY: noProxy, no_proxy: noProxy, SFK_GITHUB_DATA: '', SFK_GITHUB_TOKEN: '', SFK_COMPARE: '0',
     SFK_SEARCH_BING: `http://127.0.0.1:${wport}/bing`, SFK_SEARCH_DDG: `http://127.0.0.1:${wport}/ddg`, SFK_SEARCH_YAHOO: `http://127.0.0.1:${wport}/yahoo`, SFK_OLLAMA_URL: `http://127.0.0.1:${wport}/no-ollama` });
   const server = spawn(process.execPath, [path.join(APP, 'server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  kids.add(server.pid); server.on('exit', () => kids.delete(server.pid));
   let slog = ''; server.stdout.on('data', (b) => { slog += b; if (slog.length > 2e6) slog = slog.slice(-1e6); }); server.stderr.on('data', (b) => { slog += b; });
   for (let i = 0; i < 600 && !/Ready:/.test(slog); i++) await sleep(100);
   await sleep(1500);
@@ -251,6 +258,7 @@ async function oneRun(runNo) {
   const t0 = Date.now();
   await post('/api/workers/mode', { id: wid, mode: 'always' });
   const worker = spawn(process.execPath, [path.join(APP, 'worker.js')], { env: wenv, stdio: ['ignore', 'pipe', 'pipe'] });
+  kids.add(worker.pid);
   let wlog = ''; worker.stdout.on('data', (b) => { wlog += b; if (wlog.length > 2e6) wlog = wlog.slice(-1e6); }); worker.stderr.on('data', (b) => { wlog += b; });
 
   // samples every 2″: CPU / RSS, the screens' time, progress
@@ -279,6 +287,7 @@ async function oneRun(runNo) {
   worker.kill('SIGTERM'); await sleep(500); try { for (const p of tree(worker.pid)) process.kill(p, 'SIGKILL'); } catch (_) { /* gone */ }
   await sleep(1500);
   server.kill('SIGTERM'); await sleep(1500); try { server.kill('SIGKILL'); } catch (_) { /* gone */ }
+  killKids();
   worldSrv.close(); proxy.srv.close();
   const wc = webCodes() || last || {};
 
