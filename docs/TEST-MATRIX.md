@@ -72,6 +72,7 @@
 
 | Απαίτηση (B23, 6/12/2026) | Τεστ |
 |---|---|
+| Ενημέρωση ενώ ο worker τρέχει το `runtime\node.exe`: ολοκληρώνεται, `ekdosi.txt` νέο, κανένα `app.nea`/`app.palia`, ο worker ζει (B24) | `app/test/launcher.js` (Windows) · `app/test/units.js` |
 | Μία εκκίνηση τη φορά (lock με pid+ticks, stale ανάκαμψη, release), κρυφή και ορατή (B23-2) | `app/test/launcher.js` |
 | Δεύτερο κλικ όσο η πρώτη εκκίνηση ελέγχει για ενημέρωση δεν ξεκινά δεύτερο server (B23-2) | `app/test/launcher.js` |
 | Κλειδωμένο `launcher.log`/`server.log`: εναλλακτικό `launcher-<run>`/`server-<run>` και η εκκίνηση προχωρά· το `logTail` τα βρίσκει (B23-1, B23-4) | `app/test/launcher.js` · `app/test/units.js` |

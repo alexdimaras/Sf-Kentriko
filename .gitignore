@@ -7,3 +7,12 @@ app/lib/dict/el.pack
 # the PC's phone link of this start and the tunnel's log (made by the launcher / lib/tunnel.js)
 kinito.txt
 tunnel.log
+# files the program / launcher writes beside itself when it runs from this folder (never in the repository)
+/SF-Kentro.new.cmd
+/SF-Kentro.try.cmd
+/SF-Kentro.update-failed.txt
+/runtime/launcher.lock/
+/tunnel.pid
+/tunnel.cmd
+/app.nea/
+/app.palia/
