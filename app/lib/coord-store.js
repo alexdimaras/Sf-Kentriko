@@ -4,8 +4,8 @@
 //    Jobs live in memory; a change of state (new, given out, finished) is written at once, a heartbeat only in memory
 //    (it changes every few seconds). After a restart the running jobs get a fresh lease: if their worker is still
 //    there it goes on, if not they return to the queue when the lease ends.
-//  • pgBackend(pool): PostgreSQL (Supabase) — the same calls, with row locks so that two computers asking at the same
-//    moment never get the same job (FOR UPDATE SKIP LOCKED). See lib/db.js.
+//  • pgBackend(pool): PostgreSQL (Supabase) — the same calls; a job is given out with an update that succeeds only while
+//    it is still queued (compare-and-set), so two computers asking at the same moment never get the same job. See lib/db.js.
 const store = require('./store');
 
 const KEEP_DONE = 300; // finished jobs kept (the newest)

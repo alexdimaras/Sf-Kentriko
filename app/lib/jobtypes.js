@@ -263,6 +263,8 @@ function registerCodes() {
   // computer has been on for a while, the cloud does a few itself (coord.cloudTick), more slowly.
   // the first worker revision whose research follows the plan of 19/11 (rich plan, coverage, stop reasons)
   const MIN_RESEARCH_REV = '2026-11-23a';
+  // (7/12) how long a group given back for paused engines waits in the queue before it is taken again
+  const BLOCK_REST_MS = Number(process.env.SFK_BLOCK_REST_MS) || 5 * 60000;
   const WEB = {
     label: 'Έρευνα στο internet (κωδικοί, EAN, φωτογραφίες, μάρκα, τιμή)',
     needs: { ramMB: 500 },
@@ -324,6 +326,10 @@ function registerCodes() {
             // the search engines rest: on a computer, wait a minute and go on (up to a quarter of an hour); in the cloud
             // (one job at a time there) stop: the products left are due again in a few hours
             if (api.cloud || rested >= 15 || api.cancelled()) break;
+            // (7/12) a computer whose worker can give a job back: the products left go back to the queue for a few minutes
+            //  (another computer, or this one when the engines open again, takes them) and the runner is free for work
+            //  that needs no engine (the competitors' catalogs) — not asleep up to 15′ holding its place
+            if (api.giveBack) { await api.giveBack(BLOCK_REST_MS, 'Οι μηχανές αναζήτησης ζήτησαν παύση· τα υπόλοιπα προϊόντα ξανά στη σειρά σε λίγα λεπτά.'); return { results: {}, givenBack: true }; }
             api.progress(i, items.length, 'Οι μηχανές αναζήτησης ζήτησαν παύση· συνεχίζει σε λίγο…');
             await new Promise((x) => setTimeout(x, 60000));
             rested++; state.blocked.clear();

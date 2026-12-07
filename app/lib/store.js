@@ -70,6 +70,7 @@ function dir() { return dataDir || init(); }
 
 /** Move the data folder (e.g. to OneDrive so both stores share it). Copies files when the target is empty. */
 function setDataDir(target) {
+  flushSoon(); // (7/12) the saves that wait a moment go first
   target = path.resolve(String(target || '').trim());
   if (!target) throw new Error('Δώσε φάκελο.');
   fs.mkdirSync(target, { recursive: true });
@@ -123,16 +124,23 @@ function bump(name) { versions.set(name, (versions.get(name) || 0) + 1); if (nam
 /** Grows with every save of any file (the open sessions aside): one number for "is this answer still good?". */
 function stamp() { return epoch * 1e9 + writes; }
 /** Everything was replaced from outside (restore): every version changes. */
-function forgetAll() { cache.clear(); epoch++; }
+function forgetAll() { for (const e of soon.values()) clearTimeout(e.timer); soon.clear(); cache.clear(); epoch++; }
 
+// (7/12) every whole-file save counted (how many, bytes, ms on the main thread — lib/perfstats.js)
+const { performance } = require('perf_hooks');
+function perfWrite(name, bytes, ms) { try { require('./perfstats').storeWrite(name, bytes, ms); } catch (_) { /* a counter only */ } }
 function write(name, value) {
+  { const e = soon.get(name); if (e) { clearTimeout(e.timer); soon.delete(name); } } // (this save replaces a waiting one)
   cache.set(name, value);
   bump(name);
   const f = file(name);
   const tmp = f + '.tmp-' + process.pid + '-s' + (++tmpSeq);
+  const t0 = performance.now();
   try {
-    if (isBig(value)) writeStreamed(tmp, value); else fs.writeFileSync(tmp, JSON.stringify(value));
+    let bytes = 0;
+    if (isBig(value)) { writeStreamed(tmp, value); try { bytes = fs.statSync(tmp).size; } catch (_) { bytes = 0; } } else { const text = JSON.stringify(value); bytes = text.length; fs.writeFileSync(tmp, text); }
     fs.renameSync(tmp, f);
+    perfWrite(name, bytes, performance.now() - t0);
   } catch (e) {
     // (7/12) the disk refused (full, or the file held by another program — antivirus / backup on Windows): memory must
     // not keep a value the disk does not have. Before, the screen showed a decision «saved» that a restart lost, and an
@@ -167,8 +175,10 @@ function writeAsync(name, value, rest) {
     const tmp = f + '.tmp-' + process.pid + '-' + (++tmpSeq);
     try {
       const g = streamGen(tmp, value);
-      let t = Date.now();
-      for (;;) { const r = g.next(); if (r.done) break; if (rest && Date.now() - t >= 12) { await rest(); t = Date.now(); } }
+      let t = Date.now(), busy = 0, t1 = performance.now();
+      for (;;) { const r = g.next(); if (r.done) break; if (rest && Date.now() - t >= 12) { busy += performance.now() - t1; await rest(); t = Date.now(); t1 = performance.now(); } }
+      busy += performance.now() - t1;
+      try { perfWrite(name + ' (σε φέτες)', fs.statSync(tmp).size, busy); } catch (_) { /* a counter only */ }
       if (versions.get(name) !== mine) { fs.rmSync(tmp, { force: true }); return; } // overtaken while writing
       fs.renameSync(tmp, f);
     } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch (_) { /* gone */ } throw e; }
@@ -182,10 +192,15 @@ function writeAsync(name, value, rest) {
 // A catalog (thousands of products with their descriptions) as ONE string would need hundreds of MB on a small
 // cloud machine (Greek text takes 2 bytes a letter in memory). Big lists are written item by item instead:
 // the file is exactly the same JSON.
+// (7/12) a keyed map of ≥500 entries (web-codes.products, market: one entry per product) is big too: written entry by
+// entry, in slices — the same bytes as JSON.stringify, never one string of 15 MB on the server's only thread
+const BIG_MAP = 500;
+function plainMap(v) { if (!v || typeof v !== 'object' || Array.isArray(v) || Object.getPrototypeOf(v) !== Object.prototype || typeof v.toJSON === 'function') return false; let n = 0; for (const k in v) if (++n >= BIG_MAP) return true; return false; }
 function isBig(v) {
   if (!v || typeof v !== 'object') return false;
   if (Array.isArray(v)) return v.length >= 500;
-  for (const k in v) if (Array.isArray(v[k]) && v[k].length >= 500) return true;
+  if (plainMap(v)) return true;
+  for (const k in v) if ((Array.isArray(v[k]) && v[k].length >= 500) || plainMap(v[k])) return true;
   return false;
 }
 // Each item of a big list goes on its own line (",item" after the first): the file is still plain JSON, and it
@@ -205,20 +220,24 @@ function* streamGen(target, value) {
       }
       buf += ']';
     }
-    if (big(value)) yield* list(value);
-    else {
+    // a keyed map: «"key":value» one after the other, no new lines (the file is exactly what JSON.stringify gives)
+    function* map(obj, top) {
       buf += '{';
       let first = true;
-      for (const k of Object.keys(value)) {
-        const v = value[k];
+      for (const k of Object.keys(obj)) {
+        const v = obj[k];
         if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
         buf += (first ? '' : ',') + JSON.stringify(k) + ':';
         first = false;
-        if (big(v)) yield* list(v);
+        if (top && big(v)) yield* list(v);
+        else if (top && plainMap(v)) yield* map(v, false);
         else buf += JSON.stringify(v);
+        if (buf.length > 1 << 19) { flush(); yield; }
       }
       buf += '}';
     }
+    if (big(value)) yield* list(value);
+    else yield* map(value, true);
     flush();
   } finally { fs.closeSync(fd); }
 }
@@ -283,6 +302,50 @@ function update(name, def, fn) {
   return write(name, r === undefined ? v : r);
 }
 
+// (7/12, docs/BENCHMARK-RESEARCH.md) A save that may wait a moment: memory has the new value at once (every read, every
+// screen sees it), the disk gets it within `ms` — many changes of one busy file (the research's results, one product
+// at a time, each rewriting the whole file) become ONE write. Waiting saves are written before a backup / a pack / a
+// change of folder, and when the program ends (also on an error that ends it); a restore from outside drops them (the
+// restored files win). At most `ms` of results can be lost if the computer loses power — the research does them again.
+const soon = new Map(); // name → { timer, forget }
+function writeSoon(name, value, ms, o) {
+  cache.set(name, value);
+  bump(name);
+  let e = soon.get(name);
+  if (!e) {
+    e = { timer: setTimeout(() => flushOne(name, true), Math.max(50, Number(ms) || 3000)) };
+    if (e.timer.unref) e.timer.unref();
+    soon.set(name, e);
+  }
+  e.forget = !!(o && o.forget);
+  return value;
+}
+function updateSoon(name, def, fn, ms, o) {
+  const v = read(name, def);
+  const r = fn(v);
+  return writeSoon(name, r === undefined ? v : r, ms, o);
+}
+const restNow = () => new Promise((x) => setImmediate(x));
+function flushOne(name, sliced) {
+  const e = soon.get(name);
+  if (!e) return;
+  soon.delete(name);
+  clearTimeout(e.timer);
+  const v = cache.get(name);
+  if (v === undefined || v === MISSING) return;
+  const forgetAfter = () => { if (e.forget && !soon.has(name) && !lines.has(name)) cache.delete(name); };
+  // (by its timer: a big file in slices, the program answering in between; the value written is the one of now —
+  //  a newer save overtakes it, lib/store.js writeAsync)
+  if (sliced && isBig(v)) { writeAsync(name, v, restNow).then(forgetAfter, (err) => console.error('save ' + name + ':', err.message)); return; }
+  try { write(name, v); } catch (err) { console.error('save ' + name + ':', err.message); return; }
+  forgetAfter();
+}
+/** Every waiting save, now (before a backup, a pack, the end of the program). */
+function flushSoon() { for (const n of [...soon.keys()]) flushOne(n); }
+/** How many saves wait (for the screens of the system). */
+function pendingSoon() { return soon.size; }
+process.on('exit', () => { try { flushSoon(); } catch (_) { /* the end anyway */ } });
+
 /** Does the file exist (saved at least once)? */
 function exists(name) { read(name); return cache.get(name) !== MISSING; }
 
@@ -290,7 +353,7 @@ function exists(name) { read(name); return cache.get(name) !== MISSING; }
 function loaded(name) { return cache.has(name); }
 
 /** Drop a big file from memory (it is read again from disk when needed). */
-function forget(name) { cache.delete(name); }
+function forget(name) { if (soon.has(name)) flushOne(name); cache.delete(name); }
 
 function exportPath(fname) {
   const safe = String(fname).replace(/[\\/:*?"<>|]+/g, '-');
@@ -301,6 +364,7 @@ function exportPath(fname) {
 // learned words, sessions) are not backed up; the rest is compressed (JSON shrinks about 10×).
 const NO_BACKUP = /^(comp-.+|enrich-cache|accents|types|sessions|derived-.+|catalog-meta)\.json$/;
 function backup(keep) {
+  flushSoon(); // (7/12) the saves that wait a moment go first
   const day = new Date().toISOString().slice(0, 10);
   const root = path.join(dir(), 'backups');
   const bdir = path.join(root, day);
@@ -317,6 +381,7 @@ function backup(keep) {
  * compressed in one go froze everything for a second on a PC — ten on a small cloud machine).
  */
 async function backupAsync(keep) {
+  flushSoon(); // (7/12) the saves that wait a moment go first
   const day = new Date().toISOString().slice(0, 10);
   const root = path.join(dir(), 'backups');
   const bdir = path.join(root, day);
@@ -374,6 +439,7 @@ function prune(root, keep, bdir) {
  * `hash` changes only when the data changes (not with the time of the copy).
  */
 function bundle(opts) {
+  flushSoon(); // (7/12) the saves that wait a moment go first
   const allow = new Set((opts && opts.allow) || []);
   const skip = (f) => NO_BACKUP.test(f) && !allow.has(f.slice(0, -5));
   const files = {};
@@ -391,6 +457,7 @@ function bundle(opts) {
  * already, nothing is parsed) and compressed in the background.
  */
 async function bundleAsync(opts) {
+  flushSoon(); // (7/12) the saves that wait a moment go first
   const allow = new Set((opts && opts.allow) || []);
   const parts = [];
   for (const f of fs.readdirSync(dir()).sort()) {
@@ -415,6 +482,7 @@ function dataFiles(allow) { return packNames(new Set(allow || [])); }
 function kept(file, allow) { return file.endsWith('.json') && (!NO_BACKUP.test(file) || (allow || []).includes(file.slice(0, -5))); }
 function packNames(allow) { return fs.readdirSync(dir()).filter((f) => f.endsWith('.json') && (!NO_BACKUP.test(f) || allow.has(f.slice(0, -5)))).sort(); }
 async function pack(opts) {
+  flushSoon(); // (7/12) the saves that wait a moment go first
   const allow = new Set((opts && opts.allow) || []);
   const crypto = require('crypto');
   const hash = crypto.createHash('sha256');
@@ -517,6 +585,7 @@ async function unpack(buf, opts) {
   return { files: names.length, hash: hash.digest('hex'), at: null };
 }
 function safetyCopy() {
+  flushSoon(); // (7/12) the saves that wait a moment go first
   const safety = path.join(dir(), 'backups', 'before-restore-' + Date.now());
   fs.mkdirSync(safety, { recursive: true });
   for (const f of fs.readdirSync(dir())) if (f.endsWith('.json') && !NO_BACKUP.test(f)) fs.writeFileSync(path.join(safety, f + '.gz'), zlib.gzipSync(fs.readFileSync(path.join(dir(), f))));
@@ -598,4 +667,4 @@ function restoreBackup(day) {
   forgetAll();
 }
 
-module.exports = { verifyBackup, ver, stamp, loaded, dataFiles, kept, forgetAll, writeAsync, readAsync, pack, unpack, restoreFile, isPack, bundle, bundleAsync, unbundle, exists, onWrite, forget, init, dir, setDataDir, read, write, update, exportPath, backup, backupAsync, listBackups, restoreBackup, appConfigDir };
+module.exports = { writeSoon, updateSoon, flushSoon, pendingSoon, verifyBackup, ver, stamp, loaded, dataFiles, kept, forgetAll, writeAsync, readAsync, pack, unpack, restoreFile, isPack, bundle, bundleAsync, unbundle, exists, onWrite, forget, init, dir, setDataDir, read, write, update, exportPath, backup, backupAsync, listBackups, restoreBackup, appConfigDir };

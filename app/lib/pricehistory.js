@@ -20,7 +20,7 @@ function same(a, b) { return a && b && a[1] === b[1] && a[2] === b[2] && (a[3] |
 function observe(entries) {
   let changed = 0;
   const cut = day(new Date(Date.now() - DAYS * 864e5).toISOString());
-  store.update(KEY, {}, (h) => {
+  store.updateSoon(KEY, {}, (h) => { // (7/12: written within a few seconds — one save, not one per product)
     for (const [key, e] of Object.entries(entries || {})) {
       if (!e || !Array.isArray(e.competitors)) continue;
       for (const c of e.competitors) {
@@ -37,7 +37,7 @@ function observe(entries) {
       }
     }
     return h;
-  });
+  }, Number(process.env.SFK_SAVE_SOON_MS) || 3000);
   return changed;
 }
 

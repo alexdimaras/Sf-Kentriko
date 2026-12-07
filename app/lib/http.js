@@ -74,7 +74,9 @@ async function guardedDispatcher() {
     const sym = Symbol.for('undici.globalDispatcher.1');
     if (!globalThis[sym]) { const c = new AbortController(); c.abort(); await fetch('http://127.0.0.1:9/', { signal: c.signal }).catch(() => {}); }
     const G = globalThis[sym];
-    guarded = G && typeof G.constructor === 'function' ? new G.constructor({ connect: { lookup: guardLookup } }) : null;
+    // (7/12) a connection kept open 30″ (the default 4″ closed it between two searches of the same engine, ~1,5–8″ apart:
+    //  a new TCP + TLS handshake each time); a server that says less is still obeyed (its Keep-Alive hint)
+    guarded = G && typeof G.constructor === 'function' ? new G.constructor({ keepAliveTimeout: 30000, keepAliveMaxTimeout: 60000, connect: { lookup: guardLookup } }) : null;
   } catch (_) { guarded = null; }
   return guarded || undefined;
 }

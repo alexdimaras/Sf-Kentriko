@@ -303,12 +303,25 @@ async function runJob(api, conf, j) {
     // (a new step is said within ~5″, not only with the «still working» of every 15″)
     act: (e) => { acts.push(Object.assign({ at: Date.now() }, e)); if (acts.length > ACTS * 2) acts.splice(0, acts.length - ACTS); if (Date.now() - lastBeat > 5000) beat(); },
     partial: (part) => { parts = mergeParts(parts, part); },
+    // (7/12) the job goes back to the queue for `ms` (the engines asked for a pause): what was found is handed in first,
+    //  and this runner takes no research for that time (it may take work that needs no engine)
+    giveBack: async (ms, why) => { givenBack = { ms: Math.max(30000, Math.min(30 * 60000, Number(ms) || 300000)), why: String(why || '').slice(0, 200) }; },
   };
+  let givenBack = null;
   // the same idempotency key for every attempt to deliver this result (a lost answer is sent again, written once)
   const idem = crypto.createHash('sha256').update(conf.id + ':' + j.id + ':' + j.attempt).digest('hex').slice(0, 32);
   try {
     const result = await h.run(j.payload, japi, remoteIO(api, j.id));
     if (beating) await beating; // a part on its way arrives before the whole result (each product written once)
+    if (givenBack) {
+      if (parts) await beat(); // what was found goes in first (each product written once; the rest is taken again later)
+      if (beating) await beating;
+      clearInterval(iv);
+      restResearchUntil = Date.now() + givenBack.ms;
+      const r = await deliver(api, '/api/worker/release', { id: j.id, attempt: j.attempt, why: givenBack.why, after: givenBack.ms }, `εργασία ${j.id}`);
+      log(`εργασία ${j.id}: δόθηκε πίσω για ${Math.round(givenBack.ms / 60000)}′ (${givenBack.why})${r && r.ok ? '' : ' — δεν έγινε δεκτό'}`);
+      return;
+    }
     // The result is handed in until the cloud takes it — through a restart of the program in the cloud (a deploy:
     // it answers «starting» / not at all for a minute or more). Meanwhile the «still working» goes on, so the cloud
     // knows a runner still has it. (Before 24/11: 5 tries in ~75″, then the result was thrown away and the cloud
@@ -345,6 +358,9 @@ function mergeParts(a, b) { if (!a) return b || null; if (!b) return a; return {
 const toParent = (m) => { try { if (process.send) process.send(m); } catch (_) { /* parent gone */ } };
 const LANE = process.env.SFK_RUNNER_LANE || ''; // '' = any work; 'ai.call' = only quick questions to the AI; 'codes.one' = the research of one product
 const QUICK_LANE = 'codes.one';
+// (7/12) after giving a research back (the engines rest): until then this runner asks only for work that needs no engine
+let restResearchUntil = 0;
+const ENGINE_TYPES = new Set(['codes.web', 'codes.one']);
 async function runnerLoop() {
   const conf = readConf();
   if (!conf || !conf.token) process.exit(2);
@@ -363,7 +379,8 @@ async function runnerLoop() {
   for (;;) {
     try {
       if (!paused && running === 0) {
-        const r = await api.call('POST', '/api/worker/claim', LANE ? { max: 1, types: [LANE] } : { max: 1 });
+        const rest = !LANE && Date.now() < restResearchUntil;
+        const r = await api.call('POST', '/api/worker/claim', LANE ? { max: 1, types: [LANE] } : rest ? { max: 1, types: [...coord.types()].filter((t) => !ENGINE_TYPES.has(t) && t !== 'ai.call') } : { max: 1 });
         const j = (r.jobs || [])[0];
         if (j) {
           running++;
@@ -433,8 +450,9 @@ async function supervise() {
   const nextAi = () => {
     while (!aiBusy && aiQueue.length) {
       const k = require('./lib/aimodels').nextIndex(aiQueue.map((x) => ({ model: x[2], at: x[3] })), aiLoaded);
-      const [p, id, model] = aiQueue.splice(Math.max(0, k), 1)[0];
+      const [p, id, model, asked] = aiQueue.splice(Math.max(0, k), 1)[0];
       if (p.connected === false) continue;
+      waits.add('ai', Date.now() - (asked || Date.now()));
       if (model && aiLoaded && model !== aiLoaded) aiSwaps++;
       if (model) aiLoaded = model;
       aiGiven++;
@@ -445,19 +463,21 @@ async function supervise() {
   // quick lane (one product a person waits for) goes first: it takes the next free moment and every waiting permit of
   // the other runners moves one step back — the pace stays the same, nobody asks the engine faster.
   const pend = {}, fired = {};
-  const fire = (key, item) => { item.t = setTimeout(() => { fired[key] = Date.now(); pend[key] = (pend[key] || []).filter((x) => x !== item); try { item.p.send({ t: 'permit', id: item.id, ok: true }); } catch (_) { /* gone */ } }, Math.max(0, item.at - Date.now())); };
+  // (7/12) how long each runner waited for its turn — per engine, for the shops, for the AI (docs/BENCHMARK-RESEARCH.md §5)
+  const waits = require('./lib/perfstats').waitMeter();
+  const fire = (key, item) => { item.t = setTimeout(() => { fired[key] = Date.now(); waits.add(key, Date.now() - (item.req || Date.now())); pend[key] = (pend[key] || []).filter((x) => x !== item); try { item.p.send({ t: 'permit', id: item.id, ok: true }); } catch (_) { /* gone */ } }, Math.max(0, item.at - Date.now())); };
   const grant = (p, id, key, gap, first) => {
     const list = pend[key] || (pend[key] = []);
     if (!first) {
       const at = Math.max(Date.now(), (lastBy[key] || 0) + gap);
       lastBy[key] = at;
-      const item = { p, id, at };
+      const item = { p, id, at, req: Date.now() };
       list.push(item); fire(key, item);
       return;
     }
     const ahead = list.filter((x) => x.first);
     const at = Math.max(Date.now(), (fired[key] || 0) + gap, ...ahead.map((x) => x.at + gap));
-    const item = { p, id, at, first: true };
+    const item = { p, id, at, first: true, req: Date.now() };
     let next = at + gap;
     for (const x of list.filter((y) => !y.first).sort((a, b) => a.at - b.at)) { if (x.at < next) { clearTimeout(x.t); x.at = next; fire(key, x); } next = x.at + gap; }
     list.push(item); fire(key, item);
@@ -471,7 +491,7 @@ async function supervise() {
     // process without a shared console gets NO window at all (CREATE_NO_WINDOW) — and is written here as before.
     const p = fork(__filename, [], { env: Object.assign({}, process.env, { SFK_RUNNER: '1', SFK_RUNNER_ID: String(i), SFK_RUNNER_LANE: lane || '' }), stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
     for (const [from, to] of [[p.stdout, process.stdout], [p.stderr, process.stderr]]) { if (!from) continue; from.on('data', (b) => { try { to.write(b); } catch (_) { /* no console: the log file has it */ } }); from.on('error', () => {}); }
-    const r = { p, rss: 0, job: null, lane: lane || '', jobAt: 0, paused: false };
+    const r = { p, rss: 0, job: null, lane: lane || '', jobAt: 0, paused: false, pausedAt: 0 };
     runners.set(i, r);
     p.on('message', (m) => {
       if (!m || typeof m !== 'object') return;
@@ -520,13 +540,14 @@ async function supervise() {
       runners.delete(i);
       if (aiOwner === p) { aiBusy = false; aiOwner = null; nextAi(); } // (a runner that ends while holding the AI gives it back)
       if (stopping || (dormant && !lane)) return; // stopped on purpose (the mode of this computer)
+      if (r.retired || (!lane && i >= wanted() && !r.job)) return; // (7/12) not needed by the profile now: started again when it is
       if (code === 3 || code === 2) { stopping = true; for (const x of runners.values()) x.p.kill(); log('ο υπολογιστής δεν αναγνωρίζεται πια: τέλος'); process.exit(code); }
       if (code) tell('RUNNER_EXIT', 'warn', `ένας εργάτης σταμάτησε απρόσμενα (κωδικός ${code}${r.job ? ', εργασία: ' + r.job.label : ''}): ξεκινά ξανά σε 5″`);
       // its job: back to the queue now, as one try (a job that breaks its runner every time still ends, said why)
       if (r.job && r.job.id && !r.stopped) api.call('POST', '/api/worker/fail', { id: r.job.id, attempt: r.job.attempt, error: `Ο εργάτης του υπολογιστή σταμάτησε απρόσμενα (κωδικός ${code}).`, retryable: true }).catch(() => {});
       setTimeout(() => start(i, lane), 5000);
     });
-    if (!lane) { if (paused || i >= Math.min(K, P.slots)) { r.paused = true; p.send({ t: 'pause', on: true }); } p.send({ t: 'perf', pages: P.pages }); }
+    if (!lane) { if (paused || i >= Math.min(K, P.slots)) { r.paused = true; r.pausedAt = Date.now(); p.send({ t: 'pause', on: true }); } p.send({ t: 'perf', pages: P.pages }); }
   };
   // Stop runners (all, or those of `which`) — the jobs they hold go back to the queue AT ONCE, without using up a try
   // (before 2026-11-24a they were simply cut: the cloud waited 90 s, «stopped answering», and counted a try — seen
@@ -539,8 +560,21 @@ async function supervise() {
     if (held.length) log(`${held.length} εργασίες δόθηκαν πίσω στη σειρά (${why})`);
   };
   // a runner beyond the profile's number takes no new work (it ends what it does: nothing is lost)
-  const applyPerf = () => { for (const [i, r] of runners) if (i < K) { r.paused = paused || i >= Math.min(K, P.slots); try { r.p.send({ t: 'pause', on: r.paused }); r.p.send({ t: 'perf', pages: P.pages }); } catch (_) { /* gone */ } } };
-  for (let i = 0; i < K; i++) start(i);
+  // (7/12, docs/BENCHMARK-RESEARCH.md) only the runners the profile uses are started: a paused runner was a whole Node
+  //  process (~60–110 MB) doing nothing — 8 of 14 on «Κανονική». More start when the profile allows more; one that stays
+  //  paused and idle for 10 minutes ends (it starts again when needed). The most this computer can have is still K.
+  // (7/12) …and of those, the ones that are useful now: not more than stand usefully in the engines' line (lib/perf.js govern)
+  const gov = { cap: Infinity, samples: [] };
+  const wanted = () => Math.min(K, P.slots, process.env.SFK_ADAPTIVE === '0' ? Infinity : gov.cap);
+  const IDLE_RETIRE_MS = Number(process.env.SFK_RUNNER_RETIRE_MS) || 10 * 60000;
+  const applyPerf = () => {
+    for (const [i, r] of runners) if (i < K) { const was = r.paused; r.paused = paused || i >= wanted(); if (r.paused && !was) r.pausedAt = Date.now(); try { r.p.send({ t: 'pause', on: r.paused }); r.p.send({ t: 'perf', pages: P.pages }); } catch (_) { /* gone */ } }
+    if (!dormant && !stopping) for (let i = 0; i < wanted(); i++) if (!runners.has(i)) start(i);
+  };
+  const retireIdle = () => {
+    for (const [i, r] of runners) if (i < K && !r.lane && r.paused && !r.job && i >= wanted() && Date.now() - (r.pausedAt || Date.now()) > IDLE_RETIRE_MS) { r.retired = true; r.stopped = true; try { r.p.kill(); } catch (_) { /* gone */ } }
+  };
+  for (let i = 0; i < wanted(); i++) start(i);
   // one more runner, only for questions to the AI of this computer (answered in seconds, never behind the long jobs)
   start(K, 'ai.call');
   // …and one for the research of ONE product a person is waiting for (it never waits behind the long batches)
@@ -577,14 +611,26 @@ async function supervise() {
       // (the three of always, and every other engine this computer asked: SearXNG, Brave, Google — 28/11)
       engines: Object.fromEntries(['ddg', 'bing', 'yahoo', 'skroutz', 'bestprice'].concat([...engSeen].filter((e) => !['ddg', 'bing', 'yahoo'].includes(e))).map((e) => [e, (pausedUntil[e] || 0) > Date.now() ? 'paused' : 'ok'])),
       gaps: Object.assign({}, gapBy),
+      wait: waits.view(),
       battery: paused, dormant,
-      perf: { profile: P.profile, used: P.used, label: P.label, slots: Math.min(K, P.slots), max: K, pages: P.pages, domainGap: P.domainGap, down: P.down, reason: P.reason },
+      perf: { profile: P.profile, used: P.used, label: P.label, slots: Math.min(K, P.slots), useful: wanted(), waitShare: gov.share == null ? null : gov.share, max: K, pages: P.pages, domainGap: P.domainGap, down: P.down, reason: P.reason },
       // (30/11) the research profile of this computer (never the cloud's light one) and what its hardware does now
       research: 'local-full', cpus: (os.cpus() || []).length, hw: await hwProbe().catch(() => null),
     };
     try { await api.call('POST', '/api/worker/load', { load }); } catch (e) { if (e.fatal) { stopping = true; for (const x of runners.values()) x.p.kill(); process.exit(3); } }
   };
   setInterval(() => { report().catch(() => {}); }, Number(process.env.SFK_LOAD_MS) || 3000);
+  setInterval(retireIdle, 60000).unref();
+  setInterval(() => {
+    if (process.env.SFK_ADAPTIVE === '0' || dormant || paused) return;
+    const working = [...runners.values()].filter((r) => !r.lane && r.job && !r.paused);
+    const waitingP = new Set(), depth = {};
+    for (const [key, list] of Object.entries(pend)) if (!key.startsWith('site:')) { const l = list.filter((x) => x.p && x.p.connected !== false); depth[key] = l.length; for (const x of l) waitingP.add(x.p); }
+    gov.samples.push([Date.now(), working.filter((r) => waitingP.has(r.p)).length, working.length, depth]);
+    const before = wanted();
+    const g = perf.govern(gov, Math.min(K, P.slots));
+    if (g.why) { log(`εργάτες ${before} → ${wanted()}: ${g.why}`); applyPerf(); }
+  }, 5000).unref();
   // «I am here, this is what I can do», every 15 seconds; on battery the runners take no new work. The mode set in
   // Ρυθμίσεις → Υπολογιστές: when this computer should not work (stopped, or «only while the program is open» and it
   // is closed), the runners are stopped altogether — nothing of the computer is used — and started again when it should
@@ -635,7 +681,7 @@ async function supervise() {
         log(h && h.mode === 'off' ? 'σταμάτησε από τις Ρυθμίσεις (κανένας πόρος δεν χρησιμοποιείται)' : 'το πρόγραμμα είναι κλειστό: αναμονή χωρίς χρήση πόρων');
       } else if (should && dormant) {
         dormant = false;
-        for (let i = 0; i < K; i++) if (!runners.has(i)) start(i);
+        for (let i = 0; i < wanted(); i++) if (!runners.has(i)) start(i);
         log('συνέχεια της δουλειάς');
       }
     } catch (e) {

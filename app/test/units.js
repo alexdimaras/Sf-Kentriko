@@ -761,6 +761,65 @@ const section = (t) => console.log('\n' + t);
     ok(ev.length === 1 && /GET \/api\/work/.test(ev[0].message) && require('../lib/events').query({ limit: 50 }).filter((e) => e.code === 'SLOW_REQUEST').length === 1, 'a slow answer is written once an hour per kind (not every time)');
   }
 
+  section('Ταχύτητα (7/12): αποθήκευση σε λίγα δευτερόλεπτα, χάρτες σε φέτες, ρυθμιστής εργατών, μετρητές');
+  {
+    const store = require(APP + '/lib/store');
+    const fsx = require('fs');
+    const f = (n) => path.join(store.dir(), n + '.json');
+    store.updateSoon('perf-a', { n: 0 }, (v) => { v.n++; }, 150);
+    store.updateSoon('perf-a', { n: 0 }, (v) => { v.n++; }, 150);
+    ok(store.read('perf-a').n === 2 && !fsx.existsSync(f('perf-a')) && store.pendingSoon() >= 1, 'a save that waits a moment: memory has the new value at once, the disk not yet');
+    await new Promise((x) => setTimeout(x, 400));
+    ok(JSON.parse(fsx.readFileSync(f('perf-a'), 'utf8')).n === 2, 'within the moment the disk has it — ONE save for two changes');
+    store.writeSoon('perf-b', { x: 1 }, 60000);
+    store.write('perf-b', { x: 2 });
+    ok(JSON.parse(fsx.readFileSync(f('perf-b'), 'utf8')).x === 2 && store.pendingSoon() === 0, 'a direct save replaces a waiting one (nothing older is written after it)');
+    store.writeSoon('perf-c', { y: 1 }, 60000);
+    store.flushSoon();
+    ok(JSON.parse(fsx.readFileSync(f('perf-c'), 'utf8')).y === 1, 'before a backup / at the end of the program the waiting saves are written');
+    store.writeSoon('perf-d', { z: 1 }, 60000, { forget: true });
+    store.forget('perf-d');
+    ok(JSON.parse(fsx.readFileSync(f('perf-d'), 'utf8')).z === 1, 'a file taken out of memory is written first (nothing lost)');
+    store.writeSoon('perf-e', { z: 1 }, 60000);
+    store.forgetAll();
+    ok(store.pendingSoon() === 0 && !fsx.existsSync(f('perf-e')), 'a restore from outside drops the waiting saves (the restored files win)');
+    // a keyed map of thousands of entries: written in slices, the same bytes as JSON.stringify
+    const big = { products: {}, shops: { a: [1] }, at: 'x' };
+    for (let i = 0; i < 1500; i++) big.products['sf:' + i] = { i, t: 'ΣΑΚΙΔΙΟ «' + i + '»', u: undefined, l: [i, null] };
+    store.write('perf-map', big);
+    ok(fsx.readFileSync(f('perf-map'), 'utf8') === JSON.stringify(big), 'a big keyed map (web-codes) is written entry by entry — exactly the JSON it always was');
+    store.writeSoon('perf-map', Object.assign({}, big, { at: 'y' }), 50);
+    await new Promise((x) => setTimeout(x, 400));
+    ok(JSON.parse(fsx.readFileSync(f('perf-map'), 'utf8')).at === 'y' && store.read('perf-map').products['sf:7'].i === 7, 'by its timer a big file is written in slices (the program answers in between) and read back whole');
+    const perf = require(APP + '/lib/perf');
+    const st = { cap: Infinity, samples: [] };
+    let t = 0;
+    const push = (n, waiting, working, depth) => { for (let i = 0; i < n; i++) { t += 5000; st.samples.push([t, waiting, working, depth]); } };
+    push(30, 3, 4, { bing: 2, ddg: 1 });
+    ok(perf.govern(st, 4, t).cap === 4 && !perf.govern(st, 4, t).why, 'most runners wait (75%) but one engine has ~1 in line: no runner fewer (it would leave the engine idle — the benchmark lost ~12% that way)', JSON.stringify(st));
+    Object.assign(st, { cap: Infinity, samples: [], movedAt: 0 });
+    push(30, 10, 12, { bing: 5, ddg: 5, yahoo: 0 });
+    const g1 = perf.govern(st, 12, t);
+    ok(g1.cap === 11 && /≥2/.test(g1.why), 'every busy engine has ≥2 waiting all the time: one runner fewer (same pace, less memory); a rarely used engine does not count', JSON.stringify(g1));
+    push(10, 10, 11, { bing: 5, ddg: 5 });
+    ok(perf.govern(st, 12, t).cap === 11, 'never two steps within 2 minutes');
+    for (let k = 0; k < 20; k++) { push(30, 5, 6, { bing: 3, ddg: 2 }); perf.govern(st, 12, t); }
+    ok(st.cap === 6, 'never below half the profile\'s number', String(st.cap));
+    push(30, 1, 6, { bing: 1, ddg: 0 });
+    ok(perf.govern(st, 12, t).cap === 7, 'an engine with nobody in line while all runners work: one more');
+    const quiet = { cap: Infinity, samples: [[1, 0, 0], [2, 0, 0]] };
+    ok(perf.govern(quiet, 4, 1e6).cap === 4, 'little seen: the profile\'s number, unchanged');
+    const ps = require(APP + '/lib/perfstats');
+    ps.reset();
+    ps.dbQuery('SELECT data FROM jobs WHERE id = $1', 50); ps.dbQuery('select data from workers', 30); ps.storeWrite('web-codes', 1048576, 90);
+    ps.jobTimes('codes.web', 1000, null); ps.jobTimes('codes.web', null, 5000); ps.partialTaken(1, 4);
+    const v = ps.view();
+    ok(v.db.queries === 2 && v.db.kinds[0].kind === 'SELECT DATA FROM' && v.db.kinds[0].n === 2 && v.store.writes === 1 && v.store.mb === 1 && v.queue['codes.web'].waitP50 === 1000 && v.queue['codes.web'].workP50 === 5000 && v.partial.products === 1, 'the counters: queries by kind, saves with bytes, queue wait / work, results taken in', JSON.stringify(v).slice(0, 300));
+    const wm = ps.waitMeter(); wm.add('bing', 1200); wm.add('site:shop.gr', 300); wm.add('site:other.gr', 100);
+    const wv = wm.view();
+    ok(wv.bing.n === 1 && wv.site.n === 2 && wv.site.avgMs === 200, 'a computer\'s waits: per engine, the shops together', JSON.stringify(wv));
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);

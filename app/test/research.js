@@ -26,7 +26,8 @@ function ok(cond, name, detail) {
   console.log((cond ? '  ok   ' : '  FAIL ') + name + (cond || detail === undefined ? '' : ' — ' + detail));
 }
 const section = (t) => console.log('\n' + t);
-const W = (n, v) => fs.writeFileSync(path.join(process.env.SFK_DATA, n + '.json'), JSON.stringify(v));
+// (7/12: the program's saves may wait ≤3″ — what waits is written first, then the file is replaced from outside, as before)
+const W = (n, v) => { const st = require.cache[require.resolve(APP + '/lib/store')]; if (st) st.exports.flushSoon(); fs.writeFileSync(path.join(process.env.SFK_DATA, n + '.json'), JSON.stringify(v)); };
 const gtin = (base) => { const d = String(base).padStart(12, '0').slice(0, 12); let s = 0; for (let i = 0; i < 12; i++) s += Number(d[11 - i]) * (i % 2 === 0 ? 3 : 1); return d + ((10 - (s % 10)) % 10); };
 const now = new Date().toISOString();
 

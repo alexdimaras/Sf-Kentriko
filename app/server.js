@@ -792,6 +792,14 @@ const routes = {
   },
   // the whole system in one look (and one check): the program, its data, the computers, the AI, the research
   'GET /api/system/status': () => systemStatus(),
+  // (7/12) where the time goes: queries to the database, whole-file saves, event-loop delay, queue waits, and the waits
+  // the computers measured (lib/perfstats.js, docs/BENCHMARK-RESEARCH.md) — ?reset=1 starts the counters from zero
+  'GET /api/system/perf': (q) => {
+    const ps = require('./lib/perfstats');
+    if (q && q.reset === '1') { ps.reset(); require('./lib/reqtime').reset(); }
+    const m = process.memoryUsage();
+    return { server: ps.view(), mem: { rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576) }, routes: require('./lib/reqtime').view(40), workers: [...workerLoad.entries()].map(([id, l]) => ({ id, at: l.at, cpu: l.cpu, ram: l.ram, procMB: l.procMB, busy: l.busy, slots: l.perf ? l.perf.slots : l.slots, wait: l.wait || null, perHour: l.perHour, runnerList: l.runnerList || [] })) };
+  },
   // the safe self-repairs: which exist, and one run at once by a person (the same limits, checked again after)
   'GET /api/system/repairs': () => require('./lib/repair').list(),
   // the internet research measured for real on a computer of the shop (its result comes back: Σύστημα, Συμβάντα)
@@ -1066,7 +1074,7 @@ const routes = {
 };
 // server mode: open without a session / only for administrators
 const PUBLIC_ROUTES = new Set(['GET /api/session', 'POST /api/login', 'POST /api/setup', 'POST /api/logout']);
-const ADMIN_ROUTES = new Set(['POST /api/tunnel/check', 'POST /api/system/check-update', 'POST /api/system/auto-update', 'POST /api/system/stop', 'GET /api/system/log', 'POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/when', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/analysis/pack', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
+const ADMIN_ROUTES = new Set(['GET /api/system/perf', 'POST /api/tunnel/check', 'POST /api/system/check-update', 'POST /api/system/auto-update', 'POST /api/system/stop', 'GET /api/system/log', 'POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/when', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/analysis/pack', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
 
 const OPEN_WHEN_LOCKED = new Set(['GET /api/lock', 'POST /api/unlock', 'POST /api/shutdown', 'GET /api/session']);
 function safeEq(a, b) { a = Buffer.from(String(a || '')); b = Buffer.from(String(b || '')); return a.length === b.length && crypto.timingSafeEqual(a, b); }
@@ -1244,9 +1252,11 @@ function cleanLoad(l) {
     ...(l.hw && typeof l.hw === 'object' ? { hw: { gpu: l.hw.gpu && typeof l.hw.gpu === 'object' ? { name: String(l.hw.gpu.name || '').slice(0, 60), util: lnum(l.hw.gpu.util, 100), vramUsedMB: lnum(l.hw.gpu.vramUsedMB, 1e6), vramTotalMB: lnum(l.hw.gpu.vramTotalMB, 1e6), tempC: lnum(l.hw.gpu.tempC, 150) } : null,
       disks: (Array.isArray(l.hw.disks) ? l.hw.disks : []).slice(0, 6).map((d) => ({ disk: String((d && d.disk) || '').slice(0, 8), freeGB: lnum(d && d.freeGB, 1e6), totalGB: lnum(d && d.totalGB, 1e6) })), ollamaMs: l.hw.ollamaMs == null ? null : lnum(l.hw.ollamaMs, 1e6) } } : {}),
     research: ['local-full', 'cloud-light', 'manual'].includes(l.research) ? l.research : '', cpus: lnum(l.cpus, 256),
+    // (7/12) how long its runners waited for their turn (engines / shops / AI) — numbers only (lib/perfstats.js)
+    ...(l.wait && typeof l.wait === 'object' ? { wait: Object.fromEntries(Object.entries(l.wait).slice(0, 20).filter(([k, v]) => /^[a-z0-9_:.-]{1,20}$/.test(k) && v && typeof v === 'object').map(([k, v]) => [k, { n: lnum(v.n, 1e9), avgMs: lnum(v.avgMs, 1e8), p95: lnum(v.p95, 1e8), maxMs: lnum(v.maxMs, 1e8), totalS: lnum(v.totalS, 1e9) }])) } : {}),
     // every engine the computer asked (SearXNG, Brave, Google… — 29/11 «να φαίνονται όλες οι μηχανές»), as it is now
     engines: Object.fromEntries(['ddg', 'bing', 'yahoo'].concat(Object.keys(eng).filter((k) => /^[a-z0-9_-]{2,20}$/.test(k) && !['ddg', 'bing', 'yahoo'].includes(k)).slice(0, 10)).map((k) => [k, eng[k] === 'paused' ? 'paused' : 'ok'])), dormant: !!l.dormant,
-    ...(l.perf && typeof l.perf === 'object' ? { perf: { profile: ['gentle', 'normal', 'boost'].includes(l.perf.profile) ? l.perf.profile : 'normal', used: ['gentle', 'normal', 'boost'].includes(l.perf.used) ? l.perf.used : 'normal', label: String(l.perf.label || '').slice(0, 20), slots: lnum(l.perf.slots, 64), max: lnum(l.perf.max, 64), pages: lnum(l.perf.pages, 10), domainGap: lnum(l.perf.domainGap, 60000), down: !!l.perf.down, reason: String(l.perf.reason || '').slice(0, 160) } } : {}),
+    ...(l.perf && typeof l.perf === 'object' ? { perf: { profile: ['gentle', 'normal', 'boost'].includes(l.perf.profile) ? l.perf.profile : 'normal', used: ['gentle', 'normal', 'boost'].includes(l.perf.used) ? l.perf.used : 'normal', label: String(l.perf.label || '').slice(0, 20), slots: lnum(l.perf.slots, 64), ...(l.perf.useful != null ? { useful: lnum(l.perf.useful, 64) } : {}), ...(l.perf.waitShare != null ? { waitShare: lnum(l.perf.waitShare, 100) } : {}), max: lnum(l.perf.max, 64), pages: lnum(l.perf.pages, 10), domainGap: lnum(l.perf.domainGap, 60000), down: !!l.perf.down, reason: String(l.perf.reason || '').slice(0, 160) } } : {}),
   };
 }
 function storeName() { return (() => { const c = cloudsave.status(); return !c.enabled ? 'στον φάκελο του διακομιστή' : c.where === 'βάση δεδομένων' ? 'στη βάση δεδομένων (και αντίγραφο στο GitHub κάθε μέρα)' : 'στο ιδιωτικό αποθετήριο GitHub'; })(); }
@@ -1351,7 +1361,7 @@ async function handleWorker(req, res, url, q, key0) {
     if (key0 === 'POST /api/worker/fail') return send(res, 200, await coord.fail(w.id, String(b.id || ''), b.error, b.retryable !== false, b.attempt));
     // the computer has to stop a job it holds (it updates itself, it was switched off, it closes): back to the queue at
     // once, without using up a try — not 90 seconds later as «stopped answering»
-    if (key0 === 'POST /api/worker/release') return send(res, 200, await coord.release(w.id, String(b.id || ''), b.attempt, String(b.why || '')));
+    if (key0 === 'POST /api/worker/release') return send(res, 200, await coord.release(w.id, String(b.id || ''), b.attempt, String(b.why || ''), Number(b.after) || 0));
     return send(res, 404, { error: 'Άγνωστη λειτουργία.' });
   } catch (e) {
     return send(res, e.status || 400, { error: e.message || String(e) });
@@ -1753,7 +1763,11 @@ async function feedWebResearch() {
   if (items.length < free && runningJobs + queuedJobs < slots && settings.all().webResearchPull !== false) { const seen = new Set(items.map((y) => y.k)); items = items.concat(cf.candidates(400, { ahead: 48 * 36e5, pull: true }).filter((x) => !busy.has(x.k) && !seen.has(x.k)).map((x) => Object.assign(x, { reason: 'ελεύθερος υπολογιστής: πριν τη σειρά του' }))).slice(0, Math.max(free, 1) * 5); }
   if (!items.length) return;
   const per = Math.max(1, Math.min(20, Math.ceil(items.length / free)));
-  for (let i = 0; i < items.length; i += per) await coord.enqueue('codes.web', webPayload(items.slice(i, i + per), { origin: 'automatic', kind: 'auto', reason: 'συνεχής έρευνα όσων μένουν' }), { dedupKey: 'codes.web:' + items[i].k + ':' + Date.now(), auto: true, priority: 0 });
+  // (7/12) the key of a group is its products (not the time — «codes.web:<first>:<ms>» was never the same twice, so the
+  //  queue's own check of «the same work already waiting» could never apply); the busy set above still keeps a product
+  //  out of a second live group
+  const groupKey = (list) => 'codes.web:' + require('crypto').createHash('sha1').update(list.map((x) => x.k).sort().join(',')).digest('hex').slice(0, 20);
+  for (let i = 0; i < items.length; i += per) await coord.enqueue('codes.web', webPayload(items.slice(i, i + per), { origin: 'automatic', kind: 'auto', reason: 'συνεχής έρευνα όσων μένουν' }), { dedupKey: groupKey(items.slice(i, i + per)), auto: true, priority: 0 });
 }
 /**
  * (1/12 «δεν προχωράει τίποτα — 21/35 κατάλογοι, μένουν 84.102 σελίδες, η έρευνα τιμών έγινε σήμερα») the catalogs of the
@@ -2070,6 +2084,7 @@ if (build.sha) {
 // how long the program could not answer, at worst, in the last minute (a small cloud machine shows its limits here)
 const lags = [];
 let lagAt = Date.now();
+require('./lib/perfstats').startLoop();
 setInterval(() => { const now = Date.now(); lags.push([now, Math.max(0, now - lagAt - 500)]); lagAt = now; while (lags.length && now - lags[0][0] > 60000) lags.shift(); }, 500).unref();
 function lagMax() { let m = 0; for (const [, v] of lags) if (v > m) m = v; return m; }
 

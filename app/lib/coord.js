@@ -32,11 +32,14 @@ function changed() { for (const fn of listeners) { try { fn(); } catch (_) { /* 
 const now = () => Date.now();
 const iso = (ms) => new Date(ms == null ? now() : ms).toISOString();
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
+const perf = () => require('./perfstats');
 
 function use(b) { backend = b; }
 /** A kind of job: what it needs, how its result is taken in, and how it is run (by a worker or, as a last resort, here). */
 function register(type, h) { handlers.set(type, Object.assign({ label: type, needs: {}, cloudOk: true, maxAttempts: 3, fresh: 0 }, h)); }
 function handler(type) { return handlers.get(type) || null; }
+/** The kinds of work known here. */
+function types() { return handlers.keys(); }
 
 // ---------- jobs ----------
 const LIVE = new Set(['queued', 'assigned', 'running']);
@@ -107,12 +110,19 @@ async function claim(workerId, max, types) {
   const room = quick ? 1 : Math.max(0, Math.min(Number(max) || 1, (Number(w.caps.slots) || 1) - (await backend.byWorker(w.id)).filter((x) => !QUICK.has(x.type)).length));
   if (!room) return [];
   const out = [];
-  // the backend hands a job to one worker only, even when two ask at the same moment (PostgreSQL: SKIP LOCKED)
+  // the backend hands a job to one worker only, even when two ask at the same moment (PostgreSQL: an update that
+  // succeeds only while the job is still queued — compare-and-set, lib/db.js takeNext)
+  // (7/12) the kinds this computer could take at all (its types, its memory, the cloud's limits): the database reads only
+  //  those — fits() still decides each job (a job may ask for more, e.g. a model of the AI)
+  const kinds = [...handlers.keys()].filter((t) => (!only || only.has(t)) && fits(w, { type: t, payload: {} }));
+  if (!kinds.length) return [];
   for (let i = 0; i < room; i++) {
     const j = await backend.takeNext((x) => fits(w, x) && (!only || only.has(x.type)) && (!x.notBefore || x.notBefore <= now()), (x) => {
+      // (7/12) the time it waited in line, from its creation (or from the moment it was allowed again) — counted once per try
+      perf().jobTimes(x.type, now() - Math.max(Date.parse(x.createdAt) || now(), Number(x.notBefore) || 0), null);
       x.status = 'assigned'; x.workerId = w.id; x.workerName = w.name; x.attempts++; x.leaseUntil = now() + LEASE_MS;
-      x.startedAt = iso(); x.beatAt = now(); x.restartGrace = 0; x.progress = { done: 0, total: 0, msg: 'Ξεκινάει στο ' + w.name };
-    });
+      x.startedAt = iso(); x.firstStartedAt = x.firstStartedAt || x.startedAt; x.beatAt = now(); x.restartGrace = 0; x.progress = { done: 0, total: 0, msg: 'Ξεκινάει στο ' + w.name };
+    }, { types: kinds });
     if (!j) break;
     const h = handler(j.type);
     out.push({ id: j.id, type: j.type, attempt: j.attempts, payload: h.prepare ? await h.prepare(j.payload, j) : j.payload, leaseMs: LEASE_MS });
@@ -174,7 +184,9 @@ async function takePartial(j, partial) {
   const h = handler(j.type);
   if (!h || !h.applyPartial) return 0;
   let keys = [];
+  const t0 = now();
   try { keys = (await h.applyPartial(j, partial)) || []; } catch (e) { console.error('[coord partial]', j.type, e.message); return 0; }
+  perf().partialTaken(keys.length, now() - t0);
   if (keys.length) j.payload = Object.assign({}, j.payload, { doneKeys: [...new Set((j.payload.doneKeys || []).concat(keys))].slice(0, 500) });
   return keys.length;
 }
@@ -201,6 +213,7 @@ async function complete(workerId, jobId, idemKey, result, attempt) {
 function ev(e) { try { require('./events').record(e); } catch (_) { /* the log never breaks the queue */ } }
 async function finish(j, status) {
   j.status = status; j.completedAt = iso(); j.leaseUntil = 0;
+  if (status === 'completed' && j.startedAt) perf().jobTimes(j.type, null, now() - (Date.parse(j.startedAt) || now()));
   if (status === 'failed') ev({ severity: 'error', service: 'queue', code: 'JOB_FAILED', message: `${j.label || j.type}: ${j.error || 'απέτυχε'} (προσπάθειες ${j.attempts}/${j.maxAttempts})`, jobId: j.id });
   if (status !== 'completed' && status !== 'failed') j.progress = Object.assign({}, j.progress, { msg: status === 'cancelled' ? 'Σταμάτησε.' : j.progress.msg });
   await backend.save(j);
@@ -223,7 +236,7 @@ async function fail(workerId, jobId, error, retryable, attempt) {
  * The computer gives a job back (it updates itself, a person switched it off, it closes): to the queue at once and the
  * try is not counted — up to 5 times for one job (a computer that always gives it back does not hold it for ever).
  */
-async function release(workerId, jobId, attempt, why) {
+async function release(workerId, jobId, attempt, why, afterMs) {
   const j = await backend.job(jobId);
   if (!j || j.workerId !== workerId || !LIVE.has(j.status) || staleTry(j, attempt)) return { ok: false };
   if (j.cancel) return finish(j, 'cancelled');
@@ -232,7 +245,8 @@ async function release(workerId, jobId, attempt, why) {
   j.error = String(why || 'Ο υπολογιστής την έδωσε πίσω.').slice(0, 200);
   ev({ severity: 'info', service: 'queue', code: 'JOB_RELEASED', message: `${j.label || j.type}: ${j.workerName || workerId} την έδωσε πίσω (${j.error}) — ξανά στη σειρά`, jobId: j.id });
   if (j.attempts >= j.maxAttempts) return finish(j, 'failed');
-  return requeue(j, 0);
+  // (7/12) «again in a few minutes» (the engines of that computer rest): never more than half an hour
+  return requeue(j, Math.max(0, Math.min(30 * 60000, Number(afterMs) || 0)));
 }
 async function requeue(j, delayMs) {
   j.status = 'queued'; j.workerId = ''; j.leaseUntil = 0; j.notBefore = now() + (delayMs || 0);
@@ -382,12 +396,16 @@ async function workerByToken(token) {
 async function touchWorker(w, caps) {
   const t = now();
   const before = w.online;
+  // (7/12) what the computer IS (its start, its slots, its kinds…) is always written at once; only «last seen» waits
+  //  (the time Ollama was last asked changes at every hello and says nothing new)
+  const print = (c) => JSON.stringify(Object.assign({}, c || {}, { ollamaInfo: c && c.ollamaInfo ? Object.assign({}, c.ollamaInfo, { at: 0 }) : null }));
+  const was = print(w.caps);
   if (caps && Object.keys(caps).length) w.caps = cleanCaps(Object.assign({}, w.caps, caps));
   w.online = true;
   // the last sign of life is written at most once a minute (a heartbeat every few seconds would be a write each time)
   const stale = t - new Date(w.lastSeen || 0).getTime() > 60000;
   w.lastSeen = iso(t);
-  await backend.saveWorker(w, { light: !stale && before });
+  await backend.saveWorker(w, { light: !stale && before && print(w.caps) === was });
 }
 /** How a computer works: 'always' (in the background), 'app' (only while the program is open somewhere), 'off'. */
 async function setMode(id, mode) {
@@ -647,4 +665,4 @@ async function stats() {
   return { queued: l.filter((j) => j.status === 'queued').length, running: l.filter((j) => j.status !== 'queued').length, workers: ws.length, online: ws.filter((w) => w.online).length };
 }
 
-module.exports = { takeOutWaiting, someoneNow, leftMs, handOver, HANDOVER_MIN_LEFT_MS, snapshot, _setStartedAt: (t) => { startedAt = t; }, heldBy, release, setAliveCheck, healthOf, someoneFor, setActiveCheck, recoverCloud, takePartial, setMode, setPerf, setWhen, cloudRamMB, liveOf, rawJob, use, register, handler, enqueue, claim, heartbeat, complete, fail, cancel, sweep, newPairing, pair, workerByToken, hello, revoke, cloudTick, job, live, recent, workersView, stats, onChange, LEASE_MS, OFFLINE_MS, sha };
+module.exports = { types, takeOutWaiting, someoneNow, leftMs, handOver, HANDOVER_MIN_LEFT_MS, snapshot, _setStartedAt: (t) => { startedAt = t; }, heldBy, release, setAliveCheck, healthOf, someoneFor, setActiveCheck, recoverCloud, takePartial, setMode, setPerf, setWhen, cloudRamMB, liveOf, rawJob, use, register, handler, enqueue, claim, heartbeat, complete, fail, cancel, sweep, newPairing, pair, workerByToken, hello, revoke, cloudTick, job, live, recent, workersView, stats, onChange, LEASE_MS, OFFLINE_MS, sha };

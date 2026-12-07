@@ -1025,7 +1025,7 @@ function mergeWeb(byKey) {
     touchedKeys[key] = all[key];
     n++;
   }
-  if (n) store.write('market', all);
+  if (n) store.writeSoon('market', all, Number(process.env.SFK_SAVE_SOON_MS) || 3000); // (7/12: one save every few seconds, not one per product)
   // (the history of the prices of the same products — what changed, with the day: lib/pricehistory.js)
   if (n) { try { require('./pricehistory').observe(touchedKeys); } catch (e) { console.error('price history:', e.message); } }
   return n;

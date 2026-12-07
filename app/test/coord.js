@@ -259,6 +259,23 @@ async function makeBackend() {
     await coord.setMode(pcA.id, 'always');
     const take = async () => { for (let i = 0; i < 5; i++) { const g = await coord.claim(pcA.id, 4, ['test.fence']); if (g.some((x) => x.id === fj.id)) return true; if (!g.length) return false; } return false; };
     ok(await take(), 'switched on again: it takes the job again');
+    {
+      // (7/12) the engines of a computer rest: the job goes back for a few minutes — not taken again before, no try used
+      coord.register('test.later', { label: 'Αργότερα' });
+      const lj = await coord.enqueue('test.later', {}, {});
+      const g = (await coord.claim(pcA.id, 4, ['test.later'])).find((x) => x.id === lj.id);
+      const r = await coord.release(pcA.id, lj.id, g && g.attempt, 'οι μηχανές ζήτησαν παύση', 5 * 60000);
+      const back = await coord.rawJob(lj.id);
+      const again = (await coord.claim(pcA.id, 4, ['test.later'])).some((x) => x.id === lj.id);
+      ok(r.ok && back.status === 'queued' && back.attempts === 0 && back.notBefore >= Date.now() + 4 * 60000 && !again, 'a job given back «for 5 minutes»: queued, the try not counted, not given out before its time', JSON.stringify([r, back.status, back.attempts, back.notBefore - Date.now(), again]));
+      const lj2 = await coord.enqueue('test.later', { n: 2 }, {});
+      const g2b = (await coord.claim(pcA.id, 4, ['test.later'])).find((x) => x.id === lj2.id);
+      const huge = await coord.release(pcA.id, lj2.id, g2b && g2b.attempt, 'x', 999 * 60000);
+      const hb = await coord.rawJob(lj2.id);
+      ok(huge.ok && hb.notBefore - Date.now() <= 30 * 60000 + 1000 && hb.notBefore - Date.now() > 29 * 60000, 'never more than half an hour', String(hb.notBefore - Date.now()));
+      await coord.cancel(lj2.id);
+      await coord.cancel(lj.id);
+    }
     // its load report says a runner still has the job, its «still working» is late: it keeps the job (up to 10 minutes)
     coord.setAliveCheck((x) => x.id === fj.id ? true : null);
     later(100000); await coord.sweep();

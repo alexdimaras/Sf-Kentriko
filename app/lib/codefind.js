@@ -496,7 +496,7 @@ function learnHosts(traces) {
     add.set(p.host, e);
   } }
   if (!add.size) return 0;
-  store.update(HOSTS_KEY, {}, (d) => {
+  store.updateSoon(HOSTS_KEY, {}, (d) => {
     d.hosts = d.hosts || {};
     const now = U.nowIso();
     for (const [h, e] of add) {
@@ -512,7 +512,7 @@ function learnHosts(traces) {
     const keys = Object.keys(d.hosts);
     if (keys.length > 6000) for (const k of keys.sort((a, b) => String(d.hosts[a].at).localeCompare(String(d.hosts[b].at))).slice(0, keys.length - 6000)) delete d.hosts[k];
     return d;
-  });
+  }, SOON_MS);
   return add.size;
 }
 /** The sites left out now → { skip: [hosts], view: [{ host, why, until, … }] } */
@@ -976,6 +976,10 @@ function mergeHits(prev, r) {
 function shardOf(k) { let h = 0; for (const ch of String(k)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return 'web-trace-' + String(h % TRACE_SHARDS).padStart(2, '0'); }
 
 /** Keep what was found for a product (with what happened), and count the sites of the internet that sell our products. */
+// (7/12, docs/BENCHMARK-RESEARCH.md) the files the research changes for every product are written within a few seconds,
+// together (lib/store.js writeSoon): memory has every result at once; the disk gets one save of each file, not one per
+// product (each a rewrite of the whole web-codes / market file on the server's only thread)
+const SOON_MS = Number(process.env.SFK_SAVE_SOON_MS) || 3000;
 function save(results) {
   const own = ownHosts();
   // what went wrong with the searching (engines that refused, searches that failed): one event per kind
@@ -989,7 +993,7 @@ function save(results) {
   try { engineStats(results); } catch (_) { /* the counting never stops the saving */ }
   const traces = {};
   const merged = {};
-  store.update(KEY, {}, (d) => {
+  store.updateSoon(KEY, {}, (d) => {
     d.products = d.products || {}; d.shops = d.shops || {};
     for (const [k, r] of Object.entries(results)) {
       const prev = d.products[k] || null;
@@ -1046,7 +1050,7 @@ function save(results) {
     const hosts = Object.keys(d.shops);
     if (hosts.length > 3000) for (const h of hosts.sort((a, b) => (d.shops[a].products.length - d.shops[b].products.length) || ((d.shops[a].seen || 0) - (d.shops[b].seen || 0))).slice(0, hosts.length - 3000)) delete d.shops[h];
     return d;
-  });
+  }, SOON_MS);
   // (30/11) the pages where the AI's models disagreed: cases for a person / Claude (lib/aiescalate.js)
   try {
     const catalog = require('./catalog');
@@ -1064,7 +1068,7 @@ function save(results) {
   try { require('./aiactivity').fromTraces(traces); } catch (_) { /* the screen never stops the saving */ }
   try { learnHosts(traces); } catch (e) { console.error('research hosts:', e.message); }
   for (const [shard, items] of Object.entries(byShard)) {
-    store.update(shard, {}, (t) => {
+    store.updateSoon(shard, {}, (t) => {
       t.items = t.items || {}; t.order = (t.order || []).filter((k) => !items[k]);
       for (const [k, v] of Object.entries(items)) {
         // the whole detail of the last research a PERSON started is kept apart: an automatic one after it never wipes
@@ -1074,8 +1078,7 @@ function save(results) {
       }
       while (t.order.length > TRACE_PER_SHARD) delete t.items[t.order.shift()];
       return t;
-    });
-    store.forget(shard);
+    }, SOON_MS, { forget: true }); // (written within a few seconds, then out of memory)
   }
   // the prices of those shops go into the price research (for the products with no price from the competitors too)
   try { require('./market').mergeWeb(merged); } catch (e) { console.error('internet prices:', e.message); }
@@ -1099,13 +1102,13 @@ function engineStats(results) {
     }
   }
   if (!Object.keys(add).length) return;
-  store.update(ENGINE_KEY, { days: {} }, (s) => {
+  store.updateSoon(ENGINE_KEY, { days: {} }, (s) => {
     s.days = s.days || {};
     const d = s.days[dayK] || (s.days[dayK] = {});
     for (const [id, a] of Object.entries(add)) { const x = d[id] || (d[id] = { ok: 0, results: 0, failed: 0, blocked: 0, odd: 0, net: 0, parse: 0, rate: 0, products: 0 }); for (const k of Object.keys(a)) { if (k === 'last') x.last = a.last; else if (k === 'inner' || k === 'innerDown') { x[k] = x[k] || {}; for (const [n, v] of Object.entries(a[k])) x[k][n] = (x[k][n] || 0) + v; } else x[k] = (x[k] || 0) + a[k]; } }
     for (const k of Object.keys(s.days).sort().slice(0, -14)) delete s.days[k];
     return s;
-  });
+  }, SOON_MS);
 }
 /** The last 24 hours of the engines (today and yesterday) → { engine: {...} } */
 function engineView() {

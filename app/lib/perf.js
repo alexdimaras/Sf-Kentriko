@@ -56,4 +56,40 @@ function policy(m) {
   return { profile: want, used, label: P.label, slots, pages: P.pages, domainGap: P.domainGap, down: used !== want, reason: why.join(' · ') };
 }
 
-module.exports = { PROFILES, ORDER, policy, profileOf, RUNNER_MB, OLLAMA_MB };
+/**
+ * (7/12, docs/BENCHMARK-RESEARCH.md) How many runners are USEFUL now — inside what the profile allows. The research is
+ * limited by the search engines' pace (one permit per engine per ~1,2–8″ for the whole computer), not by the processor.
+ * An engine works at its full pace only while somebody stands in its line; a runner fewer is free only when EVERY busy
+ * engine had at least 2 runners waiting almost all the time (after one fewer, still ≥1 in every line). (The first version
+ * looked at the share of waiting runners alone: in the benchmark 76% «waiting» still meant ~1,5 per engine — it went
+ * 4 → 2 and the research became ~12% slower. Measured, not assumed.)
+ * Every 5″ the supervisor gives [time, waiting, working, {engine: runners in its line}]; over 2 minutes:
+ *   every busy engine (someone in line in ≥ half the samples) with ≥ 2 waiting in ≥ 90% of samples → one runner fewer
+ *     (never below half the profile's number, never below 2)
+ *   ≤ 45% of the working runners waiting, or a busy engine with nobody in line in ≥ 25% of samples while all runners
+ *     work → one more (up to the profile's number)
+ * The engines' pace itself never changes here. state = { cap, samples } (kept by the caller).
+ * → the new cap, with { why } when it moved.
+ */
+const GOV_WINDOW_MS = 120000, GOV_DEEP = 0.9, GOV_EMPTY = 0.25, GOV_LOW = 45;
+function govern(state, slots, nowMs) {
+  const t = nowMs || Date.now();
+  const st = state;
+  st.samples = (st.samples || []).filter((x) => t - x[0] <= GOV_WINDOW_MS);
+  if (!Number.isFinite(st.cap) || st.cap > slots) st.cap = slots;
+  const floor = Math.min(slots, Math.max(2, Math.ceil(slots / 2)));
+  if (st.cap < floor) st.cap = floor;
+  if (t - (st.movedAt || 0) < GOV_WINDOW_MS) return { cap: st.cap };
+  const used = st.samples.filter((x) => x[2] > 0);
+  if (used.length < 18) return { cap: st.cap }; // (too little seen: no change)
+  st.share = Math.round((used.reduce((a, x) => a + Math.min(1, x[1] / x[2]), 0) / used.length) * 100);
+  const keys = [...new Set(used.flatMap((x) => Object.keys(x[3] || {})))];
+  const busy = keys.filter((k) => used.filter((x) => ((x[3] || {})[k] || 0) > 0).length >= used.length / 2);
+  const deep = busy.length > 0 && busy.every((k) => used.filter((x) => ((x[3] || {})[k] || 0) >= 2).length >= used.length * GOV_DEEP);
+  const empty = st.share <= GOV_LOW || busy.some((k) => used.filter((x) => !((x[3] || {})[k] > 0) && x[2] >= st.cap).length >= used.length * GOV_EMPTY);
+  if (deep && st.cap > floor) { st.cap--; st.movedAt = t; st.samples = []; return { cap: st.cap, why: `σε κάθε μηχανή αναζήτησης περιμένουν πάντα ≥2 εργάτες (${busy.join(', ')}): ένας λιγότερος (ίδια ταχύτητα, λιγότερη μνήμη)` }; }
+  if (empty && st.cap < slots) { st.cap++; st.movedAt = t; st.samples = []; return { cap: st.cap, why: `οι μηχανές αναζήτησης έχουν περιθώριο (αναμονή ${st.share}%): ένας εργάτης ακόμα` }; }
+  return { cap: st.cap };
+}
+
+module.exports = { PROFILES, ORDER, policy, profileOf, RUNNER_MB, OLLAMA_MB, govern };
