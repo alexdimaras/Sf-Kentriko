@@ -153,4 +153,17 @@ function startsWithoutKind(name) {
 /** Does a category name have Greek words (a real category, not a brand folder like «FEDERAL»)? */
 function plainName(name) { return words(name).some((w) => /^[Α-Ω]{4,}$/.test(w)); }
 
-module.exports = { recogniser, compound, sameStem, words, kindFirst, startsWithoutKind, COMPOUNDS, COLOUR, GENITIVE, PREP };
+// a describing word before the kind: ΓΥΝΑΙΚΕΙΑ ΖΑΚΕΤΑ, ΜΑΚΡΥΜΑΝΙΚΗ ΜΠΛΟΥΖΑ, ΗΜΙΑΥΤΟΜΑΤΟ ΤΥΦΕΚΙΟ, ΔΙΠΛΗ ΓΕΜΙΣΤΗΡΟΘΗΚΗ
+const ADJ = /(ΙΚΗ|ΙΚΟ|ΙΚΑ|ΙΚΟΣ|ΙΚΕΣ|ΙΚΟΙ|ΕΙΑ|ΕΙΟ|ΕΙΟΣ|ΕΙΕΣ|ΜΕΝΗ|ΜΕΝΟ|ΜΕΝΟΣ|ΜΕΝΑ|ΜΕΝΕΣ|ΑΤΗ|ΑΤΟ|ΑΤΟΣ|ΑΤΕΣ|ΙΝΗ|ΙΝΟ|ΙΝΟΣ)$|^(ΔΙΠΛ|ΜΟΝ|ΜΙΚΡ|ΜΕΓΑΛ|ΚΟΝΤ|ΝΕ|ΠΑΛΙ|ΕΛΑΦΡ|ΒΑΡΙ|ΤΡΙΠΛ)(Η|Ο|Α|ΟΣ|ΕΣ|ΟΙ)$/;
+/**
+ * The kind NOUN when the title starts with a describing word and then the kind → { kind, phrase } or null.
+ * ws: words(name); isKind (optional): the shop's kind words — the second word must be one of them.
+ */
+function headOf(ws, isKind) {
+  const a = ws[0] || '', b = ws[1] || '';
+  if (!plainGreek(a) || !plainGreek(b) || b.length < 4 || !ADJ.test(a) || GENITIVE.test(b) || PREP.has(b) || COLOUR.test(b)) return null;
+  if (isKind && !isKind(b)) return null;
+  return { kind: b, phrase: a + ' ' + b };
+}
+
+module.exports = { recogniser, compound, sameStem, words, kindFirst, startsWithoutKind, headOf, COMPOUNDS, COLOUR, GENITIVE, PREP, ADJ };

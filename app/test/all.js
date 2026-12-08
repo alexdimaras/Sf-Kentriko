@@ -7,7 +7,7 @@
 const { spawnSync } = require('child_process');
 const path = require('path');
 
-const FILES = ['run', 'rules', 'knowledge', 'units', 'launcher', 'brain', 'images', 'conn', 'jobs', 'engine', 'integrity', 'coord', 'workers', 'ai', 'research', 'variants', 'identity', 'extai', 'cloudsave', 'single', 'db'];
+const FILES = ['run', 'rules', 'knowledge', 'units', 'launcher', 'brain', 'images', 'conn', 'jobs', 'engine', 'integrity', 'coord', 'workers', 'ai', 'research', 'variants', 'identity', 'understand', 'extai', 'cloudsave', 'single', 'db'];
 const only = process.argv.slice(2);
 const list = only.length ? FILES.filter((f) => only.includes(f)) : FILES;
 const rows = [];

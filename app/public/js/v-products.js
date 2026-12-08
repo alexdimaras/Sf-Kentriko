@@ -117,7 +117,9 @@
     const imgs = p.images || [];
     body.appendChild(dlgHead(p.name, null, drawer));
     // (2/12) πώς «διαβάζει» το πρόγραμμα αυτό το προϊόν: μάρκα, μοντέλο, κωδικοί, πηγή κάθε πληροφορίας, τι δεν ξέρει
-    if (App.explainProduct) body.appendChild(h('div', { class: 'row tight', style: { margin: '-4px 0 8px' } }, btn('Πώς καταλαβαίνω αυτό το προϊόν', { cls: 'sm ghost', icon: 'search' }, () => App.explainProduct(site, p.id))));
+    // (8/12) ΜΙΑ περιοχή «Κατανόηση προϊόντος»: τι είναι, μάρκα, μοντέλο, χαρακτηριστικά, κατηγορίες, τι λείπει,
+    // αντιφάσεις, τι να γίνει — κάθε σημείο με «Γιατί;» (φορτώνει χωριστά: το υπόλοιπο προϊόν ανοίγει αμέσως)
+    body.appendChild(understandPanel(site, p.id));
     // ONE box: what this product needs — the flow, the internet research, the SEO; every ready change with before /
     // after, approvable or written by hand right here (nothing goes to the site by itself: Διορθώσεις → file)
     body.appendChild(needsPanel(site, p.id, () => openProduct(site, id)));
@@ -341,6 +343,89 @@
     }).catch((e) => { box.firstChild.lastChild.textContent = ' · ' + e.message; });
     return box;
   }
+  // ---- «Κατανόηση προϊόντος» (8/12, lib/identity.understand): μόνο ανάγνωση· οι αλλαγές περνούν από τις Διορθώσεις
+  const UST = { confirmed: ['Επιβεβαιωμένο', 'ok'], stated: ['Δηλωμένο', 'info'], inferred: ['Υπόθεση', 'warn'], conflict: ['Αντίφαση', 'crit'], unknown: ['Άγνωστο', ''] };
+  const ULV = { good: 'ok', partial: 'warn', poor: 'crit' };
+  const CST = { A: 'ok', B: 'warn', 'Γ': 'warn', 'Δ': 'crit', 'Ε': 'info' };
+  const WHERE = { fixes: 'Διορθώσεις', woo: 'στο WooCommerce', research: 'έρευνα', check: 'έλεγχος από σένα' };
+  // a «Γιατί;» that opens its text in place (no pop-up over the drawer)
+  const whyBtn = (text) => {
+    if (!text) return null;
+    const box = h('div', { class: 'u-why', hidden: true }, text);
+    const b = h('button', { type: 'button', class: 'linkish u-whyb', onclick: () => { box.hidden = !box.hidden; } }, 'Γιατί;');
+    return h('span', { class: 'u-whyw' }, b, box);
+  };
+  function understandPanel(site, id) {
+    const panel = h('div', { class: 'panel u-panel' }, h('div', { class: 'row', style: { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' } }, h('h2', null, 'Κατανόηση προϊόντος'), h('span', { class: 'muted' }, 'Διαβάζω…')));
+    (async () => {
+      let u;
+      try { u = await GET('/api/product/understanding', { site, id }); } catch (e) { panel.lastChild.replaceWith(h('div', { class: 'faint' }, e.message)); return; }
+      const head = panel.firstChild;
+      head.lastChild.replaceWith(h('div', { class: 'row tight' },
+        h('span', { class: 'pill ' + (ULV[u.level] || '') }, u.levelLabel),
+        h('span', { class: 'faint' }, `${u.counts.known}/${u.counts.total} γνωστά · ${u.counts.confirmed} επιβεβαιωμένα${u.counts.conflict ? ` · ${u.counts.conflict} αντιφάσεις` : ''}`)));
+      panel.appendChild(h('p', { class: 'u-head' }, u.headline));
+      // the fields: what is known (with its status and source), the unknown ones in one line
+      const known = u.fields.filter((f) => f.value), unknown = u.fields.filter((f) => !f.value);
+      const grid = h('div', { class: 'u-grid' }, known.map((f) => {
+        const [lbl, cls] = UST[f.status] || UST.unknown;
+        return h('div', { class: 'u-f ' + (f.status === 'conflict' ? 'bad' : '') },
+          h('div', { class: 'u-l' }, f.label, ' ', h('span', { class: 'pill sm ' + cls, title: f.source ? 'Πηγή: ' + f.source : '' }, lbl)),
+          h('div', { class: 'u-v' }, f.value),
+          h('div', { class: 'faint u-s' }, f.source ? 'Πηγή: ' + f.source + ' ' : '', whyBtn(f.how)));
+      }));
+      panel.appendChild(grid);
+      if (unknown.length) panel.appendChild(h('div', { class: 'faint u-unk' }, 'Δεν φαίνονται: ', unknown.map((f) => f.label).join(' · ')));
+      // what the AI may add (a person asks: no constant load), only words of the product's own text
+      const aiBox = h('div');
+      panel.appendChild(h('div', { class: 'row tight', style: { margin: '6px 0' } },
+        unknown.length ? btn('Δεύτερη ματιά από το AI', { cls: 'sm ghost', title: 'Μόνο για ό,τι δεν βρήκαν οι κανόνες· μόνο λέξεις γραμμένες στο κείμενο του προϊόντος· υπόθεση, ποτέ έγκριση' }, (ev) => {
+          const b = ev.currentTarget; b.disabled = true; aiBox.replaceChildren(h('span', { class: 'muted' }, 'Ρωτάω το AI…'));
+          POST('/api/product/understanding/ai', { site, id }).then((r) => {
+            b.disabled = false;
+            aiBox.replaceChildren(r.note ? h('div', { class: 'faint' }, r.note) : h('div', { class: 'u-ai' },
+              h('b', null, r.fields.length ? `Το AI διάβασε στο κείμενο (${r.model || 'τοπικό'}):` : 'Το AI δεν βρήκε κάτι γραμμένο στο κείμενο.'),
+              r.fields.length ? h('ul', { class: 'todo-list' }, r.fields.map((f) => h('li', null, h('b', null, f.label + ': '), f.value, ' ', h('span', { class: 'pill sm warn' }, 'Υπόθεση'), ' ', whyBtn(f.how)))) : null,
+              (r.dropped || []).length ? h('div', { class: 'faint' }, 'Απορρίφθηκαν: ' + r.dropped.map((x) => `${x.value} (${x.why})`).join(' · ')) : null));
+          }).catch((e) => { b.disabled = false; aiBox.replaceChildren(h('div', { class: 'faint' }, 'AI: ' + e.message)); });
+        }) : null,
+        App.explainProduct ? btn('Ταυτότητα με λεπτομέρειες', { cls: 'sm ghost', icon: 'search' }, () => App.explainProduct(site, id)) : null));
+      panel.appendChild(aiBox);
+      // contradictions first: nothing is chosen by the program
+      if (u.conflicts.length) panel.appendChild(h('div', { class: 'u-sec' }, h('h3', { class: 'needs-h crit' }, `Αντιφάσεις (${u.conflicts.length})`),
+        h('ul', { class: 'todo-list' }, u.conflicts.map((c) => h('li', { class: 'crit' }, c.text)))));
+      // the categories: A–Ε with the decision and why
+      const C = u.categories;
+      if (C && C.state) {
+        const sec = h('div', { class: 'u-sec' }, h('h3', { class: 'needs-h' }, 'Κατηγορίες ', h('span', { class: 'pill ' + (CST[C.state] || '') }, `${C.state} · ${C.label}`), ' ', whyBtn(C.why)));
+        sec.appendChild(h('div', { class: 'faint' }, 'Τώρα: ', C.current.length ? C.current.join(' · ') : 'καμία'));
+        const items = C.items.filter((x) => x.state !== 'A');
+        if (items.length) sec.appendChild(h('ul', { class: 'todo-list' }, items.map((x) => h('li', null,
+          h('span', { class: 'pill sm ' + (CST[x.state] || '') }, x.state), ' ', x.text, ' ',
+          x.certainty ? h('span', { class: 'faint' }, '· ' + x.certainty.label + (x.provisional ? ' (προσωρινή: 1 προϊόν)' : '')) : null, ' ', whyBtn(x.why)))));
+        if (C.state !== 'A') sec.appendChild(h('div', { class: 'faint' }, 'Καμία κατηγορία δεν αλλάζει από εδώ: οι προτάσεις γίνονται στις Διορθώσεις (έγκριση → αρχείο CSV), οι νέες υποκατηγορίες τις φτιάχνεις εσύ στο WooCommerce.'));
+        panel.appendChild(sec);
+      }
+      // the description and what the products of the same kind state
+      const D = u.description || {};
+      if (D.level && D.level !== 'ok' || (u.specGap || []).length) panel.appendChild(h('div', { class: 'u-sec' }, h('h3', { class: 'needs-h' }, 'Περιγραφή'),
+        D.level !== 'ok' ? h('div', null, D.text) : null,
+        (u.specGap || []).length ? h('div', null, 'Λείπουν χαρακτηριστικά που γράφουν τα ίδια προϊόντα: ', u.specGap.slice(0, 6).map((w) => `${w.label} (${w.pct}%)`).join(', ')) : null));
+      // what to do, in order, with the way it is done; a ready proposal of the Διορθώσεις is pointed at
+      if (u.actions.length) {
+        const ready = new Map((u.fixes || []).map((c) => [c.id, c]));
+        panel.appendChild(h('div', { class: 'u-sec' }, h('h3', { class: 'needs-h' }, `Τι να γίνει (${u.actions.length})`),
+          h('ol', { class: 'todo-list u-acts' }, u.actions.map((a) => h('li', null, a.text, ' ',
+            h('span', { class: 'pill sm' }, WHERE[a.where] || a.where), ' ',
+            a.fixId && ready.get(a.fixId) ? h('span', { class: 'pill sm ok', title: 'Υπάρχει έτοιμη πρόταση στο «Τι θέλει αυτό το προϊόν» παρακάτω (Πριν / Μετά, έγκριση)' }, `έτοιμη πρόταση ${Math.round((ready.get(a.fixId).confidence || 0) * 100)}%`) : null, ' ',
+            whyBtn(a.why))))));
+      }
+      if (u.twin || u.research) panel.appendChild(h('div', { class: 'faint u-foot' },
+        u.twin ? `Ίδιο προϊόν στο άλλο site: #${u.twin.id}. ` : '', u.research ? `Έρευνα internet: ${u.research.status}${u.research.at ? ' (' + fmt.date(u.research.at) + ')' : ''}.` : ''));
+    })();
+    return panel;
+  }
+
   function needsPanel(site, id, refresh) {
     const box = h('div', { class: 'panel needs' }, h('h2', null, 'Τι θέλει αυτό το προϊόν'), h('span', { class: 'muted' }, 'Έλεγχος…'));
     const LV = { crit: 'Πρέπει', warn: 'Καλό να γίνει', info: 'Για ενημέρωση', ok: 'Εντάξει' };

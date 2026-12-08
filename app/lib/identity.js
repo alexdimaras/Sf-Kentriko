@@ -17,7 +17,9 @@ const M = () => require('./market');
 const B = () => require('./brands');
 const STATUS = { confirmed: 'Επιβεβαιωμένο', stated: 'Δηλωμένο (πεδίο)', inferred: 'Υπόθεση', conflict: 'Αντίφαση', unknown: 'Άγνωστο' };
 // materials / standards: what it is made of — never a model name (KYDEX, CORDURA…)
-const MATERIAL = /^(KYDEX|CORDURA|KEVLAR|GORETEX|GORE|TEX|NYLON|RIPSTOP|NEOPRENE|POLYMER|POLYESTER|COTTON|LEATHER|CANVAS|DYNEEMA|TITANIUM|ALUMINIUM|ALUMINUM|G10|SOFTSHELL|FLEECE|ΔΕΡΜΑ|ΔΕΡΜΑΤΙΝ\w*|ΒΑΜΒΑΚ\w*|ΠΟΛΥΕΣΤΕΡ|ΝΑΪΛΟΝ|ΝΑΙΛΟΝ|ΑΛΟΥΜΙΝ\w*|ΑΤΣΑΛ\w*|ΑΝΟΞΕΙΔΩΤ\w*)$/;
+// a finish of the surface / the lens (MATTE BLACK, STONEWASHED, DLC): what it looks like, never a line or a model
+const FINISH = /^(MATTE|MATT|SATIN|GLOSS|GLOSSY|POLISHED|STONEWASH(ED)?|BLACKWASH(ED)?|CERAKOTE|DLC|PVD|ANODIZED|NITRIDE|PARKERIZED|BRUSHED|POLARIZED|IRIDIUM|MIRROR(ED)?)$/;
+const MATERIAL = /^(KYDEX|CORDURA|KEVLAR|GORETEX|GORE|TEX|NYLON|RIPSTOP|NEOPRENE|POLYMER|POLYESTER|COTTON|LEATHER|CANVAS|DYNEEMA|TITANIUM|ALUMINIUM|ALUMINUM|G10|FRN|SOFTSHELL|FLEECE|ΔΕΡΜΑ|ΔΕΡΜΑΤΙΝ\w*|ΒΑΜΒΑΚ\w*|ΠΟΛΥΕΣΤΕΡ|ΝΑΪΛΟΝ|ΝΑΙΛΟΝ|ΑΛΟΥΜΙΝ\w*|ΑΤΣΑΛ\w*|ΑΝΟΞΕΙΔΩΤ\w*)$/;
 const PIECES = /(\d+)\s*(ΤΕΜ|ΤΜΧ|PCS|PC|ΤΕΜΑΧΙΑ|PIECES|ΤΕΜΑΧΙΟ)\b/i;
 
 function fact(field, label, value, status, source, how) { return { field, label, value: value == null ? '' : value, status, statusLabel: STATUS[status], source: source || '', how: how || '' }; }
@@ -25,9 +27,12 @@ function fact(field, label, value, status, source, how) { return { field, label,
 /** The brand of a product: field, title, registry — agreed, contradicted or unknown. → { canon, status, how[], conflict, … } */
 function brandOf(p) {
   const b = B();
-  const field = String(p.brand || '').trim();
+  // (8/12) a brand the catalog read from the TITLE (the field was empty: brandSource 'title') is not a field: it is a
+  // reading of the title, said as such — and after «ΓΙΑ» it is what the product fits (ΘΗΚΗ ΓΙΑ GLOCK is not a GLOCK)
+  const fromTitle = p.brandSource === 'title' ? String(p.brand || '').trim() : '';
+  const field = fromTitle ? '' : String(p.brand || '').trim();
   const title = String(p.name || '');
-  const out = { field, canon: '', status: 'unknown', how: [], registry: null, inTitle: false, others: [], compat: [] };
+  const out = { field, canon: '', status: 'unknown', how: [], registry: null, inTitle: false, others: [], compat: [], fromTitle };
   const house = field && b.HOUSE.test(b.sq(field));
   const reg = field && !house ? b.resolve(field) : null;
   if (reg) out.registry = { canon: reg.canon, rel: reg.rel, conf: reg.entry && reg.entry.conf, sources: (reg.entry && reg.entry.sources) || [], site: reg.entry && reg.entry.site || '', maker: reg.entry && reg.entry.maker || '', note: reg.entry && reg.entry.note || '' };
@@ -47,6 +52,11 @@ function brandOf(p) {
       break;
     }
   }
+  if (fromTitle && !out.others.some((x) => b.same(x, fromTitle)) && !out.compat.some((x) => b.same(x, fromTitle))) {
+    const k = U.foldKey(fromTitle).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(' (ΓIA|ΓΙΑ|FOR|GIA|ΣΥΜΒΑΤ\\S*|COMPATIBLE WITH) (\\S+ ){0,3}' + k + ' ').test(up)) out.compat.push(U.collapse(fromTitle).toUpperCase());
+    else out.others.push(U.collapse(fromTitle).toUpperCase());
+  }
   out.others = [...new Set(out.others)]; out.compat = [...new Set(out.compat)];
   if (house) {
     out.status = out.others.length ? 'inferred' : 'unknown';
@@ -56,8 +66,9 @@ function brandOf(p) {
     return out;
   }
   if (!field) {
-    if (out.others.length === 1) { out.status = 'inferred'; out.canon = out.others[0]; out.how.push(`Κενό πεδίο μάρκας· ο τίτλος γράφει ${out.others[0]} (γνωστή μάρκα του μητρώου) — υπόθεση μέχρι να το επιβεβαιώσεις.`); }
+    if (out.others.length === 1) { out.status = 'inferred'; out.canon = out.others[0]; out.how.push(`Κενό πεδίο μάρκας· ο τίτλος γράφει ${out.others[0]} (${b.resolve(out.others[0]) ? 'γνωστή μάρκα του μητρώου' : 'μάρκα που έχουν στο πεδίο άλλα προϊόντα'}) — υπόθεση μέχρι να το επιβεβαιώσεις.`); }
     else if (out.others.length > 1) { out.status = 'conflict'; out.how.push(`Κενό πεδίο μάρκας και ο τίτλος γράφει δύο μάρκες (${out.others.join(', ')}): δεν διαλέγω μόνος μου.`); }
+    else if (fromTitle && out.compat.length) out.how.push(`Κενό πεδίο μάρκας. Ο τίτλος γράφει ${out.compat.join(', ')} μετά από «ΓΙΑ»: είναι αυτό που εξυπηρετεί (συμβατότητα), όχι η μάρκα του — άγνωστη.`);
     else out.how.push('Κενό πεδίο μάρκας και καμία γνωστή μάρκα στον τίτλο: άγνωστη.');
     return out;
   }
@@ -88,7 +99,7 @@ function identityOf(p, site, o) {
   const norm = U.collapse(U.decodeEntities(title)).toUpperCase();
   // ---- brand
   const br = brandOf(p);
-  facts.push(fact('brand', 'Μάρκα', br.canon || br.field || '', br.status, br.field ? 'πεδίο μάρκας' + (br.inTitle ? ' + τίτλος' : '') + (br.registry ? ' + μητρώο' : '') : br.canon ? 'τίτλος + μητρώο' : '', br.how.join(' ')));
+  facts.push(fact('brand', 'Μάρκα', br.canon || br.field || '', br.status, br.field ? 'πεδίο μάρκας' + (br.inTitle ? ' + τίτλος' : '') + (br.registry ? ' + μητρώο' : '') : br.canon ? (br.fromTitle && !B().resolve(br.canon) ? 'τίτλος' : 'τίτλος + μητρώο') : '', br.how.join(' ')));
   if (br.status === 'conflict') conflicts.push({ field: 'brand', text: br.how[br.how.length - 1] || br.how.join(' ') });
   if (br.status === 'unknown') unknown.push('μάρκα');
   rules.push('Μάρκα: πρώτα το πεδίο, μετά ο τίτλος, μετά το μητρώο· μάρκα μετά από «ΓΙΑ» = συμβατότητα.');
@@ -118,7 +129,8 @@ function identityOf(p, site, o) {
   if (cb) facts.push(fact('codeBase', 'Βασικός κωδικός μοντέλου', cb.base + (cb.tail ? ' · έκδοση/τύπωμα -' + cb.tail : '') + (cb.vtail ? ' · παραλλαγή -' + cb.vtail : ''), 'inferred', 'κωδικός SKU', 'Ο κωδικός χωρισμένος: βάση = μοντέλο, γράμματα = έκδοση/τύπωμα, αριθμός μετά = παραλλαγή (χρώμα / μέγεθος / συσκευασία).'));
   const titleCodes = (f.codes || []).filter((c) => !sku || U.normSku(c) !== U.normSku(sku));
   if (titleCodes.length) facts.push(fact('titleCode', 'Κωδικός μέσα στον τίτλο', titleCodes.join(', '), 'inferred', 'τίτλος', 'Οι τίτλοι δεν πρέπει να έχουν κωδικό (κανόνας του καταστήματος).'));
-  const mpnAttr = (p.attrs || []).find((a) => /mpn|κατασκευαστ|part ?number|κωδικός κατ/i.test(a.name || ''));
+  // (8/12: «Κατασκευαστής» is the maker's NAME — PENTAGON — never its part number)
+  const mpnAttr = (p.attrs || []).find((a) => /mpn|part ?number|κωδικ\S* κατασκευαστ|κωδ\.? ?κατασκ/i.test(a.name || '') && !(a.terms || []).every((t) => p.brand && U.foldKey(t) === U.foldKey(p.brand)));
   facts.push(fact('mpn', 'MPN κατασκευαστή', mpnAttr ? (mpnAttr.terms || []).join(', ') : '', mpnAttr ? 'stated' : 'unknown', mpnAttr ? 'ιδιότητα «' + mpnAttr.name + '»' : '', mpnAttr ? '' : 'Κανένα πεδίο δεν το λέει (το SKU δεν θεωρείται MPN).'));
   const eanRaw = String(p.ean || '').trim(), ean = m.gtinOf(eanRaw);
   if (eanRaw) facts.push(fact('ean', 'EAN / GTIN', eanRaw, ean ? 'stated' : 'conflict', 'πεδίο EAN', ean ? 'Σωστό ψηφίο ελέγχου.' : 'ΛΑΘΟΣ ψηφίο ελέγχου ή μήκος — δεν χρησιμοποιείται.'));
@@ -315,4 +327,594 @@ function explainMatch(ours, theirs) {
   return { verdict, verdictLabel: VERDICT[verdict], match: r.match, score: r.score, how: r.how || '', model: r.model, variant: r.variant, package: r.package, size: r.size || '', codeProof: r.codeProof || null, dims, reasons, conflicts, matchVersion: m.MATCH_VERSION };
 }
 
-module.exports = { offerAsPage, explainOffer, identityOf, explainMatch, brandOf, STATUS, VERDICT, MATERIAL };
+
+// =====================================================================================================================
+// (8/12) ΚΑΤΑΝΟΗΣΗ ΠΡΟΪΟΝΤΟΣ — understand(p, site): ΕΝΑ προφίλ ανά προϊόν, πάνω στην ταυτότητα (identityOf) και όχι
+// δίπλα της. Διαβάζει τίτλο, πεδία, ιδιότητες, κατηγορίες, περιγραφή (γραμμές «Κλειδί: τιμή»), ονόματα φωτογραφιών,
+// το ίδιο προϊόν στο άλλο site, και ΤΟΝ ΙΔΙΟ ΤΟΝ ΚΑΤΑΛΟΓΟ (lexicon): μια λέξη που γράφεται σε προϊόντα πολλών μαρκών
+// και πολλών ειδών (CORDURA, MOLLE, WATERPROOF) είναι χαρακτηριστικό / υλικό / τεχνολογία — ποτέ μάρκα ή μοντέλο — χωρίς
+// λίστα περιπτώσεων· μια λέξη που ακολουθείται από διαφορετικά μοντέλα της ίδιας μάρκας είναι σειρά της (RUSH 12/24/72).
+// Κάθε πεδίο έχει τιμή, κατάσταση (Επιβεβαιωμένο / Δηλωμένο / Υπόθεση / Αντίφαση / Άγνωστο), πηγή και «Γιατί;».
+// Συμπληρώνεται ΜΟΝΟ ό,τι τεκμηριώνεται· το AI (αν ζητηθεί) μόνο προσθέτει υπόθεση με απόσπασμα του κειμένου.
+// Τίποτα δεν αλλάζει εδώ: οι αλλαγές πάνε από τις Διορθώσεις (έγκριση ανθρώπου).
+// =====================================================================================================================
+const UFIELDS = [
+  ['kind', 'Είδος'], ['brand', 'Μάρκα'], ['maker', 'Κατασκευαστής'], ['line', 'Σειρά'], ['model', 'Μοντέλο'], ['version', 'Έκδοση / γενιά'],
+  ['codes', 'Κωδικοί μοντέλου / παραλλαγής'], ['colour', 'Χρώμα'], ['size', 'Μέγεθος'], ['gender', 'Φύλο / ηλικία'], ['material', 'Υλικό'],
+  ['features', 'Χαρακτηριστικά / τεχνολογίες'], ['specs', 'Τεχνικά χαρακτηριστικά'], ['pack', 'Ποσότητα / συσκευασία'], ['use', 'Χρήση / λειτουργία'],
+  ['compat', 'Συμβατότητα'], ['condition', 'Κατάσταση'],
+];
+const ULABEL = Object.fromEntries(UFIELDS);
+const LEVEL = { good: 'Κατανοητό', partial: 'Μερικώς κατανοητό', poor: 'Δεν κατανοήθηκε' };
+// the keys a description writes («Υλικό: Cordura 500D») → one meaning, whatever the wording (Greek / English)
+const SPEC_KEYS = [
+  ['material', 'Υλικό', /^(υλικ|συνθεσ|υφασμα|material|fabric|composition)/],
+  ['weight', 'Βάρος', /^(βαρος|weight)/],
+  ['dimensions', 'Διαστάσεις', /^(διαστασ|μηκος|πλατος|υψος|διαμετρ|παχος|dimension|length|width|height)/],
+  ['capacity', 'Χωρητικότητα', /^(χωρητικ|ογκος|capacity|volume)/],
+  ['colour', 'Χρώμα', /^(χρωμα|colou?r)/],
+  ['use', 'Χρήση', /^(χρηση|εφαρμογ|usage|application|use)\b/],
+  ['compat', 'Συμβατότητα', /^(συμβατ|ταιριαζ|compatib|fits)/],
+  ['pack', 'Συσκευασία', /^(περιεχομεν|συσκευασ|περιλαμβαν|τεμαχι|ποσοτητ|includes|package|contents|quantity)/],
+  ['origin', 'Χώρα κατασκευής', /^(χωρα|προελευσ|made in|origin|country)/],
+  ['maker', 'Κατασκευαστής', /^(κατασκευαστ|manufacturer)/],
+  ['brandk', 'Μάρκα', /^(μαρκα|brand)\b/],
+  ['model', 'Μοντέλο', /^(μοντελο|model)\b/],
+  ['code', 'Κωδικός', /^(κωδικ|code|sku|mpn|part)/],
+  ['gender', 'Φύλο', /^(φυλο|gender)/],
+  ['size', 'Μέγεθος', /^(μεγεθ|νουμερ|size)/],
+  ['condition', 'Κατάσταση', /^(κατασταση|condition)/],
+];
+const NOTE = /^(σας |παρακαλ|σημειωσ|σημαντικ|προσοχ|note|warning|attention|disclaimer|τηλ|email|e-mail)/;
+const HEADING = /^(τεχνικα|χαρακτηριστικ|προδιαγραφ|specifications?|features?|details|λεπτομερει)/;
+// units written in a title: what they measure (a number with its unit is a fact of the product, never a model word)
+const UNITS = [
+  [/^(\d+(?:[.,]\d+)?)(MM)$/, 'Διάσταση / διαμέτρημα'], [/^(\d+(?:[.,]\d+)?)(CM|ΕΚ)$/, 'Διάσταση'], [/^(\d+(?:[.,]\d+)?)(ML|LT|L|ΛΙΤ|ΛΙΤΡΑ)$/, 'Χωρητικότητα'],
+  [/^(\d+(?:[.,]\d+)?)(KG|GR|G|ΓΡ|ΚΙΛ)$/, 'Βάρος'], [/^(\d+(?:[.,]\d+)?)(FPS|J|JOULE)$/, 'Ισχύς / ταχύτητα'], [/^(\d+(?:[.,]\d+)?)(MAH)$/, 'Μπαταρία'],
+  [/^(\d+(?:[.,]\d+)?)(LM|LUMENS?)$/, 'Φωτεινότητα'], [/^(\d+(?:[.,]\d+)?(?:-\d+(?:[.,]\d+)?)?X\d{2})$/, 'Μεγέθυνση × φακός'], [/^(\d{1,2}\/\d{2}(?:\/\d{2})?)$/, 'Διαμέτρημα (κάλυκας)'],
+  [/^(\.\d{2,3}(?:LR|WIN|MAG|ACP|SW)?|\d{1,2}X\d{2}|\d\.\d{1,2}X\d{2})$/, 'Διαμέτρημα'], [/^(\d+)(GR|G|ΓΡ)\/M2?$/, 'Βάρος υφάσματος'],
+];
+// (capitals without accents, NOT folded: a Greek word stays Greek — foldKey writes ΜΑΧΑΙΡΙ as MAXAIPI; a word typed
+//  half in the wrong alphabet is put right, as the title checks do)
+const LW = (s) => U.greekUpper(U.decodeEntities(String(s || '')).replace(/[™®©]/g, '')).split(/[^A-Z0-9Α-Ω.&/-]+/).map((w) => (/[Α-Ω]/.test(w) && /[A-Z]/.test(w) && U.fixMixedScript ? U.fixMixedScript(w).text : w)).map((w) => w.replace(/^[.&/-]+|[.&/-]+$/g, '')).filter(Boolean);
+const STOPW = new Set(['FOR', 'WITH', 'AND', 'THE', 'OF', 'TO', 'IN', 'ON', 'BY', 'AT', 'FROM', 'NEW']);
+const keyOf = (s) => U.stripTonos(String(s || '')).toLowerCase().trim();
+
+/** A description (HTML) → its lines of plain text (table cells «Κλειδί: τιμή», list items, « · » parts). */
+function plainLines(html) {
+  let s = String(html || '');
+  if (!s) return [];
+  s = s.replace(/<\/t[dh]>\s*<t[dh][^>]*>/gi, ': ').replace(/<(br|\/p|\/li|\/tr|\/h\d|\/div|\/dd|\/dt|\/ul)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ');
+  return U.decodeEntities(s).split(/\n|\s[·•|]\s|\s•|•\s/).map((x) => U.collapse(x)).filter(Boolean);
+}
+/** What the product's attributes and description state, key by key → { specs: [{ key, label, value, source }], lines } */
+function specsOf(p) {
+  const out = [], seen = new Set();
+  const add = (key, label, value, source) => {
+    const v = U.collapse(String(value || '')).replace(/[.;,]+$/, '').slice(0, 120);
+    if (!v || v.length < 1) return;
+    const k = key + '|' + U.foldKey(label) + '|' + U.foldKey(v);
+    if (seen.has(k)) return; seen.add(k); out.push({ key, label, value: v, source });
+  };
+  // (the key as the shop wrote it is kept for the eye — «Μήκος λεπίδας» — its meaning for the program)
+  const meaning = (name) => { const n = keyOf(name); const hit = SPEC_KEYS.find(([, , re]) => re.test(n)); const as = U.collapse(name).replace(/^./, (c) => c.toUpperCase()); return hit ? [hit[0], as] : ['spec', as]; };
+  for (const a of p.attrs || []) {
+    if (a.variation) continue; // (the colours / sizes of the variants are their own field)
+    const [k, l] = meaning(a.name);
+    add(k, l, (a.terms || []).slice(0, 6).join(', '), 'ιδιότητα «' + a.name + '»');
+  }
+  let lines = [];
+  try { lines = plainLines(String(p.short || '') + '\n' + String(p.desc || '').slice(0, 30000)); } catch (_) { lines = []; }
+  for (const ln of lines.slice(0, 300)) {
+    let m = /^([^:]{2,40}):\s*(.{1,160})$/.exec(ln);
+    // («Τεχνικά χαρακτηριστικά: Κάλυκας: 12/70/22» — the heading is not a key)
+    while (m && HEADING.test(keyOf(m[1]))) m = /^([^:]{2,40}):\s*(.{1,160})$/.exec(m[2]);
+    // (a row of three cells — «Οπτικά χαρακτηριστικά | Μεγέθυνση | x6 – x18»: the first cell is the group, not the key)
+    while (m && /^[^:\d]{2,40}:\s*\S/.test(m[2])) m = /^([^:]{2,40}):\s*(.{1,160})$/.exec(m[2]);
+    // (the head of a table — «Αντικείμενο | Παράμετρος»: no value in it)
+    if (m && /^(ΠΑΡΑΜΕΤΡΟΣ|ΠΑΡΑΜΕΤΡΟΙ|ΤΙΜΗ|ΤΙΜΕΣ|VALUE|VALUES|PARAMETER|ΧΑΡΑΚΤΗΡΙΣΤΙΚΟ|ΠΕΡΙΓΡΑΦΗ|SPECIFICATION|ΠΡΟΔΙΑΓΡΑΦΗ|DESCRIPTION)$/.test(U.greekUpper(m[2]).replace(/[^A-ZΑ-Ω]/g, ''))) continue;
+    if (!m || /https?|www\./i.test(m[1]) || m[1].trim().split(/\s+/).length > 4 || /^[\d\s.,]+$/.test(m[1]) || m[2].length > 120 || NOTE.test(keyOf(m[1]))) continue;
+    const [k, l] = meaning(m[1]);
+    if (k === 'spec' && m[1].trim().split(/\s+/).length > 3) continue;
+    add(k, l, m[2], 'περιγραφή');
+    if (out.length >= 40) break;
+  }
+  return { specs: out, lines };
+}
+/** The units in a title → [{ label, value }] */
+function titleUnits(ws, used) {
+  const out = [];
+  for (let i = 0; i < ws.length; i++) {
+    let w = ws[i], two = false;
+    // «500 ML»: a number followed by its unit
+    if (/^\d+(?:[.,]\d+)?$/.test(w) && ws[i + 1] && /^(MM|CM|ML|LT|L|KG|GR|G|FPS|J|MAH|LM|LUMENS?|ΕΚ|ΓΡ|ΛΙΤΡΑ)$/.test(ws[i + 1])) { w = w + ws[i + 1]; two = true; }
+    let hit = false;
+    for (const [re, label] of UNITS) if (re.test(w)) { out.push({ label, value: w }); if (used) { used.add(ws[i]); if (two) used.add(ws[i + 1]); } hit = true; break; }
+    // («4-5 ΑΤΟΜΩΝ», «3 ΘΕΣΕΩΝ», «2 ΤΕΜΑΧΙΑ»: a number said with a Greek word of measure — a quantity, never a model)
+    if (!hit && /^\d+(?:-\d+)?$/.test(w) && /^(ΑΤΟΜ\S*|ΘΕΣΕ\S*|ΤΕΜ\S*|ΤΜΧ|ΒΟΛ\S*|ΛΙΤΡ\S*|ΜΕΤΡ\S*|ΩΡ\S*|ΕΠΙΠΕΔ\S*|ΣΕΛΙΔ\S*)$/.test(ws[i + 1] || '')) { out.push({ label: 'Ποσότητα / χωρητικότητα', value: w + ' ' + ws[i + 1] }); if (used) { used.add(ws[i]); used.add(ws[i + 1]); } }
+  }
+  return out;
+}
+
+// ---- the catalog itself, read once per catalog version: what each Latin word of the titles IS ----
+let lexMemo = null;
+/**
+ * Over both sites: for every Latin word of the titles, in how many products it is written, under how many brands and
+ * kinds, how often it is the brand field itself, how often it follows «ΓΙΑ»; and per brand, the words followed by
+ * different models (its lines). lists (tests): [{ site, products }].
+ */
+function lexicon(lists) {
+  const b = B();
+  let v = '';
+  if (!lists) {
+    const catalog = require('./catalog');
+    try { v = catalog.bothVer() + '|' + require('./store').ver(b.KEY); } catch (_) { v = ''; }
+    if (lexMemo && v && lexMemo.v === v) return lexMemo.L;
+    lists = catalog.SITES.map((site) => ({ site, products: catalog.load(site).products }));
+  }
+  const m = M(), SZ = m._id.SIZES, colMemo = new Map();
+  const isCol = (w) => { if (!colMemo.has(w)) colMemo.set(w, m.coloursOf(w).size > 0); return colMemo.get(w); };
+  const tok = new Map(), lines = new Map(), lead2 = new Map();
+  for (const { products } of lists) for (const p of products) {
+    if (p.type === 'variation') continue;
+    const ws = LW(p.name);
+    if (/^[Α-Ω]{3,}$/.test(ws[0] || '') && /^[Α-Ω]{3,}$/.test(ws[1] || '')) lead2.set(ws[0] + ' ' + ws[1], (lead2.get(ws[0] + ' ' + ws[1]) || 0) + 1);
+    const own = p.brand && p.brandSource !== 'title' ? String(p.brand) : '';
+    const bk = own ? b.coreKey(own) : '';
+    const bt = new Set(own ? LW(own) : []);
+    const kind = ws.find((w) => /^[Α-Ω]{3,}$/.test(w)) || '';
+    const lead = ws.findIndex((w) => !/^[Α-Ω]+$/.test(w));
+    const seen = new Set();
+    for (let i = 0; i < ws.length; i++) {
+      const w = ws[i];
+      if (seen.has(w) || w.length < 2 || /[Α-Ω]/.test(w) || /^[\d.,/]+$/.test(w)) continue;
+      seen.add(w);
+      let e = tok.get(w);
+      if (!e) { e = { n: 0, brands: new Set(), kinds: new Set(), kindN: new Map(), asBrand: 0, whole: 0, lead: 0, after: 0, preCol: 0 }; tok.set(w, e); }
+      if (ws[i + 1] && isCol(ws[i + 1]) && !isCol(w)) e.preCol++;
+      e.n++; if (bk && e.brands.size < 50) e.brands.add(bk); if (kind && e.kinds.size < 50) { e.kinds.add(kind); e.kindN.set(kind, (e.kindN.get(kind) || 0) + 1); } if (bt.has(w)) { e.asBrand++; if (bt.size === 1 || b.coreKey(w) === bk) e.whole++; } if (i === lead) e.lead++;
+      if (i > 0 && /^(ΓΙΑ|FOR|GIA)$/.test(ws[i - 1])) e.after++;
+      if (bk && !bt.has(w) && /^[A-Z]{3,}$/.test(w) && !isCol(w) && !SZ.has(w)) {
+        // (the next MODEL word: a code of a variant, a material or a colour says nothing about a line)
+        const nx = ws.slice(i + 1).find((x) => !isCol(x) && !SZ.has(x) && !/^[Α-Ω]+$/.test(x));
+        if (nx && !/\d{4,}/.test(nx) && !(/\d/.test(nx) && /[A-Z]/.test(nx)) && !MATERIAL.test(nx) && !b.MATERIALS.has(nx)) { const mm = lines.get(bk) || lines.set(bk, new Map()).get(bk); const s = mm.get(w) || mm.set(w, { n: 0, next: new Set() }).get(w); s.n++; if (s.next.size < 30) s.next.add(nx); }
+      }
+    }
+  }
+  const L = { tok, lines, lead2, v, isCol };
+  if (v) lexMemo = { v, L };
+  return L;
+}
+/** What a Latin word of a title is, from the catalog: colour · size · material · brand · feature (generic) · '' (model) */
+function roleOf(L, w) {
+  const m = M(), b = B();
+  // (BRAUN: a colour in German, and the brand field of the binoculars that write it — the field wins when it is mostly that)
+  { const e0 = L.tok.get(w); if (e0 && e0.whole >= 3 && e0.whole >= e0.n * 0.5) return 'brand'; }
+  if (L.isCol(w)) return 'colour';
+  // (RANGER of RANGER GREEN, DARK of DARK EARTH: written before a colour by products of many brands — a model name is
+  //  followed by its colours too, KYLER OLIVE / KYLER BLACK, but under ONE brand)
+  { const e0 = L.tok.get(w); if (e0 && e0.n >= 3 && e0.brands.size >= 3 && e0.preCol >= e0.n * 0.6) return 'colour'; }
+  if (m._id.SIZES.has(w)) return 'size';
+  if (MATERIAL.test(w) || b.MATERIALS.has(w) || MATERIAL.test(w.replace(/-/g, '')) || b.MATERIALS.has(w.replace(/-/g, ' '))) return 'material';
+  const e = L.tok.get(w);
+  // the brand field ITSELF of ≥2 products (GLOCK, PENTAGON) — not a word of a longer brand (TACTICAL of 5.11 TACTICAL)
+  if (e && e.whole >= 2 && e.whole >= e.n * 0.3) return 'brand';
+  if (w.length >= 3 && /[A-Z]/.test(w)) { const r = b.resolve(w); if (r && b.coreKey(w) === b.coreKey(r.canon)) return 'brand'; }
+  if (STOPW.has(w)) return 'stop';
+  if (/^(II|III|IV|VI)$/.test(w)) return 'version';
+  // written by products of many brands, never as a brand: not who makes it. Mostly with ONE Greek kind → the English
+  // name of that kind (POUCH ≈ ΘΗΚΗ, KNIFE ≈ ΜΑΧΑΙΡΙ); spread over ≥6 brands and ≥4 kinds → what things ARE / HAVE
+  // (WATERPROOF, COMPACT, STEEL). Fewer brands (SCORPION, PYTHON: 4) stay possible model names.
+  if (e && /^[A-Z]{4,}$/.test(w) && e.whole === 0 && e.asBrand <= e.n * 0.4 && e.brands.size >= 4) {
+    const top = e.kindN.size ? Math.max(...e.kindN.values()) : 0;
+    if (e.n >= 8 && e.kinds.size >= 2 && top / e.n >= 0.5) return 'kindword';
+    // (strong: ≥10 brands, or ≥6 brands in ≥6 kinds — WATERPROOF, STEEL, COMPACT; fewer — OLD BEAR, SCORPION, ARCTIC —
+    //  may be a model's own name: kept in the model, said as a common word)
+    if (e.brands.size >= 10 || (e.brands.size >= 6 && e.kinds.size >= 6)) return 'feature';
+    if (e.kinds.size >= 3) return 'common';
+  }
+  if (e && e.asBrand >= 2 && e.asBrand >= e.n * 0.3) return 'brandpart';
+  return '';
+}
+function roleWhy(L, w, role) {
+  const e = L.tok.get(w);
+  if (role === 'kindword' && e) { const top = [...e.kindN].sort((a, b) => b[1] - a[1])[0]; return `«${w}»: ${top[1]} από τα ${e.n} προϊόντα που το γράφουν είναι «${top[0]}», σε ${e.brands.size} μάρκες — λέξη είδους, όχι μοντέλο.`; }
+  if (role === 'feature' && e) return `«${w}» γράφεται σε ${e.n} προϊόντα ${e.brands.size}${e.brands.size >= 50 ? '+' : ''} μαρκών και ${e.kinds.size}${e.kinds.size >= 50 ? '+' : ''} ειδών: χαρακτηριστικό / τεχνολογία, όχι μάρκα ή μοντέλο.`;
+  if (role === 'material') return `«${w}» είναι υλικό / ύφασμα: ποτέ μάρκα ή μοντέλο.`;
+  return '';
+}
+
+// ---- the kinds of a site (the same recogniser as the title checks), once per catalog version ----
+const kindMemo = new Map();
+function kindReader(site) {
+  const catalog = require('./catalog'), st = require('./store');
+  const v = catalog.bothVer() + '|' + st.ver('types') + '|' + st.ver('shop-knowledge');
+  const c = kindMemo.get(site);
+  if (c && c.v === v) return c.R;
+  const brandWords = new Set();
+  for (const k of catalog.knownBrands().keys()) for (const w of U.greekUpper(k).split(/[^A-Z0-9Α-Ω]+/)) if (w.length > 1) brandWords.add(w);
+  let K = { kinds: new Set() };
+  try { K = require('./knowledge').terms(); } catch (_) { /* no rules of the shop */ }
+  const R = require('./kinds').recogniser([...new Set((catalog.learnedTypes().nouns || []).concat([...K.kinds]))], catalog.categoryIndex(site), brandWords);
+  kindMemo.set(site, { v, R });
+  return R;
+}
+
+// ---- what products of the same kind usually state (≥5 products, ≥50% of them): the specs that are missing ----
+const specMemo = new Map();
+function specStats(site, o) {
+  const catalog = require('./catalog');
+  const v = catalog.bothVer();
+  const c = specMemo.get(site);
+  if (c && c.v === v) return c.S;
+  if (!(o && o.build)) return null; // (built by the background measurement — never on opening a product)
+  const R = kindReader(site);
+  const byKind = new Map();
+  for (const p of catalog.load(site).products) {
+    if (p.type === 'variation') continue;
+    const k = R.kindOf(p).kind || '';
+    if (!k) continue;
+    const e = byKind.get(k) || byKind.set(k, { n: 0, keys: new Map() }).get(k);
+    e.n++;
+    for (const s of specsOf(p).specs) { const kk = s.key === 'spec' ? 'spec:' + U.foldKey(s.label) : s.key; const x = e.keys.get(kk) || e.keys.set(kk, { label: s.label, n: 0 }).get(kk); x.n++; }
+  }
+  const S = new Map();
+  for (const [k, e] of byKind) {
+    if (e.n < 5) continue;
+    const want = [...e.keys].filter(([kk, x]) => x.n / e.n >= 0.5 && !['colour', 'size', 'code', 'brandk', 'maker', 'model'].includes(kk)).map(([kk, x]) => ({ key: kk, label: x.label, pct: Math.round((100 * x.n) / e.n), n: e.n }));
+    if (want.length) S.set(k, want);
+  }
+  specMemo.set(site, { v, S });
+  return S;
+}
+
+/** How good the description is: none · short · vague (no fact a buyer can use) · ok */
+function descQuality(p, specs, lines) {
+  const len = p.descLen != null ? Number(p.descLen) + Number(p.shortLen || 0) : U.collapse(lines.join(' ')).length;
+  if (!len) return { level: 'none', text: 'Χωρίς περιγραφή.' };
+  if (len < 80) return { level: 'short', text: `Πολύ σύντομη περιγραφή (${len} χαρακτήρες).` };
+  const txt = lines.join(' ');
+  const facts = specs.filter((s) => s.source === 'περιγραφή').length;
+  const numbers = (txt.match(/\d+(?:[.,]\d+)?\s?(mm|cm|ml|lt|kg|gr|g|fps|j|mah|lm|lumens|εκ|γρ|λίτρ|%|x\d)/gi) || []).length;
+  const words = new Set(U.foldKey(txt).split(/[^A-ZΑ-Ω]+/).filter((w) => w.length >= 4)).size;
+  if (!facts && !numbers && (words < 25 || len < 250)) return { level: 'vague', text: 'Η περιγραφή δεν λέει χαρακτηριστικά (υλικό, διαστάσεις, βάρος, χρήση): γενικές φράσεις μόνο.' };
+  return { level: 'ok', text: '' };
+}
+
+const FIELD_FIX = { kind: 'name', brand: 'brand', model: 'name', codes: 'sku', cats: 'cats', desc: 'desc' };
+/**
+ * The understanding of one product → { level, levelLabel, headline, fields: [{ field, label, value, status, statusLabel,
+ * source, how, items? }], conflicts, missing, actions, categories, description, twin, research }.
+ * o: { lexicon, kinds, input (tests: { idx, products }), cats: false (no category decision) }
+ */
+function understand(p, site, o) {
+  const opt = o || {};
+  const m = M(), X = m._id, b = B();
+  const live = site && !opt.input;
+  const id = identityOf(p, site, { variations: false });
+  const F = new Map(id.facts.map((x) => [x.field, x]));
+  const L = opt.lexicon || lexicon(opt.lists);
+  const title = id.title, norm = id.normalized;
+  const ws = LW(title);
+  const f = m.features({ name: title, brand: p.brand || '', sku: p.sku || '', ean: p.ean || '', attrs: p.attrs });
+  const { specs, lines } = specsOf(p);
+  const spec = (k) => specs.filter((s) => s.key === k);
+  const descText = lines.join('\n');
+  const out = new Map();
+  const conflicts = id.conflicts.map((c) => ({ field: c.field, text: c.text }));
+  const put = (field, value, status, source, how, extra) => out.set(field, Object.assign({ field, label: ULABEL[field], value: value == null ? '' : String(value), status, statusLabel: STATUS[status], source: source || '', how: how || '' }, extra || {}));
+  const conflict = (field, text) => { if (!conflicts.some((c) => c.text === text)) conflicts.push({ field, text }); };
+  const roles = new Map(ws.filter((w) => !/[Α-Ω]/.test(w)).map((w) => [w, roleOf(L, w)]));
+  // the same product on the other site (linked): a second, independent statement of the shop
+  let twin = null;
+  if (live && !opt.noTwin) {
+    try {
+      const catalog = require('./catalog'); const Lk = catalog.links(); const other = site === 'sf' ? 'st' : 'sf';
+      const oid = (site === 'sf' ? Lk.sfToSt : Lk.stToSf).get(p.id);
+      const q = oid ? catalog.byId(other).get(oid) : null;
+      if (q) twin = { site: other, id: q.id, name: q.name, brand: q.brandSource === 'title' ? '' : q.brand || '', p: q };
+    } catch (_) { twin = null; }
+  }
+  const imgWords = new Set((p.images || []).slice(0, 8).flatMap((u) => LW(decodeURIComponent(String(u).split('/').pop().replace(/\.[a-z0-9]+(\?.*)?$/i, '')).replace(/[-_]+/g, ' ').replace(/\d{2,}x\d{2,}/g, ' '))));
+  const imgSays = (name) => { const t = LW(name); return t.length > 0 && t.every((w) => imgWords.has(w)); };
+
+  // ---- 1. kind: the shop's own kind words (title), the compounds (ΜΟΝΟΒΟΛΑ → ΦΥΣΙΓΓΙΑ), the category that names one kind
+  let R = opt.kinds || null;
+  if (!R && live) { try { R = kindReader(site); } catch (_) { R = null; } }
+  const k = R ? R.kindOf(p) : { kind: '', how: '', at: -1 };
+  let catKind = '';
+  if (R && live) { try { const idx = require('./catalog').categoryIndex(site); for (const cid of p.cats || []) { const c = idx.byId.get(cid); const kk = c && R.ofCategory(c); if (kk) { catKind = kk; break; } } } catch (_) { catKind = ''; } }
+  const stem = (a, c) => !!a && !!c && (a === c || require('./kinds').sameStem(a, c));
+  let kind = k.kind || f.kind || '';
+  // (ΓΥΝΑΙΚΕΙΑ ΖΑΚΕΤΑ, ΗΜΙΑΥΤΟΜΑΤΟ ΤΥΦΕΚΙΟ: the first word describes, the second is the kind)
+  const headK = (!k.kind || k.kind === ws[0]) ? require('./kinds').headOf(ws, R ? R.isKind : null) : null;
+  if (headK) kind = headK.kind;
+  const twinKind = twin ? (R ? R.kindOf(twin.p).kind : '') || '' : '';
+  // (a kind of two words the shop writes again and again at the start: ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ, ΔΙΠΛΗ ΓΕΜΙΣΤΗΡΟΘΗΚΗ, ΖΑΚΕΤΑ ΦΛΙΣ)
+  const KN = require('./kinds');
+  let kindShown = headK ? headK.phrase : kind;
+  if (!headK && kind && ws[0] === kind && /^[Α-Ω]{3,}$/.test(ws[1] || '') && (L.lead2.get(kind + ' ' + ws[1]) || 0) >= 3 && !KN.GENITIVE.test(ws[1]) && !KN.PREP.has(ws[1]) && !KN.COLOUR.test(ws[1])) kindShown = kind + ' ' + ws[1];
+  if (!kind) put('kind', '', 'unknown', '', 'Ο τίτλος δεν λέει τι είναι (καμία λέξη είδους) και η κατηγορία δεν το ξεκαθαρίζει.');
+  else if (k.how === 'category') put('kind', kind, 'inferred', 'κατηγορία', `Ο τίτλος δεν γράφει είδος· ${k.proof}.`);
+  else if (k.how === 'compound') put('kind', kind, catKind && stem(kind, catKind) ? 'confirmed' : 'inferred', 'τίτλος' + (catKind && stem(kind, catKind) ? ' + κατηγορία' : ''), k.proof + '.');
+  else if (!k.kind) put('kind', kindShown, 'inferred', 'τίτλος', `Η πρώτη ελληνική λέξη του τίτλου («${kind}») — δεν είναι ακόμα γνωστή λέξη είδους του καταστήματος.`);
+  else {
+    const both = (catKind && stem(kind, catKind)) || (twinKind && stem(kind, twinKind));
+    put('kind', kindShown, both ? 'confirmed' : k.at > 0 ? 'inferred' : 'stated', 'τίτλος' + (catKind && stem(kind, catKind) ? ' + κατηγορία' : '') + (twinKind && stem(kind, twinKind) ? ' + άλλο site' : ''),
+      (k.at > 0 ? `Η λέξη είδους «${kind}» είναι στη θέση ${k.at + 1} του τίτλου (πρέπει να είναι πρώτη).` : 'Ο τίτλος ξεκινά με το είδος (ΕΙΔΟΣ ΜΑΡΚΑ ΜΟΝΤΕΛΟ).') +
+      (catKind && stem(kind, catKind) ? ` Η κατηγορία του είναι για ${catKind}.` : catKind ? ` Η κατηγορία του είναι για ${catKind}: μπορεί να είναι εξάρτημα / αξεσουάρ του — δεν είναι αντίφαση.` : ''));
+  }
+
+  // ---- 2. brand (field → title → registry → the other site); a material / feature is never a brand
+  const br = id.brand;
+  const bf = F.get('brand');
+  let bStatus = br.status, bSrc = bf.source, bHow = br.how.join(' '), bVal = br.canon || br.field || '';
+  if (twin && twin.brand && bVal) {
+    if (b.same(twin.brand, bVal, { maker: true }) || b.coreKey(twin.brand) === b.coreKey(bVal)) { if (bStatus === 'stated' || bStatus === 'inferred') { bStatus = 'confirmed'; } bSrc += ' + άλλο site'; bHow += ` Το ίδιο προϊόν στο άλλο site έχει την ίδια μάρκα.`; }
+    else conflict('brand', `Μάρκα: εδώ ${bVal}, στο άλλο site ${twin.brand}.`);
+  } else if (twin && twin.brand && !bVal) { bVal = U.collapse(twin.brand).toUpperCase(); bStatus = 'inferred'; bSrc = 'άλλο site'; bHow += ` Το ίδιο προϊόν στο άλλο site έχει μάρκα ${twin.brand} — υπόθεση.`; }
+  if (!bVal) {
+    // the catalog's own brands: the first Latin word(s) after the kind words, written as the brand field of ≥2 products
+    const lead = ws.findIndex((w) => !/^[Α-Ω]+$/.test(w));
+    if (lead >= 0 && roles.get(ws[lead]) === 'brand' && !(lead > 0 && /^(ΓΙΑ|FOR|GIA)$/.test(ws[lead - 1]))) { bVal = ws[lead]; bStatus = 'inferred'; bSrc = 'τίτλος + κατάλογος'; bHow += ` Η λέξη «${ws[lead]}» μετά το είδος είναι μάρκα σε ${L.tok.get(ws[lead]) ? L.tok.get(ws[lead]).asBrand : 0} άλλα προϊόντα — υπόθεση.`; }
+  }
+  if (bVal && imgSays(bVal)) bHow += ' Το όνομα της φωτογραφίας τη γράφει (ένδειξη, όχι απόδειξη).';
+  if (bVal && descText && b.inTitle(descText.slice(0, 4000), bVal)) bHow += ' Η περιγραφή τη γράφει.';
+  const bWords = LW(bVal);
+  if (bVal && bWords.length && bWords.every((w) => ['material', 'feature'].includes(roleOf(L, w)))) { conflict('brand', `Η «μάρκα» ${bVal} είναι ${roleOf(L, bWords[0]) === 'material' ? 'υλικό' : 'χαρακτηριστικό / τεχνολογία'} (το γράφουν προϊόντα πολλών μαρκών) — όχι κατασκευαστής.`); bStatus = 'conflict'; }
+  for (const s of spec('brandk')) if (bVal && !b.same(s.value, bVal, { maker: true }) && b.coreKey(s.value) !== b.coreKey(bVal) && !LW(s.value).every((w) => bWords.includes(w))) conflict('brand', `Η περιγραφή γράφει «Μάρκα: ${s.value}», το πεδίο ${bVal}.`);
+  if (br.registry && br.registry.rel === 'distributor') conflict('brand', `Το «${br.field}» είναι διανομέας (μητρώο μαρκών), όχι μάρκα: η μάρκα είναι ${br.registry.canon}.`);
+  put('brand', bVal, bStatus, bSrc, bHow);
+
+  // ---- 3. maker (when other than the brand) · 4. line
+  const reg = br.registry;
+  const mk = spec('maker')[0];
+  if (reg && reg.maker && !b.same(reg.maker, bVal)) put('maker', reg.maker, 'stated', 'μητρώο μαρκών', `Το μητρώο μαρκών γράφει ότι την ${reg.canon} την κατασκευάζει η ${reg.maker}.`);
+  else if (reg && reg.rel === 'manufacturer') put('maker', U.collapse(br.field).toUpperCase(), 'stated', 'μητρώο μαρκών', `Το «${br.field}» είναι ο κατασκευαστής της ${reg.canon} (μητρώο μαρκών).`);
+  else if (mk && !(bVal && (b.same(mk.value, bVal, { maker: true }) || b.coreKey(mk.value) === b.coreKey(bVal)))) put('maker', mk.value, 'stated', mk.source, 'Η περιγραφή γράφει κατασκευαστή άλλον από τη μάρκα (μπορεί να είναι η εταιρεία που την κατασκευάζει).');
+  else put('maker', '', 'unknown', '', 'Κανένα στοιχείο για κατασκευαστή άλλον από τη μάρκα (συνήθως είναι ο ίδιος).');
+  // (the title's own words, as written — 1/4, 2.0, NPL27 — not the matching's keys)
+  const unitToks = new Set(); titleUnits(ws, unitToks);
+  const compatToks = new Set();
+  ws.forEach((w, i) => { if (/^(ΓΙΑ|FOR|GIA)$/.test(w)) for (let j = i + 1; j <= i + 4 && j < ws.length; j++) { if (/^(ΤΟ|ΤΗΝ|ΤΟΝ|ΤΑ|ΤΙΣ|ΤΟΥΣ)$/.test(ws[j])) continue; if (/^[Α-Ω]{4,}$/.test(ws[j]) && !roles.get(ws[j])) { if (j > i + 1) break; continue; } compatToks.add(ws[j]); } });
+  // (the brand the TITLE says when the field says another — FALX OPTICS / FALCON: neither is the model)
+  const otherBW = new Set((br.others || []).flatMap((x) => LW(x)));
+  const mwAll = ws.filter((w) => !/[Α-Ω]/.test(w) && !compatToks.has(w) && !unitToks.has(w) && !otherBW.has(w) && !/^[.,/&-]+$/.test(w));
+  const featureWords = ws.filter((w) => roles.get(w) === 'feature' && !bWords.includes(w));
+  const enKind = ws.filter((w) => roles.get(w) === 'kindword' && !bWords.includes(w));
+  if (enKind.length && out.get('kind')) { const kf = out.get('kind'); kf.how += ' ' + enKind.map((w) => roleWhy(L, w, 'kindword')).join(' '); if (!kf.value) { const e = L.tok.get(enKind[0]); const top = [...e.kindN].sort((a, b) => b[1] - a[1])[0]; Object.assign(kf, { value: top[0], status: 'inferred', statusLabel: STATUS.inferred, source: 'τίτλος («' + enKind[0] + '») + κατάλογος' }); } }
+  const materialWords = ws.filter((w) => (roles.get(w) === 'material' || MATERIAL.test(w)) && !bWords.includes(w));
+  const kindWords = new Set([kind].concat(kind ? ws.filter((w) => /^[Α-Ω]{3,}$/.test(w) && stem(w, kind)) : []));
+  // (a code of letters and digits in the title — NPL27, HE530CRD — names the model; a bare number of ≥4 digits that is
+  //  the SKU — 56476 — is a code of the shop / the maker, said under «Κωδικοί»)
+  const codeToks = new Set([U.normSku(p.sku || '')].concat(f.code ? [U.normSku(f.code.base)] : []).filter((x) => /^\d{4,}$/.test(x)));
+  const verWords = new Set(X.MODIFIERS ? [...X.MODIFIERS] : []);
+  const modelWords = mwAll.filter((w) => !codeToks.has(U.normSku(w)) && !(/^\d{5,}$/.test(w)) && !featureWords.includes(w) && !enKind.includes(w) && !['stop', 'version'].includes(roles.get(w)) && !(verWords.has(w) && !['feature', 'kindword'].includes(roles.get(w))) && !/^(MK|GEN|V)\.?(\d{1,2}|II|III|IV)$/.test(w) && !/^(MK|GEN)$/.test(w) && !materialWords.includes(w) && !kindWords.has(w) && roles.get(w) !== 'colour' && roles.get(w) !== 'size' && !titleUnits([w]).length && !bWords.includes(w));
+  const bk = bVal ? b.coreKey(bVal) : '';
+  let line = null;
+  if (reg && reg.rel === 'line') line = { name: U.collapse(br.field).toUpperCase(), status: 'stated', src: 'μητρώο μαρκών', how: `Σειρά της ${reg.canon} (μητρώο μαρκών).` };
+  else if (bk && L.lines.get(bk)) {
+    const w0 = modelWords.length >= 2 ? [modelWords[0]] : [];
+    for (const w of w0) { const s = L.lines.get(bk).get(w); if (s && s.n >= 4 && s.next.size >= 3 && !FINISH.test(w) && !['feature', 'kindword', 'material'].includes(roleOf(L, w))) { line = { name: w, status: 'inferred', src: 'κατάλογος', how: `Η ${bVal} έχει ${s.n} προϊόντα «${w} …» με διαφορετικά μοντέλα (${[...s.next].slice(0, 5).join(', ')}): σειρά της — υπόθεση από τον κατάλογο.` }; break; } }
+  }
+  if (line) put('line', line.name, line.status, line.src, line.how); else put('line', '', 'unknown', '', '');
+
+  // ---- 5. model · 6. version / generation
+  const model = modelWords.join(' ');
+  const sm = spec('model')[0];
+  if (!model && !sm) put('model', '', 'unknown', '', 'Ο τίτλος δεν έχει λέξεις μοντέλου (μόνο είδος, μάρκα, χρώμα, μέγεθος, υλικό ή γενικές λέξεις).');
+  else if (sm && model && LW(sm.value).some((w) => modelWords.includes(w))) put('model', model, 'confirmed', 'τίτλος + περιγραφή', `Ο τίτλος και η περιγραφή («Μοντέλο: ${sm.value}») το λένε.`);
+  else if (sm && !model) put('model', sm.value, 'stated', 'περιγραφή', 'Η περιγραφή γράφει το μοντέλο· ο τίτλος όχι.');
+  else put('model', model, 'inferred', 'τίτλος', 'Λέξεις του τίτλου που δεν είναι είδος, μάρκα, χρώμα, μέγεθος, υλικό, μονάδα ή γενικό χαρακτηριστικό.' + (featureWords.length ? ' Έξω: ' + featureWords.join(', ') + ' (χαρακτηριστικά).' : '') + (modelWords.filter((w) => roles.get(w) === 'common').length ? ` Οι λέξεις ${modelWords.filter((w) => roles.get(w) === 'common').join(', ')} γράφονται και σε άλλες μάρκες: μόνες τους δεν αποδεικνύουν το μοντέλο.` : '') + (sm ? ` Η περιγραφή γράφει «Μοντέλο: ${sm.value}» — άλλο από τον τίτλο, έλεγξέ το.` : ''));
+  const gens = [];
+  (f.seq || []).forEach((t, i) => { if (/^(MK|GEN|V)(\d{1,2}|II|III|IV)$/.test(t)) gens.push(t); else if (/^(MK|GEN)$/.test(t) && /^(\d{1,2}|II|III|IV)$/.test((f.seq || [])[i + 1] || '')) gens.push(t + ' ' + f.seq[i + 1]); });
+  const vers = [...new Set(gens.concat(String((F.get('version') || {}).value || '').split(' ').filter(Boolean)).concat(ws.filter((w) => roles.get(w) === 'version')))].filter((x) => !gens.some((g) => g !== x && g.startsWith(x + ' ')) && !['feature', 'kindword'].includes(roles.get(x)));
+  if (vers.length) put('version', vers.join(' '), 'inferred', 'τίτλος', 'Έκδοση / γενιά (PRO, MK2, GEN 5…): άλλη έκδοση = άλλο προϊόν.'); else put('version', '', 'unknown', '', '');
+
+  // ---- 7. codes: shop SKU · maker MPN · EAN · base model code / variant part · a code written in the title
+  const parts = [], how = [];
+  const sku = String(p.sku || '').trim();
+  if (sku) parts.push('SKU ' + sku);
+  const cb = f.code;
+  if (cb) { parts.push('βάση ' + cb.base + (cb.vtail ? ' · παραλλαγή -' + cb.vtail : '')); how.push('Ο κωδικός χωρισμένος: βάση = μοντέλο, αριθμός μετά = παραλλαγή.'); }
+  const mpnF = F.get('mpn');
+  if (mpnF && mpnF.value) parts.push('MPN ' + mpnF.value);
+  const eanF = F.get('ean');
+  if (eanF && eanF.value) parts.push('EAN ' + eanF.value + (eanF.status === 'conflict' ? ' (άκυρο)' : ''));
+  const tcF = F.get('titleCode');
+  if (tcF) { parts.push('στον τίτλο: ' + tcF.value); how.push('Κωδικός μέσα στον τίτλο: οι τίτλοι δεν έχουν κωδικό.'); }
+  const sc = spec('code').filter((s) => U.normSku(s.value) !== U.normSku(sku));
+  if (sc.length) { parts.push('στην περιγραφή: ' + sc.map((s) => s.value).join(', ')); how.push('Η περιγραφή γράφει κωδικό άλλον από το SKU: πιθανό MPN — αβέβαιο μέχρι να το δείξει δεύτερη πηγή.'); }
+  if (sku && spec('code').some((s) => U.normSku(s.value) === U.normSku(sku))) how.push('Η περιγραφή γράφει τον ίδιο κωδικό.');
+  if (twin && twin.p.sku && sku) { if (U.normSku(twin.p.sku) === U.normSku(sku)) how.push('Ίδιος κωδικός και στο άλλο site.'); else conflict('codes', `Κωδικός: εδώ ${sku}, στο άλλο site ${twin.p.sku}.`); }
+  put('codes', parts.join(' · '), eanF && eanF.status === 'conflict' ? 'conflict' : sku || (mpnF && mpnF.value) || (eanF && eanF.value) ? (twin && twin.p.sku && U.normSku(twin.p.sku) === U.normSku(sku) ? 'confirmed' : 'stated') : 'unknown', sku ? 'πεδίο SKU' + (mpnF && mpnF.value ? ' + MPN' : '') + (eanF && eanF.value ? ' + EAN' : '') : '', how.join(' '));
+
+  // ---- 8. colour · 9. size · 10. gender / age
+  let cF = F.get('colour');
+  // (NIGHT VISION …, BLACK HAWK …: a colour word that OPENS the title, not followed by another colour, names the thing)
+  if (cF.value && cF.status !== 'conflict' && LW(cF.value)[0] === ws[0] && !(ws[1] && L.isCol(ws[1])) && LW(cF.value).length === 1) cF = { value: '', status: 'unknown', source: '', how: '' };
+  const sCol = spec('colour')[0];
+  let cHow = cF.how || '';
+  let cStatus = cF.status, cSrc = cF.source;
+  if (cF.value && imgWords.size && [...m.coloursOf(cF.value.split(' (')[0])].some((c) => [...imgWords].some((w) => m.coloursOf(w).has(c)))) cHow += ' Το όνομα της φωτογραφίας γράφει το ίδιο χρώμα.';
+  if (sCol && cF.value && cStatus !== 'conflict') {
+    const a = m.coloursOf(U.foldKey(cF.value)), c2 = m.coloursOf(U.foldKey(sCol.value));
+    if (a.size && c2.size && [...a].some((x) => c2.has(x))) { if (cStatus === 'inferred') { cStatus = 'confirmed'; cSrc += ' + περιγραφή'; } }
+    else if (a.size && c2.size && !(p.attrs || []).some((x) => x.variation && /χρωμ|χρώμ|colou?r/i.test(x.name || ''))) conflict('colour', `Χρώμα: ο τίτλος / η ιδιότητα λένε ${cF.value}, η περιγραφή «${sCol.value}».`);
+  }
+  put('colour', cF.value || (sCol ? sCol.value : ''), cF.value ? cStatus : sCol ? 'stated' : 'unknown', cF.value ? cSrc : sCol ? 'περιγραφή' : '', cHow);
+  const zF = F.get('size');
+  const sizeAttr = (p.attrs || []).find((a) => /μέγεθ|μεγεθ|size|νούμερ/i.test(a.name || ''));
+  const ts = (f.seq || []).filter((t) => X.SIZES.has(t) && !['ONE', 'SIZE', 'ONESIZE'].includes(t));
+  if (sizeAttr && ts.length === 1 && (sizeAttr.terms || []).length && !(sizeAttr.terms || []).some((t) => U.foldKey(t) === ts[0])) conflict('size', `Μέγεθος: ο τίτλος γράφει ${ts[0]}, η ιδιότητα «${sizeAttr.name}» ${(sizeAttr.terms || []).slice(0, 8).join(', ')}.`);
+  put('size', zF.value, zF.status, zF.source, zF.how);
+  const gAttr = spec('gender')[0];
+  const gT = /(^| )(ΓΥΝΑΙΚΕΙ\S*|WOMEN'?S?|LADY|LADIES)( |$)/.test(norm) ? 'γυναικείο' : /(^| )(ΠΑΙΔΙΚ\S*|KIDS?|JUNIOR|YOUTH)( |$)/.test(norm) ? 'παιδικό' : /(^| )(ΑΝΔΡΙΚ\S*|MEN'?S?)( |$)/.test(norm) ? 'ανδρικό' : /(^| )UNISEX( |$)/.test(norm) ? 'unisex' : '';
+  if (gAttr) put('gender', gAttr.value, gT ? 'confirmed' : 'stated', gAttr.source + (gT ? ' + τίτλος' : ''), '');
+  else if (gT) put('gender', gT, 'inferred', 'τίτλος', '');
+  else put('gender', '', 'unknown', '', '');
+
+  // ---- 11. material · 12. features · 13. technical specs
+  const mats = [...new Set(materialWords)];
+  const sMat = spec('material');
+  if (sMat.length) put('material', sMat.map((s) => s.value).join(' · '), mats.length && mats.some((w) => sMat.some((s) => U.foldKey(s.value).includes(w))) ? 'confirmed' : 'stated', sMat[0].source + (mats.length ? ' + τίτλος' : ''), mats.length ? 'Ο τίτλος γράφει ' + mats.join(', ') + '.' : '');
+  else if (mats.length) put('material', mats.join(', '), 'inferred', 'τίτλος', mats.map((w) => roleWhy(L, w, 'material')).join(' '));
+  else {
+    const inDesc = [...new Set(U.foldKey(descText.slice(0, 6000)).split(/[^A-Z0-9Α-Ω]+/).filter((w) => w.length >= 3 && (MATERIAL.test(w) || b.MATERIALS.has(w))))];
+    if (inDesc.length) put('material', inDesc.slice(0, 4).join(', '), 'inferred', 'περιγραφή', 'Λέξεις υλικού μέσα στο κείμενο της περιγραφής (όχι σε γραμμή «Υλικό:»).');
+    else put('material', '', 'unknown', '', '');
+  }
+  const feats = [...new Set(featureWords)].filter((w) => !vers.includes(w));
+  if (feats.length) put('features', feats.join(', '), 'inferred', 'τίτλος + κατάλογος', feats.map((w) => roleWhy(L, w, 'feature')).join(' ')); else put('features', '', 'unknown', '', '');
+  const units = titleUnits(ws);
+  const techs = specs.filter((s) => ['spec', 'weight', 'dimensions', 'capacity', 'origin'].includes(s.key));
+  const items = techs.map((s) => ({ label: s.label, value: s.value, source: s.source })).concat(units.filter((u) => !techs.some((s) => U.foldKey(s.value).replace(/\s/g, '').includes(u.value))).map((u) => ({ label: u.label, value: u.value, source: 'τίτλος' })));
+  put('specs', items.slice(0, 6).map((x) => `${x.label}: ${x.value.length > 50 ? x.value.slice(0, 48) + '…' : x.value}`).join(' · ') + (items.length > 6 ? ` · +${items.length - 6}` : ''), techs.length ? 'stated' : items.length ? 'inferred' : 'unknown', [...new Set(items.map((x) => x.source.startsWith('ιδιότητα') ? 'ιδιότητες' : x.source))].join(' + '), techs.length ? '' : items.length ? 'Μονάδες μέσα στον τίτλο (διαμέτρημα, χωρητικότητα, βάρος…).' : '', { items: items.slice(0, 30) });
+
+  // ---- 14. quantity / package · 15. use · 16. compatibility · 17. condition
+  const pk = F.get('pack');
+  const pieces = norm.match(/(\d+)\s*(ΤΕΜ\S*|ΤΜΧ|PCS|PC|PIECES|ΦΥΣΙΓΓΙΑ|ΣΦΑΙΡΙΔΙΑ|ΒΛΗΜΑΤΑ|ROUNDS)\b/) || norm.match(/(?:^| )(?:ΣΕΤ|ΚΟΥΤΙ|ΣΥΣΚΕΥΑΣΙΑ|PACK|BOX)\s*(?:ΤΩΝ\s*)?(\d+)\b/);
+  const sPack = spec('pack')[0];
+  if (pieces || (pk && pk.value)) put('pack', pieces ? `${pieces[1]} τεμάχια` : pk.value, sPack ? 'confirmed' : 'inferred', 'τίτλος' + (sPack ? ' + περιγραφή' : ''), (pk && pk.how) || 'Άλλη ποσότητα = άλλο προϊόν.' + (sPack ? ` Η περιγραφή: «${sPack.value}».` : ''));
+  else if (sPack) put('pack', sPack.value, 'stated', sPack.source, 'Τι περιλαμβάνει, όπως το γράφει η περιγραφή.');
+  else put('pack', '', 'unknown', '', '');
+  // «ΓΙΑ …»: with a brand / a model code after it, it is what the product FITS (ΓΙΑ ΩΤΟΑΣΠΙΔΕΣ EARMOR M30); only Greek
+  // words, it is what it is FOR (ΓΙΑ ΚΥΝΗΓΙ)
+  const gia = [];
+  ws.forEach((w, i) => { if (!/^(ΓΙΑ|FOR|GIA)$/.test(w)) return; const ph = []; for (let j = i + 1; j < ws.length && ph.length < 5; j++) { const r = roles.get(ws[j]); if (r === 'colour' || r === 'size' || /^(ΓΙΑ|ΜΕ|ΚΑΙ|FOR|WITH)$/.test(ws[j])) break; ph.push(ws[j]); } if (ph.length) gia.push(ph); });
+  const giaFits = gia.filter((ph) => ph.some((x) => roles.get(x) === 'brand' || (/\d/.test(x) && /[A-Z]/.test(x))));
+  const useT = (gia.find((ph) => !giaFits.includes(ph) && ph.some((x) => /^[Α-Ω]{4,}$/.test(x))) || []).filter((x) => /[Α-Ω]/.test(x)).join(' ');
+  // (a thing or a person it serves — «για κυνήγι», «για τους κυνηγούς» — not a purpose clause «για να …»)
+  const useD = ((descText.match(/(?:κατάλληλ\S*|ιδανικ\S*|σχεδιασμέν\S*|χρησιμοποιείται|ideal|designed)\s+(?:και\s+)?(?:για|σε|for)\s+([^.;:\n,]{3,70})/i) || [])[1] || '').replace(/^(να|το να|to)\s.*$/i, '').replace(/^(αυτ\S+|τον|την)\s+\S+\s+\S+\s.*$/i, '');
+  const sUse = spec('use')[0];
+  if (sUse || useD) put('use', U.collapse(sUse ? sUse.value : useD), useT ? 'confirmed' : 'stated', (sUse ? sUse.source : 'περιγραφή') + (useT ? ' + τίτλος' : ''), useT ? `Ο τίτλος: «ΓΙΑ ${useT}».` : '');
+  else if (useT) put('use', useT, 'inferred', 'τίτλος', `Ο τίτλος γράφει «ΓΙΑ ${useT}».`);
+  else put('use', '', 'unknown', '', '');
+  const compat = new Set();
+  for (const c of br.compat || []) compat.add(c);
+  const cfF = id.facts.find((x) => x.field === 'compat' && !(br.compat || []).length);
+  if (cfF && cfF.value) compat.add(cfF.value);
+  // (a brand of the catalog right after «ΓΙΑ / FOR» — even one the registry does not know yet)
+  ws.forEach((w, i) => {
+    const pre = i > 0 && (/^(ΓΙΑ|FOR|GIA)$/.test(ws[i - 1]) || (i > 1 && /^(ΓΙΑ|GIA)$/.test(ws[i - 2]) && /^(ΤΟ|ΤΗΝ|ΤΟΝ|ΤΑ|ΤΙΣ|ΤΟΥΣ)$/.test(ws[i - 1])));
+    if (!pre || roles.get(w) !== 'brand') return;
+    const nx = ws[i + 1] && !/^[Α-Ω]+$/.test(ws[i + 1]) && !roles.get(ws[i + 1]) ? ' ' + ws[i + 1] : '';
+    compat.add(w + nx);
+  });
+  const sComp = spec('compat');
+  const dComp = (descText.match(/(?:^|[\s(])(?:συμβατ\S*\s+(?:με|για)|ταιριάζει\s+(?:σε|με)|compatible\s+with|fits)\s+([^.;\n,]{3,70})/i) || [])[1] || '';
+  for (const ph of giaFits) compat.add(ph.filter((x) => !/^(ΤΟ|ΤΗΝ|ΤΟΝ|ΤΑ|ΤΙΣ|ΤΟΥΣ)$/.test(x)).join(' '));
+  const compatList = [...compat];
+  // (one brand said twice: «GLOCK» from the registry and «GLOCK 17» from the title → the longer one)
+  const compatV = compatList.filter((c) => !compatList.some((x) => x !== c && x.startsWith(c + ' ')));
+  if (compatV.length || sComp.length || dComp) put('compat', compatV.concat(sComp.map((s) => s.value)).concat(dComp && !compatV.length && !sComp.length ? [U.collapse(dComp)] : []).join(' · '), compatV.length && (sComp.length || dComp) ? 'confirmed' : sComp.length || dComp ? 'stated' : 'inferred', [compatV.length ? 'τίτλος («ΓΙΑ …»)' : '', sComp.length || dComp ? 'περιγραφή' : ''].filter(Boolean).join(' + '), 'Αυτό που εξυπηρετεί / όπου ταιριάζει — ΔΕΝ είναι η μάρκα του προϊόντος.' + (br.fromTitle && (br.compat || []).length ? ` (Το πρόγραμμα είχε διαβάσει «${br.fromTitle}» ως μάρκα από τον τίτλο: είναι συμβατότητα.)` : ''));
+  else put('compat', '', 'unknown', '', '');
+  const sCond = spec('condition')[0];
+  if (f.used) put('condition', 'μεταχειρισμένο', sCond ? 'confirmed' : 'inferred', 'τίτλος' + (sCond ? ' + περιγραφή' : ''), '');
+  else if (sCond) put('condition', sCond.value, 'stated', sCond.source, '');
+  else put('condition', '', 'unknown', '', '');
+
+  // ---- categories (A correct · B missing · Γ only a parent / general · Δ another brand's · Ε a new one is needed)
+  let categories = null;
+  if (live && opt.cats !== false) { try { categories = require('./catstructure').decide(site, p, { kind, kindWords: kindShown.split(' ') }); } catch (e) { categories = { state: '', error: e.message }; } }
+
+  // ---- the description, and what products of the same kind usually state
+  const dq = descQuality(p, specs, lines);
+  let specGap = [];
+  if (live && kind) { try { const S = specStats(site); const want = S && S.get(kind); if (want) specGap = want.filter((w) => !specs.some((s) => (s.key === 'spec' ? 'spec:' + U.foldKey(s.label) : s.key) === w.key)); } catch (_) { specGap = []; } }
+
+  // ---- what is missing, what to fix (the way: Διορθώσεις / WooCommerce / research) — in order of importance
+  const fields = UFIELDS.map(([fl]) => out.get(fl)).filter(Boolean);
+  const val = (fl) => (out.get(fl) || {}).value || '';
+  const st = (fl) => (out.get(fl) || {}).status || 'unknown';
+  const missing = [], actions = [];
+  if (!val('kind')) missing.push({ field: 'kind', text: 'Δεν φαίνεται τι είναι το προϊόν.', why: 'Ο τίτλος δεν ξεκινά με λέξη είδους και η κατηγορία δεν το λέει.' });
+  if (!val('brand') || st('brand') === 'conflict') missing.push({ field: 'brand', text: st('brand') === 'conflict' ? 'Η μάρκα είναι αντιφατική.' : 'Άγνωστη μάρκα.', why: bHow });
+  if (!val('model')) missing.push({ field: 'model', text: 'Δεν φαίνεται το μοντέλο.', why: (out.get('model') || {}).how || '' });
+  if (!sku) missing.push({ field: 'codes', text: 'Χωρίς κωδικό (SKU).', why: 'Το πεδίο SKU είναι κενό.' });
+  if (dq.level !== 'ok') missing.push({ field: 'desc', text: dq.text, why: 'Χωρίς χαρακτηριστικά ο πελάτης και η έρευνα δεν ξέρουν τι ακριβώς είναι.' });
+  if (specGap.length) missing.push({ field: 'specs', text: 'Λείπουν: ' + specGap.slice(0, 5).map((w) => w.label).join(', ') + '.', why: specGap.slice(0, 5).map((w) => `${w.label}: το γράφει το ${w.pct}% των ${w.n} προϊόντων «${kind}»`).join(' · ') + '.' });
+  if (categories && ['Γ', 'Ε'].includes(categories.state) && !(p.cats || []).length) missing.push({ field: 'cats', text: 'Χωρίς κατηγορία.', why: '' });
+  const act = (field, text, why, where) => actions.push({ field, text, why: why || '', where: where || 'fixes', fixField: FIELD_FIX[field] || field });
+  for (const c of conflicts) act(c.field === 'colour' || c.field === 'size' ? 'name' : c.field, 'Έλεγξε: ' + c.text, 'Δύο στοιχεία λένε άλλο πράγμα — το πρόγραμμα δεν διαλέγει μόνο του.', 'check');
+  if (br.fromTitle && !(br.compat || []).length && val('brand') && st('brand') !== 'conflict') act('brand', `Γράψε τη μάρκα ${val('brand')} στο πεδίο μάρκας.`, 'Τη βρήκε το πρόγραμμα στον τίτλο· το πεδίο του προϊόντος είναι κενό.', 'woo');
+  if (br.fromTitle && (br.compat || []).length) act('brand', 'Άφησε κενή τη μάρκα μέχρι να βρεθεί ο κατασκευαστής.', `Το «${br.fromTitle}» είναι μετά το «ΓΙΑ»: συμβατότητα.`, 'research');
+  if (k.at > 0 && k.kind) act('kind', `Το είδος «${k.kind}» πρώτο στον τίτλο.`, 'Κανόνας τίτλων: ΕΙΔΟΣ ΜΑΡΚΑ ΜΟΝΤΕΛΟ [ΧΡΩΜΑ].');
+  if (!val('kind')) act('kind', 'Ο τίτλος να ξεκινά με το είδος (τι είναι).', 'Χωρίς είδος δεν μπαίνει σωστά σε κατηγορία και δεν βρίσκεται στην έρευνα.');
+  if (tcF) act('codes', 'Βγάλε τον κωδικό από τον τίτλο.', 'Κανόνας: κανένας κωδικός (SKU) σε τίτλο.');
+  if (zF && zF.source === 'τίτλος' && zF.value) act('size', 'Το μέγεθος να γίνει ιδιότητα / παραλλαγή, όχι λέξη του τίτλου.', 'Κανόνας: μέγεθος → ιδιότητα / παραλλαγή.');
+  if (!val('brand') && !(br.fromTitle && (br.compat || []).length)) act('brand', 'Βρες τη μάρκα (έρευνα internet ή προμηθευτής).', 'Καμία μάρκα στο πεδίο, στον τίτλο ή στο άλλο site.', 'research');
+  for (const x of (categories && categories.items) || []) if (x.state !== 'A') act('cats', x.text, x.why, x.provisional ? 'check' : 'fixes');
+  if (dq.level !== 'ok' || specGap.length) act('desc', specGap.length ? 'Πρόσθεσε στην περιγραφή: ' + specGap.slice(0, 5).map((w) => w.label).join(', ') + '.' : 'Γράψε περιγραφή με χαρακτηριστικά (υλικό, διαστάσεις, βάρος, χρήση).', dq.text || 'Τα ίδιου είδους προϊόντα τα γράφουν.');
+
+  // ---- the level and the sentence a person reads first
+  const known = (fl) => !!val(fl) && st(fl) !== 'conflict';
+  const level = known('kind') && known('brand') && known('model') && !conflicts.length ? 'good' : !known('kind') && (!known('brand') || !known('model')) ? 'poor' : 'partial';
+  const hedge = (fl) => (['inferred'].includes(st(fl)) ? ' (υπόθεση)' : st(fl) === 'conflict' ? ' (αντίφαση)' : '');
+  const head = [];
+  head.push(known('kind') ? `Είναι ${val('kind')}${hedge('kind')}` : 'Δεν φαίνεται τι είδους προϊόν είναι');
+  if (val('brand')) head.push(`μάρκας ${val('brand')}${hedge('brand')}`);
+  if (val('model')) head.push(`μοντέλο ${val('model')}${val('line') ? ` (σειρά ${val('line')})` : ''}`);
+  if (val('version')) head.push(`έκδοση ${val('version')}`);
+  if (val('colour')) head.push(`χρώμα ${val('colour')}`);
+  if (compatV.length) head.push(`για ${compatV.join(', ')}`);
+  let research = null;
+  if (live) { try { const cf = require('./codefind'); const w = ((require('./store').read(cf.KEY, null) || {}).products || {})[site + ':' + p.id]; research = w ? { status: cf.STATUS_LABEL[cf.stateWord(w)] || w.status || '', at: w.at || null } : null; } catch (_) { research = null; } }
+  return {
+    site: site || '', id: p.id, type: p.type || 'simple', title, level, levelLabel: LEVEL[level], headline: head.join(', ') + '.',
+    fields, conflicts, missing, actions, categories, description: Object.assign({ specs: specs.length }, dq), specGap,
+    twin: twin ? { site: twin.site, id: twin.id, name: twin.name } : null, research, explain: id.explain,
+    counts: { known: fields.filter((x) => x.value && x.status !== 'conflict').length, total: fields.length, confirmed: fields.filter((x) => x.status === 'confirmed').length, conflict: conflicts.length },
+  };
+}
+
+/**
+ * (8/12 §5) The AI's second look at ONE product, only when a person asks (no constant load on Ollama): it may fill a
+ * field the rules left unknown — kind, brand, model, material, use, compatibility — and ONLY with words written in the
+ * product's own text. Every value is checked here: not in the text → dropped; a material / feature as brand → dropped;
+ * the brand after «ΓΙΑ» → dropped. What passes is «υπόθεση» (inferred) with source «AI», never confirmed, never approved.
+ * → { model, ms, fields: [{ field, label, value, status: 'inferred', src, how }], dropped: [{ field, value, why }] }
+ */
+const AI_FIELDS = ['kind', 'brand', 'model', 'material', 'use', 'compat'];
+const AI_SCHEMA = { type: 'object', properties: Object.fromEntries(AI_FIELDS.map((f) => [f, { type: 'string' }])), required: AI_FIELDS };
+const aiMemo = new Map();
+async function aiLook(p, site, opt) {
+  const o = opt || {};
+  const u = o.understanding || understand(p, site, { cats: false });
+  const open = AI_FIELDS.filter((f) => { const x = u.fields.find((y) => y.field === f); return !x || !x.value || x.status === 'conflict'; });
+  if (!open.length) return { fields: [], dropped: [], note: 'Οι κανόνες βρήκαν ήδη όλα όσα μπορεί να συμπληρώσει το AI.' };
+  const attrs = (p.attrs || []).filter((a) => !a.variation).map((a) => `${a.name}: ${(a.terms || []).join(', ')}`);
+  const desc = plainLines(p.desc || '').join('\n').slice(0, 1500);
+  const text = [p.name, p.brand || '', attrs.join('\n'), desc, plainLines(p.short || '').join('\n').slice(0, 400)].join('\n');
+  const key = (site || '') + ':' + p.id + ':' + require('crypto').createHash('sha1').update(text + open.join(',')).digest('hex').slice(0, 12);
+  if (aiMemo.has(key)) return Object.assign({ cached: true }, aiMemo.get(key));
+  const prompt = `Διάβασε ΜΟΝΟ το κείμενο ενός προϊόντος καταστήματος στρατιωτικών / κυνηγετικών / outdoor ειδών και γράψε, για κάθε πεδίο, τις λέξεις ΑΚΡΙΒΩΣ όπως είναι γραμμένες στο κείμενο. Αν το κείμενο δεν το λέει, γράψε "".
+Πεδία: kind = τι είναι (ελληνικά, π.χ. ΘΗΚΗ) · brand = η μάρκα που το φτιάχνει (ΟΧΙ υλικό όπως CORDURA/MOLLE/POLARTEC, ΟΧΙ αυτό που ταιριάζει μετά το «ΓΙΑ») · model = το όνομα του μοντέλου · material = υλικό · use = σε τι χρησιμεύει · compat = με τι είναι συμβατό (μετά το «ΓΙΑ»).
+Μην επινοήσεις τίποτα. Απάντησε μόνο σε JSON.
+
+ΚΕΙΜΕΝΟ:
+${text.replace(/[«»]/g, '"').slice(0, 2600)}`;
+  const t0 = Date.now();
+  const a = await require('./localai').askJson(prompt, AI_SCHEMA, (x) => (x && typeof x === 'object' ? x : null), { maxTokens: 300, task: 'suggest' });
+  const hay = ' ' + U.foldKey(text).replace(/[^A-Z0-9Α-Ω]+/g, ' ') + ' ';
+  const inText = (v) => { const k = U.foldKey(v).replace(/[^A-Z0-9Α-Ω]+/g, ' ').trim(); return !!k && hay.includes(' ' + k + ' '); };
+  const L = o.lexicon || (() => { try { return lexicon(); } catch (_) { return null; } })();
+  const fields = [], dropped = [];
+  for (const f of open) {
+    const v = U.collapse(String((a.data || {})[f] || '')).slice(0, 80);
+    if (!v) continue;
+    if (!inText(v)) { dropped.push({ field: f, value: v, why: 'δεν είναι γραμμένο στο κείμενο του προϊόντος' }); continue; }
+    if (f === 'brand') {
+      const ws = LW(v);
+      const role = L && ws.length === 1 ? roleOf(L, ws[0]) : '';
+      if (MATERIAL.test(ws[0] || '') || B().MATERIALS.has(U.foldKey(v)) || ['material', 'feature', 'kindword', 'colour'].includes(role)) { dropped.push({ field: f, value: v, why: 'υλικό / χαρακτηριστικό, όχι μάρκα' }); continue; }
+      if (new RegExp('(ΓΙΑ|FOR)\\s+' + U.foldKey(v).replace(/[^A-Z0-9Α-Ω ]/g, '.'), 'i').test(U.foldKey(text))) { dropped.push({ field: f, value: v, why: 'είναι μετά το «ΓΙΑ»: συμβατότητα' }); continue; }
+    }
+    fields.push({ field: f, label: ULABEL[f] || f, value: v.toUpperCase(), status: 'inferred', src: 'AI (λέξεις του κειμένου)', how: `Το AI (${a.model || 'τοπικό'}) το διάβασε στο κείμενο του προϊόντος· ελέγχθηκε ότι είναι γραμμένο εκεί. Υπόθεση, όχι απόδειξη.` });
+  }
+  const r = { model: a.model || '', ms: Date.now() - t0, fields, dropped };
+  aiMemo.set(key, r); if (aiMemo.size > 500) aiMemo.delete(aiMemo.keys().next().value);
+  return r;
+}
+
+module.exports = { aiLook, offerAsPage, explainOffer, identityOf, explainMatch, brandOf, STATUS, VERDICT, MATERIAL, understand, lexicon, roleOf, roleWhy, specsOf, specStats, kindReader, plainLines, descQuality, UFIELDS, LEVEL, FINISH, words: LW };

@@ -259,7 +259,7 @@ const routes = {
   'GET /api/sources/reliability': () => require('./lib/sources').view(),
   // (29/11 master §12) «Υγεία καταλόγου»: the last measurement and the one before; a new one; the products behind a figure
   'GET /api/catalog-health': () => require('./lib/cataloghealth').view(),
-  'POST /api/catalog-health/measure': () => jobs.start('health', 'Υγεία καταλόγου: μέτρηση', async (job) => { job.progress(0, 1, 'Μετράω όλο τον κατάλογο…'); await new Promise((x) => setImmediate(x)); const r = require('./lib/cataloghealth').run(); job.progress(1, 1, 'Έγινε'); return { at: r.at, total: r.total }; }),
+  'POST /api/catalog-health/measure': () => jobs.start('health', 'Υγεία καταλόγου: μέτρηση', async (job) => { job.progress(0, 1, 'Μετράω όλο τον κατάλογο…'); await new Promise((x) => setImmediate(x)); const r = await require('./lib/cataloghealth').runFull(); job.progress(1, 1, 'Έγινε'); return { at: r.at, total: r.total }; }),
   'GET /api/catalog-health/items': (q) => require('./lib/cataloghealth').items(String(q.id || ''), q.site === 'st' || q.site === 'sf' ? q.site : ''),
   // (29/11 master §4) the variable products and the duplicates of a site, from what was read (nothing searched or written)
   'GET /api/variants/audit': (q) => { const r = require('./lib/variantaudit').audit(q.site === 'st' ? 'st' : 'sf'); const kind = q.kind ? String(q.kind) : ''; const list = r.issues.filter((x) => !kind || x.kind === kind); return { site: r.site, checked: r.checked, variable: r.variable, counts: r.counts, kinds: require('./lib/variantaudit').KINDS, total: list.length, issues: list.slice(0, Math.min(500, Number(q.n) || 200)) }; },
@@ -1002,6 +1002,28 @@ const routes = {
   'GET /api/sites/tree': (q) => require('./lib/siteprofile').tree(q.site === 'st' ? 'st' : 'sf'),
   'GET /api/sites/category': (q) => require('./lib/siteprofile').category(q.site === 'st' ? 'st' : 'sf', q.id) || { none: true },
   'GET /api/sites/brands': (q) => require('./lib/siteprofile').brands(q.site === 'st' ? 'st' : 'sf', q.q),
+  // (8/12 Product Intelligence) the product understood: what it is, brand, model, features, categories (A–Ε), what is
+  // missing, contradictions, what to do — each with «Γιατί;»; the ready proposals of the Διορθώσεις joined by field
+  'GET /api/product/understanding': (q) => {
+    const site = q.site === 'st' ? 'st' : 'sf';
+    const p = catalog.byId(site).get(Number(q.id));
+    if (!p) throw new Error('Δεν βρέθηκε το προϊόν.');
+    const u = require('./lib/identity').understand(p, site);
+    try {
+      const fx = fixes.compute().items.filter((c) => c.site === site && c.pid === p.id && c.status === 'pending');
+      u.fixes = fx.map((c) => ({ id: c.id, field: c.field, label: c.label, confidence: c.confidence || 0, to: typeof c.to === 'string' ? c.to.slice(0, 160) : '' }));
+      for (const a of u.actions) { const c = fx.find((x) => x.field === a.fixField); if (c) a.fixId = c.id; }
+    } catch (_) { u.fixes = []; }
+    return u;
+  },
+  'POST /api/product/understanding/ai': async (b) => {
+    const site = b.site === 'st' ? 'st' : 'sf';
+    const p = catalog.byId(site).get(Number(b.id));
+    if (!p) throw new Error('Δεν βρέθηκε το προϊόν.');
+    return require('./lib/identity').aiLook(p, site);
+  },
+  'GET /api/brands/discover': () => require('./lib/brands').discover(),
+  'GET /api/categories/new': (q) => { const site = q.site === 'st' ? 'st' : 'sf'; const r = require('./lib/catstructure').newCategories(site); return { site, n: r.length, items: r.slice(0, 300) }; },
   'GET /api/identity/product': (q) => {
     const site = q.site === 'st' ? 'st' : 'sf';
     const p = catalog.byId(site).get(Number(q.id));

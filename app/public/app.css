@@ -1333,3 +1333,26 @@ html.lb-open, html.lb-open body { overflow: hidden; }
 .ex-part.copied b::after { content: ' · αντιγράφηκε'; font-weight: 400; color: var(--ink-3); font-size: 12.5px; }
 .ex-part.done { opacity: .75; } .ex-part.done .ex-st { color: var(--ok); }
 .ex-answer { border: 2px solid color-mix(in srgb, var(--coyote) 45%, var(--line-2)); }
+
+/* (8/12) «Κατανόηση προϊόντος» */
+.u-panel .u-head { font-size: 15px; margin: 6px 0 10px; }
+.u-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.u-f { border: 1px solid var(--line-2, var(--line)); border-radius: 8px; padding: 7px 9px; background: var(--surface); min-width: 0; }
+.u-f.bad { border-color: var(--signal); }
+.u-l { font-size: 12px; color: var(--ink-3); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.u-v { font-weight: 600; margin: 2px 0; overflow-wrap: anywhere; }
+.u-s { font-size: 12px; }
+.u-unk { margin-top: 8px; font-size: 12.5px; }
+.u-sec { margin-top: 8px; }
+.u-whyw { display: inline; }
+.u-whyb { font-size: 12px; }
+.u-why { margin: 4px 0 2px; padding: 6px 8px; border-left: 3px solid var(--coyote); background: var(--surface-2); font-size: 12.5px; color: var(--ink-2); border-radius: 4px; }
+.u-ai { border: 1px dashed var(--amber); border-radius: 8px; padding: 8px 10px; margin: 6px 0; }
+.u-foot { margin-top: 8px; font-size: 12px; }
+.pill.sm { height: 18px; font-size: 11px; padding: 0 6px; }
+.pill.info { background: var(--info-soft); color: var(--info); }
+h3.crit { color: var(--signal); }
+.hl-prio .hl-plist { margin: 4px 0 0 18px; padding: 0; display: grid; gap: 6px; }
+.hl-disc > summary { cursor: pointer; }
+.hl-disc details { margin-top: 8px; }
+.hl-disc details > summary { cursor: pointer; }

@@ -311,7 +311,7 @@ function groupKey(ks) { return ks.slice().sort().join('|'); }
  * the registry says the two are different companies). One sign alone is never enough. → [{ site, id, name, filed, said, why, conf, proofs }]
  */
 // materials and standards written in titles of MANY makers' products — never «the brand the title says»
-const MATERIALS = new Set(['KYDEX', 'CORDURA', 'KEVLAR', 'GORETEX', 'GORE TEX', 'MOLLE', 'RIPSTOP', 'NEOPRENE', 'POLYMER', 'G10', 'TITANIUM', 'NYLON', 'DYNEEMA', 'HOLOSPORT', 'THINSULATE', 'POLARTEC', 'SOFTSHELL', 'FLEECE']);
+const MATERIALS = new Set(['KYDEX', 'CORDURA', 'KEVLAR', 'GORETEX', 'GORE TEX', 'MOLLE', 'RIPSTOP', 'NEOPRENE', 'POLYMER', 'G10', 'FRN', 'TITANIUM', 'NYLON', 'DYNEEMA', 'HOLOSPORT', 'THINSULATE', 'POLARTEC', 'SOFTSHELL', 'FLEECE']);
 function wrongBrands(L, lead) {
   const out = [];
   for (const { site, products, categories } of L) {
@@ -395,4 +395,231 @@ function view() {
 
 function reset() { memo = null; }
 
-module.exports = { inTitle, setSeed, HOUSE, resolve, coreKey, same, distinct, canon, alts, lookAlike, audit, decide, view, reset, sq, REL, SEED, KEY, wrongBrands };
+/**
+ * (8/12, Product Intelligence §3) Brand DISCOVERY over both catalogs: what the registry and the brand fields do not say
+ * yet — every finding with its relation and its proof. A name that looks like another is never proof; one product
+ * (or both sites of ONE product) is a provisional finding, ≥2 independent products a candidate; nothing here is
+ * «confirmed» — a person decides (POST /api/brands/decide) or fixes the field in WooCommerce. Pure reading.
+ * → { v, at, ms, counts, sections: [{ id, label, why, action, items: [{ name, names?, rel, status, n, proof: [], examples: [{ site, id, name }] }] }] }
+ */
+const DISC = {
+  unknown: ['Άγνωστες μάρκες', 'Λέξη στη θέση της μάρκας (μετά το είδος) σε προϊόντα χωρίς μάρκα, που δεν είναι μάρκα κανενός άλλου προϊόντος ούτε του μητρώου.', 'Αν είναι μάρκα: συμπλήρωσε το πεδίο μάρκας στο WooCommerce.'],
+  byModel: ['Χωρίς μάρκα — το μοντέλο είναι γνωστής μάρκας', 'Ο τίτλος γράφει όνομα μοντέλου που αλλού γράφεται μόνο σε προϊόντα μίας μάρκας.', 'Έλεγξε αν είναι το ίδιο μοντέλο και συμπλήρωσε τη μάρκα.'],
+  titleOnly: ['Μάρκα μόνο στον τίτλο (κενό πεδίο)', 'Ο τίτλος γράφει γνωστή μάρκα, το πεδίο μάρκας του site είναι κενό.', 'Συμπλήρωσε το πεδίο μάρκας στο WooCommerce (το φίλτρο μαρκών και το Google το διαβάζουν από εκεί).'],
+  compat: ['Μάρκα μετά το «ΓΙΑ» — συμβατότητα, όχι μάρκα', 'Η μόνη μάρκα του τίτλου είναι αυτή που το προϊόν ΤΑΙΡΙΑΖΕΙ (θήκη ΓΙΑ GLOCK): δεν είναι η μάρκα του.', 'Μην τη βάλεις στο πεδίο μάρκας· η πραγματική μάρκα είναι άγνωστη.'],
+  wrong: ['Λάθος μάρκα στο πεδίο', 'Ο τίτλος γράφει άλλη μάρκα ΚΑΙ μία ακόμη ανεξάρτητη ένδειξη συμφωνεί (κατηγορία, ίδιο μοντέλο, μητρώο).', 'Διορθώσεις → μάρκα, ή διόρθωση στο WooCommerce.'],
+  maker: ['Κατασκευαστής / διανομέας στη θέση της μάρκας', 'Στο πεδίο μάρκας είναι η εταιρεία που φτιάχνει ή φέρνει το προϊόν, όχι η μάρκα του.', 'Βάλε στο πεδίο τη μάρκα που γράφει ο τίτλος.'],
+  notBrand: ['Υλικό / χαρακτηριστικό στο πεδίο μάρκας', 'CORDURA, MOLLE, POLARTEC, WATERPROOF… περιγράφουν υλικό ή χαρακτηριστικό· δεν είναι ποτέ μάρκα.', 'Άδειασε ή διόρθωσε το πεδίο μάρκας.'],
+  spelling: ['Ίδια μάρκα με άλλη γραφή (για απόφαση)', 'Ονόματα που μοιάζουν (γράμμα, ήχος, αρχικά) ή που γράφουν οι τίτλοι των ίδιων προϊόντων. Η ομοιότητα μόνη της δεν είναι απόδειξη.', '«Ίδια μάρκα» ή «Διαφορετικές».'],
+  lines: ['Σειρές / υπο-μάρκες', 'Μάρκα που ξεκινά με άλλη μάρκα, ή λέξη που γράφουν πολλά μοντέλα μίας μάρκας πριν από το όνομά τους.', '«Σειρά της μάρκας» ή «Διαφορετικές».'],
+  homonym: ['Παρόμοια ονόματα — πιθανώς διαφορετικές εταιρείες', 'Ονόματα που μοιάζουν αλλά τα προϊόντα τους δεν έχουν κανένα κοινό είδος.', '«Διαφορετικές» (δεν ξαναπροτείνεται) ή «Ίδια μάρκα».'],
+};
+// the words of a company's long name (CHIAPPA FIREARMS, WERTHEIM SAFES, KRISS USA): not a line of the brand
+const CORP = /^(TACTICAL|GEAR|ARMS|ARMORY|OUTDOORS?|KNIVES|KNIFE|OPTICS|INC|LTD|GMBH|SPA|SRL|CO|USA|ITALY|GERMANY|SWISS|GROUP|INTERNATIONAL|INDUSTRIES|DEFEN[CS]E|EQUIPMENT|SAFES?|HOLSTERS?|FIREARMS|AIRGUNS|SPORTS?|PRODUCTS?|PRODUKT|COMPANY|CORP|MANUFACTURING|ACTIVE|WEAR|SAFETY|CASES?)$/;
+let discMemo = null;
+function discover(o) {
+  o = o || {};
+  const t0 = Date.now();
+  const catalog = require('./catalog');
+  const I = require('./identity');
+  let v = '';
+  if (!o.lists) { try { v = catalog.bothVer() + '|' + store.ver(KEY) + '|' + store.ver('suppliers'); } catch (_) { v = ''; } if (discMemo && v && discMemo.v === v) return discMemo.r; }
+  const lists = o.lists || catalog.SITES.map((site) => { const c = catalog.load(site); return { site, products: c.products, categories: c.categories }; });
+  const L = I.lexicon(o.lists ? lists : undefined);
+  const W = I.words;
+  const S = Object.fromEntries(Object.keys(DISC).map((k) => [k, new Map()]));
+  const ex = (site, p) => ({ site, id: p.id, name: p.name });
+  const add = (sec, key, init, site, p, model) => {
+    const m = S[sec];
+    const x = m.get(key) || m.set(key, Object.assign({ n: 0, examples: [], models: new Set(), sites: new Set(), proof: [] }, init)).get(key);
+    x.n++; x.sites.add(site); if (model !== undefined) x.models.add(model); if (x.examples.length < 8) x.examples.push(ex(site, p));
+    return x;
+  };
+  // the display name of a brand key, the kinds (first Greek word) of each brand's products, the suppliers
+  const display = new Map(), kindsOf = new Map(), catNames = new Set();
+  const KN = () => require('./kinds');
+  const kindOfTitle = (t) => (W(t).find((w) => /^[Α-Ω]{3,}$/.test(w)) || '');
+  for (const { products, categories } of lists) {
+    for (const c of categories || []) catNames.add(sq(c.name));
+    for (const p of products) {
+      if (p.type === 'variation' || !p.brand || p.brandSource === 'title') continue;
+      const k = coreKey(p.brand);
+      if (!display.has(k)) display.set(k, U.collapse(U.decodeEntities(p.brand)).toUpperCase());
+      const kk = kindOfTitle(p.name); if (!kk) continue;
+      for (const kx of new Set([sq(p.brand), k])) { const m = kindsOf.get(kx) || kindsOf.set(kx, new Map()).get(kx); m.set(kk, (m.get(kk) || 0) + 1); }
+    }
+  }
+  const fieldSq = new Map([...display.values()].map((nm) => [sq(nm), nm]));
+  const suppliers = (() => { try { return store.read('suppliers', []) || []; } catch (_) { return []; } })();
+  const supByName = new Map(suppliers.filter((s) => s && s.name).map((s) => [sq(s.name), s]));
+  const supBrand = new Map(); for (const s of suppliers) for (const b of (s && s.brands) || []) if (b) supBrand.set(sq(b), s.name);
+  // the model words of a title after position i: what tells products apart (colours, sizes, numbers out)
+  const stemAfter = (ws, i) => ws.slice(i + 1).filter((w) => !L.isCol(w) && !/^\d+([.,]\d+)?$/.test(w) && !/^(XXS|XS|S|M|L|XL|XXL|XXXL|\dXL)$/.test(w)).slice(0, 2).join(' ');
+  for (const { site, products } of lists) for (const p of products) {
+    if (p.type === 'variation') continue;
+    const ws = W(p.name);
+    // 1. a brand only in the title (the catalog filled it from the title) — or only after «ΓΙΑ» (what it fits)
+    if (p.brand && p.brandSource === 'title') {
+      const br = I.brandOf(p);
+      const nm = U.collapse(String(p.brand)).toUpperCase();
+      if ((br.compat || []).some((c) => coreKey(c) === coreKey(nm))) add('compat', sq(nm), { name: nm, rel: 'compat' }, site, p);
+      else add('titleOnly', sq(nm), { name: nm, rel: 'brand' }, site, p);
+      continue;
+    }
+    if (p.brand) {
+      // 2. what is in the field is not a brand at all, or is the maker / distributor
+      const fk = sq(p.brand), nm = U.collapse(U.decodeEntities(p.brand)).toUpperCase();
+      if (HOUSE.test(fk)) continue;
+      const one = W(p.brand);
+      const role = one.length === 1 ? I.roleOf(L, one[0]) : '';
+      if (MATERIALS.has(fk) || MATERIALS.has(nm) || role === 'material' || role === 'feature' || role === 'kindword') {
+        const x = add('notBrand', fk, { name: nm, rel: role || 'material' }, site, p);
+        if (!x.proof.length) x.proof.push(role === 'material' || MATERIALS.has(fk) || MATERIALS.has(nm) ? `«${nm}» είναι υλικό / πρότυπο, γράφεται σε προϊόντα πολλών κατασκευαστών` : (I.roleWhy(L, one[0], role) || `«${nm}» είναι γενική λέξη`));
+        continue;
+      }
+      const r = resolve(p.brand);
+      if (r && ['manufacturer', 'distributor'].includes(r.rel)) { const x = add('maker', fk, { name: nm, rel: r.rel, to: r.canon }, site, p); if (!x.proof.length) x.proof.push(`μητρώο: ${nm} = ${REL[r.rel].toLowerCase()} της ${r.canon}`); continue; }
+      const sp = supByName.get(fk);
+      if (sp && !(sp.brands || []).some((b) => sq(b) === fk) && (sp.brands || []).length) { const x = add('maker', fk, { name: nm, rel: 'distributor', to: (sp.brands || []).join(', ') }, site, p); if (!x.proof.length) x.proof.push(`«${nm}» είναι αντιπρόσωπος στη λίστα Αντιπροσώπων (φέρνει: ${(sp.brands || []).slice(0, 6).join(', ')})`); }
+      continue;
+    }
+    // 3. no brand at all: the Latin word where the brand stands (after the Greek kind), not after «ΓΙΑ»
+    const at = ws.findIndex((w) => !/^[Α-Ω]+$/.test(w));
+    if (at < 0) continue;
+    if (at > 0 && /^(ΓΙΑ|FOR|GIA)$/.test(ws[at - 1])) continue;
+    const w = ws[at];
+    if (w.length < 3 || /\d/.test(w) || !/^[A-Z][A-Z&'-]*$/.test(w)) continue;
+    const role = I.roleOf(L, w);
+    const e = L.tok.get(w);
+    if (role === 'brand' || role === 'brandpart') continue; // (a brand already: the catalog fills it, or the title says it whole)
+    if (role || resolve(w)) continue;
+    // (a known brand further on in the title — ΜΠΛΟΥΖΑ QUICKDRY MIL-TEC: the brand is that one, not this word)
+    const gia = ws.findIndex((x) => /^(ΓΙΑ|FOR|GIA)$/.test(x));
+    if (ws.some((x, i) => i > at && (gia < 0 || i < gia) && /^[A-Z][A-Z0-9&.-]+$/.test(x) && I.roleOf(L, x) === 'brand')) continue;
+    // (ALPINPRO, WITHARMOUR: a brand of the field written without its space — the brand, only in the title)
+    if (fieldSq.has(sq(w))) { const nm = fieldSq.get(sq(w)); add('titleOnly', sq(nm), { name: nm, rel: 'brand' }, site, p); continue; }
+    const kind = kindOfTitle(p.name);
+    if (e && [...e.brands].some((bk) => HOUSE.test(bk))) continue; // (HELLENIC FIRE SERVICE: the shop's own patches)
+    if (e && e.brands.size === 1) {
+      // written elsewhere only by ONE brand's products (GRAMMOS → PENTAGON): its model, probably — when that brand makes
+      // this kind of thing too (FENIX: a COMETA airgun, and a torch maker of its own)
+      const bk = [...e.brands][0];
+      const kb = kindsOf.get(bk) || new Map();
+      const sameKind = !!kind && [...kb.keys()].some((k) => k === kind || KN().sameStem(k, kind));
+      if (!HOUSE.test(bk) && sameKind) {
+        const x = add('byModel', w + '|' + bk, { name: w, rel: 'model-of', to: display.get(bk) || bk }, site, p);
+        if (!x.proof.length) x.proof.push(`«${w}» γράφεται σε ${Math.max(1, e.n - 1)} άλλα προϊόντα, όλα μάρκας ${display.get(bk) || bk}, που φτιάχνει και «${kind}»`, 'το όνομα μόνο του δεν αποδεικνύει ίδιο προϊόν — έλεγχος');
+        continue;
+      }
+    } else if (e && e.brands.size >= 2) continue; // (written by several brands' products: a common word, not who makes it)
+    const x = add('unknown', w, { name: w, rel: 'brand?', next: new Map(), models2: new Set() }, site, p, stemAfter(ws, at));
+    const nx = ws[at + 1] || '';
+    if (nx) x.next.set(nx, (x.next.get(nx) || 0) + 1);
+    x.models2.add(stemAfter(ws, at + 1));
+    if (e && e.brands.size === 1 && !x.other) x.other = display.get([...e.brands][0]) || '';
+  }
+  // the registry's view of the names: groups that look alike (spelling / extension), wrong fields
+  let A = { groups: [], wrong: [] };
+  try { A = audit(o.lists ? lists : undefined); } catch (_) { A = { groups: [], wrong: [] }; }
+  for (const w of A.wrong) {
+    const sec = w.kind === 'maker' ? 'maker' : 'wrong';
+    const key = sq(w.filed) + '>' + sq(w.said);
+    const x = add(sec, key, { name: `${U.collapse(String(w.filed)).toUpperCase()} → ${w.said}`, rel: sec === 'maker' ? 'manufacturer' : 'wrong', from: w.filed, to: w.said, conf: w.conf }, w.site, { id: w.id, name: w.name });
+    for (const pr of w.proofs) if (x.proof.length < 4 && !x.proof.includes(pr)) x.proof.push(pr);
+  }
+  const grouped = new Set();
+  for (const g of A.groups) {
+    if (g.status === 'verified' || g.status === 'merged' || g.status === 'distinct') { for (let i = 0; i < g.names.length; i++) for (let j = i + 1; j < g.names.length; j++) grouped.add([sq(g.names[i].name), sq(g.names[j].name)].sort().join('|')); continue; }
+    const ns = g.names.filter((n) => n.field > 0 || n.title > 0);
+    // (the kinds each name's products are: no kind in common → maybe two companies with similar names)
+    const ks = g.names.map((n) => kindsOf.get(sq(n.name)) || new Map());
+    const big = ks.filter((m) => [...m.values()].reduce((a, b) => a + b, 0) >= 2);
+    let common = false;
+    for (let i = 0; i < ks.length && !common; i++) for (let j = i + 1; j < ks.length && !common; j++) for (const k of ks[i].keys()) if ([...ks[j].keys()].some((k2) => k2 === k || KN().sameStem(k, k2))) { common = true; break; }
+    // (the titles of one name's products write the other name: the same company, whatever the kinds)
+    const titled = g.evidence.some((e) => /οι τίτλοι \d+ από/.test(e));
+    for (let i = 0; i < g.names.length; i++) for (let j = i + 1; j < g.names.length; j++) grouped.add([sq(g.names[i].name), sq(g.names[j].name)].sort().join('|'));
+    const top = (m) => [...m].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => `${k} ${n}`).join(', ');
+    if (!common && !titled && big.length >= 2) {
+      S.homonym.set(g.key, { name: ns.map((n) => n.name).join(' / '), names: g.names.map((n) => n.name), rel: 'distinct?', status: 'candidate', n: g.names.reduce((a, n) => a + n.field, 0), examples: [], sites: new Set(), models: new Set(),
+        proof: g.evidence.slice(0, 2).concat(g.names.map((n, i) => `${n.name}: ${top(ks[i]) || '—'}`)).concat(['κανένα κοινό είδος προϊόντος']) });
+      continue;
+    }
+    // (WERTHEIM SAFES / WERTHEIM, CHIAPPA FIREARMS / CHIAPPA: the company's long name — the same brand; DIADORA UTILITY: a line)
+    let sec = 'spelling', rel = 'misspelling?';
+    if (g.likeness === 'extension' && g.names.length === 2) {
+      const [a, b] = g.names.map((n) => W(n.name)).sort((x, y) => y.length - x.length);
+      const rest = b.every((x, i) => a[i] === x) ? a.slice(b.length) : [];
+      if (rest.length && rest.every((x) => CORP.test(x))) rel = 'alias?'; else { sec = 'lines'; rel = 'line?'; }
+    }
+    S[sec].set(g.key, { name: g.names.map((n) => n.name).join(' / '), names: g.names.map((n) => n.name), canon: g.canon, rel, status: 'candidate',
+      n: g.products || g.names.reduce((a, n) => a + n.field, 0), examples: [], sites: new Set(), models: new Set(), proof: g.evidence.slice(0, 3).concat(g.names.map((n) => `${n.name}: πεδίο ${n.field} · τίτλοι ${n.title}${n.cat ? ' · κατηγορίες ' + n.cat : ''}`)) });
+  }
+  // a brand field that starts with another brand field (ALPIN PRO / ALPIN) and no group or decision has them yet
+  const fields = [...display.entries()];
+  const byFirst = new Map();
+  for (const [k, nm] of fields) { const t = W(nm); if (t.length) (byFirst.get(t[0]) || byFirst.set(t[0], []).get(t[0])).push({ k, nm, t }); }
+  for (const list of byFirst.values()) for (const a of list) for (const b of list) {
+    if (a.t.length >= b.t.length || !b.t.every((x, i) => a.t[i] === x)) continue;
+    const pair = [sq(a.nm), sq(b.nm)].sort().join('|');
+    if (grouped.has(pair) || same(a.nm, b.nm) || distinct(a.nm, b.nm)) continue;
+    const rest = a.t.slice(b.t.length);
+    if (rest.every((x) => CORP.test(x))) continue; // (the company's long name: spelling, not a line — the audit groups handle it)
+    grouped.add(pair);
+    const ka = kindsOf.get(sq(a.nm)) || new Map(), kb = kindsOf.get(sq(b.nm)) || new Map();
+    const na = [...ka.values()].reduce((x, y) => x + y, 0), nb = [...kb.values()].reduce((x, y) => x + y, 0);
+    S.lines.set(pair, { name: `${a.nm} ⊂ ${b.nm}`, names: [a.nm, b.nm], canon: b.nm, rel: 'line?', status: na >= 2 ? 'candidate' : 'provisional', n: na, examples: [], sites: new Set(), models: new Set(),
+      proof: [`η μάρκα «${a.nm}» (${na} προϊόντα) ξεκινά με τη μάρκα «${b.nm}» (${nb} προϊόντα)`, `μένει «${rest.join(' ')}»: σειρά της ${b.nm}, ή άλλη εταιρεία — ένα όνομα που μοιάζει δεν το αποδεικνύει`] });
+  }
+  // a word that many models of ONE brand write before their own name (a line inside the brand) — internal, provisional
+  const ln = [];
+  for (const [bk, m] of L.lines) for (const [w, s] of m) {
+    if (s.n < 6 || s.next.size < 4 || I.FINISH.test(w) || sq(w) === bk || sq(w) === sq(display.get(bk) || '')) continue;
+    const role = I.roleOf(L, w);
+    if (role && role !== 'common') continue;
+    if (L.tok.get(w) && L.tok.get(w).brands.size > 1) continue;
+    if (resolve(w) && resolve(w).rel === 'line') continue;
+    ln.push({ bk, w, s });
+  }
+  ln.sort((a, b) => b.s.n - a.s.n);
+  const perBrand = new Map();
+  for (const { bk, w, s } of ln) {
+    if ((perBrand.get(bk) || 0) >= 3) continue;
+    perBrand.set(bk, (perBrand.get(bk) || 0) + 1);
+    const bn = display.get(bk) || bk;
+    S.lines.set(bk + '/' + w, { name: `${bn} ${w}`, names: [], brand: bn, line: w, rel: 'line?', status: 'provisional', n: s.n, examples: [], sites: new Set(), models: new Set(),
+      proof: [`${s.n} προϊόντα ${bn} γράφουν «${w}» πριν από ${s.next.size}${s.next.size >= 30 ? '+' : ''} διαφορετικά ονόματα (${[...s.next].slice(0, 4).join(', ')})`, 'εύρημα από τους δικούς μας τίτλους μόνο: σειρά, όχι επιβεβαιωμένη'] });
+  }
+  // status by independent products; the proofs of the unknown ones
+  for (const [k, x] of [...S.unknown]) {
+    // (DIRTY BIRD, GROUND STRIKE: the next word follows it every time → a name of two words)
+    const top = [...x.next].sort((a, b) => b[1] - a[1])[0];
+    if (top && x.n >= 2 && top[1] >= x.n * 0.8 && /^[A-Z][A-Z&'-]{1,}$/.test(top[0]) && !I.roleOf(L, top[0])) { x.name = x.name + ' ' + top[0]; x.models = x.models2; }
+    if (x.other) x.proof.push(`το «${k}» γράφεται και σε προϊόντα ${x.other} άλλου είδους — το όνομα μόνο του δεν δείχνει ποια εταιρεία είναι`);
+    const indep = x.models.size;
+    x.status = indep >= 2 ? 'candidate' : 'provisional';
+    x.proof.push(`${x.n} ${x.n === 1 ? 'προϊόν' : 'προϊόντα'} χωρίς μάρκα το γράφουν μετά το είδος${indep >= 2 ? ` (${indep} διαφορετικά μοντέλα)` : x.n > 1 ? ' (ίδιο μοντέλο: μετρά ως ένα)' : ''}`);
+    if (x.sites.size > 1) x.proof.push('και στα δύο sites (ίδια επιχείρηση: δεν είναι δεύτερη πηγή)');
+    if (catNames.has(k)) x.proof.push(`υπάρχει κατηγορία με το όνομα «${x.name}»`);
+    if (supBrand.has(k)) { x.proof.push(`ο αντιπρόσωπος ${supBrand.get(k)} τη δηλώνει ως μάρκα του`); x.status = 'candidate'; }
+    x.proof.push('καμία εξωτερική πηγή ακόμη — υπόθεση, όχι επιβεβαίωση');
+  }
+  for (const sec of ['byModel', 'titleOnly', 'compat', 'notBrand', 'maker', 'wrong']) for (const x of S[sec].values()) {
+    if (!x.status) x.status = x.n >= 2 ? 'candidate' : 'provisional';
+    if (sec === 'titleOnly' && !x.proof.length) x.proof.push(`${x.n} ${x.n === 1 ? 'προϊόν' : 'προϊόντα'}: ο τίτλος γράφει ${x.name}, το πεδίο μάρκας είναι κενό`);
+    if (sec === 'compat' && !x.proof.length) x.proof.push(`${x.n} ${x.n === 1 ? 'προϊόν' : 'προϊόντα'}: «ΓΙΑ ${x.name}» — τι ταιριάζει, όχι ποιος το φτιάχνει`);
+  }
+  const STL = { candidate: 'Υποψήφιο', provisional: 'Προσωρινό (μία ένδειξη)' };
+  const sections = Object.entries(DISC).map(([id, [label, why, action]]) => {
+    const items = [...S[id].values()].map((x) => ({ name: x.name, names: x.names || [x.name], canon: x.canon || '', from: x.from || '', to: x.to || '', brand: x.brand || '', line: x.line || '', rel: x.rel, status: x.status, statusLabel: STL[x.status] || x.status,
+      n: x.n, sites: [...(x.sites || [])], proof: x.proof, examples: x.examples || [] }))
+      .filter((x) => id !== 'unknown' || x.status === 'candidate' || x.n >= 1)
+      .sort((a, b) => (a.status === 'candidate' ? 0 : 1) - (b.status === 'candidate' ? 0 : 1) || b.n - a.n);
+    return { id, label, why, action, n: items.length, products: items.reduce((a, x) => a + (x.n || 0), 0), items: items.slice(0, o.limit || 150) };
+  });
+  const r = { v, at: U.nowIso(), ms: Date.now() - t0, counts: Object.fromEntries(sections.map((s) => [s.id, s.n])), sections };
+  if (v) discMemo = { v, r };
+  return r;
+}
+
+module.exports = { inTitle, setSeed, HOUSE, resolve, coreKey, same, distinct, canon, alts, lookAlike, audit, decide, view, reset, sq, REL, SEED, KEY, wrongBrands, MATERIALS, discover, DISC };

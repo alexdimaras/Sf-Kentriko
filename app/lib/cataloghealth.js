@@ -33,9 +33,19 @@ const METRICS = [
   ['twin-diff', 'Ίδιο προϊόν στα δύο sites με διαφορές (μάρκα / κωδικός / EAN / τίτλος)', 'sites'],
   ['recheck', 'Εγκρίσεις που θέλουν νέα ματιά (αντίφαση / νεότερο εύρημα / παλιός κανόνας)', 'decisions'],
   ['not-ready', 'Εγκεκριμένα που δεν περνούν τον τελικό έλεγχο', 'export'],
+  // (8/12 Product Intelligence) what the program understood of each product (lib/identity.understand), the brands it
+  // discovered (brands.discover) and the subcategories the products wait for (catstructure.newCategories)
+  ['pi-poor', 'Δεν κατανοήθηκαν: δεν φαίνεται τι είναι, ποιας μάρκας ή ποιο μοντέλο', 'understand'],
+  ['pi-brand-unknown', 'Άγνωστη μάρκα (κενό πεδίο, καμία ένδειξη)', 'understand'],
+  ['pi-brand-suspect', 'Πιθανώς λάθος μάρκα (τίτλος / πεδίο / άλλο site διαφωνούν)', 'understand'],
+  ['pi-conflict', 'Αντιφάσεις στα στοιχεία (χρώμα, μέγεθος, κωδικός, μάρκα)', 'understand'],
+  ['pi-desc-vague', 'Κακή ή αόριστη περιγραφή (χωρίς χαρακτηριστικά)', 'understand'],
+  ['pi-spec-missing', 'Λείπουν τεχνικά χαρακτηριστικά που γράφουν τα ίδια προϊόντα', 'understand'],
+  ['pi-brand-find', 'Ευρήματα μαρκών για απόφαση (άγνωστες, γραφές, σειρές, κατασκευαστές)', 'understand'],
+  ['cat-new', 'Υποψήφιες νέες υποκατηγορίες (≥2 προϊόντα)', 'cats'],
 ];
 const LABEL = Object.fromEntries(METRICS.map(([id, l]) => [id, l]));
-const AREA = { brands: 'Μάρκες', cats: 'Κατηγορίες', identity: 'Ταυτότητα', variants: 'Παραλλαγές', photos: 'Φωτογραφίες', content: 'Περιεχόμενο', sites: 'Δύο sites', decisions: 'Εγκρίσεις', export: 'Εξαγωγή' };
+const AREA = { understand: 'Κατανόηση προϊόντων', brands: 'Μάρκες', cats: 'Κατηγορίες', identity: 'Ταυτότητα', variants: 'Παραλλαγές', photos: 'Φωτογραφίες', content: 'Περιεχόμενο', sites: 'Δύο sites', decisions: 'Εγκρίσεις', export: 'Εξαγωγή' };
 
 /** One measurement → { at, total, read: { sf, st }, metrics: { id: { n, items: [{ site, id, name, text }] } } } */
 function measure() {
@@ -148,9 +158,77 @@ function measure() {
   return { at: U.nowIso(), total, read, metrics: m };
 }
 
+/**
+ * (8/12) The understanding of every product — a generator (it pauses: the screens keep answering) that fills the
+ * «Κατανόηση» figures of a measurement. Nothing is searched, nothing is changed; the AI is not asked.
+ */
+function* understandGen(r) {
+  const catalog = require('./catalog');
+  const I = require('./identity');
+  const m = r.metrics;
+  const put = (id, site, p, text) => { const x = m[id]; if (!x) return; x.n++; if (x.items.length < 400) x.items.push({ site, id: p.id, name: p.name || ('#' + p.id), text: text || '' }); };
+  let L = null;
+  try { L = I.lexicon(); } catch (e) { m['pi-poor'].error = e.message; return; }
+  yield;
+  for (const site of catalog.SITES) {
+    if (!r.read[site]) continue;
+    let K = null;
+    try { K = I.kindReader(site); I.specStats(site, { build: true }); } catch (e) { m['pi-poor'].error = e.message; continue; }
+    yield;
+    let i = 0;
+    for (const p of catalog.load(site).products) {
+      if (p.type === 'variation') continue;
+      let u;
+      try { u = I.understand(p, site, { lexicon: L, kinds: K, cats: false }); } catch (e) { m['pi-poor'].error = e.message; continue; }
+      const F = (f) => u.fields.find((x) => x.field === f) || {};
+      if (u.level === 'poor') put('pi-poor', site, p, u.missing.map((x) => x.text).join(' '));
+      if (!F('brand').value) put('pi-brand-unknown', site, p, (u.missing.find((x) => x.field === 'brand') || {}).why || '');
+      else if (F('brand').status === 'conflict') put('pi-brand-suspect', site, p, (u.conflicts.find((c) => c.field === 'brand') || {}).text || F('brand').how);
+      if (u.conflicts.length) put('pi-conflict', site, p, u.conflicts.map((c) => c.text).join(' · '));
+      if (u.description && ['vague', 'short', 'none'].includes(u.description.level)) put('pi-desc-vague', site, p, u.description.text);
+      if ((u.specGap || []).length) put('pi-spec-missing', site, p, 'Λείπουν: ' + u.specGap.slice(0, 5).map((w) => `${w.label} (${w.pct}%)`).join(', '));
+      if (++i % 100 === 0) yield;
+    }
+  }
+  // the brands found, as findings (one line each: its first product opens)
+  try {
+    const D = require('./brands').discover();
+    yield;
+    for (const sec of D.sections) for (const x of sec.items) {
+      if (['titleOnly', 'compat'].includes(sec.id)) continue; // (counted per product above / a note, not a decision)
+      if (x.status !== 'candidate') continue;
+      const e = x.examples[0] || {};
+      put('pi-brand-find', e.site || 'sf', { id: e.id || 0, name: `${sec.label}: ${x.name}` }, `${x.n} προϊόντα · ${x.proof.slice(0, 2).join(' · ')}`);
+    }
+  } catch (e) { m['pi-brand-find'].error = e.message; }
+  // the subcategories the products wait for (≥2 products; one product = a provisional idea, not counted)
+  try {
+    const CS = require('./catstructure');
+    for (const site of catalog.SITES) {
+      if (!r.read[site]) continue;
+      for (const x of CS.newCategories(site)) {
+        if (x.certainty && x.certainty.provisional) continue;
+        const q = (x.products || [])[0] || {};
+        put('cat-new', site, { id: q.id || 0, name: `«${x.path}» (${x.n} προϊόντα)` }, `${x.certainty ? x.certainty.label + ' · ' : ''}${x.why}`);
+      }
+      yield;
+    }
+  } catch (e) { m['cat-new'].error = e.message; }
+}
+/** A measurement with the understanding, in slices (the job of «Νέα μέτρηση»). */
+async function runFull() {
+  const r = measure();
+  await require('./bg').drain(understandGen(r));
+  return save(r);
+}
+
 /** A measurement, kept (numbers only in the history; the lists of the last one only). */
 function run() {
   const r = measure();
+  require('./bg').drainSync(understandGen(r));
+  return save(r);
+}
+function save(r) {
   // (30/11 §6) the trust of the whole catalog and the person's grouped tasks, measured in the same pass
   try { store.write('catalog-trust', Object.assign({ measured: true }, require('./evidence').catalogView())); } catch (e) { console.error('catalog trust:', e.message); }
   const nums = Object.fromEntries(Object.entries(r.metrics).map(([id, x]) => [id, x.error ? null : x.n]));
@@ -171,7 +249,30 @@ function view() {
     const trend = n == null ? 'unknown' : before == null || !prev ? 'none' : n < before ? 'better' : n > before ? 'worse' : 'same';
     return { id, label, area, n, pct, before: before == null ? null : before, trend, error: d.last && d.last.metrics[id] && d.last.metrics[id].error ? d.last.metrics[id].error : '' };
   });
-  return { measured: true, at: cur.at, prevAt: prev ? prev.at : null, total: cur.total, read: cur.read, metrics, areas: AREA, history: h.slice(-20).map((x) => ({ at: x.at, total: x.total, nums: x.nums })) };
+  return { measured: true, at: cur.at, prevAt: prev ? prev.at : null, total: cur.total, read: cur.read, metrics, areas: AREA, priority: priority(metrics), history: h.slice(-20).map((x) => ({ at: x.at, total: x.total, nums: x.nums })) };
+}
+/**
+ * (8/12 §6) «Τι να κάνω πρώτα»: the figures in the order a person should take them — what is WRONG first (a wrong
+ * brand, contradictions, another brand's category), then what is unknown, then what is missing — each with why and
+ * where it is done. Only figures above zero.
+ */
+const PRIORITY = [
+  ['brand-wrong', 'Η μάρκα στο site είναι λάθος: το Google και τα φίλτρα δείχνουν άλλη εταιρεία.', 'Διορθώσεις → Μάρκα'],
+  ['pi-brand-suspect', 'Τίτλος, πεδίο ή το άλλο site λένε άλλη μάρκα: κάποιο από τα δύο είναι λάθος.', 'Άνοιξε το προϊόν → Κατανόηση'],
+  ['cat-wrong-brand', 'Σε κατηγορία άλλης μάρκας: ο πελάτης το βρίσκει στο λάθος σημείο.', 'Διορθώσεις → Κατηγορίες'],
+  ['pi-conflict', 'Δύο στοιχεία λένε άλλο πράγμα: το πρόγραμμα δεν διαλέγει μόνο του.', 'Άνοιξε το προϊόν → Κατανόηση'],
+  ['pi-poor', 'Δεν φαίνεται τι είναι: ούτε η έρευνα ούτε οι κατηγορίες δουλεύουν σωστά.', 'Τίτλος: ΕΙΔΟΣ ΜΑΡΚΑ ΜΟΝΤΕΛΟ'],
+  ['pi-brand-find', 'Μάρκες που ανακαλύφθηκαν ή γράφονται αλλιώς: μία απόφαση διορθώνει πολλά προϊόντα.', 'Ανακάλυψη μαρκών (παρακάτω)'],
+  ['pi-brand-unknown', 'Χωρίς μάρκα δεν γίνεται σωστή έρευνα τιμών ούτε κατηγορία μάρκας.', 'Έρευνα internet / πεδίο μάρκας'],
+  ['cat-parent', 'Μόνο σε γονική κατηγορία: χάνεται μέσα σε πολλά άλλα.', 'Διορθώσεις → Κατηγορίες'],
+  ['cat-new', 'Προϊόντα του ίδιου είδους χωρίς δική τους υποκατηγορία.', 'Νέες υποκατηγορίες (παρακάτω) → WooCommerce'],
+  ['cat-add', 'Λείπει κατηγορία που έχουν τα ίδια προϊόντα.', 'Διορθώσεις → Κατηγορίες'],
+  ['pi-desc-vague', 'Περιγραφή χωρίς χαρακτηριστικά: ο πελάτης δεν ξέρει τι αγοράζει.', 'Διορθώσεις → Περιγραφή'],
+  ['pi-spec-missing', 'Λείπουν τεχνικά που γράφουν τα ίδια προϊόντα.', 'Περιγραφή'],
+];
+function priority(metrics) {
+  const by = new Map((metrics || []).map((x) => [x.id, x]));
+  return PRIORITY.map(([id, why, where], i) => ({ id, rank: i + 1, label: LABEL[id] || id, n: (by.get(id) || {}).n || 0, why, where })).filter((x) => x.n > 0);
 }
 /** The products behind a figure (of the last measurement). */
 function items(id, site) {
@@ -181,4 +282,4 @@ function items(id, site) {
   return { id, label: LABEL[id] || id, n: x.n, items: x.items.filter((i) => !site || i.site === site), shown: x.items.length };
 }
 
-module.exports = { measure, run, view, items, METRICS, KEY };
+module.exports = { measure, run, runFull, view, items, priority, METRICS, KEY };
