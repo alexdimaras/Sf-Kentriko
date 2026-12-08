@@ -361,8 +361,13 @@ function planOf(it, max) {
   const brand = U.collapse(U.decodeEntities(it.brand || it.brandGuess || brandOfTitle(title) || ''));
   const filed = !!(it.brand || it.brandGuess); // a brand only guessed from the title never goes before a code
   const withBrand = brand && !U.foldKey(title).includes(U.foldKey(brand)) ? brand + ' ' + title : title;
-  const f = market.features({ name: it.name, brand });
-  const keys = f.keys.filter((k) => /[A-Z0-9]/.test(k) && U.foldKey(k) !== U.foldKey(brand).replace(/[^A-Z0-9]/g, ''));
+  // (7/12) with our code: a shop's code written in the title (our SKU, 0479/SW/Civ) is set apart from the model words
+  // — the model is searched as the shops write it (brand + model), the code in the searches of the code
+  const f = market.features({ name: it.name, brand, sku: it.sku || '' });
+  // (7/12) a number with a decimal point stays as written: «COBRA 8.0», not «COBRA 80» (in quotes it found nothing)
+  const shown = new Map();
+  for (const t of market._id.tokensOf(title)) if (/^\d+[.,]\d+$/.test(t)) shown.set(t.replace(/[.,]/g, ''), t.replace(',', '.'));
+  const keys = f.keys.filter((k) => /[A-Z0-9]/.test(k) && U.foldKey(k) !== U.foldKey(brand).replace(/[^A-Z0-9]/g, '')).map((k) => shown.get(k) || k);
   // a code with a copy's date stamp is no code (Mora-1755379572): never searched
   const sku = U.junkSku(it.sku) ? '' : U.collapse(it.sku || '');
   const skuFlat = U.normSku(sku);
@@ -389,7 +394,7 @@ function planOf(it, max) {
   // the model in quotes, without colour or kind: the exact name of the model (finds the pages of all its shops)
   if (brand && model) add(first, `"${brand} ${model}"`, 'exact-model');
   // the model words without its codes («5.11 ALL HAZARDS AMMO MULE» of «… 56084»): the name the shops give it
-  const words = keys.filter((k) => !f.codes.some((c) => U.normSku(c) === U.normSku(k)) && !/^\d+$/.test(k));
+  const words = keys.filter((k) => !f.codes.some((c) => U.normSku(c) === U.normSku(k)) && !/^\d+(\.\d+)?$/.test(k));
   if (brand && words.length >= 2 && words.length < keys.length) add(alt, `"${brand} ${words.join(' ')}"`, 'model-words');
   // the Latin name of the title as written (WATERPROOF of «PORTWEST WATERPROOF PERFORMANCE SOCK» is kept), no colour
   const latinNc = latin.split(/\s+/).filter((w) => !market.coloursOf(w).size && !/^\(.*\)$/.test(w)).join(' ');
@@ -628,6 +633,73 @@ function imagesForVariant(pg, ourColours, ourSku) {
   return { images: named.slice(0, 6), how: named.length ? 'filename' : 'none' };
 }
 
+/** (8/12) The answer of market.score, as kept with a page (bounded). */
+function decisionOf(r) {
+  return { match: r.match || 'none', model: r.model || '', variant: r.variant || '', package: r.package || '', ...(r.size ? { size: r.size } : {}), why: String(r.why || '').slice(0, 200), ...(r.codeProof ? { codeProof: r.codeProof } : {}), ...(r.conflict ? { conflict: r.conflict } : {}) };
+}
+/**
+ * (8/12) Every variant of a page — colour, size, its code, its EAN — at most 30. The variant(s) the research took as
+ * ours (by our EAN, else by our whole code, else those of our colour the page view chose): ONE is marked `sel`; SEVERAL
+ * are each marked `cand` and none is chosen (the research never picks one of them by itself). Marked ones are never
+ * lost to the limit of 30.
+ */
+function pageVariantsOf(pg, view, byEan, byCode) {
+  const vs = (pg.variants || []).filter((v) => v && typeof v === 'object');
+  const all = vs.map((v) => ({ colour: String(v.color || '').slice(0, 40), size: String(v.size || '').slice(0, 20), sku: String(v.sku || '').slice(0, 60), ean: gtin(v.ean) || '' }));
+  const idx = (fn) => all.map((v, i) => (fn(v) ? i : -1)).filter((i) => i >= 0);
+  let hit = byEan ? idx((v) => v.ean === byEan) : [];
+  if (!hit.length && byCode) hit = idx((v) => U.normSku(v.sku) === byCode);
+  if (!hit.length && view && view.variant === 'ours' && view.pick) hit = view.pick.filter((i) => i >= 0 && i < all.length);
+  const on = new Set(hit), mark = hit.length === 1 ? 'sel' : 'cand';
+  const out = all.map((v, i) => (on.has(i) ? Object.assign(v, { [mark]: true }) : v)).filter((v) => v.colour || v.size || v.sku || v.ean);
+  if (out.length <= 30) return out;
+  const marked = out.filter((v) => v.sel || v.cand).slice(0, 30);
+  const keep = new Set(marked.concat(out.filter((v) => !(v.sel || v.cand)).slice(0, 30 - marked.length)));
+  return out.filter((v) => keep.has(v));
+}
+/**
+ * (8/12) One variant of their page against OUR title: another colour, another size — '' when nothing says so.
+ * (Our EAN / our whole code on a variant that is another colour or size: a contradiction, never «the same».)
+ */
+function variantClash(it, ourColours, v) {
+  const market = require('./market');
+  const vc = [...market.coloursOf(v.color || '')];
+  if (ourColours.size && vc.length && !vc.some((c) => sameColour(c, ourColours))) return `η παραλλαγή τους είναι άλλο χρώμα (${v.color}) από το δικό μας (${[...ourColours].join(' ')})`;
+  const cb = market.codeBase(it.sku || ''); // (our size: our title's, and the one our own code ends with — 74369-019-L)
+  const a = new Set([...market.titleSizes(it.name)].concat(cb && cb.size ? [cb.size] : [])), b = market.titleSizes(v.size || '');
+  if (a.size === 1 && b.size === 1 && ![...a].some((x) => b.has(x))) return `η παραλλαγή τους είναι άλλο μέγεθος (${v.size}) από το δικό μας (${[...a].join(' ')})`;
+  return '';
+}
+const SOURCE_LABEL = { ean: 'ίδιο EAN', 'variant-sku': 'κωδικός της παραλλαγής τους = ο δικός μας', code: 'ίδιος κωδικός', market: 'κανόνες ταυτότητας (market)', 'variant-select': 'η σελίδα δεν έχει τη δική μας παραλλαγή', colour: 'άλλο χρώμα στον τίτλο', version: 'λέξη έκδοσης μόνο στη μία πλευρά', ai: 'το AI (πιο προσεκτικά)', conflict: 'αντίφαση: ο ίδιος κωδικός / EAN με άλλη παραλλαγή' };
+/** (8/12) The decision of the WHOLE research for one page: category, model, variant, package, size, code proof, why, source. */
+function finalOf(x) {
+  const { match, chk, steps, ai } = x;
+  const src = steps[steps.length - 1];
+  const cat = match === 'exact' ? 'exact' : match === 'code' ? 'similar' : match === 'family' ? 'family' : chk.match === 'similar' ? 'similar' : 'none';
+  const proven = match === 'exact' && (src === 'ean' || src === 'variant-sku');
+  // ONE selected variant only — several candidates are never narrowed to one of them here
+  const sel = x.sel.length === 1 ? x.sel[0] : null, cands = x.cands || 0;
+  // (a conflict the matching or the research saw — same EAN / code with another variant or brand: never proven)
+  const conflict = x.conflict || '';
+  const proofSrc = src === 'conflict' ? steps[0] : src;
+  const codeProof = proofSrc === 'ean' && (match === 'exact' || src === 'conflict') ? { code: x.ourEan, kind: 'ean', from: x.codeFrom, where: sel ? 'EAN παραλλαγής' : 'EAN' }
+    : proofSrc === 'variant-sku' && (match === 'exact' || src === 'conflict') ? { code: x.ourSku || (sel ? sel.sku : ''), kind: x.codeFrom === 'maker' ? 'maker' : 'source', from: x.codeFrom, where: 'κωδικός παραλλαγής' }
+      : chk.codeProof || null;
+  return {
+    match: cat,
+    model: cat === 'exact' || cat === 'family' || match === 'code' ? 'same' : chk.model || 'unknown',
+    variant: conflict ? 'unknown' : proven ? (sel || !cands ? 'same' : 'unknown') : cat === 'family' ? 'different' : cat === 'exact' ? chk.variant || 'unknown' : chk.variant === 'different' ? 'different' : 'unknown',
+    package: chk.package || 'unknown',
+    size: conflict ? '' : proven ? (sel && sel.size ? 'same' : !cands && chk.size === 'same' ? 'same' : '') : cat === 'family' && chk.size === 'different' ? 'different' : chk.size || '',
+    ...(codeProof ? { codeProof } : {}),
+    // (a «same» proven by the EAN / the variant's code says THAT — not what the rules had said before it)
+    why: String(proven ? `${SOURCE_LABEL[src]}${sel ? ' (παραλλαγή ' + [sel.colour, sel.size].filter(Boolean).join(' ') + (sel.sku ? ', κωδικός ' + sel.sku : '') + ')' : cands ? ` (σε ${cands} παραλλαγές τους· καμία δεν επιλέγεται)` : ''}` : x.why || (src === 'ai' && ai ? 'το AI: ' + (ai.reason || ai.verdict) : '') || chk.why || '').slice(0, 200),
+    source: src, sourceLabel: SOURCE_LABEL[src] || src, steps: steps.slice(0, 6),
+    ...(conflict ? { conflict } : {}),
+    ...(sel ? { selected: { colour: sel.colour, size: sel.size, sku: sel.sku, ean: sel.ean } } : cands ? { candidates: cands } : {}),
+  };
+}
+
 /**
  * A page with sizes / colours seen for OUR product: the price, EAN, code and stock of our colour (never another
  * variant's). → { price, ean, sku, avail, priceKind: 'single' | 'from' | 'other-colour', variant: 'ours' | 'other' | 'unknown' }
@@ -658,7 +730,7 @@ function variantView(pg, ourColours, ourSku) {
   const ean = kind === 'other-colour' ? '' : eans.length === 1 && poolV.every((v) => gtin(v.ean) === eans[0]) ? eans[0] : !vs.some((v) => v.ean) && gtin(pg.ean) ? String(pg.ean).replace(/\D/g, '') : '';
   const skus = [...new Set(poolV.map((v) => String(v.sku || '').trim()).filter(Boolean))];
   const sku = kind === 'other-colour' ? '' : skus.length === 1 ? skus[0] : skus.length > 1 ? require('./extract').commonCode(skus) : '';
-  return { price, ean, sku, avail, priceKind: kind || (varies ? 'from' : 'single'), variant };
+  return { price, ean, sku, avail, priceKind: kind || (varies ? 'from' : 'single'), variant, pick: variant === 'ours' ? poolV.map((v) => vs.indexOf(v)) : [] };
 }
 
 /** The same code: whole, or a word of their title that is our code (never a part of a longer number). */
@@ -700,7 +772,7 @@ async function lookUp(it, io) {
   const time = { search: 0, shops: 0, pages: 0, ai: 0 };
   const ourColours = market.coloursOf(it.name);
   const ourEan = gtin(it.ean);
-  const our = { name: it.name, brand: it.brand, sku: it.sku || '', price: it.price, ean: it.ean || '' };
+  const our = { name: it.name, brand: it.brand, sku: it.sku || '', mpn: U.junkSku(it.mpn) ? '' : it.mpn || '', price: it.price, ean: it.ean || '' }; // (8/12 the maker's part number too: the same as «Γιατί;»)
   const ctx = { own: io.own, compHosts: io.compHosts, supplierHosts: io.supplierHosts, brand: it.brand || guessBrand(it.name) };
   const domains = new Map(); // host → class
   const reason = (k) => { sum.reasons[k] = (sum.reasons[k] || 0) + 1; };
@@ -844,7 +916,11 @@ async function lookUp(it, io) {
       sum.opened++;
       act({ k: 'open', u: String(pg0.url).slice(0, 200) });
       // (another product by what its page says: its shop's extra data is not asked for — one request less per such page)
-      const worth = (x) => !!x && (!!(ourEan && gtin(x.ean) === ourEan) || sameCodeOf(it, x) || market.score(our, { name: x.name || '', sku: x.sku || x.code || '', mpn: x.mpn || '', brand: x.brand || '', ean: x.ean || '' }).match !== 'none');
+      // (7/12) the maker's part number goes as a code of the MODEL (mpn), never as the shop's code (sku): «04.1000.0479»
+      // used to be «another code» next to ours; the description and the variants of the page go to the matching too
+      const codeFrom = domains.get(pg0.host) === 'maker' ? 'maker' : 'shop:' + pg0.host;
+      const candOf = (x, more) => Object.assign({ name: x.name || '', sku: x.sku || (!x.mpn ? x.code || '' : ''), mpn: x.mpn || '', brand: x.brand || '', desc: x.descText || '', variants: x.variants || [], codeFrom }, more || {});
+      const worth = (x) => !!x && (!!(ourEan && gtin(x.ean) === ourEan) || sameCodeOf(it, x) || market.score(our, candOf(x, { ean: x.ean || '' })).match !== 'none');
       try { pg = await io.page(pg0.url, { worth }); read++; sum.read++; sfind.count('page'); } catch (e) { sum.errors++; reason('error'); note(pg0, 'error', e.message || e, { code: String((e && (e.status || (e.cause && e.cause.code) || e.code)) || '').slice(0, 20) }); return; } // (1/12 audit: WHY a page failed — status / network code — so the failures can be told apart)
       if (!pg || !pg.name) { reason('no_data'); note(pg0, 'no_data', 'η σελίδα δεν έδωσε στοιχεία προϊόντος'); return; }
       if (pg.isProduct === false && !(Number(pg.price) > 0) && !pg.code && !pg.sku && !pg.ean) { reason('not_product'); note(pg0, 'not_product', 'δεν είναι σελίδα ενός προϊόντος', { title: String(pg.name).slice(0, 120) }); return; }
@@ -854,31 +930,53 @@ async function lookUp(it, io) {
       // the same product: the same EAN, the same code as ours, or the matching of the price research says «exact»
       const sameEan = !!(ourEan && (gtin(pg.ean) === ourEan || (pg.variants || []).some((v) => gtin(v.ean) === ourEan)));
       const sameCode = sameCodeOf(it, pg);
-      const chk = market.score(our, { name: pg.name, sku: pg.sku || pg.code || '', mpn: pg.mpn || '', brand: pg.brand || '', price: view.price, ean: view.ean || (pg.variants && pg.variants.length ? '' : pg.ean || '') });
+      const chk = market.score(our, candOf(pg, { price: view.price, ean: view.ean || (pg.variants && pg.variants.length ? '' : pg.ean || '') }));
+      // (8/12) the answer of market.score itself, kept before any later step (variant, colour, version, AI) changes chk
+      const rawMatch = decisionOf(chk);
       let match = '', how = '', why = '';
       // the WHOLE code of ours on one variant of their page, the brand not disagreeing: the maker's page of the model
       // («US Assault Pack SM» with the variant 14002001) is ours whatever its title says
       const ourFlat = U.normSku(it.sku || '');
-      const varCode = ourFlat.length >= 6 && (pg.variants || []).some((v) => U.normSku(v.sku || '') === ourFlat);
+      const pgVs = (pg.variants || []).filter((v) => v && typeof v === 'object');
+      const varCode = ourFlat.length >= 6 && pgVs.some((v) => U.normSku(v.sku || '') === ourFlat);
       const brandAgrees = !pg.brand || !(it.brand || guessBrand(it.name)) || U.foldKey(pg.brand).replace(/[^A-Z0-9]/g, '').includes(U.foldKey(it.brand || guessBrand(it.name)).replace(/[^A-Z0-9]/g, '').slice(0, 5));
-      if (sameEan) { match = 'exact'; how = 'ean'; }
+      // (8/12) the same EAN / our whole code on a variant proves the product only when nothing KNOWN says otherwise: the
+      // variant(s) carrying it are checked against our title (colour, size); the page itself (no such variant) by its title.
+      // Several variants carrying it: none is chosen — a contradiction in any of them is a conflict for a person.
+      const proofVs = sameEan ? pgVs.filter((v) => gtin(v.ean) === ourEan) : varCode && brandAgrees ? pgVs.filter((v) => U.normSku(v.sku || '') === ourFlat) : [];
+      let clash = '';
+      if (sameEan || (varCode && brandAgrees)) {
+        const bad = proofVs.map((v) => variantClash(it, ourColours, v)).filter(Boolean);
+        clash = proofVs.length ? (bad.length ? (proofVs.length > 1 ? `${sameEan ? 'το ίδιο EAN' : 'ο ίδιος κωδικός'} σε ${proofVs.length} παραλλαγές τους· ` : '') + bad[0] : '')
+          : market.clashOf(our, { name: pg.name || '', brand: pg.brand || '' });
+        // (the matching itself saw another brand in their field — with this EAN / code or with our brand in their title: a
+        // conflict it keeps for a person, which the same EAN does not settle)
+        if (!clash && sameEan && ['ean-brand', 'sku-brand', 'brand-field'].includes(chk.conflict)) clash = 'άλλη μάρκα στο πεδίο τους (' + String(pg.brand || '').slice(0, 40) + ')';
+      }
+      const variantConflict = chk.conflict === 'code-variant' || chk.conflict === 'ean-variant';
+      if (clash) { match = ''; chk.match = 'similar'; why = `${sameEan ? 'Ίδιο EAN (' + ourEan + ')' : 'Ο κωδικός μας (' + it.sku + ') σε παραλλαγή τους'} αλλά ${clash} — αντίφαση, θέλει έλεγχο`; chk.why = why; }
+      else if (sameEan) { match = 'exact'; how = 'ean'; }
       else if (varCode && brandAgrees) { match = 'exact'; how = 'code'; }
-      else if (sameCode && chk.match !== 'none') { match = chk.match === 'exact' ? 'exact' : 'code'; how = 'code'; }
+      else if (sameCode && chk.match !== 'none' && !variantConflict) { match = chk.match === 'exact' ? 'exact' : 'code'; how = 'code'; }
       else if (chk.match === 'exact') { match = 'exact'; how = 'words'; }
       else if (chk.match === 'family') { match = 'family'; why = chk.why; }
+      // (8/12) WHICH step decided, in order (the matching of the market first; EAN / variant code / code override it;
+      // the variant of the page, the colours, a version word and the AI may change it after) — kept with the decision
+      const steps = [sameEan ? 'ean' : varCode && brandAgrees ? 'variant-sku' : sameCode && chk.match !== 'none' && !variantConflict ? 'code' : 'market'];
+      if (clash) steps.push('conflict');
       // a page of the whole model with variants: the variant of OUR colour is the product; without it, the family
-      if (match === 'exact' && !sameEan && !varCode && view.variant === 'other') { match = 'family'; why = 'η σελίδα έχει το μοντέλο σε άλλα χρώματα, όχι στο δικό μας'; }
+      if (match === 'exact' && !sameEan && !varCode && view.variant === 'other') { match = 'family'; why = 'η σελίδα έχει το μοντέλο σε άλλα χρώματα, όχι στο δικό μας'; steps.push('variant-select'); }
       if (match && match !== 'family' && !sameEan && ourColours.size && !(pg.variants || []).length) {
         // each title names a colour the other has not (URBAN of «URBAN LINE» on both sides proves nothing)
         const theirs = market.coloursOf(pg.name);
         const onlyOurs = [...ourColours].filter((c) => !theirs.has(c)), onlyTheirs = [...theirs].filter((c) => !ourColours.has(c));
-        if (onlyOurs.length && onlyTheirs.length) { match = 'family'; why = 'άλλο χρώμα: ' + onlyTheirs.join(' '); }
+        if (onlyOurs.length && onlyTheirs.length) { match = 'family'; why = 'άλλο χρώμα: ' + onlyTheirs.join(' '); steps.push('colour'); }
       }
       // another version (PRO, MK2, MINI…) found by the base of the code only: not the same (the whole code or the EAN would be)
       if (match && match !== 'family' && !sameEan && !varCode && U.normSku(pg.sku || pg.code || '') !== U.normSku(it.sku || '-')) {
         const ourW = new Set(market.keyTokens(it.name, it.brand)), theirW = market.keyTokens(pg.name, pg.brand || it.brand);
         const mod = theirW.find((w) => market.MODIFIERS.has(w) && !ourW.has(w)) || [...ourW].find((w) => market.MODIFIERS.has(w) && !theirW.includes(w));
-        if (mod) { match = ''; chk.match = 'similar'; chk.why = `άλλη έκδοση («${mod}»)`; }
+        if (mod) { match = ''; chk.match = 'similar'; chk.why = `άλλη έκδοση («${mod}»)`; steps.push('version'); }
       }
       // a doubtful page: the AI of the computer may look at it — it can take a «same» away or propose one for a person's
       // yes, never make a page «the same» by itself
@@ -895,21 +993,26 @@ async function lookUp(it, io) {
         time.ai += Date.now() - ta;
         // (1/12 audit) the rules said «same», the AI does not: a CONFLICT of evidence — the careful side wins (no «same»), and it
         // is kept as such (ai.conflict → the list of hard cases for a person / Claude), «αβέβαιο» when the AI was only unsure
-        if (ai && match === 'exact' && ai.verdict && ai.verdict !== 'exact') { ai = Object.assign({}, ai, { conflict: 'rules-exact' }); match = ai.verdict === 'family' ? 'family' : ''; why = 'το AI: ' + (ai.reason || ai.verdict); if (!match) { chk.match = 'similar'; chk.why = (ai.verdict === 'similar' ? 'αντίφαση: οι κανόνες «ίδιο», το AI «αβέβαιο»: ' : 'αντίφαση: οι κανόνες «ίδιο», το AI είδε διαφορά: ') + (ai.reason || ''); } }
+        if (ai && match === 'exact' && ai.verdict && ai.verdict !== 'exact') { ai = Object.assign({}, ai, { conflict: 'rules-exact' }); steps.push('ai'); match = ai.verdict === 'family' ? 'family' : ''; why = 'το AI: ' + (ai.reason || ai.verdict); if (!match) { chk.match = 'similar'; chk.why = (ai.verdict === 'similar' ? 'αντίφαση: οι κανόνες «ίδιο», το AI «αβέβαιο»: ' : 'αντίφαση: οι κανόνες «ίδιο», το AI είδε διαφορά: ') + (ai.reason || ''); } }
       }
       const cur = String(pg.currency || '').toUpperCase();
       const euro = cur === 'EUR' || (!cur && /\.(gr|cy)$/.test(pg0.host));
+      // (8/12) two answers kept apart: rawMatch = what market.score said; finalDecision = what the WHOLE research decided
+      // (EAN, variant code, same code, the variant of the page, colours, version word, AI) — with the step that decided
+      const pv = pageVariantsOf(pg, view, sameEan ? ourEan : '', varCode ? ourFlat : '');
+      const one = pv.find((v) => v.sel) || null; // the ONE selected variant (by EAN / code / colour) — never one of several
+      const finalDecision = finalOf({ match, chk, steps, why, ai, sel: one ? [one] : [], cands: pv.filter((v) => v.cand).length, conflict: clash ? (sameEan ? (/μάρκα/.test(clash) ? 'ean-brand' : 'ean-variant') : 'code-variant') : match === 'exact' ? '' : chk.conflict || '', codeFrom, ourEan, ourSku: String(it.sku || '').slice(0, 60) });
       if (match === 'family') {
         sum.family++; reason('family');
         // the same model, another variant: kept for what it tells (the model, its colours), never as a value of ours
         const fv = (pg.variants || []).filter((v) => v.color).slice(0, 8).map((v) => ({ colour: v.color, size: v.size || '', sku: v.sku || '', ean: gtin(v.ean) || '', price: v.price || 0, avail: v.inStock === true ? 'in' : v.inStock === false ? 'out' : 'unknown', img: (v.images || [])[0] || '' }));
         if (family.length < 20) family.push({ host: pg0.host, url: pg.url || pg0.url, name: title, colour: facts.colour, sku: facts.sku, ean: gtin(pg.ean) || '', price: euro ? Number(pg.price) || 0 : 0, avail: pg.availability || 'unknown', img: (pg.images || [])[0] || '', variants: fv, at: U.nowIso(), cls: domains.get(pg0.host) });
-        note(pg0, 'family', 'ίδιο μοντέλο, άλλη παραλλαγή: ' + (why || chk.why || ''), Object.assign({ title, facts }, ai ? { ai: aiNote(ai) } : {})); // (the AI turned a rules «same» into «family»: kept — 1/12 review)
+        note(pg0, 'family', 'ίδιο μοντέλο, άλλη παραλλαγή: ' + (why || chk.why || ''), Object.assign({ title, facts, rawMatch, finalDecision }, ai ? { ai: aiNote(ai) } : {})); // (the AI turned a rules «same» into «family»: kept — 1/12 review)
         return;
       }
       if (!match) {
         sum.rejected++; reason(chk.match === 'similar' ? 'similar' : 'other');
-        note(pg0, chk.match === 'similar' ? 'similar' : 'other', (chk.match === 'similar' ? 'παρόμοιο, όχι ίδιο: ' + (chk.why || '') : 'άλλο προϊόν'), Object.assign({ title, facts }, ai ? { ai: aiNote(ai) } : {}));
+        note(pg0, chk.match === 'similar' ? 'similar' : 'other', (chk.match === 'similar' ? 'παρόμοιο, όχι ίδιο: ' + (chk.why || '') : 'άλλο προϊόν'), Object.assign({ title, facts, rawMatch, finalDecision }, ai ? { ai: aiNote(ai) } : {}));
         return;
       }
       // one «same» per site (a second page of the same site for the same variant: written, not counted twice)
@@ -926,8 +1029,15 @@ async function lookUp(it, io) {
         colours: [...new Set((pg.variants || []).map((v) => String((v && v.color) || '').trim()).filter(Boolean))].slice(0, 12).map((c) => c.slice(0, 40)),
         variants: (pg.variants || []).slice(0, 30).filter((v) => v && (v.sku || v.ean)).map((v) => ({ colour: String(v.color || '').slice(0, 40), size: String(v.size || '').slice(0, 20), sku: String(v.sku || '').slice(0, 60), ean: gtin(v.ean) || '' })),
         proof: how === 'ean' ? 'ίδιο EAN' : how === 'code' ? 'ίδιος κωδικός' + (match === 'code' ? ' (οι τίτλοι διαφέρουν: ' + (chk.why || 'έλεγξέ το') + ')' : '') : (chk.ev || []).join(' · ') || 'ίδιο προϊόν',
+        // (8/12) what the matching read on this page, kept so that «Γιατί;» decides as the research did: the page's own
+        // code (not the MPN), the EAN it compared, where the code comes from, the sentences of the description it reads
+        pageSku: String(pg.sku || (!pg.mpn ? pg.code || '' : '')).slice(0, 60), mEan: String(view.ean || (pg.variants && pg.variants.length ? '' : pg.ean || '')).slice(0, 20), codeFrom, desc: market.descEvidence(pg.descText),
+        // every variant of their page (colour, size, its code, its EAN; `sel` = the one(s) the research took as ours) and the
+        // code / EAN of the selected variant — apart from the page's own code (pageSku)
+        pageVariants: pv, selSku: one ? one.sku : '', selEan: one ? one.ean : '',
+        rawMatch, finalDecision,
         ...(ai ? { ai: aiNote(ai) } : {}) });
-      note(pg0, 'same', (how === 'ean' ? 'ίδιο EAN' : how === 'code' ? 'ίδιος κωδικός' : 'ίδιο προϊόν') + (view.avail === 'in' ? ' · διαθέσιμο' : view.avail === 'out' ? ' · εξαντλημένο' : ' · διαθεσιμότητα άγνωστη') + (euro ? '' : ' · τιμή όχι σε ευρώ') + (im.images.length ? ` · φωτογραφίες: ${im.images.length} (${{ variant: 'της παραλλαγής', page: 'σελίδα ενός χρώματος', filename: 'όνομα αρχείου' }[im.how]})` : ' · καμία σίγουρη φωτογραφία'), Object.assign({ title, facts, imgs: im.images.length, imgHow: im.how }, ai ? { ai: aiNote(ai) } : {}));
+      note(pg0, 'same', (how === 'ean' ? 'ίδιο EAN' : how === 'code' ? 'ίδιος κωδικός' : 'ίδιο προϊόν') + (chk.codeProof && chk.codeProof.where === 'περιγραφή' ? ' · ο κωδικός μας στην περιγραφή τους' : chk.package === 'standard' ? ' · η θήκη περιλαμβάνεται (περιγραφή τους)' : '') + (view.avail === 'in' ? ' · διαθέσιμο' : view.avail === 'out' ? ' · εξαντλημένο' : ' · διαθεσιμότητα άγνωστη') + (euro ? '' : ' · τιμή όχι σε ευρώ') + (im.images.length ? ` · φωτογραφίες: ${im.images.length} (${{ variant: 'της παραλλαγής', page: 'σελίδα ενός χρώματος', filename: 'όνομα αρχείου' }[im.how]})` : ' · καμία σίγουρη φωτογραφία'), Object.assign({ title, facts, imgs: im.images.length, imgHow: im.how, rawMatch, finalDecision }, ai ? { ai: aiNote(ai) } : {}));
     });
     time.pages += Date.now() - tp;
     if (!step.known && !step.shops) dry = new Set(hits.map((h) => U.shopOf(h.host))).size > hostsBefore ? 0 : dry + 1;
@@ -1384,4 +1494,4 @@ function understanding(o) {
   undMemo = { at: Date.now(), v: out };
   return out;
 }
-module.exports = { understanding, pullable, listingUrl, learnHosts, hostAdvice, HOSTS_KEY, backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };
+module.exports = { sameCodeOf, understanding, pullable, listingUrl, learnHosts, hostAdvice, HOSTS_KEY, backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };

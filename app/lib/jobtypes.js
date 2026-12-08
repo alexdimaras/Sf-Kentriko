@@ -192,6 +192,19 @@ function registerAI() {
   });
 }
 
+/** (8/12) The decision of the matching on a page, as a worker sent it: only known values, bounded. */
+function cleanDecided(d) {
+  const str = (v, n) => String(v == null ? '' : v).slice(0, n);
+  const one = (v, ok) => (ok.includes(v) ? v : '');
+  const cp = d.codeProof && typeof d.codeProof === 'object' ? { code: str(d.codeProof.code, 60), kind: one(d.codeProof.kind, ['source', 'maker', 'maker-model', 'model-base', 'ean']), from: str(d.codeProof.from, 110), where: str(d.codeProof.where, 30) } : null;
+  const SRC = ['ean', 'variant-sku', 'code', 'market', 'variant-select', 'colour', 'version', 'ai', 'conflict'];
+  const CONFLICT = ['ean-brand', 'sku-brand', 'brand-field', 'ean-variant', 'code-variant'];
+  const sel = d.selected && typeof d.selected === 'object' ? { colour: str(d.selected.colour, 40), size: str(d.selected.size, 20), sku: str(d.selected.sku, 60), ean: String(d.selected.ean || '').replace(/\D/g, '').slice(0, 14) } : null;
+  return { match: one(d.match, ['exact', 'family', 'similar', 'none']), model: one(d.model, ['same', 'different', 'unknown']), variant: one(d.variant, ['same', 'different', 'unknown']),
+    package: one(d.package, ['same', 'standard', 'extra', 'different', 'unknown']), ...(one(d.size, ['same', 'different', 'unknown']) ? { size: d.size } : {}), why: str(d.why, 200), ...(cp ? { codeProof: cp } : {}),
+    ...(SRC.includes(d.source) ? { source: d.source, sourceLabel: str(d.sourceLabel, 80), steps: (Array.isArray(d.steps) ? d.steps : []).filter((x) => SRC.includes(x)).slice(0, 6) } : {}),
+    ...(CONFLICT.includes(d.conflict) ? { conflict: d.conflict } : {}), ...(sel ? { selected: sel } : Number(d.candidates) > 1 ? { candidates: Math.min(999, Math.floor(Number(d.candidates))) } : {}) };
+}
 /** A research result as the cloud keeps it: only known fields, bounded (a computer's answer is never trusted as it is). */
 function cleanResearch(r) {
   const str = (v, n) => String(v == null ? '' : v).slice(0, n);
@@ -209,6 +222,12 @@ function cleanResearch(r) {
     how: ['code', 'ean'].includes(h.how) ? h.how : 'words', match: h.match === 'code' ? 'code' : 'exact', cls: cls(h.cls), at: at(h.at), proof: str(h.proof, 200),
     variants: (Array.isArray(h.variants) ? h.variants : []).slice(0, 30).map((v) => ({ colour: str(v.colour, 40), size: str(v.size, 20), sku: str(v.sku, 60), ean: String(v.ean || '').replace(/\D/g, '').slice(0, 14) })),
     colours: (Array.isArray(h.colours) ? h.colours : []).slice(0, 12).map((c) => str(c, 40)).filter(Boolean),
+    // (8/12) what the matching read on the page (for «Γιατί;»): kept only from a worker that sends it
+    ...(/^(maker|shop:[a-z0-9.-]{1,100})$/.test(String(h.codeFrom || '')) ? { codeFrom: String(h.codeFrom), pageSku: str(h.pageSku, 60), mEan: String(h.mEan || '').replace(/\D/g, '').slice(0, 14), desc: str(h.desc, 1500) } : {}),
+    ...(h.rawMatch && typeof h.rawMatch === 'object' ? { rawMatch: cleanDecided(h.rawMatch) } : {}),
+    ...(h.finalDecision && typeof h.finalDecision === 'object' ? { finalDecision: cleanDecided(h.finalDecision) } : {}),
+    // (8/12) every variant of their page (≤30) and the code / EAN of the variant the research selected (≠ pageSku)
+    ...(Array.isArray(h.pageVariants) ? { pageVariants: h.pageVariants.slice(0, 30).filter((v) => v && typeof v === 'object').map((v) => ({ colour: str(v.colour, 40), size: str(v.size, 20), sku: str(v.sku, 60), ean: String(v.ean || '').replace(/\D/g, '').slice(0, 14), ...(v.sel === true ? { sel: true } : v.cand === true ? { cand: true } : {}) })), selSku: str(h.selSku, 60), selEan: String(h.selEan || '').replace(/\D/g, '').slice(0, 14) } : {}),
     // (1/12 audit) who answered, whether the two models disagreed («hard» → the list for Claude), what the fast one said
     ...(h.ai && typeof h.ai === 'object' ? { ai: { verdict: str(h.ai.verdict, 12), reason: str(h.ai.reason, 160), by: str(h.ai.by, 60), hard: !!h.ai.hard, conflict: str(h.ai.conflict, 20), first: h.ai.first && typeof h.ai.first === 'object' ? { verdict: str(h.ai.first.verdict, 12), by: str(h.ai.first.by, 60) } : null } } : {}),
   })).filter((h) => h.host) };
@@ -235,6 +254,8 @@ function cleanResearch(r) {
       pages: (Array.isArray(t.pages) ? t.pages : []).slice(0, 200).map((x) => ({ url: url(x.url).slice(0, 300), host: str(x.host, 100), q: Number(x.q) || 0, cls: cls(x.cls), outcome: str(x.outcome, 16), why: str(x.why, 160), ...(x.code ? { code: str(x.code, 20) } : {}), at: at(x.at), title: str(x.title, 120),
         ...(x.facts && typeof x.facts === 'object' ? { facts: { title: str(x.facts.title, 120), sku: str(x.facts.sku, 60), ean: String(x.facts.ean || '').replace(/\D/g, '').slice(0, 14), price: num(x.facts.price), avail: avail(x.facts.avail), colour: str(x.facts.colour, 40) } } : {}),
         ...(x.imgs != null ? { imgs: Number(x.imgs) || 0, imgHow: str(x.imgHow, 10) } : {}),
+        ...(x.rawMatch && typeof x.rawMatch === 'object' ? { rawMatch: cleanDecided(x.rawMatch) } : {}),
+        ...(x.finalDecision && typeof x.finalDecision === 'object' ? { finalDecision: cleanDecided(x.finalDecision) } : {}),
         ...(x.ai && typeof x.ai === 'object' ? { ai: { verdict: str(x.ai.verdict, 12), reason: str(x.ai.reason, 160), confidence: Number(x.ai.confidence) || 0, by: str(x.ai.by, 60), hard: !!x.ai.hard, conflict: str(x.ai.conflict, 20), first: x.ai.first && typeof x.ai.first === 'object' ? { verdict: str(x.ai.first.verdict, 12), by: str(x.ai.first.by, 60) } : null } } : {}) })),
       domains: (Array.isArray(t.domains) ? t.domains : []).slice(0, 120).map((d) => ({ host: str(d.host, 100), cls: cls(d.cls) })).filter((d) => d.host),
       ms: Number(t.ms) || 0,

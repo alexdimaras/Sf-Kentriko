@@ -14,5 +14,8 @@ module.exports = {
   shopDesert: ld({ '@context': 'https://schema.org', '@type': 'Product', name: 'Extrema Ratio Misericordia Desert', brand: 'Extrema Ratio', sku: '0479/SW/D', description: 'Desert finish. Nylon sheath included.', offers: offer(239) }),
   shopBundle: ld({ '@context': 'https://schema.org', '@type': 'Product', name: 'Extrema Ratio Misericordia Black + Kydex sheath', brand: 'Extrema Ratio', description: 'Knife with an extra Kydex sheath.', offers: offer(310) }),
   accessory: ld({ '@context': 'https://schema.org', '@type': 'Product', name: 'Extrema Ratio Kydex Sheath for Misericordia', brand: 'Extrema Ratio', sku: 'KYD-0479', offers: offer(70) }),
+  // (8/12) ο κωδικός του ΤΙΤΛΟΥ μας (0479/SW/CIV) μόνο στην περιγραφή · και το ίδιο μετά από 3.000 χαρακτήρες κειμένου
+  descSame: ld({ '@context': 'https://schema.org', '@type': 'Product', name: 'Extrema Ratio Misericordia', brand: 'Extrema Ratio', description: 'Black version — code 0479/SW/CIV. Nylon sheath included.', offers: offer(241) }),
+  descLong: ld({ '@context': 'https://schema.org', '@type': 'Product', name: 'Extrema Ratio Misericordia', brand: 'Extrema Ratio', description: 'A fighting knife of the Italian maker. '.repeat(80) + 'Black version — code 0479/SW/CIV. Nylon sheath included.', offers: offer(243) }),
   descOnly: ld({ '@context': 'https://schema.org', '@type': 'Product', name: 'Extrema Ratio Misericordia', brand: 'Extrema Ratio', description: 'Black version — code 0479/BLK/CIV. Nylon sheath included.', offers: offer(245) }),
 };

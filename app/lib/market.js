@@ -259,6 +259,36 @@ function variantColours(f, cf) {
   const left = (seq, skip) => { const out = new Set(); seq.forEach((t, i) => { if (skip.has(i)) return; const c = colourOfTok(t); if (c) out.add(c); }); return out; };
   return [left(a, skipA), left(b, skipB)];
 }
+/** The sizes a title names (S M L XL 42 …; MEN'S is no size S; ONE SIZE is none). */
+function titleSizes(seq) { return new Set((seq || []).filter((t, i) => SIZES.has(t) && !['ONE', 'SIZE', 'ONESIZE'].includes(t) && !(t === 'S' && /^(MEN|WOMEN|KID|LADIE|GIRL|BOY)$/.test(seq[i - 1] || '')))); }
+/** The generation tokens of a title, by kind: MK2 / MKII → MK 2, GEN4 → GEN 4, V3 → V 3. */
+const ROMAN = { II: '2', III: '3', IV: '4' };
+function generations(seq) {
+  const out = new Map();
+  for (const t of seq || []) { const m = /^(MK|GEN|V)(\d{1,2}|II|III|IV)$/.exec(t); if (m) { if (!out.has(m[1])) out.set(m[1], new Set()); out.get(m[1]).add(ROMAN[m[2]] || m[2]); } }
+  return out;
+}
+/**
+ * (8/12) What the two TITLES say against each other about the variant — another colour, another size, another
+ * generation (MK2 ⇄ MK3), women's / kids', used — '' when nothing. The same whole code or the same EAN never hides it:
+ * it is a conflict for a person (real catalogs: PENTAGON MILON VEST MK2 COYOTE and … ΜΑΥΡΟΣ under ONE code K20007).
+ */
+function knownClash(f, cf) {
+  const [a, b] = variantColours(f, cf);
+  // (a colour written in part on one side is no other colour: RAL ⇄ RAL7013)
+  const has = (set, c) => [...set].some((x) => x === c || x.startsWith(c) || c.startsWith(x));
+  if (a.size && b.size && [...a].some((c) => !has(b, c)) && [...b].some((c) => !has(a, c))) return `άλλο χρώμα στους τίτλους (εμείς ${[...a].join(' ')}, εκείνοι ${[...b].join(' ')})`;
+  const sa = titleSizes(f.seq), sb = titleSizes(cf.seq);
+  // (one size on each side: «S - 3XL» on a page is the range sold, not another size)
+  if (sa.size === 1 && sb.size === 1 && ![...sa].some((x) => sb.has(x))) return `άλλο μέγεθος στους τίτλους (εμείς ${[...sa].join(' ')}, εκείνοι ${[...sb].join(' ')})`;
+  // (the generation both titles name — MK2 ⇄ MK3, GEN4 ⇄ GEN5, V2 ⇄ V3; one side alone proves nothing)
+  const ga = generations(f.seq), gb = generations(cf.seq);
+  for (const [g, xs] of ga) if (gb.has(g) && ![...xs].some((x) => gb.get(g).has(x))) return `άλλη έκδοση στους τίτλους (εμείς ${g}${[...xs].join('/')}, εκείνοι ${g}${[...gb.get(g)].join('/')})`;
+  if (f.women !== cf.women) return 'γυναικείο / ανδρικό στους τίτλους';
+  if (f.kids !== cf.kids) return 'παιδικό / ενηλίκων στους τίτλους';
+  if (!!f.used !== !!cf.used) return 'μεταχειρισμένο / καινούργιο στους τίτλους';
+  return '';
+}
 function colorsOf(toks) {
   const out = new Set();
   toks.forEach((t, i) => { const n = ntok(t); if (n === 'RAL' && /^\d{4}$/.test(ntok(toks[i + 1] || ''))) return; const c = /^\d{4}$/.test(n) && ntok(toks[i - 1] || '') === 'RAL' ? 'RAL' + n : colourOfTok(n); if (c) out.add(c); }); // (RAL 7013 = RAL7013)
@@ -288,17 +318,24 @@ function codeBase(sku) {
   if (!/\d/.test(chunk) && toks[1] && /\d/.test(toks[1]) && /^[A-Z]{1,6}$/.test(chunk)) chunk += '-' + toks[1];
   // (1/12 audit: «K09012 -BA» read as K09012 alone) a tail written after a space still belongs to the code
   else if (toks[1] && /^-[A-Z0-9]{1,6}$/.test(toks[1])) chunk += toks[1];
-  let base = '';
-  const tails = [], vtails = [];
+  let base = '', size = '', afterV = false;
+  const tails = [], vtails = [], letters = [];
   for (const seg0 of chunk.split(/[-_./]+/)) {
     const seg = seg0.replace(/[^A-Z0-9]/g, '');
     if (!seg) continue;
     if (base && /\d/.test(base)) {
-      if (/^[A-Z]{2,6}$/.test(seg) || /^\d[A-Z]$/.test(seg)) tails.push(seg); // -SH, -ACR, -3T: a print or version of the model
+      const wasV = afterV; afterV = false;
+      // (7/12) a size written right after a padded colour number (K13079-01-L, 74369-019-XL): the SIZE of one variant —
+      // only in that place (FORCE-22-L is a model: 22 is no padded colour number)
+      if (wasV && !size && SIZE_SEG.test(seg)) { size = seg; continue; }
+      if (/^[A-Z]{2,6}$/.test(seg) || /^\d[A-Z]$/.test(seg)) { tails.push(seg); letters.push(seg); } // -SH, -ACR, -3T: a print or version of the model
       // (1/12 audit, real catalogs: K13079-01 / K13079-06 · MCR6-001 olive / MCR6-498 coyote · 546398-150 / -300 pcs —
       // «the same product» because a NUMBER tail was dropped) a short number after the model = its variant (colour,
       // size, pack); a long one (a copy's timestamp K01014-1755507139) still says nothing
-      else if (/^\d{1,6}$/.test(seg)) vtails.push(String(Number(seg)));
+      else if (/^\d{1,6}$/.test(seg)) { vtails.push(String(Number(seg))); afterV = /^0\d{1,2}$|^\d{3}$/.test(seg); }
+      // (7/12) one letter (TL/77/A, GE.250.E, 0479/SW/D) or a short mixed ending (3B1): kept — its meaning is decided
+      // per brand (SUFFIX_MEANING) or stays UNKNOWN; it used to be thrown away (GE.250.E = GE.250.K)
+      else if (/^[A-Z]$/.test(seg) || (/[A-Z]/.test(seg) && seg.length <= 4)) letters.push(seg);
       continue;
     }
     base += seg;
@@ -306,7 +343,55 @@ function codeBase(sku) {
   if (!/\d/.test(base)) return null;
   const digits = /^\d+$/.test(base);
   if (base.length < 4 || (digits && base.length > 9)) return null; // too short to prove anything / a date-like number
-  return { base, digits, shape: base.replace(/\d/g, '9').replace(/[A-Z]/g, 'A'), run: (base.match(/\d{4,}/) || [''])[0], tail: tails.sort().join('-'), vtail: vtails.join('-') };
+  letters.sort();
+  // unknown = the endings whose meaning no rule knows (a colour word like BLK / MC is a colour, not unknown)
+  return { base, digits, shape: base.replace(/\d/g, '9').replace(/[A-Z]/g, 'A'), run: (base.match(/\d{4,}/) || [''])[0], tail: tails.sort().join('-'), vtail: vtails.join('-'),
+    size, letters, unknown: letters.filter((x) => !COLORS.has(x)) };
+}
+// (7/12) What an ending after a model code MEANS — only where it is documented. Everything else stays «unknown»: an
+// unknown ending never makes two products the same (nor different): it leaves the variant unconfirmed.
+// Source of each entry: our own two catalogs (read-only scan 7/12) — the title next to the code says what it is.
+const SIZE_SEG = /^(XXS|XS|S|M|L|XL|XXL|XXXL|[2-5]XL)$/;
+// (8/12) What one letter at the end of a brand's code means. NONE of these is a rule published by the maker: each was
+// read from the titles of OUR catalogs (two products of one base, the ending and a title word that differ together) —
+// «provisional», with its source written down. A provisional rule only ever makes the answer MORE careful (another
+// version → «similar»; another colour → «family»): never «the same». Everything else stays «unknown» → a person checks.
+const PROVISIONAL = 'provisional';
+const SUFFIX_MEANING = {
+  GRIFFON: { E: { kind: 'version', means: 'ΗΛΕΚΤΡΟΝΙΚΗ ΚΛΕΙΔΑΡΙΑ', status: PROVISIONAL, source: 'τίτλοι καταλόγου: GLT.700.E «ΜΕ ΗΛΕΚΤΡΟΝΙΚΗ ΚΛΕΙΔΑΡΙΑ» ⇄ GLT.700.K (το K δεν εξηγείται)' } },
+  PENTAGON: { R: { kind: 'version', means: 'RIPSTOP', status: PROVISIONAL, source: 'τίτλοι καταλόγου: K13025-R «… RIPSTOP …»' } },
+  VORTEX: { T: { kind: 'colour', means: 'TAN', status: PROVISIONAL, source: 'τίτλοι καταλόγου: CF-RD2-T «… DESERT TAN»' } },
+  TANFOGLIO: { C: { kind: 'version', means: 'CUSTOM', status: PROVISIONAL, source: 'τίτλοι καταλόγου: FT-1911-C «FT 1911 CUSTOM»' } },
+  CZ: { F: { kind: 'version', means: 'F', status: PROVISIONAL, source: 'τίτλοι καταλόγου: CZ-P-10-F «P-10 F»' }, C: { kind: 'version', means: 'C', status: PROVISIONAL, source: 'τίτλοι καταλόγου: CZ-P-10-C «P-10 C»' } },
+};
+/** The rules of code endings, as documented (for the screens / a person who checks them). */
+function suffixRules() {
+  const out = [];
+  for (const [brand, m] of Object.entries(SUFFIX_MEANING)) for (const [seg, r] of Object.entries(m)) out.push(Object.assign({ brand, ending: seg }, r));
+  return out;
+}
+/** The kind of a code ending for one brand: colour | version | unknown (with what it means, when known, and how sure). */
+function endingOf(brandKey, seg) {
+  const m = (SUFFIX_MEANING[brandKey] || {})[seg];
+  if (m) return { kind: m.kind, label: m.means && m.means !== seg ? `${seg} = ${m.means}` : seg, rule: { status: m.status, source: m.source } };
+  if (COLORS.has(seg)) return { kind: 'colour', label: seg };
+  return { kind: 'unknown', label: seg };
+}
+/**
+ * Two codes of ONE base whose endings differ (0479/SW/CIV ⇄ 0479/SW/D, GE.250.E ⇄ GE.250.K, K09011 ⇄ K09011-STR):
+ * → null (same endings) | { kind: version|colour|unknown, ours, theirs } — the model is the same, the variant is not
+ * confirmed. Sizes and the numbers of a variant are judged elsewhere (vClash, size).
+ */
+function endingsDiff(a, b, brandKey) {
+  if (!a || !b || a.base !== b.base) return null;
+  const la = a.letters || [], lb = b.letters || [];
+  if (la.join('-') === lb.join('-')) return null;
+  const onlyA = la.filter((x) => !lb.includes(x)), onlyB = lb.filter((x) => !la.includes(x));
+  const all = onlyA.concat(onlyB).map((x) => endingOf(brandKey, x));
+  const kind = all.some((x) => x.kind === 'version') ? 'version' : all.some((x) => x.kind === 'unknown') ? 'unknown' : 'colour';
+  const say = (xs) => xs.length ? xs.map((x) => endingOf(brandKey, x).label).join('-') : '(χωρίς κατάληξη)';
+  const rule = all.find((x) => x.rule && x.kind === kind);
+  return { kind, ours: say(onlyA), theirs: say(onlyB), base: a.base, ...(rule ? { rule: rule.rule } : {}) };
 }
 function codeSame(a, b) {
   if (!a || !b) return false;
@@ -355,17 +440,98 @@ function partsOf(toks) {
   }
   return out || EMPTY;
 }
+/** (7/12) «… BLACK + KYDEX SHEATH»: the «+» is gone from the words of a title — what follows it is read here. */
+function plusParts(name) {
+  const segs = String(name || '').split(/(?:^|\s)\+\s*/).slice(1);
+  if (!segs.length) return EMPTY;
+  const toks = [];
+  for (const sg of segs) toks.push('ΜΕ', ...tokensOf(sg).slice(0, 2));
+  return partsOf(toks);
+}
+const partsOfName = (toks, name) => { const a = partsOf(toks), b = plusParts(name); return b.length ? [...new Set(a.concat(b))] : a; };
 /** The file name of a photo without size endings: shops often keep the maker's own file (56053-019.jpg). */
 function imageKey(u) {
   const f = String(u || '').split('?')[0].split('/').pop().toLowerCase().replace(/\.(jpe?g|png|webp|gif|avif)$/, '').replace(/-\d{2,4}x\d{2,4}$/, '').replace(/[-_](scaled|large|medium|thumb|thumbnail|home_default|\d{3,4})$/, '');
   return f.length >= 8 && /\d/.test(f) && /[a-z]/.test(f) ? f : '';
 }
 
+// ---------- (7/12) codes written inside a title ----------
+// A shop's code in a title (0479/SW/Civ, BL-BRG-PO-01, our own SKU M800297) is not a word of the model: another shop
+// writes the model without it. It is set apart from the model words when the title still names the model by itself
+// (a real word of 4+ letters is left: MISERICORDIA, COBRA, RANGE). A code that IS the model (MH40, P20 V2) stays.
+const ACC = new Set(['SHEATH', 'HOLSTER', 'POUCH', 'CASE', 'COVER', 'SCABBARD', 'MOUNT', 'ΘΗΚΗ', 'ΘΗΚΕΣ']);
+function titleCodesOf(name, sku, keys) {
+  const own = U.normSku(sku || '');
+  const found = [];
+  for (const t of tokensOf(name)) {
+    const n = ntok(t);
+    if (n.length < 4 || !/\d/.test(n) || !/[A-Z]/.test(n) || SPEC.test(n) || !codeTokens(t, '').length) continue; // (1-8X0.98-1.25 = a magnification, no code)
+    // (our own code: 6+ characters — a short one is usually the model itself: MH40, P35I, UL109, XQ35)
+    if ((own.length >= 6 && n === own) || (t.match(/[-./]/g) || []).length >= 2) found.push({ raw: t, n, code: codeBase(t) });
+  }
+  if (!found.length) return EMPTY;
+  // (the words after ΓΙΑ / FOR name what it is FOR — «ΦΟΡΤΙΣΤΗΣ … UL109 ΓΙΑ LEICA» — not the model)
+  const toks = tokensOf(name).map(ntok), forAt = toks.findIndex((t, i) => i > 0 && (t === 'ΓΙΑ' || t === 'FOR'));
+  const after = new Set(forAt >= 0 ? toks.slice(forAt + 1) : []);
+  const rest = keys.filter((k) => !found.some((x) => x.n === k) && !after.has(k));
+  const named = rest.some((k) => /^[A-Z]{4,}$/.test(k) && !MODIFIERS.has(k) && !WEAK.has(k));
+  return named ? found : EMPTY;
+}
+const notWords = (keys, tc) => (tc.length ? keys.filter((k) => !tc.some((x) => x.n === k)) : keys);
+/** What a description says of a sheath / holster: included | not | '' (nothing said). Never a word of the model. */
+function packageOf(desc) {
+  const d = U.stripTonos(String(desc || '')).toLowerCase();
+  if (!d) return '';
+  const W = '(?:sheath|holster|scabbard|θηκη)';
+  if (new RegExp(W + '[^.;]{0,30}(?:not included|δεν περιλαμβαν)|(?:without|χωρις) (?:a |the )?' + W + '|(?:not included|δεν περιλαμβανεται)[^.;]{0,20}' + W).test(d)) return 'not';
+  if (new RegExp(W + '[^.;]{0,40}(?:included|περιλαμβαν)|(?:supplied|comes|delivered|shipped) with (?:a |an |the )?[^.;]{0,30}' + W + '|(?:includes?|including|περιλαμβανει|μαζι με)[^.;]{0,30}' + W).test(d)) return 'included';
+  return '';
+}
+const SHEATH_STEMS = ['ΘΗΚ', 'SHEA', 'HOLS', 'SCAB'].map((w) => U.foldKey(w));
+const isSheath = (st) => SHEATH_STEMS.some((x) => st.startsWith(x));
+/** The codes a description writes (0479/BLK/CIV): only as codes, never as words of a model. */
+function descCodes(desc) {
+  const out = new Map();
+  for (const t0 of U.greekUpper(String(desc || '')).split(/[\s,;:()\[\]«»"']+/)) {
+    const t = t0.replace(/^[-./]+|[-./]+$/g, '');
+    const n = U.normSku(t);
+    if (n.length >= 5 && /\d/.test(n) && /[A-Z]/.test(n) && !SPEC.test(n) && !out.has(n)) out.set(n, { raw: t, n, code: codeBase(t) });
+  }
+  return out;
+}
+/**
+ * (8/12) What of a page's description is kept with an offer, so that «Γιατί;» reads it as the research did: ONLY the
+ * sentences the matching reads (a code; a sheath / holster included or not), in order, up to `max` characters (1500).
+ * The matching reads nothing else of a description (no model words), so the decision stays the same; '' = nothing to keep.
+ */
+function descEvidence(desc, max) {
+  const lim = max || 1500;
+  const d = String(desc || '').replace(/\s+/g, ' ').trim();
+  if (!d) return '';
+  const says = (x) => descCodes(x).size > 0 || /sheath|holster|scabbard|θ[ηή]κ/i.test(x);
+  let out = '';
+  for (let x of d.split(/(?<=[.;!?])\s+/)) {
+    if (!says(x)) continue;
+    if (!/[.;]$/.test(x)) x += '.';
+    if (out.length + x.length + 1 > lim) break;
+    out += (out ? ' ' : '') + x;
+  }
+  return out;
+}
+/** «KYDEX SHEATH FOR MISERICORDIA»: an accessory FOR a product → the words after FOR / ΓΙΑ (null otherwise). */
+function accessoryFor(seq) {
+  const i = seq.findIndex((t, j) => j > 0 && (t === 'FOR' || t === 'ΓΙΑ'));
+  if (i < 0 || !seq.slice(0, i).some((t) => ACC.has(t))) return null;
+  return new Set(seq.slice(i + 1));
+}
+
 /** Everything about one of OUR products that the matching needs. extra: { ean } known from a supplier. */
 function features(p, extra) {
   const toks = tokensOf(p.name);
   const up = toks.join(' ');
-  const keys = keyTokens(p.name, p.brand);
+  const keys0 = keyTokens(p.name, p.brand);
+  const tcodes = titleCodesOf(p.name, p.sku, keys0);
+  const keys = notWords(keys0, tcodes);
   const sku = U.normSku(p.sku || '');
   let colors = colorsOf(toks);
   // a colour kept as an attribute of the product counts like a colour in its title (not for products sold in many colours)
@@ -376,14 +542,16 @@ function features(p, extra) {
   const first = toks[0] || '';
   return {
     name: p.name, price: p.price || 0, brand: p.brand || '', bt: brandTokens(p.brand), brandKey: U.foldKey(p.brand || ''),
-    keys, alpha: keys.filter((k) => /[A-Z]/.test(k)), digits: keys.filter((k) => /\d/.test(k)), codes: codeTokens(p.name, ''),
+    keys, alpha: keys.filter((k) => /[A-Z]/.test(k)), digits: keys.filter((k) => /\d/.test(k)), codes: codeTokens(p.name, ''), keys0,
     sku: sku.length >= 6 || (/\d/.test(sku) && /[A-Z]/.test(sku) && sku.length >= 4) ? sku : '',
     code: codeBase(p.sku), gtin: gtinOf((extra && extra.ean) || p.ean || p.gtin), nameKey: ' ' + U.foldKey(p.name) + ' ',
-    kind: /^[Α-Ω]{4,}$/.test(first) ? first : '', bundle: toks.some((t) => BUNDLE.test(ntok(t))), parts: partsOf(toks), img: imageKey((p.images || [])[0] || p.thumb),
+    kind: /^[Α-Ω]{4,}$/.test(first) ? first : '', bundle: toks.some((t) => BUNDLE.test(ntok(t))), parts: partsOfName(toks, p.name), img: imageKey((p.images || [])[0] || p.thumb),
     group: (() => { const g = typeGroupsOf(toks.slice(0, 1)); return g.size ? [...g][0] : -1; })(),
     groups: typeGroupsOf(toks), colors, used: USED.test(up), flags: flagsOf(up),
     women: WOMEN.test(up), kids: KIDS.test(up),
     src: p, extra: extra || null, tokSet: new Set(toks.map(ntok).filter(Boolean)), seq: toks.map(ntok),
+    // (7/12) the maker's part number (a code of the MODEL, never of the variant) · the codes set apart from the title
+    mpn: U.normSku(p.mpn || ''), tcodes, acc: toks.some((t) => ACC.has(ntok(t))), accFor: accessoryFor(toks.map(ntok)),
   };
 }
 /**
@@ -404,13 +572,21 @@ function candFeatures(c) {
   const toks = tokensOf(c.n);
   const up = toks.join(' ');
   const first = toks[0] || '';
+  const keys0 = keyTokens(c.n, c.b);
+  const tcodes = titleCodesOf(c.n, c.s, keys0);
+  const seq = toks.map(ntok);
+  // (7/12) what the page says beside its title: the description (codes, what comes in the box — never model words),
+  // its variants (the colours a model page offers), where its code comes from (a shop's code ≠ the maker's)
+  const vcols = new Set();
+  for (const v of c.v || []) for (const x of colorsOf(tokensOf(String((v && (v.color || v.name)) || '')))) vcols.add(x);
   return {
-    set: tokenSet(c.n, c.s), keys: keyTokens(c.n, c.b), groups: typeGroupsOf(toks), brandKey: U.foldKey(c.b || ''), nameKey: ' ' + U.foldKey(c.n) + ' ',
+    tcodes, dcodes: c.d ? descCodes(c.d) : null, pkg: c.d ? packageOf(c.d) : '', vcols, from: String(c.f || ''), accFor: accessoryFor(seq), acc: seq.some((t) => ACC.has(t)),
+    set: tokenSet(c.n, c.s), keys: notWords(keys0, tcodes), keys0, groups: typeGroupsOf(toks), brandKey: U.foldKey(c.b || ''), nameKey: ' ' + U.foldKey(c.n) + ' ',
     sku: U.normSku(c.s || ''), women: WOMEN.test(up), kids: KIDS.test(up), colors: colorsOf(toks), used: USED.test(up),
     codes: codeTokens(c.n, ''), flags: flagsOf(up),
     // proof beyond the words: the code (and the maker's part number), the EAN, what kind it says it is, sets, what comes with it
     code: codeBase(c.s), mpn: c.m ? codeBase(c.m) : null, gtin: gtinOf(c.g), gtins: c.gs && c.gs.length ? new Set(c.gs.map(gtinOf).filter(Boolean)) : null, kind: /^[Α-Ω]{4,}$/.test(first) ? first : '',
-    bundle: toks.some((t) => BUNDLE.test(ntok(t))), parts: partsOf(toks), img: imageKey(c.i), seq: toks.map(ntok),
+    bundle: toks.some((t) => BUNDLE.test(ntok(t))), parts: partsOfName(toks, c.n), img: imageKey(c.i), seq,
   };
 }
 
@@ -419,7 +595,24 @@ function candFeatures(c) {
  * exact = same brand and every model word/code of ours is there, no extra version word, same type, same gender,
  * a believable price. similar = probably, but something is missing → the user decides.
  */
-function compare(f, cand, cf) {
+function compare(f, cand, cf) { return annotate(f, cand, cf, compareCore(f, cand, cf)); }
+/**
+ * (7/12, real catalogs: SPYDERCO «MATRIARCH 2 FRN … C12SBK2» ⇄ «PACIFIC SALT 2 FRN … C91PBBK2» became «similar» once the
+ * codes were set apart) both titles write a code, none shared, none of one base: the codes are kept as model words, as
+ * before — they speak against the match. A code set apart only helps where the other title writes no other code.
+ */
+function unrelatedTitleCodes(f, cf) {
+  if (!(f.tcodes.length || cf.tcodes.length)) return false;
+  const bases = (x) => x.codes.map((c) => codeBase(c)).concat([x.code], x.tcodes.map((t) => t.code)).filter(Boolean).map((c) => c.base);
+  const a = bases(f), b = bases(cf);
+  if (a.some((x) => b.includes(x)) || f.codes.some((c) => cf.set.has(c))) return false; // a code / a base shared: related
+  // (our code set apart from our title, their code field another code of the same shape: K05031 ⇄ K05001)
+  if ((f.tcodes.length && codeClash(f.code, cf.code)) || (cf.tcodes.length && codeClash(cf.code, f.code))) return true;
+  return f.codes.length > 0 && cf.codes.length > 0;
+}
+const asBefore = (x) => (x.tcodes.length ? Object.assign({}, x, { keys: x.keys0, alpha: x.alpha ? x.keys0.filter((k) => /[A-Z]/.test(k)) : undefined, digits: x.digits ? x.keys0.filter((k) => /\d/.test(k)) : undefined, tcodes: EMPTY }) : x);
+function compareCore(f, cand, cf) {
+  if (unrelatedTitleCodes(f, cf)) { f = asBefore(f); cf = asBefore(cf); }
   // no brand on our side: theirs, if our title says it too
   if (!f.bt.length && cand && cand.b) {
     const g = withTheirBrand(f, cand.b);
@@ -458,9 +651,20 @@ function compare(f, cand, cf) {
     return { match: 'none', score: 0 }; // another brand
   }
   // the same EAN is the same product, whatever the titles say
-  if (f.gtin && cf.gtin && f.gtin === cf.gtin) return { match: 'exact', score: 1, why: '', how: 'ean', ev: ['ίδιο EAN ' + f.gtin] };
+  if (f.gtin && cf.gtin && f.gtin === cf.gtin) {
+    const cl = knownClash(f, cf);
+    if (cl) return { match: 'similar', conflict: 'ean-variant', model: 'same', variant: 'unknown', score: 0.6, how: 'ean', why: `Ίδιο EAN (${f.gtin}) αλλά ${cl} — αντίφαση, θέλει έλεγχο (ένα από τα δύο είναι λάθος)`, ev: ['ίδιο EAN ' + f.gtin, cl] };
+    return { match: 'exact', score: 1, why: '', how: 'ean', ev: ['ίδιο EAN ' + f.gtin] };
+  }
   // … also the EAN of one of their sizes / colours (a product of theirs with an EAN per variant)
   if (f.gtin && cf.gtins && cf.gtins.has(f.gtin) && (!f.bt.length || brandOk || !cf.brandKey)) return { match: 'exact', score: 1, why: '', how: 'ean', ev: ['ίδιο EAN ' + f.gtin + ' (ενός μεγέθους/χρώματος)'] };
+  // (7/12) an accessory FOR our product («KYDEX SHEATH FOR MISERICORDIA») — or ours for theirs — is another product,
+  // whatever model words the two titles share
+  {
+    const named = (ks, set) => ks.some((k) => /^[A-Z]{4,}$/.test(k) && !MODIFIERS.has(k) && !WEAK.has(k) && set.has(k));
+    if (!f.acc && cf.accFor && named(f.keys, cf.accFor)) return { match: 'none', score: 0, why: 'Εκείνοι πουλάνε αξεσουάρ για το μοντέλο (θήκη / βάση …), όχι το ίδιο προϊόν', ev: [], model: 'different' };
+    if (!cf.acc && f.accFor && named(cf.keys, f.accFor)) return { match: 'none', score: 0, why: 'Το δικό μας είναι αξεσουάρ για το μοντέλο τους, όχι το ίδιο προϊόν', ev: [], model: 'different' };
+  }
   // the same code: whole, or the same base with the brand agreeing (K01014-1755507139 = K01014)
   // (not when a title names another code of the same shape than its own code field: «… BDU ARCTIC PANTS K05068» filed
   // under K05001 — one of the two is wrong, so the code proves nothing)
@@ -471,6 +675,8 @@ function compare(f, cand, cf) {
   // (a size written after the colour number — K13079-01-42 ⇄ K13079-01 — is the same colour: no clash; 1/12 review)
   const vPrefix = (a, b) => (a + '-').startsWith(b + '-') || (b + '-').startsWith(a + '-');
   const vClash = !!(theirCode && f.code.vtail && theirCode.vtail && f.code.vtail !== theirCode.vtail && !vPrefix(f.code.vtail, theirCode.vtail));
+  // ((7/12) an ending of one letter that differs — GE.250.E / GE.250.K — still proves the MODEL here; the variant is
+  //  judged below, «codeDiff»: never «the same» with endings that differ)
   let baseHit = brandOk && !!theirCode && f.code.tail === theirCode.tail && !vClash && !titleCodeClash(f.code, f.codes) && !titleCodeClash(cf.code, cf.codes);
   const hit = f.keys.filter((k, i) => cf.set.has(k) || (i + 1 < f.keys.length && cf.set.has(k + f.keys[i + 1])) || (i > 0 && cf.set.has(f.keys[i - 1] + k))); // BODY SHOCK = BODYSHOCK
   // the same base code under two different model names (CREST TRUCKER / TRIAD): one of the shops filed it wrong — the person decides
@@ -485,7 +691,24 @@ function compare(f, cand, cf) {
   // the same model code but two different EANs (both real): another size, pack or edition of the model — the person decides
   const eanClash = baseHit && !skuFull && f.gtin && cf.gtin && f.gtin !== cf.gtin && !(cf.gtins && cf.gtins.has(f.gtin));
   if (eanClash) return { match: 'similar', score: 0.7, why: `Ίδιος κωδικός μοντέλου (${f.code.base}) αλλά άλλο EAN: ίσως άλλο μέγεθος / συσκευασία`, how: 'sku', ev: ['ίδιος κωδικός μοντέλου', 'ίδια μάρκα'] };
-  const skuHit = skuFull || baseHit;
+  // (7/12) our WHOLE code written in their description (no code field of theirs saying otherwise, no other code of the
+  // same model there): the same product by its code — the description gives codes only, never words of the model
+  let descHit = null;
+  // ((8/12) or the code our title writes — C218047901 with «0479/SW/Civ» in the title — whole in their description)
+  if (!skuFull && cf.dcodes && cf.dcodes.size && brandOk && hit.some((k) => /[A-Z]{3}/.test(k))) {
+    for (const [n, code] of [[f.sku, f.code]].concat(f.tcodes.map((x) => [x.n, x.code]))) {
+      if (!n || n.length < 5 || !cf.dcodes.has(n) || (cf.sku && cf.sku !== n)) continue;
+      const others = [...cf.dcodes.values()].some((x) => x.n !== n && x.code && code && x.code.base === code.base);
+      if (!others) { descHit = cf.dcodes.get(n); break; }
+    }
+  }
+  // (7/12) the maker's part number: the same MODEL (evidence), never the variant
+  const theirMpn = U.normSku(cand.m || '');
+  const mpnHit = !!(f.mpn && f.mpn.length >= 5 && (theirMpn === f.mpn || cf.sku === f.mpn));
+  // (8/12, real catalogs: our SKU is C218047901 and the shop's code 0479/SW/Civ is written ONLY in our title) the code our
+  // title writes, whole, is their code: the same SOURCE code — proof as a shop's code, the colours still checked below
+  const titleHit = !skuFull && !baseHit && !descHit && brandOk && cf.sku && cf.sku.length >= 5 ? f.tcodes.find((x) => x.n === cf.sku) || null : null;
+  const skuHit = skuFull || baseHit || !!descHit || !!titleHit;
   const ratio = f.keys.length ? hit.length / f.keys.length : 0;
   if (nameClash) return { match: 'similar', score: 0.6, why: `Ίδιος κωδικός μοντέλου (${f.code.base}) αλλά άλλο όνομα: έλεγξέ το`, how: 'sku', ev: ['ίδιος κωδικός μοντέλου', 'ίδια μάρκα'] };
   if (editionClash) return { match: 'similar', score: 0.7, why: `Ίδιος κωδικός μοντέλου (${f.code.base}) αλλά άλλο σχέδιο / έκδοση: εμείς «${missN.slice(0, 2).join(' ')}», εκείνοι «${extraN.slice(0, 2).join(' ')}»`, how: 'sku', ev: ['ίδιος κωδικός μοντέλου', 'ίδια μάρκα'] };
@@ -497,9 +720,12 @@ function compare(f, cand, cf) {
   const codeHit = f.codes.some((c) => cf.set.has(c));
   const digitsOk = f.digits.every((k) => cf.set.has(k));
   const alphaOk = !f.alpha.length || f.alpha.some((k) => cf.set.has(k));
-  if (!skuHit && !codeHit && (!alphaOk || !hit.length)) return { match: 'none', score: Math.round(ratio * 100) / 100 };
+  // (8/12) the maker's part number on both sides: the MODEL is the same even when the titles share no word — «similar»,
+  // the variant unknown (never «none» by the words, never «the same» by the MPN alone)
+  const mpnOnly = mpnHit && !skuHit && !codeHit && (!alphaOk || !hit.length);
+  if (!skuHit && !codeHit && !mpnHit && (!alphaOk || !hit.length)) return { match: 'none', score: Math.round(ratio * 100) / 100 };
   // their model words that we do not have
-  const ourSet = new Set(f.keys);
+  const ourSet = new Set(f.keys0 || f.keys); // (7/12) our code set apart from the model words, written in their title: no «extra» word
   const brandSet = new Set(f.bt);
   const extra = cf.keys.filter((k) => !ourSet.has(k) && !brandSet.has(k) && ![...ourSet].some((o) => o.length >= 3 && k.length >= 3 && (o.includes(k) || k.includes(o))));
   const theirKeys = cf.keys.filter((k) => !brandSet.has(k));
@@ -511,9 +737,18 @@ function compare(f, cand, cf) {
   if (skuHit) match = 'exact';
   else if (codeHit && digitsOk && ratio >= 0.75) match = 'exact';
   else if (ratio === 1 && f.keys.length >= 1) match = 'exact';
-  else if (ratio >= 0.6 || codeHit) { match = 'similar'; why = 'Λείπει από τον τίτλο τους: ' + f.keys.filter((k) => !cf.set.has(k)).slice(0, 3).join(' '); }
+  // ((7/12) «similar» from part of the words: our code set apart still counts as a word they do not have — otherwise
+  //  «RONIN 2 G-10 … FB09GP2» ⇄ «MILITARY 2 G10» would be «similar» by «2 G10» alone)
+  else if ((f.keys0 && f.keys0.length > f.keys.length ? (hit.length + f.tcodes.filter((x) => cf.set.has(x.n)).length) / f.keys0.length : ratio) >= 0.6 || codeHit) { match = 'similar'; why = 'Λείπει από τον τίτλο τους: ' + f.keys.filter((k) => !cf.set.has(k)).slice(0, 3).join(' '); }
+  if (mpnOnly || (match === 'none' && mpnHit)) { match = 'similar'; why = 'Ίδιος κωδικός μοντέλου κατασκευαστή (MPN), αλλά οι τίτλοι διαφέρουν: η παραλλαγή δεν επιβεβαιώνεται'; }
   if (match === 'none') return { match, score: Math.round(ratio * 100) / 100 };
+  // (7/12) the answer in three parts: the MODEL (same / unknown), the VARIANT, what comes in the box (package)
+  let model = match === 'exact' ? 'same' : '', variant = '', pkg = '';
   const missing = f.keys.filter((k) => !cf.set.has(k));
+  // (7/12) a code their title writes (set apart from their model words) that is not ours and not of our model's base:
+  // another code — as when it was one of their model words
+  const ourBases = [f.code].concat(f.tcodes.map((x) => x.code)).filter(Boolean).map((x) => x.base);
+  const tcOther = cf.tcodes.find((x) => !f.codes.includes(x.n) && !f.tokSet.has(x.n) && x.n !== f.sku && !(x.code && ourBases.includes(x.code.base)));
   if (match === 'exact' && !skuHit) {
     const mod = extra.find((k) => MODIFIERS.has(k));
     const lost = missing.find((k) => MODIFIERS.has(k));
@@ -523,6 +758,7 @@ function compare(f, cand, cf) {
     if (mod) { match = 'similar'; why = `Έχει επιπλέον «${mod}» (άλλη έκδοση;)`; }
     else if (lost) { match = 'similar'; why = `Δεν έχει το «${lost}» (άλλη έκδοση;)`; }
     else if (code) { match = 'similar'; why = `Έχει άλλο κωδικό μοντέλου «${code}»`; }
+    else if (tcOther) { match = 'similar'; why = `Έχει άλλο κωδικό μοντέλου «${tcOther.raw}»`; }
     // only general words (ASSAULT MOLLE SMALL): together they still name one model when ALL of them are there, three
     // or more, with the same brand, the same colour named on both sides and nothing more in their title
     else if (!realHit && !codeHit && ratio === 1 && f.keys.length >= 3 && brandOk && !extra.length && f.colors.size && cf.colors.size) {
@@ -535,37 +771,43 @@ function compare(f, cand, cf) {
     else if (extra.length && back < 0.75) { match = 'similar'; why = 'Ο τίτλος τους έχει κι άλλες λέξεις: ' + extra.slice(0, 3).join(' '); }
     else if (groupsDiffer) { match = 'similar'; why = 'Άλλο είδος;'; }
     else if (back < 0.5 && extra.length >= 2) { match = 'similar'; why = 'Ο τίτλος τους έχει κι άλλες λέξεις μοντέλου: ' + extra.slice(0, 3).join(' '); }
+    if (match !== 'exact') model = match === 'family' ? 'same' : '';
   }
   if (match === 'exact' && !skuHit) {
     const fi = f.flags.findIndex((v, i) => (FLAGS[i][2] ? v * cf.flags[i] === -1 : v !== cf.flags[i]));
-    if (fi >= 0) { match = 'similar'; why = 'Διαφέρει: ' + FLAGS[fi][1]; }
+    if (fi >= 0) { match = 'similar'; why = 'Διαφέρει: ' + FLAGS[fi][1]; model = ''; }
   }
+  // what comes with it: «ΜΕ ΘΗΚΗ» on one side only. The standard sheath that their description says is INCLUDED is
+  // the same box (package = standard); «not included» = another box; an extra one (+ KYDEX SHEATH) = another box
+  const partMissing0 = f.parts.find((st) => !cf.nameKey.includes(' ' + st));
+  const partExtra = cf.parts.find((st) => !f.nameKey.includes(' ' + st));
+  const stdIncluded = !!(partMissing0 && isSheath(partMissing0) && cf.pkg === 'included' && !partExtra);
+  const partMissing = stdIncluded ? null : partMissing0;
+  pkg = partExtra ? 'extra' : partMissing0 ? (stdIncluded ? 'standard' : cf.pkg === 'not' && isSheath(partMissing0) ? 'different' : 'unknown') : f.parts.length && cf.parts.length ? 'same' : '';
   // ---- proof against: things that make two products with the same words different products ----
   if (match === 'exact' && !skuHit) {
-    const partMissing = f.parts.find((st) => !cf.nameKey.includes(' ' + st));
-    const partExtra = cf.parts.find((st) => !f.nameKey.includes(' ' + st));
     const colourOnly = f.colors.size && cf.colors.size && [...f.colors].some((c) => !cf.colors.has(c)) && [...cf.colors].some((c) => !f.colors.has(c));
     // one model code, two variant numbers: the colour differs → the same family; otherwise another size / pack / edition
-    if (vClash && colourOnly) { match = 'family'; why = `Ίδιο μοντέλο, άλλη παραλλαγή: εκείνοι ${[...cf.colors].join(' ')} (-${theirCode.vtail}), εμείς ${[...f.colors].join(' ')} (-${f.code.vtail})`; }
-    else if (vClash) { match = 'similar'; why = `Ίδιος κωδικός μοντέλου, άλλη παραλλαγή: εμείς -${f.code.vtail}, εκείνοι -${theirCode.vtail} (άλλο χρώμα / μέγεθος / συσκευασία;)`; }
+    if (vClash && colourOnly) { match = 'family'; variant = 'different'; why = `Ίδιο μοντέλο, άλλη παραλλαγή: εκείνοι ${[...cf.colors].join(' ')} (-${theirCode.vtail}), εμείς ${[...f.colors].join(' ')} (-${f.code.vtail})`; }
+    else if (vClash) { match = 'similar'; variant = 'different'; why = `Ίδιος κωδικός μοντέλου, άλλη παραλλαγή: εμείς -${f.code.vtail}, εκείνοι -${theirCode.vtail} (άλλο χρώμα / μέγεθος / συσκευασία;)`; }
     // two codes of one model that differ where the colour differs (PL-RCN-CD-11 coyote / -02 olive): the same family
-    else if (codeClash(f.code, cf.code) && colourOnly) { match = 'family'; why = `Ίδιο μοντέλο, άλλη παραλλαγή: εκείνοι ${[...cf.colors].join(' ')} (${cf.code.base}), εμείς ${[...f.colors].join(' ')} (${f.code.base})`; }
-    else if (codeClash(f.code, cf.code)) { match = 'similar'; why = `Άλλος κωδικός: εμείς ${f.code.base}, εκείνοι ${cf.code.base}`; }
-    else if (f.gtin && cf.gtin && f.gtin !== cf.gtin) { match = 'similar'; why = 'Άλλο EAN'; }
-    else if (f.bundle !== cf.bundle) { match = 'similar'; why = cf.bundle ? 'Εκείνοι πουλάνε σετ / πακέτο' : 'Εμείς πουλάμε σετ / πακέτο'; }
-    else if (partMissing) { match = 'similar'; why = 'Το δικό μας έχει και κάτι ακόμα («με …») που δεν φαίνεται στο δικό τους'; }
+    else if (codeClash(f.code, cf.code) && colourOnly) { match = 'family'; variant = 'different'; why = `Ίδιο μοντέλο, άλλη παραλλαγή: εκείνοι ${[...cf.colors].join(' ')} (${cf.code.base}), εμείς ${[...f.colors].join(' ')} (${f.code.base})`; }
+    else if (codeClash(f.code, cf.code)) { match = 'similar'; model = ''; why = `Άλλος κωδικός: εμείς ${f.code.base}, εκείνοι ${cf.code.base}`; }
+    else if (f.gtin && cf.gtin && f.gtin !== cf.gtin) { match = 'similar'; model = ''; why = 'Άλλο EAN'; }
+    else if (f.bundle !== cf.bundle) { match = 'similar'; pkg = 'different'; model = ''; why = cf.bundle ? 'Εκείνοι πουλάνε σετ / πακέτο' : 'Εμείς πουλάμε σετ / πακέτο'; }
+    else if (partMissing) { match = 'similar'; why = pkg === 'different' ? 'Εκείνοι γράφουν ότι η θήκη δεν περιλαμβάνεται (το δικό μας έχει θήκη)' : 'Το δικό μας έχει και κάτι ακόμα («με …») που δεν φαίνεται στο δικό τους'; }
     else if (partExtra) { match = 'similar'; why = 'Το δικό τους έχει και κάτι ακόμα («με …») που δεν έχει το δικό μας'; }
-    else if (!codeHit && kindClash(f, cf)) { match = 'similar'; why = `Άλλο είδος; Εμείς «${f.kind}», εκείνοι «${cf.kind}»`; }
+    else if (!codeHit && kindClash(f, cf)) { match = 'similar'; model = ''; why = `Άλλο είδος; Εμείς «${f.kind}», εκείνοι «${cf.kind}»`; }
   }
   // (1/12 audit) the base of a code (not the whole code) proves the MODEL, not the variant: a version word (PRO, MK2…)
   // or a set on one side only still makes it another product
-  if (match === 'exact' && baseHit && !skuFull) {
+  if (match === 'exact' && (baseHit || descHit || titleHit) && !skuFull) {
     const mod = extra.find((k) => MODIFIERS.has(k)) || missing.find((k) => MODIFIERS.has(k));
-    if (mod) { match = 'similar'; why = `Ίδιος κωδικός μοντέλου αλλά «${mod}» μόνο στον έναν τίτλο (άλλη έκδοση;)`; }
+    if (mod) { match = 'similar'; variant = 'different'; why = `Ίδιος κωδικός μοντέλου αλλά «${mod}» μόνο στον έναν τίτλο (άλλη έκδοση;)`; }
     else {
       // (PACK / KIT name models too — ASSAULT PACK — so here only the words that always mean «several»)
       const several = (x) => (x.seq || []).some((t) => /^(SET|ΣΕΤ|ΠΑΚΕΤΟ|COMBO|BUNDLE|\dPACK)$/.test(t)); // (3X / X300 = magnification / a model: no)
-      if (several(f) !== several(cf)) { match = 'similar'; why = several(cf) ? 'Ίδιος κωδικός μοντέλου, εκείνοι πουλάνε σετ / πακέτο' : 'Ίδιος κωδικός μοντέλου, εμείς πουλάμε σετ / πακέτο'; }
+      if (several(f) !== several(cf)) { match = 'similar'; pkg = 'different'; why = several(cf) ? 'Ίδιος κωδικός μοντέλου, εκείνοι πουλάνε σετ / πακέτο' : 'Ίδιος κωδικός μοντέλου, εμείς πουλάμε σετ / πακέτο'; }
     }
   }
   // (2/12, real catalogs: «ΖΑΚΕΤΑ PORTWEST F205 ΛΙΜΕΝΙΚΟ ΣΩΜΑ ΜΕ ΚΕΝΤΗΜΑ» was «exact» with «… ΣΩΦΡΟΝΙΣΤΙΚΗΣ ΥΠΗΡΕΣΙΑΣ ΜΕ
@@ -575,10 +817,43 @@ function compare(f, cand, cf) {
     const gw = (x) => new Set((x.seq || []).filter((w) => /^[Α-Ω]{4,}$/.test(w) && !EMB_COMMON.has(w)));
     const a = gw(f), b = gw(cf);
     const onlyA = [...a].filter((w) => !b.has(w)), onlyB = [...b].filter((w) => !a.has(w));
-    if (onlyA.length && onlyB.length && b.size) { match = 'similar'; why = `Άλλο κέντημα / τύπωμα: εμείς «${onlyA.slice(0, 3).join(' ')}», εκείνοι «${onlyB.slice(0, 3).join(' ')}»`; }
+    if (onlyA.length && onlyB.length && b.size) { match = 'similar'; variant = 'different'; why = `Άλλο κέντημα / τύπωμα: εμείς «${onlyA.slice(0, 3).join(' ')}», εκείνοι «${onlyB.slice(0, 3).join(' ')}»`; }
   }
-  if (f.used || cf.used) { if (f.used !== cf.used) { match = 'similar'; why = 'Μεταχειρισμένο / καινούργιο'; } }
-  if (match === 'exact' && (f.women !== cf.women || f.kids !== cf.kids)) { match = 'similar'; why = f.women !== cf.women ? 'Γυναικείο / ανδρικό;' : 'Παιδικό;'; }
+  if (f.used || cf.used) { if (f.used !== cf.used) { match = 'similar'; variant = 'different'; why = 'Μεταχειρισμένο / καινούργιο'; } }
+  if (match === 'exact' && (f.women !== cf.women || f.kids !== cf.kids)) { match = 'similar'; variant = 'different'; why = f.women !== cf.women ? 'Γυναικείο / ανδρικό;' : 'Παιδικό;'; }
+  // (7/12, after the edition / used / women checks: those say more) ONE model code, other endings (0479/SW/CIV ⇄ 0479/SW/D, GE.250.E ⇄ GE.250.K, K09011 ⇄ K09011-STR,
+  // 1.3713.3 ⇄ 1.3713.3B1): the model is the same, the variant is NOT confirmed. An ending of documented meaning decides
+  // (another version → not the same; a colour → the family); an unknown one leaves it «similar», variant unknown —
+  // never «the same», never a conflict by itself. The colours of the titles still decide the family.
+  let codeDiff = null;
+  if (match === 'exact' && !skuFull) {
+    const bk = brandCore(f.brand || cand.b || '');
+    const ours = [f.code].concat(f.tcodes.map((x) => x.code)).filter(Boolean);
+    const theirs = [cf.code].concat(cf.tcodes.map((x) => x.code)).filter(Boolean).map((x) => [x, '']);
+    if (cf.dcodes) for (const x of cf.dcodes.values()) if (x.code && ours.some((a) => a.base === x.code.base)) theirs.push([x.code, 'περιγραφή']);
+    const sameCode = ours.some((a) => theirs.some(([b]) => a.base === b.base && (a.letters || []).join('-') === (b.letters || []).join('-') && a.vtail === b.vtail));
+    if (!sameCode) {
+      for (const a of ours) { for (const [b, where] of theirs) { const d = endingsDiff(a, b, bk); if (d) { codeDiff = Object.assign(d, { where }); break; } } if (codeDiff) break; }
+      // a code without a readable base, the one the other plus an ending (1.3713.3 ⇄ 1.3713.3B1, C230GP ⇄ C230GPWC)
+      const ourSku = U.normSku((f.src && f.src.sku) || '');
+      if (!codeDiff && ourSku && cf.sku && ourSku !== cf.sku) {
+        const [s1, s2] = ourSku.length < cf.sku.length ? [ourSku, cf.sku] : [cf.sku, ourSku];
+        const ext = s2.slice(s1.length);
+        if ((s1.length >= 5 || (/^\d{3,}$/.test(s1) && /^[A-Z]/.test(ext))) && s2.startsWith(s1) && /[A-Z]/.test(ext) && ext.length <= 4 && !SIZE_SEG.test(ext) && !COLORS.has(ext)) codeDiff = { kind: 'unknown', ours: ourSku === s1 ? '(χωρίς κατάληξη)' : ext, theirs: ourSku === s1 ? ext : '(χωρίς κατάληξη)', base: s1, where: '' };
+      }
+    }
+    if (codeDiff) {
+      const [fc0, cc0] = variantColours(f, cf);
+      const colClash = fc0.size && cc0.size && [...fc0].some((c) => !cc0.has(c)) && [...cc0].some((c) => !fc0.has(c));
+      const at = (codeDiff.where ? ' (στην περιγραφή τους)' : '') + (codeDiff.rule && codeDiff.rule.status === PROVISIONAL ? ' — προσωρινός κανόνας από τίτλους του καταλόγου, όχι του κατασκευαστή' : '');
+      model = 'same';
+      if (colClash) { match = 'family'; variant = 'different'; why = `Ίδιο μοντέλο (${codeDiff.base}), άλλη παραλλαγή: εκείνοι ${[...cc0].join(' ')}, εμείς ${[...fc0].join(' ')}`; }
+      else if (codeDiff.kind === 'version') { match = 'similar'; variant = 'different'; why = `Ίδιο μοντέλο (${codeDiff.base}), άλλη έκδοση από τον κωδικό: εμείς ${codeDiff.ours}, εκείνοι ${codeDiff.theirs}${at}`; }
+      else if (codeDiff.kind === 'colour' && !(fc0.size && cc0.size)) { match = 'family'; variant = 'different'; why = `Ίδιο μοντέλο (${codeDiff.base}), άλλο χρώμα από τον κωδικό: εμείς ${codeDiff.ours}, εκείνοι ${codeDiff.theirs}${at}`; }
+      else if (codeDiff.kind === 'colour') { match = 'similar'; variant = 'unknown'; why = `Ίδιο μοντέλο (${codeDiff.base}), άλλο χρώμα στον κωδικό (εμείς ${codeDiff.ours}, εκείνοι ${codeDiff.theirs}${at}) ενώ οι τίτλοι δεν διαφέρουν στο χρώμα — η παραλλαγή δεν επιβεβαιώνεται`; }
+      else { match = 'similar'; variant = 'unknown'; why = `Ίδιο μοντέλο (${codeDiff.base}), άλλη κατάληξη κωδικού: εμείς ${codeDiff.ours}, εκείνοι ${codeDiff.theirs}${at} — άγνωστη σημασία, η παραλλαγή δεν επιβεβαιώνεται`; }
+    }
+  }
   // colours: the MODEL may be the same, the VARIANT is not. Each title names a colour the other does not (URBAN of
   // «URBAN LINE» on both sides proves nothing) → «the same family, another variant»: shown, never counted as the same
   // product (its price, code, EAN and photos are the other colour's) — unless the whole code or the EAN is the same
@@ -588,41 +863,106 @@ function compare(f, cand, cf) {
     const onlyOurs = [...fCol].filter((c) => !cCol.has(c)), onlyTheirs = [...cCol].filter((c) => !fCol.has(c));
     const clash = onlyOurs.length > 0 && onlyTheirs.length > 0;
     colour = clash ? -1 : [...fCol].some((c) => cCol.has(c)) ? 1 : 0;
-    if (clash && match === 'exact' && !skuFull) { match = 'family'; why = `Ίδιο μοντέλο, άλλη παραλλαγή: εκείνοι ${onlyTheirs.join(' ')}, εμείς ${onlyOurs.join(' ')}`; }
+    if (clash && match === 'exact' && !skuFull) { match = 'family'; variant = 'different'; why = `Ίδιο μοντέλο, άλλη παραλλαγή: εκείνοι ${onlyTheirs.join(' ')}, εμείς ${onlyOurs.join(' ')}`; }
   }
   // (1/12 audit, real catalog: ANTONINI SICILIANO S / M / L — three products, three codes — were «exact») a size named
   // in both titles and different = another variant of the model
   // (1/12, real catalogs: «P211-GT4 [211CA-9-GT4]» ⇄ «P211-GT4 COYOTE [211CA-9-GT4-COY]», «SAS 45lt [D16010]» ⇄ «… ΠΑΡΑΛΛΑΓΗ
   // [D16010-CAMO]») only ONE title names a colour and both have a code that differs: the coloured one is another variant
   // (not when the code itself already proved the model: K01014-1755507139 = K01014)
-  if (match === 'exact' && !skuFull && !baseHit && f.sku && cf.sku && f.sku !== cf.sku) {
+  if (match === 'exact' && !skuFull && !baseHit && !titleHit && f.sku && cf.sku && f.sku !== cf.sku) {
     const [fc, cc] = variantColours(f, cf);
-    if ((fc.size > 0) !== (cc.size > 0)) { match = 'similar'; why = `Χρώμα μόνο στον ένα τίτλο (${[...fc, ...cc].join(' ')}) και άλλος κωδικός (${f.sku} / ${cf.sku}): ίσως άλλη παραλλαγή`; }
+    if ((fc.size > 0) !== (cc.size > 0)) { match = 'similar'; variant = 'unknown'; if (!(theirCode || codeDiff)) model = ''; why = `Χρώμα μόνο στον ένα τίτλο (${[...fc, ...cc].join(' ')}) και άλλος κωδικός (${f.sku} / ${cf.sku}): ίσως άλλη παραλλαγή`; }
   }
+  const sz = titleSizes;
   if (match === 'exact' && !skuFull && f.seq && cf.seq) {
-    const sz = (seq) => new Set(seq.filter((t, i) => SIZES.has(t) && !['ONE', 'SIZE', 'ONESIZE'].includes(t) && !(t === 'S' && /^(MEN|WOMEN|KID|LADIE|GIRL|BOY)$/.test(seq[i - 1] || '')))); // (MEN'S is no size S)
     const a = sz(f.seq), b = sz(cf.seq);
-    if (a.size && b.size && ![...a].some((x) => b.has(x))) { match = 'family'; why = `Ίδιο μοντέλο, άλλο μέγεθος: εκείνοι ${[...b].join(' ')}, εμείς ${[...a].join(' ')}`; }
+    if (a.size && b.size && ![...a].some((x) => b.has(x))) { match = 'family'; variant = 'different'; why = `Ίδιο μοντέλο, άλλο μέγεθος: εκείνοι ${[...b].join(' ')}, εμείς ${[...a].join(' ')}`; }
+  }
+  // (8/12) a size written in a CODE (74369-019-L ⇄ 74369-019-XL; read only right after a variant number — FORCE-22-L is
+  // no size): one model, one colour number, and the size decides the variant. Another size → another variant (never
+  // «the same»); a size on one side only (the other code / title names none) → the variant is unknown, not the same;
+  // the same size → the same variant. A title that names one size stands in for a code without one.
+  let sizeOf = '';
+  if (theirCode && f.code && !vClash && (f.code.size || theirCode.size) && f.code.vtail === theirCode.vtail) {
+    const one = (x) => { const s = sz(x.seq); return s.size === 1 ? [...s][0] : ''; };
+    const a = f.code.size || one(f), b = theirCode.size || one(cf);
+    sizeOf = a && b ? (a === b ? 'same' : 'different') : 'unknown';
+    if (!skuFull && (match === 'exact' || match === 'similar' || match === 'family')) {
+      if (sizeOf === 'different') { if (match === 'exact') match = 'family'; variant = 'different'; why = match === 'family' && !why ? `Ίδιο μοντέλο (${f.code.base}), άλλο μέγεθος από τον κωδικό: εμείς ${a}, εκείνοι ${b}` : why || `Άλλο μέγεθος από τον κωδικό: εμείς ${a}, εκείνοι ${b}`; }
+      else if (sizeOf === 'unknown' && match === 'exact') { match = 'similar'; variant = 'unknown'; why = `Ίδιο μοντέλο (${f.code.base}), μέγεθος μόνο στον ${a ? 'δικό μας' : 'δικό τους'} κωδικό (${a || b}): η παραλλαγή δεν επιβεβαιώνεται`; }
+      else if (sizeOf === 'same' && match === 'exact' && !variant) variant = 'same';
+    }
   }
   if (match === 'exact' && !skuFull && f.price > 0 && cand.p > 0) {
     const r = cand.p / f.price;
-    if (r < 0.45 || r > 2.2) { match = 'similar'; why = 'Πολύ διαφορετική τιμή (ίσως άλλο προϊόν ή συσκευασία)'; }
+    if (r < 0.45 || r > 2.2) { match = 'similar'; model = ''; why = 'Πολύ διαφορετική τιμή (ίσως άλλο προϊόν ή συσκευασία)'; }
+  }
+  // (8/12) the same WHOLE code with titles that say another colour / size / women's / used: a conflict, never «the same»
+  let conflict = '';
+  if (skuFull && (match === 'exact' || match === 'similar')) {
+    const cl = knownClash(f, cf);
+    if (cl) { match = 'similar'; conflict = 'code-variant'; variant = 'unknown'; why = `Ίδιος ολόκληρος κωδικός (${cand.s}) αλλά ${cl} — αντίφαση, θέλει έλεγχο (ένα από τα δύο είναι λάθος)`; }
   }
   // what speaks for the match, in words (shown next to every offer)
   const ev = [];
-  if (skuHit) ev.push(baseHit && !(f.sku && f.sku === cf.sku) ? `ίδιος κωδικός μοντέλου (${f.code.base})` : 'ίδιος κωδικός');
+  if (skuHit) ev.push(titleHit ? `ίδιος κωδικός με αυτόν του τίτλου μας (${titleHit.raw})` : descHit && !skuFull ? `ίδιος κωδικός στην περιγραφή τους (${descHit.raw})` : baseHit && !(f.sku && f.sku === cf.sku) ? `ίδιος κωδικός μοντέλου (${f.code.base})` : 'ίδιος κωδικός');
+  if (mpnHit) ev.push(`ίδιος κωδικός μοντέλου κατασκευαστή (${cand.m || f.src.mpn})`);
   if (brandOk) ev.push('ίδια μάρκα');
+  if (pkg === 'standard') ev.push('η θήκη περιλαμβάνεται (περιγραφή τους)');
   if (hit.length) ev.push('λέξεις μοντέλου: ' + hit.slice(0, 4).join(' '));
   if (colour === 1) ev.push('ίδιο χρώμα');
   const imgHit = !!(f.img && cf.img && f.img === cf.img);
   if (imgHit) ev.push('ίδια φωτογραφία (αρχείο κατασκευαστή)');
-  return { match, score: Math.round((skuHit || codeHit ? 1 : ratio) * Math.max(0.5, back) * 100) / 100 + colour * 0.05 + (imgHit ? 0.05 : 0), why, how: skuHit ? 'sku' : codeHit ? 'code' : 'words', ev };
+  // where the proof of a code comes from: a shop's code is a SOURCE code (its shop named), the maker's part number a
+  // code of the MODEL — never the one taken for the other
+  const from = cf.from || '';
+  const codeProof = skuFull ? { code: String(cand.s || ''), kind: from === 'maker' ? 'maker' : 'source', from, where: 'κωδικός' }
+    : descHit ? { code: descHit.raw, kind: from === 'maker' ? 'maker' : 'source', from, where: 'περιγραφή' }
+      : titleHit ? { code: String(cand.s || titleHit.raw), kind: from === 'maker' ? 'maker' : 'source', from, where: 'τίτλος μας' }
+      : mpnHit ? { code: String(cand.m || cand.s || ''), kind: 'maker-model', from, where: 'MPN' }
+        : baseHit ? { code: theirCode.base, kind: 'model-base', from, where: 'κωδικός' } : null;
+  if (match === 'family' || match === 'exact') model = 'same';
+  if (mpnHit || codeDiff) model = 'same';
+  // (a variant left «unknown» while the colours of the two titles differ: another variant)
+  if (match === 'similar' && !conflict && (!variant || variant === 'unknown') && colour === -1) variant = 'different';
+  return { match, score: Math.round((skuHit || codeHit ? 1 : ratio) * Math.max(0.5, back) * 100) / 100 + colour * 0.05 + (imgHit ? 0.05 : 0), why, how: skuHit ? 'sku' : codeHit ? 'code' : 'words', ev,
+    model: model || '', variant, package: pkg, ...(sizeOf ? { size: sizeOf } : {}), ...(codeProof ? { codeProof } : {}), ...(conflict ? { conflict } : {}) };
+}
+/**
+ * (7/12) Every answer says three things apart: model (same | different | unknown), variant (same | different |
+ * unknown), package (same | standard | extra | different | unknown) — filled here when the rules above said nothing.
+ */
+function annotate(f, cand, cf, r) {
+  if (!r || r._done) return r;
+  const m = r.match;
+  if (!r.model) r.model = m === 'exact' || m === 'family' ? 'same' : m === 'none' ? 'different' : 'unknown';
+  if (!r.variant) {
+    if (m === 'family') r.variant = 'different';
+    else if (m !== 'exact') r.variant = 'unknown';
+    else if (r.how === 'ean' || (f.sku && cf.sku && f.sku === cf.sku)) r.variant = 'same';
+    else {
+      const [fc, cc] = variantColours(f, cf);
+      r.variant = fc.size && cc.size ? 'same' : !fc.size && !cc.size && !cf.vcols.size ? 'same' : 'unknown';
+    }
+  }
+  if (!r.package) r.package = 'unknown';
+  Object.defineProperty(r, '_done', { value: true, enumerable: false });
+  return r;
 }
 
 
 // Backwards compatible single comparison (used for products found by search).
-function score(our, cand) {
+/** A page / offer as the matching reads it (7/12: its description, variants and where its code comes from too). */
+function candOf(cand) {
   const c = { n: cand.name, s: cand.sku, b: cand.brand, p: cand.price, g: cand.ean || '', m: cand.mpn || '', i: cand.img || '' };
+  if (cand.desc) c.d = String(cand.desc).slice(0, 6000);
+  if (Array.isArray(cand.variants) && cand.variants.length) c.v = cand.variants.slice(0, 40);
+  if (cand.codeFrom) c.f = cand.codeFrom;
+  return c;
+}
+function score(our, cand) {
+  const c = candOf(cand);
   return compare(features(our), c, candFeatures(c));
 }
 
@@ -986,6 +1326,21 @@ const WEB_DAYS = 21; // a price found on a shop page of the internet counts for 
  * one offer per shop, beside the competitors' (never over them: a shop that is a competitor is read from its catalog).
  * byKey: { 'site:id': [hits] } → how many products changed.
  */
+/** (8/12) One hit of the internet research → the offer kept with our product (what «Γιατί;» reads later). */
+function webOffer(h, at) {
+  return {
+    shop: h.host, competitorId: 'web:' + h.host, name: h.name || '', sku: h.code || '', brand: h.brand || '', url: h.url, price: U.r2(Number(h.price)), priceMax: 0, regular: Number(h.regular) > h.price ? U.r2(Number(h.regular)) : 0,
+    inStock: h.avail === 'in' ? true : h.avail === 'out' ? false : null, avail: h.avail || 'unknown', img: h.img || '',
+    // the same code with titles that differ: shown as «similar» until a person says yes (never counted by itself)
+    match: h.match === 'code' ? 'similar' : 'exact', why: h.match === 'code' ? 'Ίδιος κωδικός, αλλά οι τίτλοι διαφέρουν: επιβεβαίωσέ το' : '', score: h.how === 'code' || h.how === 'ean' ? 1 : 0.9, how: h.how === 'ean' ? 'ean' : h.how === 'code' ? 'sku' : 'words',
+    ev: [h.how === 'ean' ? 'ίδιο EAN' : h.how === 'code' ? 'ίδιος κωδικός' : 'ίδια μάρκα και μοντέλο', 'βρέθηκε στο internet'].concat(h.priceKind === 'from' ? ['τιμή «από» (τα μεγέθη έχουν άλλες τιμές)'] : []), country: /\.(gr|cy)$/.test(h.host) || /[\u0370-\u03ff]{3,}/.test(h.name || '') ? 'GR' : 'other', /* a Greek shop: .gr / .cy, or its title in Greek */ seenAt: h.at || at || U.nowIso(), web: true,
+    // (8/12) what the research read on the page, for «Γιατί;» (the same decision, the same evidence)
+    ...(h.codeFrom ? { mpn: h.mpn || '', pageSku: h.pageSku || '', mEan: h.mEan || '', codeFrom: h.codeFrom, desc: h.desc || '', colours: h.colours || [] } : {}),
+    // (8/12) every variant of the page (colour, size, code, EAN, the selected one) and the selected variant's code / EAN
+    ...(Array.isArray(h.pageVariants) ? { pageVariants: h.pageVariants, selSku: h.selSku || '', selEan: h.selEan || '' } : {}),
+    ...(h.rawMatch ? { rawMatch: h.rawMatch } : {}), ...(h.finalDecision ? { finalDecision: h.finalDecision } : {}),
+  };
+}
 function mergeWeb(byKey) {
   const catalog = require('./catalog');
   const all = results();
@@ -1007,14 +1362,9 @@ function mergeWeb(byKey) {
     // (only prices in euro; a page that showed another currency gave none) · in stock only when the page said so
     // (unknown stays unknown) · the date is the day the PAGE was read, not the day of this merge
     // (a price comparison's «from» price is not a shop's offer: shown with its source, never counted — 29/11)
-    const offers = (hits || []).filter((h) => Number(h.price) > 0 && h.host && h.cls !== 'compare' && !compHosts.has(h.host) && !rejected.has(h.host) && (!h.currency || h.currency === 'EUR')).map((h) => ({
+    const offers = (hits || []).filter((h) => Number(h.price) > 0 && h.host && h.cls !== 'compare' && !compHosts.has(h.host) && !rejected.has(h.host) && (!h.currency || h.currency === 'EUR')).map((h) => Object.assign({
       pendingShop: needOk && !approved.has(h.host) && h.cls !== 'supplier' && h.cls !== 'maker',
-      shop: h.host, competitorId: 'web:' + h.host, name: h.name || '', sku: h.code || '', brand: h.brand || '', url: h.url, price: U.r2(Number(h.price)), priceMax: 0, regular: Number(h.regular) > h.price ? U.r2(Number(h.regular)) : 0,
-      inStock: h.avail === 'in' ? true : h.avail === 'out' ? false : null, avail: h.avail || 'unknown', img: h.img || '',
-      // the same code with titles that differ: shown as «similar» until a person says yes (never counted by itself)
-      match: h.match === 'code' ? 'similar' : 'exact', why: h.match === 'code' ? 'Ίδιος κωδικός, αλλά οι τίτλοι διαφέρουν: επιβεβαίωσέ το' : '', score: h.how === 'code' || h.how === 'ean' ? 1 : 0.9, how: h.how === 'ean' ? 'ean' : h.how === 'code' ? 'sku' : 'words',
-      ev: [h.how === 'ean' ? 'ίδιο EAN' : h.how === 'code' ? 'ίδιος κωδικός' : 'ίδια μάρκα και μοντέλο', 'βρέθηκε στο internet'].concat(h.priceKind === 'from' ? ['τιμή «από» (τα μεγέθη έχουν άλλες τιμές)'] : []), country: /\.(gr|cy)$/.test(h.host) || /[\u0370-\u03ff]{3,}/.test(h.name || '') ? 'GR' : 'other', /* a Greek shop: .gr / .cy, or its title in Greek */ seenAt: h.at || at, web: true,
-    }));
+    }, webOffer(h, at)));
     const prev = all[key] || null;
     if (!offers.length && !(prev && prev.competitors.some((c) => c.web))) continue;
     const list = (prev ? prev.competitors.filter((c) => !c.web) : []).concat(offers);
@@ -1261,7 +1611,7 @@ async function run(targets, job, opts) {
 }
 const PROGRESS = 'market-progress';
 // bump when the rules of «the same product» change: every shop is then compared again once
-const MATCH_VERSION = 11; // 11: brand FIELDS first (two brands = two products; same EAN / code / our brand in their title with another field = conflict), another embroidery = another product // 10: a number after the model code is the variant (K13079-01 ≠ -06), more colour words, sizes S/M/L, one letter is no model word // 9: a colour word inside the model name both titles write (BLACK EAGLE, URBAN LINE) is the model, not the colour // 8: a competitor's product in several colours (Shopify, kept one by one): OUR colour's price / stock / code, or «another variant» when they lack it // 7: the same valid EAN is checked before «another brand» (MIL-TEC / Sturm / Mil Tec) // 6: another colour = the same family, another variant (not counted) // 5: 5: EANs of their variants count; same model code + another EAN = similar // 4: 4: a product without a brand takes theirs when our title names it // 3: pieces written as PCS / ΤΕΜ / ΤΜΧ are the same word
+const MATCH_VERSION = 12; // 12: (8/12) a size read from the code (74369-019-L ≠ -XL), the maker's MPN, a code written in our title, provisional suffix rules; the same EAN / whole code with titles naming another colour / size / generation = conflict, never «the same» // 11: brand FIELDS first (two brands = two products; same EAN / code / our brand in their title with another field = conflict), another embroidery = another product // 10: a number after the model code is the variant (K13079-01 ≠ -06), more colour words, sizes S/M/L, one letter is no model word // 9: a colour word inside the model name both titles write (BLACK EAGLE, URBAN LINE) is the model, not the colour // 8: a competitor's product in several colours (Shopify, kept one by one): OUR colour's price / stock / code, or «another variant» when they lack it // 7: the same valid EAN is checked before «another brand» (MIL-TEC / Sturm / Mil Tec) // 6: another colour = the same family, another variant (not counted) // 5: 5: EANs of their variants count; same model code + another EAN = similar // 4: 4: a product without a brand takes theirs when our title names it // 3: pieces written as PCS / ΤΕΜ / ΤΜΧ are the same word
 
 /** The date on this PC's calendar (not UTC), e.g. 2026-10-29. */
 function localDay(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
@@ -1535,8 +1885,8 @@ function setCost(site, id, cost, source, rrp) {
   });
 }
 
-module.exports = { _id: { SIZES, WEAK, MODIFIERS, USED, WOMEN, KIDS, BUNDLE, tokensOf, ntok, colorsOf, colourOfTok, variantColours, sameBrand, brandTokens, FLAGS, EMB },  addCompetitors, variantOf, catalogCoverage, manualExpired, MANUAL_DAYS, sameBrand, MODIFIERS, setQueuedWeb, mergeWeb, WEB_DAYS, LOGIC_VERSION, ACTIONS, costInfo, decision, localDay, setCosts,
+module.exports = { descEvidence, suffixRules, webOffer, clashOf: (our, cand) => { const c = candOf(cand); return knownClash(features(our), candFeatures(c)); }, titleSizes: (name) => titleSizes(tokensOf(name).map(ntok)), _id: { SIZES, WEAK, MODIFIERS, USED, WOMEN, KIDS, BUNDLE, tokensOf, ntok, colorsOf, colourOfTok, variantColours, sameBrand, brandTokens, FLAGS, EMB },  addCompetitors, variantOf, catalogCoverage, manualExpired, MANUAL_DAYS, sameBrand, MODIFIERS, setQueuedWeb, mergeWeb, WEB_DAYS, LOGIC_VERSION, ACTIONS, costInfo, decision, localDay, setCosts,
   quickCounts, competitors, competitorsView, saveCompetitor, removeCompetitor, detect, detectAll, searchUrlFor, run, dailyDue, addManual, decide, toggleIgnore, recompute, recomputeAsync, overview,
-  wantedPages, coloursOf: (name) => colorsOf(tokensOf(name)), bestIn, indexGen, compute, decisions, PROGRESS, MATCH_VERSION, clearIndexes: () => idxCache.clear(),
+  candOf, wantedPages, coloursOf: (name) => colorsOf(tokensOf(name)), bestIn, indexGen, compute, decisions, PROGRESS, MATCH_VERSION, clearIndexes: () => idxCache.clear(),
   resultFor, results, suggest, stats, score, compare, features, candFeatures, codeBase, codeSame, codeClash, gtinOf, imageKey, queriesFor, keyTokens, setCost, floorFor, researchOne, targetsAll, readable,
 };

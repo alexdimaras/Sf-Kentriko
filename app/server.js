@@ -1016,7 +1016,7 @@ const routes = {
     const e = market.results()[k];
     const c = e && (e.competitors || []).find((x) => x.url === q.url);
     if (!c) throw new Error('Δεν βρέθηκε η προσφορά.');
-    return Object.assign(require('./lib/identity').explainMatch(p, { name: c.name || c.title || '', brand: c.brand || '', sku: c.sku || '', mpn: c.mpn || '', ean: c.ean || '', price: c.price, img: c.img || '', url: c.url }), { offer: { shop: c.shop, url: c.url, name: c.name || c.title || '', price: c.price } });
+    return Object.assign(require('./lib/identity').explainOffer(p, c), { offer: { shop: c.shop, url: c.url, name: c.name || c.title || '', price: c.price } });
   },
   // (2/12) ΕΞΩΤΕΡΙΚΟ AI: τα ενεργά προβλήματα → πακέτο για Claude / ChatGPT → απάντηση ελεγμένη από τους κανόνες → Διορθώσεις
   'GET /api/extai': () => require('./lib/extai').view(),

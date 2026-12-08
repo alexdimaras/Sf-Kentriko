@@ -171,18 +171,86 @@ function identityOf(p, site, o) {
   };
 }
 
-const VERDICT = { exact: 'Ίδιο προϊόν (αποδεδειγμένα)', family: 'Ίδιο μοντέλο, άλλη παραλλαγή', similar: 'Πιθανώς σχετικό — ανεπαρκής απόδειξη', conflicting: 'Αντιφατικά στοιχεία — θέλει έλεγχο', unknown: 'Δεν υπάρχουν αρκετά στοιχεία', none: 'Διαφορετικό προϊόν' };
+const VERDICT = { exact: 'Ίδιο προϊόν (αποδεδειγμένα)', family: 'Ίδιο μοντέλο, άλλη παραλλαγή', model: 'Ίδιο μοντέλο — η παραλλαγή δεν επιβεβαιώθηκε', similar: 'Πιθανώς σχετικό — ανεπαρκής απόδειξη', conflicting: 'Αντιφατικά στοιχεία — θέλει έλεγχο', unknown: 'Δεν υπάρχουν αρκετά στοιχεία', none: 'Διαφορετικό προϊόν' };
 /**
  * «Γιατί το αναγνώρισα»: ours (a catalog product), theirs { name, brand, sku, mpn, ean, price, img, url, shop } →
  * { verdict, verdictLabel, dims: [{ id, label, state: agree|differ|unknown|partial, text }], reasons, conflicts }
  */
+/**
+ * (8/12) A stored offer → the page as the matching reads it. An offer of the internet research keeps what the research
+ * read (its page's own code apart from the MPN and from the selected variant's code, the EAN it compared, every variant
+ * of the page with its colour / size / code / EAN, where the code comes from, the sentences of its description the
+ * matching reads): «Γιατί;» then reads the same page the research read.
+ */
+function offerAsPage(c) {
+  const base = { name: c.name || c.title || '', brand: c.brand || '', sku: c.sku || '', mpn: c.mpn || '', ean: c.ean || '', price: c.price, img: c.img || '', url: c.url };
+  if (!c.web || !c.codeFrom) return base;
+  // (the variants kept — at most 30 — and every colour the page offered: a page of more variants keeps all its colours)
+  const pvs = Array.isArray(c.pageVariants) ? c.pageVariants.map((v) => ({ color: v.colour || '', size: v.size || '', sku: v.sku || '', ean: v.ean || '' })) : [];
+  const seen = new Set(pvs.map((v) => U.foldKey(v.color)));
+  const variants = pvs.concat((c.colours || []).filter((x) => x && !seen.has(U.foldKey(x))).map((x) => ({ color: x })));
+  return Object.assign(base, { sku: c.pageSku || '', ean: c.mEan || '', desc: c.desc || '', variants, codeFrom: c.codeFrom });
+}
+const SAME_KEYS = ['match', 'model', 'variant', 'package', 'size'];
+// '' and 'unknown' both say «not confirmed»: neither side is shown as more certain than it was
+const norm = (k, v) => (k !== 'match' && (!v || v === 'unknown') ? 'unknown' : v || '');
+const cpKey = (x) => (x ? [x.code, x.kind, x.from, x.where].join('|') : '');
+function differ(a, b) {
+  return SAME_KEYS.filter((k) => norm(k, a[k]) !== norm(k, b[k])).concat(cpKey(a.codeProof) !== cpKey(b.codeProof) ? ['codeProof'] : []);
+}
+/** (8/12) Does the stored page still show what the FINAL decision of the research rested on? (never re-asks the AI) */
+function evidenceOf(ours, offer, fin, rulesNow) {
+  const U2 = U, flat = U2.normSku(ours.sku || ''), pv = offer.pageVariants || [];
+  const ean = String(ours.ean || '').replace(/\D/g, '');
+  switch (fin.source) {
+    case 'ean': { const ok = !!ean && (offer.mEan === ean || offer.selEan === ean || pv.some((v) => v.ean === ean)); return { confirmed: ok, text: ok ? `Το EAN μας ${ean} υπάρχει στη σελίδα${pv.some((v) => v.sel && v.ean === ean) ? ' (στην παραλλαγή ' + [pv.find((v) => v.sel && v.ean === ean).colour, pv.find((v) => v.sel && v.ean === ean).size].filter(Boolean).join(' ') + ')' : pv.filter((v) => v.cand && v.ean === ean).length > 1 ? ` (σε ${pv.filter((v) => v.cand && v.ean === ean).length} παραλλαγές τους — καμία δεν επιλέχθηκε)` : ''}.` : 'Το EAN της απόφασης δεν φαίνεται πια στα στοιχεία της σελίδας.' }; }
+    case 'variant-sku': { const vs = pv.filter((x) => (x.sel || x.cand) && U2.normSku(x.sku) === flat), v = vs[0]; return { confirmed: !!v, text: vs.length > 1 ? `Ο κωδικός μας ${ours.sku} είναι σε ${vs.length} παραλλαγές τους (${vs.map((x) => [x.colour, x.size].filter(Boolean).join(' ')).join(' · ')}) — καμία δεν επιλέχθηκε.` : v ? `Ο κωδικός μας ${ours.sku} είναι ο κωδικός της παραλλαγής τους ${[v.colour, v.size].filter(Boolean).join(' ')} (όχι ο κωδικός της σελίδας ${offer.pageSku || '—'}).` : 'Ο κωδικός παραλλαγής της απόφασης δεν φαίνεται πια στη σελίδα.' }; }
+    // (whole codes only — the code field, the variants, a whole word of the title — as the research's own test: never a part of a longer code)
+    case 'code': { const ok = !!flat && require('./codefind').sameCodeOf(ours, { name: offer.name || '', sku: offer.pageSku || offer.sku || '', code: offer.selSku || '', mpn: offer.mpn || '', variants: pv }); return { confirmed: !!ok, text: ok ? `Ο κωδικός μας ${ours.sku} γράφεται στη σελίδα.` : 'Ο κωδικός της απόφασης δεν φαίνεται πια στη σελίδα.' }; }
+    case 'market': { const ok = rulesNow; return { confirmed: ok, text: ok ? 'Οι κανόνες ταυτότητας δίνουν σήμερα την ίδια απάντηση με τότε.' : 'Οι κανόνες ταυτότητας δίνουν σήμερα άλλη απάντηση από τότε.' }; }
+    case 'ai': return { confirmed: false, text: 'Την τελική απόφαση την άλλαξε το AI (πιο προσεκτικά)· δεν ξαναρωτιέται εδώ.' };
+    case 'conflict': return { confirmed: false, text: 'Αντίφαση: ' + (fin.why || 'ο ίδιος κωδικός / EAN με άλλη παραλλαγή') + ' — δεν κρατήθηκε ως «ίδιο».' };
+    default: return { confirmed: false, text: 'Η τελική απόφαση ήρθε από έλεγχο της έρευνας (' + (fin.sourceLabel || fin.source || '—') + ').' };
+  }
+}
+/**
+ * (8/12) «Γιατί;» for a stored offer. The HEADLINE is the decision of the research (finalDecision: EAN, variant code,
+ * same code, variant of the page, colours, version, AI, conflicts) — what the offer actually is. Today's rules, run on
+ * what the research kept of the page, come next to it (`rules`, the dimensions): «the same decision as the research»
+ * only when they equal the FINAL decision; rawMatch (market.score then) says whether a later step changed it, and the
+ * evidence of the step that decided is checked again on the stored page.
+ */
+function explainOffer(ours, offer) {
+  const e = explainMatch(ours, offerAsPage(offer));
+  const fin = offer && offer.finalDecision, raw = offer && offer.rawMatch;
+  if (!fin) return Object.assign(e, { research: null });
+  const now = { match: e.match, model: e.model, variant: e.variant, package: e.package, size: e.size, codeProof: e.codeProof };
+  const differs = differ(now, fin);
+  const rulesNow = raw ? !differ(now, raw).length : false;
+  const engineVsFinal = raw ? differ(raw, fin) : [];
+  const finalBy = Object.assign({ source: fin.source || '', label: fin.sourceLabel || '' }, evidenceOf(ours, offer, fin, rulesNow));
+  const rules = { verdict: e.verdict, verdictLabel: e.verdictLabel, match: e.match, model: e.model, variant: e.variant, package: e.package, size: e.size, codeProof: e.codeProof, reasons: e.reasons, conflicts: e.conflicts };
+  let verdict = fin.conflict ? 'conflicting' : fin.match || 'none';
+  if (verdict === 'similar' && fin.model === 'same' && (!fin.variant || fin.variant === 'unknown')) verdict = 'model';
+  const ST = { exact: 'agree', family: 'partial', model: 'partial', similar: 'partial', conflicting: 'differ', none: 'differ' };
+  const head = `${fin.sourceLabel || fin.source || 'έρευνα'}: ${fin.why || VERDICT[verdict]}`;
+  return Object.assign(e, {
+    verdict, verdictLabel: VERDICT[verdict], match: fin.match, model: fin.model || '', variant: fin.variant || '', package: fin.package || '', size: fin.size || '', codeProof: fin.codeProof || null,
+    dims: [{ id: 'research', label: 'Απόφαση της έρευνας', state: ST[verdict] || 'unknown', text: head + (finalBy.text ? ' — ' + finalBy.text : '') }].concat(e.dims),
+    reasons: [fin.why].filter(Boolean).concat(differs.length ? [`Οι κανόνες ταυτότητας σήμερα: ${e.verdictLabel}${e.reasons[0] ? ' (' + e.reasons[0] + ')' : ''}`] : []),
+    conflicts: (fin.conflict && fin.why ? [fin.why] : []).concat(e.conflicts.filter((x) => x !== fin.why)),
+    rules, research: { raw: raw || null, final: fin }, sameAsResearch: !differs.length, differs, rulesSameAsThen: rulesNow, engineVsFinal, finalBy,
+  });
+}
 function explainMatch(ours, theirs) {
   const m = M(), X = m._id, b = B();
-  const our = { name: ours.name || '', brand: ours.brand || '', sku: ours.sku || '', ean: ours.ean || '', price: Number(ours.price) || 0, images: ours.images || (ours.img ? [ours.img] : []), attrs: ours.attrs };
-  const c = { n: theirs.name || '', s: theirs.sku || '', b: theirs.brand || '', p: Number(theirs.price) || 0, g: theirs.ean || '', m: theirs.mpn || '', i: theirs.img || '' };
+  const our = { name: ours.name || '', brand: ours.brand || '', sku: ours.sku || '', mpn: U.junkSku(ours.mpn) ? '' : ours.mpn || '', ean: ours.ean || '', price: Number(ours.price) || 0, images: ours.images || (ours.img ? [ours.img] : []), attrs: ours.attrs };
+  // (7/12) the same reading of their page as the research: description, variants, where the code comes from
+  const c = m.candOf({ name: theirs.name || '', sku: theirs.sku || '', brand: theirs.brand || '', price: Number(theirs.price) || 0, ean: theirs.ean || '', mpn: theirs.mpn || '', img: theirs.img || '', desc: theirs.desc || '', variants: theirs.variants, codeFrom: theirs.codeFrom || '' });
   const f = m.features(our), cf = m.candFeatures(c);
   const r = m.compare(f, c, cf);
   const dims = [];
+  let reasonsCode = '';
   const dim = (id, label, state, text) => dims.push({ id, label, state, text });
   // brand
   const ob = our.brand, tb = theirs.brand || '';
@@ -224,17 +292,27 @@ function explainMatch(ours, theirs) {
   else dim('qty', 'Ποσότητα / σετ', 'unknown', 'Καμία ένδειξη ποσότητας.');
   // photo
   dim('photo', 'Φωτογραφία', f.img && cf.img && f.img === cf.img ? 'agree' : 'unknown', f.img && cf.img && f.img === cf.img ? 'Ίδιο αρχείο φωτογραφίας.' : 'Η φωτογραφία δεν συγκρίθηκε εδώ (μόνο ένδειξη, ποτέ απόδειξη).');
+  // (7/12) the variant and what comes in the box, as the matching itself judged them (one logic, said in words)
+  const VS = { same: 'agree', different: 'differ', unknown: 'unknown' };
+  dim('variant', 'Παραλλαγή', VS[r.variant] || 'unknown', r.variant === 'same' ? 'Ίδια παραλλαγή (χρώμα / έκδοση).' : r.variant === 'different' ? 'Άλλη παραλλαγή του ίδιου μοντέλου' + (r.why ? ': ' + r.why : '.') : r.model === 'same' ? 'Το μοντέλο είναι ίδιο· η παραλλαγή δεν επιβεβαιώθηκε' + (r.why ? ' (' + r.why + ')' : '.') : 'Η παραλλαγή δεν κρίνεται (δεν αποδείχθηκε ίδιο μοντέλο).');
+  const PK = { same: ['agree', 'Ίδιο περιεχόμενο (το γράφουν και οι δύο τίτλοι).'], standard: ['agree', 'Η θήκη μας είναι το κανονικό περιεχόμενο: η περιγραφή τους γράφει ότι περιλαμβάνεται.'], extra: ['differ', 'Εκείνοι πουλάνε και κάτι επιπλέον (π.χ. πρόσθετη θήκη): άλλο πακέτο.'], different: ['differ', 'Άλλο περιεχόμενο (σετ / πακέτο, ή «δεν περιλαμβάνεται»).'], unknown: ['unknown', 'Δεν φαίνεται τι περιλαμβάνεται και στις δύο πλευρές.'] };
+  const pk = PK[r.package] || PK.unknown;
+  dim('package', 'Περιεχόμενο / θήκη', pk[0], pk[1]);
+  if (r.codeProof) reasonsCode = `Κωδικός ${r.codeProof.code}: ${r.codeProof.kind === 'maker-model' ? 'κωδικός μοντέλου του κατασκευαστή (όχι παραλλαγής)' : r.codeProof.kind === 'model-base' ? 'βασικός κωδικός μοντέλου' : r.codeProof.kind === 'maker' ? 'κωδικός του κατασκευαστή' : 'κωδικός πηγής' + (r.codeProof.from ? ' (' + r.codeProof.from.replace(/^shop:/, '') + ')' : '')}${r.codeProof.where === 'περιγραφή' ? ', βρέθηκε στην περιγραφή' : ''}.`;
   // the verdict, from the one logic of the program
   const conflicts = [];
   if (r.conflict) conflicts.push(r.why);
   for (const d of dims) if (d.state === 'differ' && ['ean', 'code', 'brand'].includes(d.id) && r.match === 'exact') conflicts.push(d.text);
   let verdict = r.conflict ? 'conflicting' : r.match;
+  // (7/12) «αναγνώρισα το μοντέλο, αλλά δεν έχω επιβεβαιώσει την παραλλαγή»
+  if (verdict === 'similar' && r.model === 'same' && r.variant === 'unknown') verdict = 'model';
   if (verdict === 'none' && !dims.some((d) => d.state === 'differ') && !dims.some((d) => d.state === 'agree')) verdict = 'unknown';
   const reasons = [];
   if (r.why) reasons.push(r.why);
   for (const e of r.ev || []) if (!reasons.includes(e)) reasons.push(e);
+  if (reasonsCode) reasons.push(reasonsCode);
   if (verdict === 'none' && !r.why) { const d = dims.find((x) => x.state === 'differ'); reasons.push(d ? 'Δεν είναι ίδιο προϊόν: ' + d.text : 'Δεν είναι ίδιο προϊόν: δεν ταιριάζουν οι λέξεις μοντέλου.'); }
-  return { verdict, verdictLabel: VERDICT[verdict], match: r.match, score: r.score, how: r.how || '', dims, reasons, conflicts, matchVersion: m.MATCH_VERSION };
+  return { verdict, verdictLabel: VERDICT[verdict], match: r.match, score: r.score, how: r.how || '', model: r.model, variant: r.variant, package: r.package, size: r.size || '', codeProof: r.codeProof || null, dims, reasons, conflicts, matchVersion: m.MATCH_VERSION };
 }
 
-module.exports = { identityOf, explainMatch, brandOf, STATUS, VERDICT, MATERIAL };
+module.exports = { offerAsPage, explainOffer, identityOf, explainMatch, brandOf, STATUS, VERDICT, MATERIAL };

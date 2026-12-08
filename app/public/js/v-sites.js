@@ -35,13 +35,24 @@
     modal.open(h('div', null, dlgHead('Γιατί το αναγνώρισα (ή όχι)', ''), body), { wide: true });
     let d; try { d = await GET('/api/identity/match', { k, url }); } catch (e) { clear(body).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
     clear(body);
-    const VC = { exact: 'ok', family: 'warn', similar: 'warn', conflicting: 'crit', unknown: '', none: 'crit' };
+    const VC = { exact: 'ok', family: 'warn', model: 'warn', similar: 'warn', conflicting: 'crit', unknown: '', none: 'crit' };
     body.appendChild(h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } }, h('span', { class: 'pill ' + (VC[d.verdict] || '') }, d.verdictLabel), d.offer ? h('span', { class: 'faint', style: { overflowWrap: 'anywhere' } }, `${d.offer.shop}: ${d.offer.name}`) : null));
     const SS = { agree: ['✓', 'ok'], differ: ['✗', 'crit'], partial: ['≈', 'warn'], unknown: ['?', ''] };
     body.appendChild(h('div', { class: 'si-dims' }, d.dims.map((x) => h('div', { class: 'si-dim ' + (SS[x.state] || [])[1] }, h('span', { class: 'si-mark' }, (SS[x.state] || ['?'])[0]), h('div', null, h('b', null, x.label), h('div', { class: 'faint', style: { fontSize: '13px', overflowWrap: 'anywhere' } }, x.text))))));
     if (d.reasons.length) body.appendChild(h('div', { class: 'note' }, h('b', null, 'Γιατί: '), d.reasons.join(' · ')));
     if (d.conflicts.length) body.appendChild(h('div', { class: 'note crit' }, h('b', null, 'Αντιφάσεις: '), d.conflicts.join(' · ')));
-    body.appendChild(h('p', { class: 'faint', style: { fontSize: '12.5px' } }, `Η απόφαση είναι των κανόνων ταυτότητας (έκδοση ${d.matchVersion})· κανένα ποσοστό χωρίς λόγο.`));
+    // (8/12) η κεφαλίδα ΕΙΝΑΙ η τελική απόφαση της έρευνας· εδώ: οι κανόνες σήμερα ⇄ αυτή, το βήμα που αποφάσισε, η απόδειξη
+    if (d.research) {
+      const f = d.research.final, raw = d.research.raw;
+      const L = { exact: 'ίδιο', family: 'οικογένεια', similar: 'παρόμοιο', none: 'κανένα' };
+      body.appendChild(h('div', { class: 'note' + (d.sameAsResearch ? '' : ' warn') }, h('b', null, 'Έρευνα internet: '),
+        d.sameAsResearch ? 'οι κανόνες ταυτότητας σήμερα δίνουν την ίδια απόφαση με την έρευνα, από τα ίδια στοιχεία της σελίδας.' : `οι κανόνες ταυτότητας σήμερα λένε «${(d.rules && d.rules.verdictLabel) || '—'}» — διαφέρει από την απόφαση της έρευνας (${(d.differs || []).join(', ')}).`,
+        (d.engineVsFinal || []).length && raw ? h('div', null, `Οι κανόνες έλεγαν «${L[raw.match] || raw.match}»· την τελική απόφαση την έδωσε: ${f.sourceLabel || f.source}.`) : null,
+        d.finalBy ? h('div', { class: 'faint' }, (d.finalBy.confirmed ? '✓ ' : '? ') + d.finalBy.text) : null,
+        f.selected ? h('div', { class: 'faint' }, `Παραλλαγή που επιλέχθηκε: ${[f.selected.colour, f.selected.size].filter(Boolean).join(' ') || '—'}${f.selected.sku ? ' · κωδικός ' + f.selected.sku : ''}${f.selected.ean ? ' · EAN ' + f.selected.ean : ''}`)
+          : f.candidates ? h('div', { class: 'faint' }, `Ο κωδικός / το EAN μας σε ${f.candidates} παραλλαγές τους — καμία δεν επιλέχθηκε αυθαίρετα.`) : null));
+    }
+    body.appendChild(h('p', { class: 'faint', style: { fontSize: '12.5px' } }, d.research ? `Η απόφαση πάνω είναι της έρευνας internet· οι γραμμές την εξηγούν με τους κανόνες ταυτότητας (έκδοση ${d.matchVersion}). Κανένα ποσοστό χωρίς λόγο.` : `Η απόφαση είναι των κανόνων ταυτότητας (έκδοση ${d.matchVersion})· κανένα ποσοστό χωρίς λόγο.`));
   }
   App.explainMatch = explainMatch;
 
