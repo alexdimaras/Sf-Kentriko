@@ -189,7 +189,7 @@ function newFor(S, p, o) {
   const place = opt.place !== undefined ? opt.place : brandPlace(S, p);
   if (place && place.kind === 'new') {
     const same = (S.byCat.get(place.parentId) || []).filter((x) => sq(x.brand) === sq(p.brand) && (x.cats || []).filter((id) => !S.isDefault(id)).length === 1);
-    out.push({ type: 'brand', name: U.collapse(p.brand).toUpperCase(), parentId: place.parentId, parent: place.parent, path: place.path, n: same.length, products: same.slice(0, 30).map((x) => ({ id: x.id, name: x.name })),
+    out.push({ type: 'brand', name: U.collapse(p.brand).toUpperCase(), parentId: place.parentId, parent: place.parent, path: place.path, n: same.length, products: same.slice(0, 300).map((x) => ({ id: x.id, name: x.name })),
       candidates: [], why: `Η «${place.parent}» είναι οργανωμένη ανά μάρκα (${place.brandCats} υποκατηγορίες μαρκών) και δεν έχει της ${p.brand}· ${same.length} προϊόντα ${p.brand} μένουν στη γονική.`, certainty: certaintyOfNew(same.length) });
   } else if (real.length === 1 && sq(p.brand) && (S.brandKids.get(real[0]) || new Map()).size >= 2 && !S.brandOf.has(real[0]) && !(S.brandKids.get(real[0]) || new Map()).has(sq(p.brand))) {
     // (one product of a brand in a parent organised by brand: an idea, never a category made for one product)
@@ -210,7 +210,7 @@ function newFor(S, p, o) {
     const elsewhere = opt.noCandidates ? [] : candidatesFor(S, pid, kind, same, root);
     const n = Math.max(1, same.length);
     const nm = nameFor(S, kind);
-    out.push({ type: 'kind', name: nm.name, kindKey: kind, parentId: pid, parent: path(pid), path: path(pid) + ' › ' + nm.name + (nm.fromTree ? '' : ' (όνομα για απόφαση)'), n, products: (same.length ? same : [p]).slice(0, 30).map((x) => ({ id: x.id, name: x.name })),
+    out.push({ type: 'kind', name: nm.name, kindKey: kind, parentId: pid, parent: path(pid), path: path(pid) + ' › ' + nm.name + (nm.fromTree ? '' : ' (όνομα για απόφαση)'), n, products: (same.length ? same : [p]).slice(0, 300).map((x) => ({ id: x.id, name: x.name })),
       candidates: elsewhere.map((x) => ({ id: x.id, name: x.name })), why: `Η «${path(pid)}» έχει ${kids.length} υποκατηγορίες, καμία για «${kind}»· ${n} ${n === 1 ? 'προϊόν' : 'προϊόντα'} «${kind}» ${n === 1 ? 'μένει' : 'μένουν'} μόνο στη γονική.`, certainty: certaintyOfNew(n) });
   }
   // a value of a dimension of the tree (a body, a brand line…) without its subcategory: catpredict.gaps (measured in the background)
@@ -304,15 +304,41 @@ function newCategories(site, o) {
       let k = x.type + '|' + x.parentId + '|' + U.foldKey(x.name);
       if (x.type === 'kind') for (const [k2, y] of out) if (y.type === 'kind' && y.parentId === x.parentId && stemSame(y.kindKey, x.kindKey)) { k = k2; break; }
       if (!out.has(k)) out.set(k, x);
-      else if (x.type === 'kind') { const y = out.get(k); for (const q of x.products) if (!y.products.some((z) => z.id === q.id) && y.products.length < 30) y.products.push(q); y.n = Math.max(y.n, x.n); }
+      else if (x.type === 'kind') { const y = out.get(k); for (const q of x.products) if (!y.products.some((z) => z.id === q.id) && y.products.length < 300) y.products.push(q); y.n = Math.max(y.n, x.n); }
     }
     if (!(++done % 500)) { /* (a long walk: nothing to wait for — it runs in the background measurement) */ }
   }
-  for (const g of gaps) { const k = 'facet|' + g.parentId + '|' + U.foldKey(g.value); if (!out.has(k)) out.set(k, { type: 'facet', name: g.value, parentId: g.parentId, parent: g.parent, path: g.parent + ' › ' + g.value, n: g.n, products: g.products.slice(0, 30), candidates: [], why: `Η «${g.parent}» έχει υποκατηγορίες ${g.siblings.slice(0, 4).join(', ')}…· «${g.value}» υπάρχει αλλού (${g.elsewhere.slice(0, 2).join(' · ')}) αλλά όχι εδώ.`, certainty: certaintyOfNew(g.n) }); }
+  for (const g of gaps) { const k = 'facet|' + g.parentId + '|' + U.foldKey(g.value); if (!out.has(k)) out.set(k, { type: 'facet', name: g.value, parentId: g.parentId, parent: g.parent, path: g.parent + ' › ' + g.value, n: g.n, products: g.products.slice(0, 300), candidates: [], why: `Η «${g.parent}» έχει υποκατηγορίες ${g.siblings.slice(0, 4).join(', ')}…· «${g.value}» υπάρχει αλλού (${g.elsewhere.slice(0, 2).join(' · ')}) αλλά όχι εδώ.`, certainty: certaintyOfNew(g.n) }); }
   for (const x of out.values()) { if (x.type === 'kind') { const same = (S.byCat.get(x.parentId) || []).filter((q) => x.products.some((z) => z.id === q.id)); x.n = Math.max(x.n, x.products.length); x.certainty = certaintyOfNew(x.n); x.why = x.why.replace(/· \d+ (προϊόντα|προϊόν) (.*?) (μένουν|μένει)/, `· ${x.n} ${x.n === 1 ? 'προϊόν' : 'προϊόντα'} $2 ${x.n === 1 ? 'μένει' : 'μένουν'}`); x.candidates = candidatesFor(S, x.parentId, x.kindKey, same, S.idx.ancestors(x.parentId).slice(-1)[0]).map((q) => ({ id: q.id, name: q.name })); } }
   const list = [...out.values()].sort((a, b) => b.n - a.n || a.path.localeCompare(b.path));
   if (!(o && o.input)) nmemo.set(site, { v, list });
   return list;
 }
 
-module.exports = { structure, brandPlace, audit, brandOfCategory, KINDS, decide, newCategories, cached, STATES };
+/**
+ * (8/12 «να πράττει») The new subcategories with the button that acts: «put the N products in the new one» — a preview
+ * first (POST /api/fixes/manual-many dry), the name editable, the products of the same kind elsewhere offered unticked.
+ * Products a person already put in a new subcategory of the same parent wait in Διορθώσεις: left out (`done`).
+ * The category itself is made only by WooCommerce, when the person imports the file — never by the program.
+ */
+function newCategoriesView(site, o) {
+  const list = newCategories(site, o);
+  let man = {};
+  try { man = require('./store').read('fixes-manual', null) || {}; } catch (_) { man = {}; }
+  const doneOf = (x, id) => { const m = (man[site + ':' + id] || {}).cats; return !!(m && m.to && ((m.to.newCat && Number(m.to.parentId) === Number(x.parentId)) || U.foldKey(m.to.path || '') === U.foldKey(x.path))); };
+  const out = [];
+  for (const x of list) {
+    const products = (x.products || []).filter((q) => !doneOf(x, q.id));
+    const done = (x.products || []).length - products.length;
+    if (done && !products.length) continue;
+    const name = String(x.name || '').replace(/\s*\(όνομα για απόφαση\)\s*$/, '');
+    const acts = x.certainty && x.certainty.provisional ? [] : [{ do: 'many', field: 'cats', value: { newCat: true, parentId: x.parentId, name }, nameEdit: true, parent: x.parent,
+      items: products.map((q) => ({ site, id: q.id, name: q.name })), extra: (x.candidates || []).filter((q) => !doneOf(x, q.id)).map((q) => ({ site, id: q.id, name: q.name })),
+      label: `Βάλε ${products.length === 1 ? 'το' : 'τα ' + products.length} στη νέα «${name}»`, primary: true, via: 'Νέα υποκατηγορία',
+      note: 'Η κατηγορία φτιάχνεται ΜΟΝΟ όταν κάνεις εισαγωγή του αρχείου των Διορθώσεων στο WooCommerce — το πρόγραμμα δεν φτιάχνει τίποτα μόνο του. Τα προϊόντα πάνε από τη γονική στη νέα.' }];
+    out.push(Object.assign({}, x, { products, done, acts }));
+  }
+  return out;
+}
+
+module.exports = { structure, brandPlace, audit, brandOfCategory, KINDS, decide, newCategories, newCategoriesView, cached, STATES };

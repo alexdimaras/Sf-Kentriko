@@ -439,7 +439,7 @@ function importPack(pk, answers, opt, model0) {
     });
     // the proposals appear NOW (not at the next rebuild of Διορθώσεις): product by product
     if (out.accepted.some((a) => a.field !== 'lead')) {
-      try { const F = require('./fixes'); for (const a of out.accepted) if (a.field !== 'lead') { const [s0, id0] = a.k.split(':'); F.refreshProduct(s0, Number(id0)); } F.invalidate(); } catch (_) { /* rebuilt later */ }
+      try { const F = require('./fixes'); F.refreshProducts(out.accepted.filter((a) => a.field !== 'lead').map((a) => a.k)); F.invalidate(); } catch (_) { /* rebuilt later */ }
     }
   }
   triedMemo = { at: 0, v: null };

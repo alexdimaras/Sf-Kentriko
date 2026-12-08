@@ -179,7 +179,7 @@ function* understandGen(r) {
     for (const p of catalog.load(site).products) {
       if (p.type === 'variation') continue;
       let u;
-      try { u = I.understand(p, site, { lexicon: L, kinds: K, cats: false }); } catch (e) { m['pi-poor'].error = e.message; continue; }
+      try { u = I.understand(p, site, { lexicon: L, kinds: K, cats: false, acts: false }); } catch (e) { m['pi-poor'].error = e.message; continue; }
       const F = (f) => u.fields.find((x) => x.field === f) || {};
       if (u.level === 'poor') put('pi-poor', site, p, u.missing.map((x) => x.text).join(' '));
       if (!F('brand').value) put('pi-brand-unknown', site, p, (u.missing.find((x) => x.field === 'brand') || {}).why || '');
@@ -270,9 +270,26 @@ const PRIORITY = [
   ['pi-desc-vague', 'Περιγραφή χωρίς χαρακτηριστικά: ο πελάτης δεν ξέρει τι αγοράζει.', 'Διορθώσεις → Περιγραφή'],
   ['pi-spec-missing', 'Λείπουν τεχνικά που γράφουν τα ίδια προϊόντα.', 'Περιγραφή'],
 ];
+// (8/12 «να πράττει») the button of each figure: where the work is done, opened already filtered — or the work started
+const fixesOf = (field, label) => ({ do: 'go', view: 'fixes', params: { field }, label: label || 'Άνοιξε τις προτάσεις' });
+const listOf = { do: 'list', label: 'Δείξε τα προϊόντα' };
+const PRIO_ACTS = {
+  'brand-wrong': [fixesOf('brand', 'Προτάσεις μάρκας')],
+  'pi-brand-suspect': [listOf],
+  'cat-wrong-brand': [fixesOf('cats', 'Προτάσεις κατηγορίας')],
+  'pi-conflict': [listOf],
+  'pi-poor': [listOf],
+  'pi-brand-find': [{ do: 'panel', panel: 'brands', label: 'Άνοιξε την Ανακάλυψη μαρκών' }],
+  'pi-brand-unknown': [{ do: 'research-metric', id: 'pi-brand-unknown', label: 'Έρευνα internet για αυτά' }, listOf],
+  'cat-parent': [fixesOf('cats', 'Προτάσεις κατηγορίας')],
+  'cat-new': [{ do: 'panel', panel: 'newcats', label: 'Άνοιξε τις Νέες υποκατηγορίες' }],
+  'cat-add': [fixesOf('cats', 'Προτάσεις κατηγορίας')],
+  'pi-desc-vague': [fixesOf('desc', 'Προτάσεις περιγραφής'), listOf],
+  'pi-spec-missing': [listOf],
+};
 function priority(metrics) {
   const by = new Map((metrics || []).map((x) => [x.id, x]));
-  return PRIORITY.map(([id, why, where], i) => ({ id, rank: i + 1, label: LABEL[id] || id, n: (by.get(id) || {}).n || 0, why, where })).filter((x) => x.n > 0);
+  return PRIORITY.map(([id, why, where], i) => ({ id, rank: i + 1, label: LABEL[id] || id, n: (by.get(id) || {}).n || 0, why, where, acts: PRIO_ACTS[id] || [listOf] })).filter((x) => x.n > 0);
 }
 /** The products behind a figure (of the last measurement). */
 function items(id, site) {

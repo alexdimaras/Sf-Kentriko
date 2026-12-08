@@ -145,7 +145,8 @@ function identityOf(p, site, o) {
   else facts.push(fact('colour', 'Χρώμα', '', 'unknown', '', ''));
   // ---- size: attributes (variations) and the title
   const sizeAttr = (p.attrs || []).find((a) => /μέγεθ|μεγεθ|size|νούμερ/i.test(a.name || ''));
-  const ts = (f.seq || []).filter((t) => X.SIZES.has(t) && !['ONE', 'SIZE', 'ONESIZE'].includes(t));
+  // (8/12: a size is a word of its own — the M of «S&W M&P», the S of «S&W» are not sizes)
+  const ts = (f.seq || []).filter((t) => X.SIZES.has(t) && !['ONE', 'SIZE', 'ONESIZE'].includes(t) && new RegExp('(^|[\\s,(/])' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=$|[\\s,)/])').test(U.foldKey(U.decodeEntities(String(p.name || '')))));
   if (sizeAttr) facts.push(fact('size', 'Μέγεθος', (sizeAttr.terms || []).slice(0, 12).join(', '), 'stated', 'ιδιότητα «' + sizeAttr.name + '»' + (sizeAttr.variation ? ' (παραλλαγές)' : ''), ''));
   else if (ts.length) facts.push(fact('size', 'Μέγεθος', ts.join(', '), 'inferred', 'τίτλος', 'Το μέγεθος πρέπει να είναι ιδιότητα / παραλλαγή, όχι στον τίτλο.'));
   else facts.push(fact('size', 'Μέγεθος', '', 'unknown', '', ''));
@@ -581,7 +582,82 @@ function descQuality(p, specs, lines) {
   return { level: 'ok', text: '' };
 }
 
-const FIELD_FIX = { kind: 'name', brand: 'brand', model: 'name', codes: 'sku', cats: 'cats', desc: 'desc' };
+const FIELD_FIX = { kind: 'name', brand: 'brand', model: 'name', codes: 'sku', cats: 'cats', desc: 'desc', ean: 'gtin' };
+/**
+ * (8/12) The buttons of each action of understand() → a.acts = [{ do, label, field?, value?, show?, primary?, note?,
+ * items?, options? }]: set (a value approved as a person's own change), edit (the editor with a value to start from),
+ * choose (one of a few values), many (the same change for many products — a preview first), research, aidesc.
+ */
+function addActs(o) {
+  const { p, site, actions, categories, br, k, ws, norm, ts, val, sku, twin, bVal, sureCodes } = o;
+  const tws = String(norm || '').split(' ').filter(Boolean);
+  const key = (t) => U.foldKey(String(t).replace(/^[(«"']+|[)»"',.:;]+$/g, ''));
+  const clean = (t) => U.collapse(String(t).replace(/\(\s*\)/g, ' ').replace(/(\s[-–|/])+\s*$/g, '').replace(/^\s*([-–|/,]\s*)+/g, '').replace(/\s([-–|/])(\s[-–|/])+\s/g, ' $1 '));
+  const without = (drop) => { const d = new Set(drop.map(key)); return clean(tws.filter((t) => !d.has(key(t))).join(' ')); };
+  const title = U.collapse(String(norm || ''));
+  const setTitle = (to, label) => (to && to !== title && to.length >= 6 ? [{ do: 'set', field: 'name', value: to, show: to, label: label || 'Βάλε αυτόν τον τίτλο', primary: true }] : []);
+  const editTitle = (to, label, note) => ({ do: 'edit', field: 'name', value: to || title, label: label || 'Γράψε τον τίτλο', note: note || '' });
+  const research = { do: 'research', label: 'Έρευνα internet τώρα' };
+  const cat = (x) => (x.to || '').split(' › ').slice(-1)[0];
+  for (const a of actions) {
+    const acts = [];
+    if (a.titleCode) {
+      // (only the codes the rule is sure of are taken out by the button; else the person writes the title)
+      const to = (sureCodes || []).length ? without(sureCodes) : '';
+      if (to) acts.push(...setTitle(to, 'Χωρίς κωδικό: ' + (to.length > 60 ? to.slice(0, 58) + '…' : to)), editTitle(to, 'Αλλαγή'));
+      else acts.push(editTitle(title, 'Διόρθωσε τον τίτλο'));
+    } else if (a.where === 'check' && a.field === 'brand') {
+      // a contradiction of the brand: the title's brand(s), the other site's, or the field kept (then the title is fixed)
+      for (const b of (br.others || []).slice(0, 3)) acts.push({ do: 'set', field: 'brand', value: b, show: b, label: `Μάρκα = ${b} (όπως ο τίτλος)` });
+      if (twin && twin.brand && bVal && !(br.others || []).some((x) => U.foldKey(x) === U.foldKey(twin.brand))) acts.push({ do: 'set', field: 'brand', value: U.collapse(twin.brand).toUpperCase(), show: twin.brand, label: `Μάρκα = ${U.collapse(twin.brand).toUpperCase()} (όπως το άλλο site)` });
+      if (br.field) acts.push(editTitle(title, `Κράτα ${U.collapse(br.field).toUpperCase()} — διόρθωσε τον τίτλο`));
+      acts.push({ do: 'edit', field: 'brand', value: bVal || br.field || '', label: 'Άλλη μάρκα' });
+    } else if (a.where === 'check' && (a.field === 'ean')) { acts.push({ do: 'edit', field: 'gtin', value: '', label: 'Γράψε σωστό EAN' }, research); }
+    else if (a.where === 'check' && a.field === 'codes') { acts.push({ do: 'edit', field: 'sku', value: sku, label: 'Διόρθωσε τον κωδικό' }, research); }
+    else if (a.where === 'check' && a.field !== 'cats') acts.push(editTitle(title, 'Διόρθωσε τον τίτλο'));
+    else if (a.field === 'brand' && a.where === 'woo' && val('brand')) acts.push({ do: 'set', field: 'brand', value: val('brand'), show: val('brand'), label: `Βάλε μάρκα ${val('brand')}`, primary: true }, { do: 'edit', field: 'brand', value: val('brand'), label: 'Άλλη μάρκα' });
+    else if (a.field === 'brand' && a.where === 'research') acts.push(research, { do: 'edit', field: 'brand', value: '', label: 'Τη γράφω εγώ' });
+    else if (a.field === 'kind' && k.at > 0 && k.kind) {
+      const at = tws.findIndex((t) => key(t) === U.foldKey(k.kind));
+      // (the kind with the Greek genitive words that complete it moves together: ΣΤΟΛΗ ΜΑΧΗΣ, ΓΙΛΕΚΟ ΚΥΝΗΓΙΟΥ)
+      let end = at + 1;
+      const gk = (t) => U.greekUpper(String(t || ''));
+      while (at > 0 && tws[end] && /^[Α-Ω]{3,}$/.test(gk(tws[end])) && require('./kinds').GENITIVE.test(gk(tws[end]))) end++;
+      const to = at > 0 ? clean(tws.slice(at, end).concat(tws.slice(0, at), tws.slice(end)).join(' ')) : '';
+      acts.push(...setTitle(to, 'Είδος πρώτο: ' + (to.length > 60 ? to.slice(0, 58) + '…' : to)), editTitle(to || title, to ? 'Αλλαγή' : 'Γράψε τον τίτλο'));
+    } else if (a.field === 'kind') acts.push(editTitle(title, 'Γράψε τον τίτλο με το είδος πρώτο'));
+    else if (a.field === 'codes') acts.push(research, { do: 'edit', field: 'sku', value: '', label: 'Τον έχω (από προμηθευτή)', note: 'Μόνο κωδικός από προμηθευτή / συσκευασία — ποτέ φτιαγμένος.' });
+    else if (a.field === 'size' && (ts || []).length) acts.push(editTitle(without(ts), 'Βγάλε το μέγεθος από τον τίτλο', 'Πρόσθεσε το μέγεθος ως ιδιότητα / παραλλαγή στο WooCommerce — αλλιώς χάνεται η πληροφορία.'));
+    else if (a.field === 'desc') acts.push({ do: 'aidesc', label: 'Γράψε περιγραφή με AI', primary: true }, { do: 'edit', field: 'desc', value: '', label: 'Τη γράφω εγώ' });
+    else if (a.field === 'cats' && categories) {
+      const x = (categories.items || []).find((it) => it.text === a.text);
+      if (x) { x.acts = catActs(x, categories, p, site); acts.push(...x.acts); }
+    }
+    a.acts = acts;
+  }
+  // (the items of the categories carry their buttons too: the same objects)
+  if (categories) for (const x of categories.items || []) if (!x.acts && x.state !== 'A') x.acts = catActs(x, categories, p, site);
+  function catActs(x, C) {
+    const real = (p.cats || []);
+    if (x.kind === 'wrong-brand') {
+      const keep = real.find((id) => !(x.remove || []).includes(id));
+      return keep ? [{ do: 'set', field: 'cats', value: { id: keep, add: true, remove: x.remove }, show: 'έξω από «' + ((String(x.text).match(/«([^»]+)»/) || [])[1] || '') + '»', label: 'Βγάλ\' το από εκεί', primary: true }] : [{ do: 'edit', field: 'cats', value: {}, label: 'Διάλεξε κατηγορία' }];
+    }
+    if (x.kind === 'move') return [{ do: 'set', field: 'cats', value: { id: x.id, add: true, remove: x.remove || [] }, show: x.to, label: `Μετακίνηση στην «${cat(x)}»`, primary: true }];
+    if (x.kind === 'primary') return [{ do: 'set', field: 'cats', value: { id: x.id }, show: x.to, label: `Βάλ' το στην «${cat(x)}»`, primary: true }];
+    if (['refine', 'brand-sub', 'add'].includes(x.kind)) return [{ do: 'set', field: 'cats', value: { id: x.id, add: true }, show: x.to, label: x.kind === 'add' ? `Πρόσθεσε «${cat(x)}»` : `Βάλ' το στην «${cat(x)}»`, primary: true }];
+    if (x.kind === 'choose') return [{ do: 'choose', field: 'cats', label: 'Βάλ\' το εκεί', options: (x.choices || []).map((c) => ({ label: c.path.split(' › ').slice(-1)[0], title: c.path, value: { id: c.id, add: true } })) }];
+    if (/^new-/.test(x.kind)) {
+      const n = (C.newCats || []).find((y) => y.path === x.to);
+      if (!n || !n.parentId) return [];
+      if (n.certainty && n.certainty.provisional) return [{ do: 'edit', field: 'cats', value: {}, label: 'Διάλεξε υπάρχουσα κατηγορία' }];
+      const items = (n.products || []).map((q) => ({ site, id: q.id, name: q.name }));
+      if (!items.some((q) => q.id === p.id)) items.unshift({ site, id: p.id, name: p.name });
+      return [{ do: 'many', field: 'cats', value: { newCat: true, parentId: n.parentId, name: n.name }, nameEdit: true, parent: n.parent, items, label: `Νέα «${n.name}»: βάλε ${items.length === 1 ? 'το' : 'τα ' + items.length}`, note: 'Η κατηγορία φτιάχνεται ΜΟΝΟ όταν κάνεις εισαγωγή του αρχείου στο WooCommerce — το πρόγραμμα δεν φτιάχνει τίποτα μόνο του.' }];
+    }
+    return [];
+  }
+}
 /**
  * The understanding of one product → { level, levelLabel, headline, fields: [{ field, label, value, status, statusLabel,
  * source, how, items? }], conflicts, missing, actions, categories, description, twin, research }.
@@ -745,7 +821,8 @@ function understand(p, site, o) {
   put('colour', cF.value || (sCol ? sCol.value : ''), cF.value ? cStatus : sCol ? 'stated' : 'unknown', cF.value ? cSrc : sCol ? 'περιγραφή' : '', cHow);
   const zF = F.get('size');
   const sizeAttr = (p.attrs || []).find((a) => /μέγεθ|μεγεθ|size|νούμερ/i.test(a.name || ''));
-  const ts = (f.seq || []).filter((t) => X.SIZES.has(t) && !['ONE', 'SIZE', 'ONESIZE'].includes(t));
+  // (8/12: a size is a word of its own — the M of «S&W M&P», the S of «S&W» are not sizes)
+  const ts = (f.seq || []).filter((t) => X.SIZES.has(t) && !['ONE', 'SIZE', 'ONESIZE'].includes(t) && new RegExp('(^|[\\s,(/])' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=$|[\\s,)/])').test(U.foldKey(U.decodeEntities(String(p.name || '')))));
   if (sizeAttr && ts.length === 1 && (sizeAttr.terms || []).length && !(sizeAttr.terms || []).some((t) => U.foldKey(t) === ts[0])) conflict('size', `Μέγεθος: ο τίτλος γράφει ${ts[0]}, η ιδιότητα «${sizeAttr.name}» ${(sizeAttr.terms || []).slice(0, 8).join(', ')}.`);
   put('size', zF.value, zF.status, zF.source, zF.how);
   const gAttr = spec('gender')[0];
@@ -839,13 +916,31 @@ function understand(p, site, o) {
   for (const c of conflicts) act(c.field === 'colour' || c.field === 'size' ? 'name' : c.field, 'Έλεγξε: ' + c.text, 'Δύο στοιχεία λένε άλλο πράγμα — το πρόγραμμα δεν διαλέγει μόνο του.', 'check');
   if (br.fromTitle && !(br.compat || []).length && val('brand') && st('brand') !== 'conflict') act('brand', `Γράψε τη μάρκα ${val('brand')} στο πεδίο μάρκας.`, 'Τη βρήκε το πρόγραμμα στον τίτλο· το πεδίο του προϊόντος είναι κενό.', 'woo');
   if (br.fromTitle && (br.compat || []).length) act('brand', 'Άφησε κενή τη μάρκα μέχρι να βρεθεί ο κατασκευαστής.', `Το «${br.fromTitle}» είναι μετά το «ΓΙΑ»: συμβατότητα.`, 'research');
-  if (k.at > 0 && k.kind) act('kind', `Το είδος «${k.kind}» πρώτο στον τίτλο.`, 'Κανόνας τίτλων: ΕΙΔΟΣ ΜΑΡΚΑ ΜΟΝΤΕΛΟ [ΧΡΩΜΑ].');
+  // (a describing Greek word before the kind — ΓΥΝΑΙΚΕΙΑ ΜΠΛΟΥΖΑ — is Greek order, not a misplaced kind)
+  const preAdj = k.at > 0 && ws.slice(0, k.at).every((w) => /^[Α-Ω]+$/.test(w) && KN.ADJ.test(w));
+  // (…and a kind word after «ΓΙΑ» is what it serves — ΚΑΛΥΜΜΑ … ΓΙΑ ΣΑΚΙΔΙΟ is a cover; a title that opens with a kind
+  //  word of the shop already says what it is)
+  const giaBefore = ws.slice(0, Math.max(0, k.at)).some((w) => /^(ΓΙΑ|FOR|GIA)$/.test(w));
+  const leadKind = /^[Α-Ω]{3,}$/.test(ws[0] || '') && R && typeof R.isKind === 'function' && R.isKind(ws[0]);
+  if (k.at > 0 && k.kind && !preAdj && !giaBefore && !leadKind) act('kind', `Το είδος «${k.kind}» πρώτο στον τίτλο.`, 'Κανόνας τίτλων: ΕΙΔΟΣ ΜΑΡΚΑ ΜΟΝΤΕΛΟ [ΧΡΩΜΑ].');
   if (!val('kind')) act('kind', 'Ο τίτλος να ξεκινά με το είδος (τι είναι).', 'Χωρίς είδος δεν μπαίνει σωστά σε κατηγορία και δεν βρίσκεται στην έρευνα.');
-  if (tcF) act('codes', 'Βγάλε τον κωδικό από τον τίτλο.', 'Κανόνας: κανένας κωδικός (SKU) σε τίτλο.');
+  // (8/12) a code-like word is not always a code (HK416, CP99, XQ35 name the model): the shop's rule of the title checks
+  // (checks.codesInTitle: its own code, a maker's item number, another product's code) says which ones go
+  let sureCodes = [];
+  if (tcF && live && opt.acts !== false) { try { const CK = require('./checks'); sureCodes = CK.codesInTitle(title, p, { codes: CK.catalogCodes(), titleTok: CK.titleTokens() }); } catch (_) { sureCodes = []; } }
+  // (with the catalog at hand the rule decides: a code-like word it does not take out is the model's name — no action)
+  if (tcF && !(live && opt.acts !== false && !sureCodes.length)) actions.push({ field: 'codes', text: sureCodes.length ? `Βγάλε τον κωδικό ${sureCodes.join(', ')} από τον τίτλο.` : `Έλεγξε: «${tcF.value}» μοιάζει με κωδικό — αν δεν είναι το όνομα του μοντέλου, βγάλ' το από τον τίτλο.`, why: 'Κανόνας: κανένας κωδικός (SKU) σε τίτλο· το όνομα του μοντέλου (π.χ. HK416, CP99) μένει.', where: sureCodes.length ? 'fixes' : 'check', fixField: 'name', titleCode: true });
   if (zF && zF.source === 'τίτλος' && zF.value) act('size', 'Το μέγεθος να γίνει ιδιότητα / παραλλαγή, όχι λέξη του τίτλου.', 'Κανόνας: μέγεθος → ιδιότητα / παραλλαγή.');
   if (!val('brand') && !(br.fromTitle && (br.compat || []).length)) act('brand', 'Βρες τη μάρκα (έρευνα internet ή προμηθευτής).', 'Καμία μάρκα στο πεδίο, στον τίτλο ή στο άλλο site.', 'research');
+  if (!sku && p.type !== 'variation') act('codes', 'Βρες τον κωδικό (SKU) — από τον προμηθευτή ή την έρευνα, ποτέ φτιαγμένο.', 'Το πεδίο SKU είναι κενό· κωδικός μόνο από εξωτερική απόδειξη (προμηθευτής ή ≥2 ανεξάρτητα καταστήματα).', 'research');
   for (const x of (categories && categories.items) || []) if (x.state !== 'A') act('cats', x.text, x.why, x.provisional ? 'check' : 'fixes');
   if (dq.level !== 'ok' || specGap.length) act('desc', specGap.length ? 'Πρόσθεσε στην περιγραφή: ' + specGap.slice(0, 5).map((w) => w.label).join(', ') + '.' : 'Γράψε περιγραφή με χαρακτηριστικά (υλικό, διαστάσεις, βάρος, χρήση).', dq.text || 'Τα ίδιου είδους προϊόντα τα γράφουν.');
+
+  // ---- (8/12 «να πράττει, όχι μόνο να δείχνει») every action with the buttons that DO it, through what exists: a
+  //      person's click is the approval (Διορθώσεις: history, «Αναίρεση»), research / AI start a job — nothing reaches
+  //      the site without the file the person imports. A ready title is offered only when it is certain (a word moved
+  //      or taken out); else the editor opens with the title for the person to write.
+  if (opt.acts !== false) addActs({ p, site, actions, categories, br, k, ws, norm, tcF, ts, val, st, sku, twin, bVal, sureCodes });
 
   // ---- the level and the sentence a person reads first
   const known = (fl) => !!val(fl) && st(fl) !== 'conflict';
@@ -868,6 +963,48 @@ function understand(p, site, o) {
   };
 }
 
+/**
+ * (8/12) The understanding of a product joined to the Διορθώσεις: a ready proposal for the same thing is the first
+ * button (its source and certainty stay with it); what a person already approved (it waits for the file) is said so,
+ * with «Αναίρεση» and «Άλλαξέ το» — never a second button that would write over it. The understanding reads the shop's
+ * data: the old value stays there until the file is imported. Only reads; the buttons go through the approvals.
+ */
+function linkFixes(u, site, p) {
+  try {
+    const all = require('./fixes').compute().items.filter((c) => c.site === site && c.pid === p.id);
+    const fx = all.filter((c) => c.status === 'pending');
+    const toText = (c) => (typeof c.to === 'string' ? c.to : c.to && c.to.path ? c.to.path : c.to && c.to.html ? 'νέα περιγραφή' : '');
+    u.fixes = fx.map((c) => ({ id: c.id, field: c.field, label: c.label, confidence: c.confidence || 0, to: toText(c).slice(0, 160) }));
+    const fixAct = (c) => ({ do: 'fix', id: c.id, label: `Έγκριση πρότασης (${c.confidence || 0}%)`, show: toText(c).slice(0, 120), primary: true });
+    // a category proposal / approval only on the action for the same category
+    const sameCat = (c, a) => c.field !== 'cats' || (a.acts || []).some((x) => x.value && c.to && ((x.value.id && x.value.id === c.to.id) || (x.value.newCat && c.to.newCat)));
+    const catItem = (a) => u.categories && (u.categories.items || []).find((x) => x.text === a.text);
+    const used = new Set();
+    for (const a of u.actions) {
+      const c = fx.find((x) => x.field === a.fixField && sameCat(x, a) && !used.has(x.id));
+      if (!c) continue;
+      used.add(c.id); a.fixId = c.id;
+      // (the same value as the proposal is not offered twice; another choice — the other brand of a contradiction — stays)
+      const same = (x) => x.do === 'set' && x.field === c.field && (typeof c.to === 'string' ? U.foldKey(String(x.value || '')) === U.foldKey(c.to) : !!(c.to && x.value && c.to.id && c.to.id === x.value.id));
+      a.acts = [fixAct(c)].concat((a.acts || []).filter((x) => !same(x)).map((x) => Object.assign({}, x, { primary: false })));
+      const it = catItem(a);
+      if (it) it.acts = a.acts;
+    }
+    const dec = all.filter((c) => c.status === 'approved' || c.status === 'exported');
+    for (const a of u.actions) {
+      if (a.fixId) continue;
+      const c = dec.find((x) => x.field === a.fixField && sameCat(x, a));
+      if (!c) continue;
+      a.decided = { id: c.id, status: c.status, to: toText(c).slice(0, 160), by: c.by || '', at: c.at || '' };
+      a.acts = (c.status === 'approved' ? [{ do: 'undo', ids: [c.id], label: 'Αναίρεση', ghost: true }] : [])
+        .concat(typeof c.to === 'string' && c.field !== 'cats' ? [{ do: 'edit', field: c.field, value: c.to, label: 'Άλλαξέ το' }] : [])
+        .concat([{ do: 'go', view: 'fixes', params: { tab: c.status, site, q: p.sku || p.name }, label: 'Στις Διορθώσεις' }]);
+      const it = catItem(a);
+      if (it) { it.acts = a.acts; it.decided = a.decided; }
+    }
+  } catch (_) { u.fixes = u.fixes || []; }
+  return u;
+}
 /**
  * (8/12 §5) The AI's second look at ONE product, only when a person asks (no constant load on Ollama): it may fill a
  * field the rules left unknown — kind, brand, model, material, use, compatibility — and ONLY with words written in the
@@ -917,4 +1054,4 @@ ${text.replace(/[«»]/g, '"').slice(0, 2600)}`;
   return r;
 }
 
-module.exports = { aiLook, offerAsPage, explainOffer, identityOf, explainMatch, brandOf, STATUS, VERDICT, MATERIAL, understand, lexicon, roleOf, roleWhy, specsOf, specStats, kindReader, plainLines, descQuality, UFIELDS, LEVEL, FINISH, words: LW };
+module.exports = { aiLook, linkFixes, offerAsPage, explainOffer, identityOf, explainMatch, brandOf, STATUS, VERDICT, MATERIAL, understand, lexicon, roleOf, roleWhy, specsOf, specStats, kindReader, plainLines, descQuality, UFIELDS, LEVEL, FINISH, words: LW };

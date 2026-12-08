@@ -119,7 +119,7 @@
     // (2/12) πώς «διαβάζει» το πρόγραμμα αυτό το προϊόν: μάρκα, μοντέλο, κωδικοί, πηγή κάθε πληροφορίας, τι δεν ξέρει
     // (8/12) ΜΙΑ περιοχή «Κατανόηση προϊόντος»: τι είναι, μάρκα, μοντέλο, χαρακτηριστικά, κατηγορίες, τι λείπει,
     // αντιφάσεις, τι να γίνει — κάθε σημείο με «Γιατί;» (φορτώνει χωριστά: το υπόλοιπο προϊόν ανοίγει αμέσως)
-    body.appendChild(understandPanel(site, p.id));
+    body.appendChild(understandPanel(site, p.id, () => openProduct(site, id)));
     // ONE box: what this product needs — the flow, the internet research, the SEO; every ready change with before /
     // after, approvable or written by hand right here (nothing goes to the site by itself: Διορθώσεις → file)
     body.appendChild(needsPanel(site, p.id, () => openProduct(site, id)));
@@ -355,7 +355,14 @@
     const b = h('button', { type: 'button', class: 'linkish u-whyb', onclick: () => { box.hidden = !box.hidden; } }, 'Γιατί;');
     return h('span', { class: 'u-whyw' }, b, box);
   };
-  function understandPanel(site, id) {
+  // (8/12) a person already approved it: it waits for the file (the shop still shows the old value until the import)
+  const decided = (d) => (d ? h('span', { class: 'pill sm ok', title: (d.by ? 'Από ' + d.by + ' · ' : '') + 'Η εικόνα του προϊόντος αλλάζει όταν εισαχθεί το αρχείο των Διορθώσεων στο WooCommerce.' },
+    d.status === 'exported' ? 'Στο αρχείο — περιμένει την εισαγωγή στο site' : 'Εγκρίθηκε' + (d.to ? ': ' + (d.to.length > 60 ? d.to.slice(0, 58) + '…' : d.to) : '') + ' — περιμένει το αρχείο') : null);
+  function understandPanel(site, id, refresh) {
+    // (8/12 «να πράττει») every finding with the button that does it (public/js/acts.js): a person's click is the
+    // approval (Διορθώσεις: history, «Αναίρεση»), research / AI start a job; the editors open under the buttons
+    const slot = h('div', { class: 'u-slot' });
+    const ctx = { site, id, refresh, slot };
     const panel = h('div', { class: 'panel u-panel' }, h('div', { class: 'row', style: { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' } }, h('h2', null, 'Κατανόηση προϊόντος'), h('span', { class: 'muted' }, 'Διαβάζω…')));
     (async () => {
       let u;
@@ -385,7 +392,9 @@
             b.disabled = false;
             aiBox.replaceChildren(r.note ? h('div', { class: 'faint' }, r.note) : h('div', { class: 'u-ai' },
               h('b', null, r.fields.length ? `Το AI διάβασε στο κείμενο (${r.model || 'τοπικό'}):` : 'Το AI δεν βρήκε κάτι γραμμένο στο κείμενο.'),
-              r.fields.length ? h('ul', { class: 'todo-list' }, r.fields.map((f) => h('li', null, h('b', null, f.label + ': '), f.value, ' ', h('span', { class: 'pill sm warn' }, 'Υπόθεση'), ' ', whyBtn(f.how)))) : null,
+              r.fields.length ? h('ul', { class: 'todo-list' }, r.fields.map((f) => h('li', null, h('b', null, f.label + ': '), f.value, ' ', h('span', { class: 'pill sm warn' }, 'Υπόθεση'), ' ', whyBtn(f.how),
+                // (only the brand is a field of the product: «Χρήση» = the person's own change, confirmed first)
+                f.field === 'brand' ? App.acts.bar([{ do: 'set', field: 'brand', value: f.value, show: f.value, label: 'Χρήση ως μάρκα' }], ctx) : null))) : null,
               (r.dropped || []).length ? h('div', { class: 'faint' }, 'Απορρίφθηκαν: ' + r.dropped.map((x) => `${x.value} (${x.why})`).join(' · ')) : null));
           }).catch((e) => { b.disabled = false; aiBox.replaceChildren(h('div', { class: 'faint' }, 'AI: ' + e.message)); });
         }) : null,
@@ -401,9 +410,11 @@
         sec.appendChild(h('div', { class: 'faint' }, 'Τώρα: ', C.current.length ? C.current.join(' · ') : 'καμία'));
         const items = C.items.filter((x) => x.state !== 'A');
         if (items.length) sec.appendChild(h('ul', { class: 'todo-list' }, items.map((x) => h('li', null,
-          h('span', { class: 'pill sm ' + (CST[x.state] || '') }, x.state), ' ', x.text, ' ',
-          x.certainty ? h('span', { class: 'faint' }, '· ' + x.certainty.label + (x.provisional ? ' (προσωρινή: 1 προϊόν)' : '')) : null, ' ', whyBtn(x.why)))));
-        if (C.state !== 'A') sec.appendChild(h('div', { class: 'faint' }, 'Καμία κατηγορία δεν αλλάζει από εδώ: οι προτάσεις γίνονται στις Διορθώσεις (έγκριση → αρχείο CSV), οι νέες υποκατηγορίες τις φτιάχνεις εσύ στο WooCommerce.'));
+          h('span', { class: 'pill sm ' + (CST[x.state] || '') }, x.state), ' ', x.text, ' ', decided(x.decided), ' ',
+          x.certainty ? h('span', { class: 'faint' }, '· ' + x.certainty.label + (x.provisional ? ' (προσωρινή: 1 προϊόν)' : '')) : null, ' ', whyBtn(x.why),
+          App.acts.bar(x.acts, ctx)))));
+        if (C.state !== 'A') sec.appendChild(h('div', { class: 'faint' }, 'Με το κουμπί εγκρίνεται ως δική σου αλλαγή και περιμένει στις Διορθώσεις το αρχείο για το site (αναίρεση: Διορθώσεις → Πρόσφατα). Νέα κατηγορία φτιάχνεται μόνο όταν κάνεις εισαγωγή του αρχείου στο WooCommerce.'));
+        if (C.state !== 'A' && C.state) sec.appendChild(App.acts.bar([{ do: 'edit', field: 'cats', value: {}, label: 'Άλλη κατηγορία', ghost: true }], ctx));
         panel.appendChild(sec);
       }
       // the description and what the products of the same kind state
@@ -414,12 +425,17 @@
       // what to do, in order, with the way it is done; a ready proposal of the Διορθώσεις is pointed at
       if (u.actions.length) {
         const ready = new Map((u.fixes || []).map((c) => [c.id, c]));
+        // (the categories' buttons are with the categories above: here the line says where)
+        const inCats = (a) => a.field === 'cats' && C && (C.items || []).some((x) => x.text === a.text);
         panel.appendChild(h('div', { class: 'u-sec' }, h('h3', { class: 'needs-h' }, `Τι να γίνει (${u.actions.length})`),
           h('ol', { class: 'todo-list u-acts' }, u.actions.map((a) => h('li', null, a.text, ' ',
-            h('span', { class: 'pill sm' }, WHERE[a.where] || a.where), ' ',
-            a.fixId && ready.get(a.fixId) ? h('span', { class: 'pill sm ok', title: 'Υπάρχει έτοιμη πρόταση στο «Τι θέλει αυτό το προϊόν» παρακάτω (Πριν / Μετά, έγκριση)' }, `έτοιμη πρόταση ${Math.round((ready.get(a.fixId).confidence || 0) * 100)}%`) : null, ' ',
-            whyBtn(a.why))))));
+            h('span', { class: 'pill sm' }, inCats(a) ? 'Κατηγορίες ↑' : WHERE[a.where] || a.where), ' ',
+            a.fixId && ready.get(a.fixId) ? h('span', { class: 'pill sm ok', title: 'Έτοιμη πρόταση των Διορθώσεων (Πριν / Μετά, πηγή, σιγουριά)' }, `έτοιμη πρόταση ${ready.get(a.fixId).confidence || 0}%`) : null, ' ',
+            decided(a.decided), a.decided ? ' ' : null,
+            whyBtn(a.why),
+            inCats(a) ? null : App.acts.bar(a.acts, ctx))))));
       }
+      panel.appendChild(slot);
       if (u.twin || u.research) panel.appendChild(h('div', { class: 'faint u-foot' },
         u.twin ? `Ίδιο προϊόν στο άλλο site: #${u.twin.id}. ` : '', u.research ? `Έρευνα internet: ${u.research.status}${u.research.at ? ' (' + fmt.date(u.research.at) + ')' : ''}.` : ''));
     })();

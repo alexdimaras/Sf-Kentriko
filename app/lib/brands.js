@@ -362,8 +362,8 @@ function wrongBrands(L, lead) {
 /** A person's decision on a group of names: same brand (with the canonical spelling) or different brands. Undoable. */
 function decide(o, by) {
   const ks = (o.names || []).map(sq).filter(Boolean);
-  if (ks.length < 2 && o.verdict !== 'undo') throw new Error('Χρειάζονται δύο ονομασίες.');
-  if (!['same', 'distinct', 'undo'].includes(o.verdict)) throw new Error('Άγνωστη απόφαση.');
+  if (ks.length < (o.verdict === 'ignore' ? 1 : 2) && o.verdict !== 'undo') throw new Error(o.verdict === 'ignore' ? 'Ποιο όνομα;' : 'Χρειάζονται δύο ονομασίες.');
+  if (!['same', 'distinct', 'undo', 'ignore'].includes(o.verdict)) throw new Error('Άγνωστη απόφαση.');
   let res = null;
   store.update(KEY, {}, (d) => {
     d.learned = Array.isArray(d.learned) ? d.learned : []; d.history = Array.isArray(d.history) ? d.history : [];
@@ -376,6 +376,8 @@ function decide(o, by) {
     }
     const rec = { id: 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: U.nowIso(), by: by || '', verdict: o.verdict, group: groupKey(ks), names: o.names.map((n) => U.collapse(n).toUpperCase()) };
     if (o.verdict === 'same') { rec.canon = U.collapse(o.canon || o.names[0]).toUpperCase(); rec.rel = o.rel && REL[o.rel] ? o.rel : 'alias'; if (o.source) rec.source = String(o.source).slice(0, 300); }
+    // (8/12) «δεν ισχύει» for a finding of the discovery (a word that is not a brand, a model that is not that brand's)
+    else if (o.verdict === 'ignore') { rec.sec = Object.prototype.hasOwnProperty.call(DISC, o.sec) ? o.sec : 'unknown'; rec.group = 'ignore:' + rec.sec + ':' + groupKey(ks); }
     else { rec.a = o.names[0]; rec.b = o.names[1]; }
     d.learned.push(rec);
     d.history.push({ at: rec.at, by: rec.by, what: rec.verdict, id: rec.id, names: rec.names });
@@ -431,8 +433,9 @@ function discover(o) {
   const ex = (site, p) => ({ site, id: p.id, name: p.name });
   const add = (sec, key, init, site, p, model) => {
     const m = S[sec];
-    const x = m.get(key) || m.set(key, Object.assign({ n: 0, examples: [], models: new Set(), sites: new Set(), proof: [] }, init)).get(key);
+    const x = m.get(key) || m.set(key, Object.assign({ n: 0, examples: [], all: [], models: new Set(), sites: new Set(), proof: [] }, init)).get(key);
     x.n++; x.sites.add(site); if (model !== undefined) x.models.add(model); if (x.examples.length < 8) x.examples.push(ex(site, p));
+    if (x.all.length < 500 && p.id) x.all.push([site, p.id]); // (every product: «βάλε τη μάρκα σε όλα» — a preview first)
     return x;
   };
   // the display name of a brand key, the kinds (first Greek word) of each brand's products, the suppliers
@@ -610,9 +613,12 @@ function discover(o) {
     if (sec === 'compat' && !x.proof.length) x.proof.push(`${x.n} ${x.n === 1 ? 'προϊόν' : 'προϊόντα'}: «ΓΙΑ ${x.name}» — τι ταιριάζει, όχι ποιος το φτιάχνει`);
   }
   const STL = { candidate: 'Υποψήφιο', provisional: 'Προσωρινό (μία ένδειξη)' };
+  // (8/12) a finding a person said «δεν ισχύει» for (Ανακάλυψη μαρκών → «Δεν είναι μάρκα» / «Κρύψ' το»): not shown again
+  const ignored = new Set(o.lists ? [] : data().learned.filter((r) => r.verdict === 'ignore' && !r.undone).map((r) => r.sec + '|' + sq((r.names || [])[0] || '')));
   const sections = Object.entries(DISC).map(([id, [label, why, action]]) => {
     const items = [...S[id].values()].map((x) => ({ name: x.name, names: x.names || [x.name], canon: x.canon || '', from: x.from || '', to: x.to || '', brand: x.brand || '', line: x.line || '', rel: x.rel, status: x.status, statusLabel: STL[x.status] || x.status,
-      n: x.n, sites: [...(x.sites || [])], proof: x.proof, examples: x.examples || [] }))
+      n: x.n, sites: [...(x.sites || [])], proof: x.proof, examples: x.examples || [], all: x.all || [] }))
+      .filter((x) => !ignored.has(id + '|' + sq(x.name)))
       .filter((x) => id !== 'unknown' || x.status === 'candidate' || x.n >= 1)
       .sort((a, b) => (a.status === 'candidate' ? 0 : 1) - (b.status === 'candidate' ? 0 : 1) || b.n - a.n);
     return { id, label, why, action, n: items.length, products: items.reduce((a, x) => a + (x.n || 0), 0), items: items.slice(0, o.limit || 150) };
@@ -622,4 +628,43 @@ function discover(o) {
   return r;
 }
 
-module.exports = { inTitle, setSeed, HOUSE, resolve, coreKey, same, distinct, canon, alts, lookAlike, audit, decide, view, reset, sq, REL, SEED, KEY, wrongBrands, MATERIALS, discover, DISC };
+/**
+ * (8/12 «να πράττει, όχι μόνο να δείχνει») The findings with the buttons that act on them → discover() + per item
+ * `acts` and `done` (products a person already gave a brand: they wait in Διορθώσεις for the file, not shown again).
+ * A brand for many products is always a preview first (POST /api/fixes/manual-many dry), then what the person kept.
+ */
+function discoverView() {
+  const r = discover();
+  let man = {};
+  try { man = store.read('fixes-manual', null) || {}; } catch (_) { man = {}; }
+  const has = (site, id) => !!(man[site + ':' + id] || {}).brand;
+  const num = (n) => (n === 1 ? '1 προϊόν' : n + ' προϊόντα');
+  const sections = r.sections.map((sec) => {
+    const items = [];
+    for (const x0 of sec.items) {
+      const all = (x0.all || []).filter(([st, id]) => !has(st, id));
+      const done = (x0.all || []).length - all.length;
+      if (done && !all.length) continue; // (every product of it decided already)
+      const x = Object.assign({}, x0, { done, all: undefined });
+      const keys = all.map(([st, id]) => ({ site: st, id }));
+      const many = (value, label, note) => ({ do: 'many', field: 'brand', value, items: keys, label, note: note || '', primary: true, via: sec.label });
+      const research = { do: 'research-many', keys: all.map(([st, id]) => st + ':' + id).slice(0, 400), label: `Έρευνα internet (${num(Math.min(all.length, 400))})` };
+      const ignore = (label) => ({ do: 'brand', body: { verdict: 'ignore', names: [x.name], sec: sec.id }, label, ghost: true, done: 'Δεν θα ξαναεμφανιστεί.' });
+      const acts = [];
+      if (!keys.length && ['unknown', 'byModel', 'titleOnly', 'compat', 'wrong', 'maker', 'notBrand'].includes(sec.id)) { /* nothing left to do */ }
+      else if (sec.id === 'unknown') acts.push(many(x.name, `Είναι μάρκα: «${x.name}» σε ${num(keys.length)}`, 'Κράτα μόνο τα προϊόντα που ξέρεις ότι είναι αυτής της μάρκας.'), ignore('Δεν είναι μάρκα'));
+      else if (sec.id === 'byModel') acts.push(many(x.to, `Μάρκα ${x.to} σε ${num(keys.length)}`, 'Το όνομα του μοντέλου μόνο του δεν αποδεικνύει ίδιο προϊόν: κράτα μόνο όσα ξέρεις.'), ignore('Δεν ισχύει'));
+      else if (sec.id === 'titleOnly') acts.push(many(x.name, `Γράψε μάρκα ${x.name} σε ${num(keys.length)}`, 'Ο τίτλος τη γράφει ήδη· μπαίνει και στο πεδίο μάρκας (φίλτρα, Google).'));
+      else if (sec.id === 'compat') acts.push(research, ignore('Κρύψ\' το'));
+      else if (sec.id === 'wrong') acts.push(many(x.to, `Μάρκα ${x.to} αντί για ${x.from} (${num(keys.length)})`), { do: 'go', view: 'fixes', params: { field: 'brand' }, label: 'Προτάσεις μάρκας στις Διορθώσεις', ghost: true });
+      else if (sec.id === 'maker') acts.push(x.to && !/,/.test(x.to) ? many(x.to, `Μάρκα ${x.to} (${num(keys.length)})`) : many({ fromTitle: true }, `Βάλε τη μάρκα του τίτλου (${num(keys.length)})`, 'Κάθε προϊόν παίρνει τη μάρκα που γράφει ο δικός του τίτλος· όσα δεν γράφουν μάρκα μένουν.'));
+      else if (sec.id === 'notBrand') acts.push(many({ fromTitle: true }, `Βάλε τη μάρκα του τίτλου (${num(keys.length)})`, 'Κάθε προϊόν παίρνει τη μάρκα που γράφει ο δικός του τίτλος· όσα δεν γράφουν μάρκα μένουν για έρευνα.'), research);
+      x.acts = acts;
+      items.push(x);
+    }
+    return Object.assign({}, sec, { items });
+  });
+  return Object.assign({}, r, { sections });
+}
+
+module.exports = { discoverView, inTitle, setSeed, HOUSE, resolve, coreKey, same, distinct, canon, alts, lookAlike, audit, decide, view, reset, sq, REL, SEED, KEY, wrongBrands, MATERIALS, discover, DISC };

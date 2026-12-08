@@ -1008,13 +1008,8 @@ const routes = {
     const site = q.site === 'st' ? 'st' : 'sf';
     const p = catalog.byId(site).get(Number(q.id));
     if (!p) throw new Error('Δεν βρέθηκε το προϊόν.');
-    const u = require('./lib/identity').understand(p, site);
-    try {
-      const fx = fixes.compute().items.filter((c) => c.site === site && c.pid === p.id && c.status === 'pending');
-      u.fixes = fx.map((c) => ({ id: c.id, field: c.field, label: c.label, confidence: c.confidence || 0, to: typeof c.to === 'string' ? c.to.slice(0, 160) : '' }));
-      for (const a of u.actions) { const c = fx.find((x) => x.field === a.fixField); if (c) a.fixId = c.id; }
-    } catch (_) { u.fixes = []; }
-    return u;
+    const I = require('./lib/identity');
+    return I.linkFixes(I.understand(p, site), site, p);
   },
   'POST /api/product/understanding/ai': async (b) => {
     const site = b.site === 'st' ? 'st' : 'sf';
@@ -1022,8 +1017,11 @@ const routes = {
     if (!p) throw new Error('Δεν βρέθηκε το προϊόν.');
     return require('./lib/identity').aiLook(p, site);
   },
-  'GET /api/brands/discover': () => require('./lib/brands').discover(),
-  'GET /api/categories/new': (q) => { const site = q.site === 'st' ? 'st' : 'sf'; const r = require('./lib/catstructure').newCategories(site); return { site, n: r.length, items: r.slice(0, 300) }; },
+  // (8/12) what was found, with the change already made by a person left out (it waits in Διορθώσεις for the file)
+  'GET /api/brands/discover': () => require('./lib/brands').discoverView(),
+  // (8/12 «να πράττει») the same brand / category for many products: a preview first (dry), then only what the person kept
+  'POST /api/fixes/manual-many': (b, _, ctx) => fixes.setManualMany(b.items || [], String(b.field || ''), b.value, ctx.user ? ctx.user.name : '', { dry: !!b.dry, via: b.via }),
+  'GET /api/categories/new': (q) => { const site = q.site === 'st' ? 'st' : 'sf'; const r = require('./lib/catstructure').newCategoriesView(site); return { site, n: r.length, items: r.slice(0, 300) }; },
   'GET /api/identity/product': (q) => {
     const site = q.site === 'st' ? 'st' : 'sf';
     const p = catalog.byId(site).get(Number(q.id));
@@ -1225,7 +1223,7 @@ function serveReport(req, res, url) {
 let coordReady = false;
 const pairTries = new Map(); // ip -> { n, at }
 const AUDITED = {
-  'POST /api/fixes/decide': 'απόφαση για διορθώσεις', 'POST /api/work/run': 'Κέντρο εργασιών: εκτέλεση τώρα', 'POST /api/research/web-now': 'έρευνα internet τώρα (όσα μένουν)', 'POST /api/assistant/confirm': 'επιβεβαίωση οδηγίας στον βοηθό AI', 'POST /api/knowledge/adopt': 'κανόνας από τις αλλαγές του', 'POST /api/knowledge/flip': 'κοινό όνομα είδους (φορά)', 'POST /api/fixes/keep-prior': 'κράτησε την παλιά απόφαση (αντίφαση)', 'POST /api/fixes/ack': 'κράτησε τη δική του τιμή (νέο εύρημα)', 'POST /api/fixes/reason': 'λόγος απόρριψης', 'POST /api/catalog-health/measure': 'μέτρηση υγείας καταλόγου', 'POST /api/fixes/take-new': 'δέχτηκε το νέο εύρημα', 'POST /api/fixes/recheck': 'έλεγχος ξανά εγκεκριμένων', 'POST /api/product/restore': 'επαναφορά τιμής από το ιστορικό', 'POST /api/fixes/manual': 'αλλαγή με το χέρι στο προϊόν', 'POST /api/fixes/ai-desc': 'περιγραφή με AI για προϊόν', 'POST /api/learn/check': 'έλεγχος αντιστοιχίας (ίδιο / όχι)', 'POST /api/learn/ai': 'έλεγχος αντιστοιχιών από το AI', 'POST /api/learn/undo': 'αναίρεση ελέγχου αντιστοιχίας', 'POST /api/learn/photo': 'έλεγχος φωτογραφίας', 'POST /api/learn/photo-undo': 'αναίρεση ελέγχου φωτογραφίας', 'POST /api/fixes/approve-sure': 'έγκριση όλων των σίγουρων', 'POST /api/fixes/export': 'αρχείο διορθώσεων',
+  'POST /api/fixes/decide': 'απόφαση για διορθώσεις', 'POST /api/work/run': 'Κέντρο εργασιών: εκτέλεση τώρα', 'POST /api/research/web-now': 'έρευνα internet τώρα (όσα μένουν)', 'POST /api/assistant/confirm': 'επιβεβαίωση οδηγίας στον βοηθό AI', 'POST /api/knowledge/adopt': 'κανόνας από τις αλλαγές του', 'POST /api/knowledge/flip': 'κοινό όνομα είδους (φορά)', 'POST /api/fixes/keep-prior': 'κράτησε την παλιά απόφαση (αντίφαση)', 'POST /api/fixes/ack': 'κράτησε τη δική του τιμή (νέο εύρημα)', 'POST /api/fixes/reason': 'λόγος απόρριψης', 'POST /api/catalog-health/measure': 'μέτρηση υγείας καταλόγου', 'POST /api/fixes/take-new': 'δέχτηκε το νέο εύρημα', 'POST /api/fixes/recheck': 'έλεγχος ξανά εγκεκριμένων', 'POST /api/product/restore': 'επαναφορά τιμής από το ιστορικό', 'POST /api/fixes/manual': 'αλλαγή με το χέρι στο προϊόν', 'POST /api/fixes/manual-many': 'ίδια αλλαγή σε πολλά προϊόντα (μάρκα / κατηγορία)', 'POST /api/brands/decide': 'απόφαση μητρώου μαρκών', 'POST /api/fixes/ai-desc': 'περιγραφή με AI για προϊόν', 'POST /api/learn/check': 'έλεγχος αντιστοιχίας (ίδιο / όχι)', 'POST /api/learn/ai': 'έλεγχος αντιστοιχιών από το AI', 'POST /api/learn/undo': 'αναίρεση ελέγχου αντιστοιχίας', 'POST /api/learn/photo': 'έλεγχος φωτογραφίας', 'POST /api/learn/photo-undo': 'αναίρεση ελέγχου φωτογραφίας', 'POST /api/fixes/approve-sure': 'έγκριση όλων των σίγουρων', 'POST /api/fixes/export': 'αρχείο διορθώσεων',
   'POST /api/codes/find': 'αναζήτηση κωδικών στο internet', 'POST /api/codes/shop': 'έγκριση / απόρριψη καταστήματος του internet', 'POST /api/families/decide': 'οικογένεια προϊόντων (έγκριση)', 'POST /api/families/export': 'αρχεία οικογένειας προϊόντων', 'POST /api/search-keys': 'κλειδιά αναζήτησης', 'POST /api/market/export': 'αρχείο νέων τιμών', 'POST /api/market/decide': 'ίδιο / όχι ίδιο προϊόν', 'POST /api/drafts/export': 'αρχείο νέων προϊόντων',
   'POST /api/knowledge/rule': 'κανόνας λέξεων του καταστήματος', 'POST /api/knowledge/remove': 'αναίρεση κανόνα λέξεων', 'POST /api/knowledge/forget': 'αναίρεση όσων έμαθε το πρόγραμμα',
   'POST /api/settings': 'ρυθμίσεις', 'POST /api/users': 'χρήστης (νέος / αλλαγή)', 'POST /api/users/delete': 'διαγραφή χρήστη', 'POST /api/users/session-end': 'αποσύνδεση συσκευής',
@@ -1949,7 +1947,8 @@ async function handleApi(req, res, url) {
     const limit = SERVER && !ctx.user ? 64 * 1024 : BIG_BODY.has(key0) ? 60 * 1024 * 1024 : 4 * 1024 * 1024;
     const body = req.method === 'POST' ? await readBody(req, limit) : {};
     const out = await reqCtx.run({ client: ctx.client }, () => fn(req.method === 'GET' ? q : body, q, ctx, null));
-    if (AUDITED[key0]) audit.record(ctx.user ? ctx.user.name : (SERVER ? '' : 'αυτός ο υπολογιστής'), AUDITED[key0], '', audit.summary(body)).catch(() => {});
+    // (8/12) a preview (dry) changes nothing: not in the log of actions
+    if (AUDITED[key0] && !(body && body.dry === true)) audit.record(ctx.user ? ctx.user.name : (SERVER ? '' : 'αυτός ο υπολογιστής'), AUDITED[key0], '', audit.summary(body)).catch(() => {});
     send(res, 200, out === undefined ? { ok: true } : out, null, Object.assign(timing(), ctx.cookies.length ? { 'Set-Cookie': ctx.cookies } : null));
   } catch (e) {
     // an error of the program (not a message for the person): into the log with the request's id, said on the screen

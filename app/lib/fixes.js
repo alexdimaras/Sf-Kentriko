@@ -769,7 +769,7 @@ function proposalsFor(site, p, C) {
     const m = man[f];
     if (!m) continue;
     // (the site has it already: nothing to send)
-    if (manualOnSite(f, p, m.to)) continue;
+    if (manualOnSite(f, p, m.to, site)) continue;
     const from = f === 'desc' ? '' : f === 'cats' ? (p.catNames || []).join(', ') || '—' : f === 'price' ? { price: p.price } : f === 'gtin' ? String(p.ean || '') : String((f === 'name' ? p.name : f === 'short' ? p.short : p[f]) || '');
     out.push(finish({ site, pid: p.id, name: p.name, img: p.thumb || (p.images || [])[0] || '', url: p.url, sku: p.sku, type: p.type, field: f, from, to: m.to, manual: true,
       why: 'Η αλλαγή γράφτηκε από ' + (m.by || 'εσένα') + ' στη σελίδα του προϊόντος.', source: { kind: 'manual', label: 'Από ' + (m.by || 'εσένα') }, level: 'high' }));
@@ -777,8 +777,12 @@ function proposalsFor(site, p, C) {
   return out;
 }
 /** Has the site already got the value a person wrote? */
-function manualOnSite(f, p, to) {
-  if (f === 'brand') return U.foldKey(p.brand || '') === U.foldKey(to || '');
+function manualOnSite(f, p, to, site) {
+  if (f === 'brand') return p.brandSource !== 'title' && U.foldKey(p.brand || '') === U.foldKey(to || '');
+  // (8/12) a NEW subcategory a person chose: on the site once the product is in a category with that path (after the import)
+  if (f === 'cats' && to && to.newCat) {
+    try { const idx = require('./catalog').categoryIndex(site || p.site || 'sf'); return (p.cats || []).some((id) => U.foldKey(idx.pathOf(id).join(' › ')) === U.foldKey(to.path)) && !(to.remove || []).some((id) => (p.cats || []).includes(id)); } catch (_) { return false; }
+  }
   if (f === 'sku') return U.normSku(p.sku || '') === U.normSku(to || '');
   if (f === 'gtin') return String(p.ean || '') === String(to || '');
   if (f === 'cats') return to && to.add ? (p.cats || []).includes(to.id) && !(to.remove || []).some((id) => (p.cats || []).includes(id)) : (p.cats || []).length === 1 && p.cats[0] === (to && to.id);
@@ -792,22 +796,85 @@ function setManual(site, pid, field, value, by) {
   if (!MANUAL_FIELDS.includes(field)) throw new Error('Αυτό το πεδίο δεν αλλάζει από εδώ.');
   const p0 = require('./catalog').byId(site).get(Number(pid));
   if (!p0) throw new Error('Δεν βρέθηκε το προϊόν.');
-  const c0 = { field, site, type: p0.type, to: field === 'desc' ? { html: '', meta: '' } : '' };
-  const to = editedValue(c0, value);
-  const key = site + ':' + Number(pid);
-  store.update(MANUAL, {}, (d) => { d[key] = Object.assign({}, d[key], { [field]: { to, at: U.nowIso(), by: by || '' } }); return d; });
-  const id = `${key}:${field}`;
-  store.update(KEY, {}, (d) => { d[id] = { status: 'approved', hash: hashOf(to), at: U.nowIso(), by: by || '' }; return d; });
-  try {
-    const from = field === 'cats' ? { id: (p0.cats || [])[0], path: (p0.catNames || []).join(', ') } : field === 'price' ? { regular: p0.regular, sale: p0.sale || 0 } : field === 'gtin' ? p0.ean || '' : field === 'desc' ? '' : field === 'name' ? p0.name : field === 'short' ? p0.short : p0[field];
-    require('./decisionlog').append([{ id, site, pid, field, label: FIELD[field] || field, name: p0.name, status: 'approved', from, to, source: { kind: 'manual', label: 'Από ' + (by || 'εσένα') }, origin: 'manual', confidence: 100, by, manual: true }]);
-  } catch (e) { console.error('decision log:', e.message); }
-  // (30/11) a title written by hand teaches: the words it replaced become a proposed rule (lib/knowledge.js patterns)
-  if (field === 'name' && typeof to === 'string' && to !== p0.name) {
-    try { if (require('./knowledge').learn({ site, pid: Number(pid), cats: p0.cats || [], from: p0.name, to, edited: to, manual: true, status: 'approved', by })) require('./checks').invalidate(); } catch (_) { /* learning never stops a change */ }
-  }
+  const to = manualValue(site, p0, field, value);
+  const r = writeManual([{ site, p0, field, to }], by)[0];
   refreshProduct(site, Number(pid));
-  return { id, to };
+  return { id: r.id, to };
+}
+/** A person's value for a field, checked as when it is written by hand on the product's page. */
+function manualValue(site, p0, field, value) {
+  const c0 = { field, site, type: p0.type, to: field === 'desc' ? { html: '', meta: '' } : '' };
+  return editedValue(c0, value);
+}
+/**
+ * Write people's own changes ([{ site, p0, field, to }]): the value, its approval and ONE line each in the history of
+ * decisions, written in one go (a bulk change shares its moment: «Πρόσφατα» shows it as one group, undone together).
+ */
+function writeManual(list, by) {
+  const at = U.nowIso();
+  store.update(MANUAL, {}, (d) => { for (const x of list) { const key = x.site + ':' + Number(x.p0.id); d[key] = Object.assign({}, d[key], { [x.field]: { to: x.to, at, by: by || '' } }); } return d; });
+  store.update(KEY, {}, (d) => { for (const x of list) d[`${x.site}:${Number(x.p0.id)}:${x.field}`] = { status: 'approved', hash: hashOf(x.to), at, by: by || '' }; return d; });
+  const rows = list.map((x) => {
+    const p0 = x.p0, field = x.field;
+    const from = field === 'cats' ? { id: (p0.cats || [])[0], path: (p0.catNames || []).join(', ') } : field === 'price' ? { regular: p0.regular, sale: p0.sale || 0 } : field === 'gtin' ? p0.ean || '' : field === 'desc' ? '' : field === 'name' ? p0.name : field === 'short' ? p0.short : field === 'brand' && p0.brandSource === 'title' ? '' : p0[field];
+    return { id: `${x.site}:${Number(p0.id)}:${field}`, site: x.site, pid: p0.id, field, label: FIELD[field] || field, name: p0.name, status: 'approved', from, to: x.to, source: { kind: 'manual', label: 'Από ' + (by || 'εσένα') + (x.via ? ' · ' + x.via : '') }, origin: 'manual', confidence: 100, by, manual: true };
+  });
+  try { require('./decisionlog').append(rows); } catch (e) { console.error('decision log:', e.message); }
+  // (30/11) a title written by hand teaches: the words it replaced become a proposed rule (lib/knowledge.js patterns)
+  for (const x of list) if (x.field === 'name' && typeof x.to === 'string' && x.to !== x.p0.name) {
+    try { if (require('./knowledge').learn({ site: x.site, pid: Number(x.p0.id), cats: x.p0.cats || [], from: x.p0.name, to: x.to, edited: x.to, manual: true, status: 'approved', by })) require('./checks').invalidate(); } catch (_) { /* learning never stops a change */ }
+  }
+  return rows;
+}
+// (8/12 «να πράττει, όχι μόνο να δείχνει») the same change for many products at once — ONLY the brand or a category,
+// never codes / EAN / prices (ONE_BY_ONE) and never titles (each title is its own): a preview first (dry), then the
+// products the person kept. Each product: the same checks as by hand; one that already has it is left out.
+const MANY_FIELDS = new Set(['brand', 'cats']);
+const MANY_MAX = 500;
+function setManualMany(items, field, value, by, o) {
+  const opt = o || {};
+  if (!MANY_FIELDS.has(field)) throw new Error('Μαζικά αλλάζει μόνο η μάρκα ή η κατηγορία· κωδικοί, EAN, τιμές και τίτλοι ένα-ένα.');
+  const catalog = require('./catalog');
+  const seen = new Set(), list = [];
+  for (const it of [].concat(items || [])) {
+    const site = (Array.isArray(it) ? it[0] : it && it.site) === 'st' ? 'st' : 'sf';
+    const pid = Number(Array.isArray(it) ? it[1] : it && it.id);
+    const k = site + ':' + pid;
+    if (!pid || seen.has(k)) continue;
+    seen.add(k); list.push({ site, pid });
+  }
+  if (!list.length) throw new Error('Δεν διάλεξες προϊόντα.');
+  if (list.length > MANY_MAX) throw new Error(`Έως ${MANY_MAX} προϊόντα τη φορά.`);
+  const rows = [], todo = [];
+  for (const { site, pid } of list) {
+    const p0 = catalog.byId(site).get(pid);
+    if (!p0) { rows.push({ site, id: pid, name: '', skip: 'Δεν βρέθηκε το προϊόν.' }); continue; }
+    const from = field === 'cats' ? (p0.catNames || []).join(', ') : p0.brandSource === 'title' ? '' : String(p0.brand || '');
+    const row = { site, id: pid, name: p0.name, from };
+    rows.push(row);
+    if (p0.type === 'variation') { row.skip = 'Παραλλαγή: αλλάζει το γονικό προϊόν.'; continue; }
+    let v = value;
+    // (the maker / distributor / a material in the brand field: each product gets the brand ITS title says)
+    if (field === 'brand' && value && typeof value === 'object' && value.fromTitle) {
+      const br = require('./identity').brandOf(p0);
+      // (ANOTHER brand than the field's: the field is what is wrong here — CORDURA in a CORDURA title stays nothing)
+      v = (br.others || []).length === 1 ? br.others[0] : '';
+      if (!v) { row.skip = (br.others || []).length > 1 ? 'Ο τίτλος γράφει δύο μάρκες: ένα-ένα.' : 'Ο τίτλος δεν γράφει άλλη μάρκα.'; continue; }
+    }
+    let to;
+    try { to = manualValue(site, p0, field, v); } catch (e) { row.skip = e.message; continue; }
+    row.to = field === 'cats' ? to.path : to;
+    if (manualOnSite(field, p0, to, site)) { row.skip = 'Το έχει ήδη.'; continue; }
+    const man = (store.read(MANUAL, {}) || {})[site + ':' + pid];
+    if (man && man[field] && JSON.stringify(man[field].to) === JSON.stringify(to)) { row.skip = 'Εγκρίθηκε ήδη (περιμένει το αρχείο).'; continue; }
+    todo.push({ site, p0, field, to, via: opt.via ? String(opt.via).slice(0, 80) : '' });
+  }
+  const out = { field, n: rows.length, ready: todo.length, skipped: rows.filter((r) => r.skip).length, rows };
+  if (opt.dry || !todo.length) return Object.assign(out, { count: 0, dry: !!opt.dry });
+  writeManual(todo, by);
+  // the products again, with ONE context for all of them (not one per product)
+  refreshProducts(todo.map((x) => [x.site, x.p0.id]));
+  return Object.assign(out, { count: todo.length });
 }
 function proposalsFor0(site, p, C) {
   const catalog = require('./catalog');
@@ -1195,26 +1262,42 @@ function proposals() {
   return prop;
 }
 /** Build again in slices (the program keeps answering); the old result is used until the new one is whole. */
+let building = 0;          // a rebuild in slices is running
+const touched = new Set(); // products a person changed while it ran (its context was read before): done again on its result
 async function rebuild() {
   dirty = false;
-  const P = await bg.drain(proposalsGen());
+  building++;
+  let P;
+  try { P = await bg.drain(proposalsGen()); } finally { building--; }
   delete P.C; ctx = null;
   prop = P;
+  if (touched.size && !building) { const keys = [...touched]; touched.clear(); refreshProducts(keys); }
   return P;
 }
-/** One product again (a new source page, a translation): the rest stays as it is. */
-function refreshProduct(site, pid) {
+/**
+ * Products again (a person's change, a new source page, a translation): the rest stays as it is, ONE context for all.
+ * (8/12) Also while the whole result waits to be built again (the internet research marks it, built every 10 minutes):
+ * the person's click shows at once, not 10 minutes later — and a product changed during a rebuild is done again on
+ * the rebuild's result (its context was read before the change). keys: [[site, id]] or 'site:id'.
+ */
+function refreshProducts(keys) {
   const catalog = require('./catalog');
-  if (!prop || dirty) { if (!lazy) proposals(); return; }
-  const C = buildCtx(); // made for this one product and let go (a rare action of a person: a new source page, a translation)
-  const p = C.sites[site] && catalog.byId(site).get(Number(pid));
-  const key = site + ':' + Number(pid);
-  if (!p || p.type === 'variation') return;
-  const list = proposalsFor(site, p, C);
-  if (list.length) prop.byProduct.set(key, list); else prop.byProduct.delete(key);
+  if (!prop || (dirty && !lazy)) { if (!lazy) proposals(); return; }
+  const list = [];
+  for (const k of [].concat(keys || [])) { const [s0, id0] = Array.isArray(k) ? k : String(k).split(':'); if (Number(id0)) list.push([s0 === 'st' ? 'st' : 'sf', Number(id0)]); }
+  if (!list.length) return;
+  if (building) for (const [s0, id0] of list) touched.add(s0 + ':' + id0);
+  const C = buildCtx(); // made for these products and let go (a rare action of a person)
+  for (const [site, pid] of list) {
+    const p = C.sites[site] && catalog.byId(site).get(pid);
+    if (!p || p.type === 'variation') continue;
+    const l = proposalsFor(site, p, C);
+    if (l.length) prop.byProduct.set(site + ':' + pid, l); else prop.byProduct.delete(site + ':' + pid);
+  }
   for (const [k, v] of C.tw) prop.tw.set(k, v);
   prop.rev++;
 }
+function refreshProduct(site, pid) { refreshProducts([[site, pid]]); }
 /** For keeping the result over a restart (it is only calculated again when the data changes). */
 function forSave() {
   if (!prop) return null;
@@ -1621,7 +1704,7 @@ function decide0(ids, status, by, edited) {
   if (logged.length) { try { require('./decisionlog').append(logged); } catch (e) { console.error('decision log:', e.message); } }
   if (forgetHand.length) {
     store.update(MANUAL, {}, (m) => { for (const c of forgetHand) { const k = c.site + ':' + Number(c.pid); if (m[k]) { delete m[k][c.field]; if (!Object.keys(m[k]).length) delete m[k]; } } return m; });
-    for (const c of forgetHand) refreshProduct(c.site, Number(c.pid));
+    refreshProducts(forgetHand.map((c) => [c.site, c.pid])); // (8/12) one context for a whole group undone, not one each
   }
   return { count: n };
 }
@@ -1634,11 +1717,27 @@ function editedValue(c, v) {
   if (c.field === 'sku') { const k = String(v || '').trim(); if (!k) throw new Error('Γράψε τον κωδικό.'); if (/\s/.test(k) || k.length > 60) throw new Error('Ο κωδικός δεν έχει κενά (έως 60 χαρακτήρες).'); return k; }
   if (c.field === 'gtin') { const g = String(v || '').replace(/\D/g, ''); if (!validGtin(g)) throw new Error('Το EAN δεν είναι σωστό (8, 12, 13 ή 14 ψηφία με σωστό ψηφίο ελέγχου).'); return g; }
   if (c.field === 'cats') {
-    const id = Number(v && typeof v === 'object' ? v.id : v);
     const idx = require('./catalog').categoryIndex(c.site);
+    const o = v && typeof v === 'object' ? v : {};
+    const rmOf = (l, keep) => [...new Set([].concat(l || []).map(Number).filter((x) => idx.byId.has(x) && x !== keep))];
+    // (8/12) a NEW subcategory a person chose (Υγεία καταλόγου → Νέες υποκατηγορίες): its parent must exist; the
+    // category itself is made by WooCommerce when the person imports the file — never by the program
+    if (o.newCat) {
+      const parentId = Number(o.parentId);
+      if (!idx.byId.has(parentId)) throw new Error('Διάλεξε τη γονική κατηγορία του site.');
+      const name = U.collapse(String(o.name || '').replace(/\(όνομα για απόφαση\)/g, ' ').replace(/[›>,|\\/]+/g, ' '));
+      if (name.length < 2 || name.length > 60) throw new Error('Γράψε το όνομα της νέας κατηγορίας (2–60 χαρακτήρες).');
+      // (one with that name under the parent exists already — made by an earlier import: that one, not a second)
+      const ex = idx.cats.find((x) => x.parent === parentId && U.foldKey(U.decodeEntities(x.name)) === U.foldKey(name));
+      if (ex) return { id: ex.id, path: idx.pathOf(ex.id).join(' › '), add: true, remove: rmOf(o.remove, ex.id), rule: '' };
+      return { id: 0, path: idx.pathOf(parentId).concat([name]).join(' › '), newCat: true, parentId, name, add: true, remove: rmOf(o.remove, 0) };
+    }
+    const id = Number(v && typeof v === 'object' ? v.id : v);
     if (!idx.cats.some((x) => x.id === id)) throw new Error('Διάλεξε μια κατηγορία του site.');
     // (a proposal that ADDS a category stays one that adds: the person chose another category to add)
     if (c.to && c.to.add) return { id, path: idx.pathOf(id).join(' › '), add: true, remove: c.to.remove || [], rule: '' };
+    // (8/12) a person's «add this one» / «out of that one» (Κατανόηση προϊόντος → Κατηγορίες): the others stay
+    if (o.add) return { id, path: idx.pathOf(id).join(' › '), add: true, remove: rmOf(o.remove, id), rule: '' };
     return { id, path: idx.pathOf(id).join(' › ') };
   }
   if (c.field === 'price') {
@@ -1805,6 +1904,8 @@ function exportFile(site, by, o) {
         const rm = new Set(c.to.remove || []);
         const ids = (p.cats || []).filter((id) => idx.byId.has(id) && !rm.has(id)).concat(c.to.newCat ? [] : [c.to.id]);
         const anc = new Set(); for (const id of ids) for (const a of idx.ancestors(id).slice(1)) anc.add(a.id);
+        // (8/12) a new subcategory of a parent it is in: it goes INTO the new one (the parent comes with it, as for any child)
+        if (c.to.newCat && c.to.parentId) for (const a of idx.ancestors(Number(c.to.parentId))) anc.add(a.id);
         const paths = [...new Set(ids)].filter((id) => !anc.has(id)).map((id) => idx.pathOf(id));
         if (c.to.newCat) paths.push(String(c.to.path).split(' › '));
         set(r, 'Categories', wx.cats(paths));
@@ -2060,4 +2161,4 @@ function summary() {
   } catch (e) { return { pending: 0, sure: 0, approved: 0, exported: 0, products: 0, error: e.message }; }
 }
 
-module.exports = { headingClash, _shopTrust: shopTrust, _trustReset: () => { trustMemo = { at: 0, v: null }; rejMemo = { at: 0, v: null }; }, _rejectedBefore: rejectedBefore, planOf, weakList, srcKey, independence, exportGate, descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };
+module.exports = { headingClash, _shopTrust: shopTrust, _trustReset: () => { trustMemo = { at: 0, v: null }; rejMemo = { at: 0, v: null }; }, _rejectedBefore: rejectedBefore, planOf, weakList, srcKey, independence, exportGate, descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, setManualMany, MANY_FIELDS, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, refreshProducts, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };

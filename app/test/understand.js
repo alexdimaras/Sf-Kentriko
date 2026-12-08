@@ -166,6 +166,106 @@ const F = (u, f) => u.fields.find((x) => x.field === f) || {};
     ok(Date.now() - t0 < 500, '14. δεύτερη φορά: από τη μνήμη (ίδια έκδοση καταλόγου)', (Date.now() - t0) + ' ms');
   }
 
+  section('Ενέργειες: η εφαρμογή πράττει (8/12) — μέσω των εγκρίσεων, ποτέ στα sites');
+  {
+    const fixes = require('../lib/fixes');
+    const CH = require('../lib/cataloghealth');
+    const DL = require('../lib/decisionlog');
+    const actsOf = (u) => u.actions.flatMap((a) => a.acts || []);
+    // a contradiction of the brand: the choices are buttons, nothing chosen by the program
+    const u7 = U(7);
+    const a7 = u7.actions.find((a) => a.where === 'check' && a.field === 'brand');
+    ok(a7 && a7.acts.some((x) => x.do === 'set' && x.field === 'brand' && /FALX/.test(x.value)) && a7.acts.some((x) => x.do === 'edit' && x.field === 'name'), '15. αντίφαση μάρκας: κουμπιά «Μάρκα = FALX…» και «Κράτα FALCON — διόρθωσε τον τίτλο»', JSON.stringify(a7 && a7.acts.map((x) => x.label)));
+    ok(u7.actions.every((a) => (a.acts || []).every((x) => x.do && x.label)), '15β. κάθε κουμπί λέει τι κάνει');
+    // another brand's category: «out of there», the others stay
+    const u3 = U(3);
+    const d3 = (u3.categories.items || []).find((x) => x.kind === 'wrong-brand' || x.kind === 'move');
+    const s3 = d3 && (d3.acts || []).find((x) => x.do === 'set' && x.field === 'cats');
+    ok(s3 && s3.value.add && (s3.value.remove || []).includes(11) && !(s3.value.remove || []).includes(10), '16. CONDOR στην κατηγορία PENTAGON: «Βγάλ\' το από εκεί» (κρατά τις άλλες)', JSON.stringify(d3 && d3.acts));
+    // a new subcategory: «put the N in it» with the products of the same kind
+    const u9 = U(9);
+    const e9 = (u9.categories.items || []).find((x) => /^new-/.test(x.kind) && !x.provisional);
+    const m9 = e9 && (e9.acts || []).find((x) => x.do === 'many');
+    ok(m9 && m9.value.newCat && m9.value.parentId === 20 && m9.items.some((q) => q.id === 9) && m9.items.some((q) => q.id === 10) && /WooCommerce/.test(m9.note), '17. νέα υποκατηγορία: «Βάλε τα 2 στη νέα…» με προεπισκόπηση και ρητό «τη φτιάχνει μόνο η εισαγωγή»', JSON.stringify(m9));
+    // the preview first: nothing written
+    const dry = fixes.setManualMany(m9.items, 'cats', m9.value, 'owner', { dry: true });
+    ok(dry.dry && dry.ready === 2 && dry.rows.every((r) => /^ΕΝΔΥΣΗ › ΖΑΚΕΤ/.test(r.to)) && !store.read('fixes-manual', null), '18. προεπισκόπηση: Πριν → Μετά για κάθε προϊόν, τίποτα δεν γράφεται', JSON.stringify(dry.rows));
+    const nm = fixes.setManualMany(m9.items, 'cats', Object.assign({}, m9.value, { name: 'ΖΑΚΕΤΕΣ › ΧΕΙΜΩΝΙΑΤΙΚΕΣ' }), 'owner', { via: 'test' });
+    const appr = fixes.compute().items.filter((c) => c.field === 'cats' && c.status === 'approved' && [9, 10].includes(c.pid));
+    ok(nm.count === 2 && appr.length === 2 && appr.every((c) => c.to.newCat && c.to.path === 'ΕΝΔΥΣΗ › ΖΑΚΕΤΕΣ ΧΕΙΜΩΝΙΑΤΙΚΕΣ' && c.manual), '18β. έγκριση: 2 αλλαγές στις Διορθώσεις (δικές σου), το «›» του ονόματος δεν φτιάχνει δεύτερο επίπεδο', JSON.stringify(appr.map((c) => c.to)));
+    const rows = DL.recent({ n: 10 }).filter((r) => r.field === 'cats');
+    ok(rows.length === 2 && rows[0].at === rows[1].at && rows.every((r) => r.hand), '18γ. ιστορικό εγκρίσεων: μία ομάδα (ίδια στιγμή) → αναιρείται μαζί', JSON.stringify(rows.map((r) => [r.at, r.pid])));
+    const again = fixes.setManualMany(m9.items, 'cats', Object.assign({}, m9.value, { name: 'ΖΑΚΕΤΕΣ › ΧΕΙΜΩΝΙΑΤΙΚΕΣ' }), 'owner');
+    ok(again.count === 0 && again.rows.every((r) => /ήδη/.test(r.skip)), '18δ. δεύτερη φορά: «εγκρίθηκε ήδη», καμία διπλή γραμμή', JSON.stringify(again.rows.map((r) => r.skip)));
+    // the file for the site: the new category under its parent, the parent not listed beside it
+    const xf = fixes.exportFile('sf', 'owner');
+    const line = xf.csv.split(/\r?\n/).find((l) => /^9,|^"9"/.test(l)) || '';
+    ok(/ΕΝΔΥΣΗ > ΖΑΚΕΤΕΣ ΧΕΙΜΩΝΙΑΤΙΚΕΣ/.test(xf.csv) && !/ΕΝΔΥΣΗ, ΕΝΔΥΣΗ > |ΕΝΔΥΣΗ > ΖΑΚΕΤΕΣ ΧΕΙΜΩΝΙΑΤΙΚΕΣ, ΕΝΔΥΣΗ"/.test(xf.csv) && (xf.gate.notes || []).some((n) => /νέα κατηγορία/.test(n.why)), '19. αρχείο CSV: «ΕΝΔΥΣΗ > ΖΑΚΕΤΕΣ…» (τη φτιάχνει η εισαγωγή), σημείωση στον τελικό έλεγχο', line + ' | ' + JSON.stringify(xf.gate.notes));
+    // codes, EAN, prices and titles: never for many at once
+    let refused = 0;
+    for (const f of ['sku', 'gtin', 'price', 'name']) { try { fixes.setManualMany([{ site: 'sf', id: 1 }], f, 'X12345', 'owner'); } catch (_) { refused++; } }
+    ok(refused === 4, '20. κωδικοί / EAN / τιμές / τίτλοι: ποτέ μαζικά', refused);
+    // a brand found by the discovery: «it is a brand» for its products, then it leaves the list
+    const D0 = B.discoverView();
+    const nk = D0.sections.find((s) => s.id === 'unknown').items.find((x) => /NORDKAP/.test(x.name));
+    const mk = nk && nk.acts.find((x) => x.do === 'many');
+    ok(mk && mk.field === 'brand' && mk.items.length === 2 && nk.acts.some((x) => x.do === 'brand' && x.body.verdict === 'ignore'), '21. άγνωστη μάρκα: «Είναι μάρκα» (προεπισκόπηση) και «Δεν είναι μάρκα»', JSON.stringify(nk && nk.acts.map((x) => x.label)));
+    const rb = fixes.setManualMany(mk.items, 'brand', mk.value, 'owner', { via: 'Άγνωστες μάρκες' });
+    const D1 = B.discoverView();
+    ok(rb.count === 2 && !D1.sections.find((s) => s.id === 'unknown').items.some((x) => /NORDKAP/.test(x.name)), '21β. μετά την έγκριση: φεύγει από τη λίστα (περιμένει στις Διορθώσεις το αρχείο)', JSON.stringify(rb.rows));
+    // the brand field holds a material: each product gets the brand its OWN title says — none here, so none
+    const cd = D1.sections.find((s) => s.id === 'notBrand').items.find((x) => x.name === 'CORDURA');
+    const mc = cd && cd.acts.find((x) => x.do === 'many');
+    const rc = mc && fixes.setManualMany(mc.items, 'brand', mc.value, 'owner', { dry: true });
+    ok(mc && mc.value.fromTitle && rc.ready === 0 && rc.rows.every((r) => /δεν γράφει άλλη μάρκα/.test(r.skip)), '22. CORDURA στο πεδίο: «η μάρκα του τίτλου» — ο τίτλος δεν γράφει, δεν μπαίνει τίποτα (ποτέ επινόηση)', JSON.stringify(rc && rc.rows));
+    // «not a brand»: not shown again, and undoable
+    const rec = B.decide({ verdict: 'ignore', names: ['ZEPHYRA'], sec: 'unknown' }, 'owner');
+    const gone = !B.discoverView().sections.find((s) => s.id === 'unknown').items.some((x) => /ZEPHYRA/.test(x.name));
+    B.decide({ verdict: 'undo', id: rec.id, names: ['ZEPHYRA'] }, 'owner');
+    const back = B.discoverView().sections.find((s) => s.id === 'unknown').items.some((x) => /ZEPHYRA/.test(x.name));
+    ok(gone && back, '23. «Δεν είναι μάρκα»: δεν ξαναεμφανίζεται· «Αναίρεση» το φέρνει πίσω', JSON.stringify({ gone, back }));
+    ok(!B.resolve('ZEPHYRA') && !B.resolve('NORDKAP'), '23β. το «δεν ισχύει» και η έγκριση πεδίου ΔΕΝ γράφουν μάρκα στο μητρώο');
+    // undo of one change written by a person: the value is forgotten and the finding comes back
+    fixes.decide(['sf:9:brand'], 'pending', 'owner');
+    const D2 = B.discoverView();
+    const nk2 = D2.sections.find((s) => s.id === 'unknown').items.find((x) => /NORDKAP/.test(x.name));
+    ok(nk2 && nk2.done === 1 && nk2.acts[0].items.length === 1 && nk2.acts[0].items[0].id === 9, '24. αναίρεση μίας έγκρισης: το προϊόν ξαναμπαίνει στη λίστα, το άλλο μένει εγκεκριμένο', JSON.stringify(nk2));
+    // what to do first: each line with its button
+    const pr = CH.priority([{ id: 'brand-wrong', n: 3 }, { id: 'pi-brand-unknown', n: 5 }, { id: 'cat-new', n: 2 }]);
+    ok(pr.length === 3 && pr.every((x) => (x.acts || []).length) && pr[0].acts[0].do === 'go' && pr[1].acts.some((a) => a.do === 'research-metric') && pr[2].acts[0].do === 'panel', '25. «Τι να κάνω πρώτα»: κουμπί σε κάθε γραμμή (Διορθώσεις φιλτραρισμένες, έρευνα, πάνελ)', JSON.stringify(pr.map((x) => x.acts)));
+    // a new category: its parent must exist; an existing child of the same name is used, not made twice
+    let bad = '';
+    try { fixes.setManual('sf', 9, 'cats', { newCat: true, parentId: 999, name: 'Χ' }, 'owner'); } catch (e) { bad = e.message; }
+    const ex = fixes.setManualMany([{ site: 'sf', id: 15 }], 'cats', { newCat: true, parentId: 20, name: 'μπλουζες' }, 'owner', { dry: true });
+    ok(/γονική/.test(bad) && ex.rows[0].to === 'ΕΝΔΥΣΗ › ΜΠΛΟΥΖΕΣ' && /ήδη/.test(ex.rows[0].skip || ''), '26. νέα κατηγορία: χωρίς γονική = λάθος· ίδιο όνομα με υπάρχουσα = η υπάρχουσα (όχι δεύτερη)', bad + ' | ' + JSON.stringify(ex.rows));
+    // (8/12) the internet research marks the proposals «build again» (every 10 minutes): a person's click shows AT ONCE
+    const p7 = catalog.byId('sf').get(7);
+    const set7 = U(7).actions.find((a) => a.where === 'check' && a.field === 'brand').acts.find((x) => x.do === 'set' && x.field === 'brand');
+    fixes.setLazy(true, () => {});
+    fixes.invalidateSoon(60000);
+    const wasDirty = fixes.isDirty();
+    fixes.setManual('sf', 7, 'brand', set7.value, 'owner');
+    const now7 = fixes.compute().items.find((c) => c.id === 'sf:7:brand');
+    ok(wasDirty && now7 && now7.status === 'approved' && now7.to === set7.value, '28. έγκριση με κουμπί ενώ η έρευνα έχει ζητήσει νέο υπολογισμό: φαίνεται αμέσως στις Διορθώσεις', JSON.stringify(now7 && [now7.status, now7.to]));
+    // the understanding says it is approved: «Αναίρεση», «Άλλαξέ το» — no button that would write over it
+    const l7 = I.linkFixes(U(7), 'sf', p7);
+    const b7 = l7.actions.find((a) => a.where === 'check' && a.field === 'brand');
+    ok(b7 && b7.decided && b7.decided.status === 'approved' && b7.decided.to === set7.value && b7.acts[0].do === 'undo' && b7.acts.some((x) => x.do === 'edit' && x.value === set7.value) && !b7.acts.some((x) => x.do === 'set'), '29. η καρτέλα λέει «Εγκρίθηκε — περιμένει το αρχείο» με «Αναίρεση» / «Άλλαξέ το»', JSON.stringify(b7 && b7.acts));
+    fixes.decide(b7.acts[0].ids, 'pending', 'owner');
+    const b7b = I.linkFixes(U(7), 'sf', p7).actions.find((a) => a.where === 'check' && a.field === 'brand');
+    ok(!b7b.decided && b7b.acts.some((x) => x.do === 'set' && x.value === set7.value) && !(store.read('fixes-manual', {})['sf:7'] || {}).brand, '30. «Αναίρεση»: η δική σου τιμή σβήνεται, οι επιλογές ξαναεμφανίζονται', JSON.stringify(b7b.acts.map((x) => x.label)));
+    // a click while the whole list is being built again (in slices): done again on the new list, not lost
+    const rb0 = fixes.rebuild();
+    fixes.setManual('sf', 8, 'brand', 'FALCON OPTICS', 'owner');
+    await rb0;
+    const c8 = fixes.compute().items.find((c) => c.id === 'sf:8:brand');
+    ok(c8 && c8.status === 'approved' && c8.to === 'FALCON OPTICS', '30β. έγκριση την ώρα που ξαναϋπολογίζεται όλη η λίστα: δεν χάνεται', JSON.stringify(c8 && [c8.status, c8.to]));
+    fixes.decide(['sf:8:brand'], 'pending', 'owner');
+    fixes.setLazy(false); fixes.invalidate();
+    const after = store.read('catalog-sf');
+    ok(JSON.stringify(after.products.map((p) => [p.id, p.name, p.brand, p.cats])) === JSON.stringify(JSON.parse(before).products.map((p) => [p.id, p.name, p.brand, p.cats])), '31. ο κατάλογος (= τα sites) δεν άλλαξε: όλα περιμένουν το αρχείο που ανεβάζεις εσύ');
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.log('  FAIL εξαίρεση: ' + (e.stack || e)); console.log(`\n${passes} ok, ${fails + 1} failed`); process.exit(1); });

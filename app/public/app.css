@@ -1356,3 +1356,15 @@ h3.crit { color: var(--signal); }
 .hl-disc > summary { cursor: pointer; }
 .hl-disc details { margin-top: 8px; }
 .hl-disc details > summary { cursor: pointer; }
+/* (8/12 «να πράττει») the buttons of every finding (public/js/acts.js) */
+.act-bar { margin-top: 5px; flex-wrap: wrap; gap: 6px; }
+.act-bar .btn.sm { max-width: 100%; white-space: normal; text-align: left; }
+.act-choose select { max-width: 220px; }
+.act-edit { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--line-2, var(--line)); border-radius: 8px; background: var(--surface-2); }
+.act-many { max-height: 52vh; overflow: auto; display: grid; gap: 2px; border: 1px solid var(--line); border-radius: 10px; padding: 4px; }
+.act-row { display: grid; grid-template-columns: 22px minmax(0, 1.2fr) minmax(0, 1fr); gap: 8px; align-items: center; padding: 5px 6px; border-radius: 6px; cursor: pointer; }
+.act-row:hover { background: var(--surface-2); }
+.act-row.skip { opacity: .55; cursor: default; }
+.act-row .act-name { overflow-wrap: anywhere; font-size: 13px; }
+.act-row .act-ba { font-size: 12.5px; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .act-row { grid-template-columns: 22px 1fr; } .act-row .act-ba { grid-column: 2; } }
