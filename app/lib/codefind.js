@@ -1449,12 +1449,21 @@ function backlog() {
   const d = data();
   const now = Date.now();
   let soon = 0, nextAt = null;
+  // (9/12 «ένα ρεαλιστικό νούμερο — να ξέρω πόσο μένει περίπου») WHEN each of the next 24 hours comes (lib/eta.js: what
+  //  comes while the waiting ones are searched counts too) · what really finished in the last 1 / 3 hours (the pace) ·
+  //  the products of each of the last 12 hours (the little chart of the Κέντρο εργασιών)
+  const arrivals = [], hist = new Array(12).fill(0);
+  let done1h = 0, done3h = 0;
   for (const e of Object.values(d.products)) {
+    if (e.runAt) {
+      const ago = now - new Date(e.runAt).getTime();
+      if (ago >= 0 && ago < 12 * 36e5) { hist[11 - Math.floor(ago / 36e5)]++; if (ago < 36e5) done1h++; if (ago < 3 * 36e5) done3h++; }
+    }
     if (!((e.needsLeft || []).length || FAILED.has(e.status))) continue;
     const t = dueAt(e);
-    if (t > now && t <= now + 864e5) { soon++; if (!nextAt || t < nextAt) nextAt = t; }
+    if (t > now && t <= now + 864e5) { soon++; arrivals.push(t); if (!nextAt || t < nextAt) nextAt = t; }
   }
-  return { dueNow: due.length, never: due.filter((x) => !d.products[x.k]).length, sf: due.filter((x) => x.k.startsWith('sf:')).length, st: due.filter((x) => x.k.startsWith('st:')).length, soon24h: soon, nextAt };
+  return { dueNow: due.length, never: due.filter((x) => !d.products[x.k]).length, sf: due.filter((x) => x.k.startsWith('sf:')).length, st: due.filter((x) => x.k.startsWith('st:')).length, soon24h: soon, nextAt, arrivals, done1h, done3h, hist };
 }
 /**
  * (30/11 «να δούμε αν κάνει σωστά αναζητήσεις ή αν σπαταλάει χρόνο») The researches of the last `hours`: searches per

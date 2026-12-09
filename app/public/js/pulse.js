@@ -68,7 +68,8 @@
       ...(data.lanes || []).filter((l) => ['ai', 'web', 'market'].includes(l.id) || l.state === 'working').map((l) =>
         h('span', { class: 'pl s-' + (CLS[l.state] || 'idle') },
           h('span', { class: 'pl-dot' }), h('b', null, SHORT[l.id] || l.title),
-          h('span', { class: 'pl-t' }, l.state === 'working' && l.total ? `${fmt.num(l.done)}/${fmt.num(l.total)}` : l.word),
+          // (9/12) the internet research: «μένουν ~3.800 · ~6 ώρες», never «2.985/2.999»
+          h('span', { class: 'pl-t' }, l.state === 'working' && l.short ? l.short : l.state === 'working' && l.total ? `${fmt.num(l.done)}/${fmt.num(l.total)}` : l.word),
           l.state === 'working' ? bar(l.done, l.total) : null)));
     el.appendChild(strip);
     el.appendChild(pauseButton(false));
@@ -80,8 +81,10 @@
     const body = h('div', { class: 'stack s' },
       h('div', { class: 'row', style: { gap: '12px', alignItems: 'center', padding: '4px 0 8px' } }, (() => { const b = pauseButton(true); const f = b.onclick; b.onclick = async () => { const r = await f(); if (r) modal.close(); }; return b; })(),
         h('div', { style: { flex: 1, minWidth: 0 } }, h('b', null, isPaused() ? 'Σε παύση' : 'Όλα δουλεύουν'), h('div', { class: 'faint', style: { fontSize: '13px' } }, isPaused() ? 'Πάτα για «Συνέχεια»: ξαναρχίζει από εκεί που έμεινε.' : 'Πάτα «Παύση» αν ο υπολογιστής σέρνεται: σταματούν όλα σε λίγα δευτερόλεπτα, τίποτα δεν χάνεται.'))),
-      h('div', { class: 'pulse-row s-' + (CLS[pc.state] || 'idle') }, h('span', { class: 'pl-dot' }), h('div', null, h('b', null, 'Υπολογιστής: ' + (PCW[pc.state] || '')), h('div', { class: 'faint' }, pc.text || ''))),
-      ...(d.lanes || []).map((l) => h('div', { class: 'pulse-row s-' + (CLS[l.state] || 'idle') },
+      // (9/12 «να βλέπω τι κάνει όντως τώρα σε όλα και τι ρεαλιστικά απομένει») the same cards as the Κέντρο εργασιών
+      App.nowBoard ? (() => { const x = h('div'); App.nowBoard(x, { compact: true }); return x; })() : null,
+      App.nowBoard ? null : h('div', { class: 'pulse-row s-' + (CLS[pc.state] || 'idle') }, h('span', { class: 'pl-dot' }), h('div', null, h('b', null, 'Υπολογιστής: ' + (PCW[pc.state] || '')), h('div', { class: 'faint' }, pc.text || ''))),
+      ...(App.nowBoard ? [] : d.lanes || []).map((l) => h('div', { class: 'pulse-row s-' + (CLS[l.state] || 'idle') },
         h('span', { class: 'pl-dot' }),
         h('div', { style: { minWidth: 0, flex: 1 } },
           h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } }, h('b', null, l.title), h('span', { class: 'pill sm ' + (l.state === 'working' ? 'ok' : l.state === 'waiting' ? 'warn' : '') }, l.word)),

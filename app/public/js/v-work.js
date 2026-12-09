@@ -27,6 +27,11 @@
       //  and in the middle: what works now, and one press stops it all (the same switch is on the bar of every screen)
       const pzBox = h('section', { class: 'pz-hero', 'aria-label': 'Παύση / Συνέχεια όλης της δουλειάς' });
       main.appendChild(pzBox);
+      // (9/12 «να βλέπω με ωραίο UI τι κάνει όντως τώρα σε όλα και τι ρεαλιστικά απομένει») «Τώρα, ζωντανά»: four cards
+      //  (internet · computers · prices · AI) — what moves now, what is left, when it ends (public/js/nowboard.js)
+      const nbBox = h('div');
+      main.appendChild(nbBox);
+      App.nowBoard(nbBox);
       const drawPause = (d) => {
         if (!main.isConnected && pzBox._seen) return false;
         pzBox._seen = true;
@@ -97,7 +102,7 @@
           h('h2', { style: { margin: 0 } }, 'Κατανόηση προϊόντων'), h('a', { href: '#/health', class: 'faint' }, 'Υγεία καταλόγου →')));
         lvBox.appendChild(v.levels ? App.levelsBar(v.levels, v.levelsBefore) : h('p', { class: 'faint', style: { margin: '4px 0 0' } }, 'Μετριέται μία φορά τη μέρα (ή «Μέτρησε τώρα» παρακάτω): τι καταλαβαίνει το πρόγραμμα για κάθε προϊόν — είδος, μάρκα, μοντέλο, χωρίς αντιφάσεις.'));
         // ---- now on the computer ----
-        clear(nowBox).appendChild(h('h2', { style: { margin: '0 0 6px' } }, 'Τώρα στον υπολογιστή'));
+        clear(nowBox).appendChild(h('h2', { style: { margin: '0 0 6px' } }, 'Όλες οι εργασίες που τρέχουν (λεπτομέρειες)'));
         if (!v.now.length) nowBox.appendChild(h('p', { class: 'faint', style: { margin: 0 } }, 'Τίποτα δεν τρέχει αυτή τη στιγμή.'));
         for (const x of v.now.slice(0, 12)) {
           const pct = x.total ? Math.min(100, Math.round((100 * x.done) / x.total)) : null;

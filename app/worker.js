@@ -467,7 +467,7 @@ async function supervise() {
   const pend = {}, fired = {};
   // (7/12) how long each runner waited for its turn — per engine, for the shops, for the AI (docs/BENCHMARK-RESEARCH.md §5)
   const waits = require('./lib/perfstats').waitMeter();
-  const fire = (key, item) => { item.t = setTimeout(() => { fired[key] = Date.now(); waits.add(key, Date.now() - (item.req || Date.now())); pend[key] = (pend[key] || []).filter((x) => x !== item); try { item.p.send({ t: 'permit', id: item.id, ok: true }); } catch (_) { /* gone */ } }, Math.max(0, item.at - Date.now())); };
+  const fire = (key, item) => { item.t = setTimeout(() => { fired[key] = Date.now(); waits.add(key, Date.now() - (item.req || Date.now())); pend[key] = (pend[key] || []).filter((x) => x !== item); try { if (item.p.connected) item.p.send({ t: 'permit', id: item.id, ok: true }); } catch (_) { /* gone */ } }, Math.max(0, item.at - Date.now())); };
   const grant = (p, id, key, gap, first) => {
     const list = pend[key] || (pend[key] = []);
     if (!first) {
@@ -493,6 +493,10 @@ async function supervise() {
     // process without a shared console gets NO window at all (CREATE_NO_WINDOW) — and is written here as before.
     const p = fork(__filename, [], { env: Object.assign({}, process.env, { SFK_RUNNER: '1', SFK_RUNNER_ID: String(i), SFK_RUNNER_LANE: lane || '' }), stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
     for (const [from, to] of [[p.stdout, process.stdout], [p.stderr, process.stderr]]) { if (!from) continue; from.on('data', (b) => { try { to.write(b); } catch (_) { /* no console: the log file has it */ } }); from.on('error', () => {}); }
+    // (9/12) a message to a runner that has just exited (a permit whose timer fires after «Παύση» / the program closed
+    //  stopped it) is emitted as an 'error' on the child, not thrown: without a listener it took the whole supervisor
+    //  down (ERR_IPC_CHANNEL_CLOSED). The runner's exit is handled below; the lost message does not matter.
+    p.on('error', () => {});
     const r = { p, rss: 0, job: null, lane: lane || '', jobAt: 0, paused: false, pausedAt: 0 };
     runners.set(i, r);
     p.on('message', (m) => {
@@ -580,10 +584,12 @@ async function supervise() {
   //  ONCE — their jobs go back to the queue and go on from there later — when the program says «Παύση» or «κλείνω» (in the
   //  answer to the load report, every 3″), or when it has not answered for 30″ (closed some other way): nothing of this
   //  computer is used for work nobody can receive. They start again when the program says so / answers again.
-  let restFor = '', lostSince = 0;
+  // (9/12) restAt: when the rest began — an answer to a question sent BEFORE it (a hello / load report still on its way
+  //  when «Παύση» came) says nothing about now and never wakes the workers (seen: paused, then awake 50 ms later)
+  let restFor = '', lostSince = 0, restAt = 0;
   const rest = async (why) => {
     if (dormant || stopping) return;
-    dormant = true; restFor = why;
+    dormant = true; restFor = why; restAt = Date.now();
     await stopRunners(why, (i) => i < K);
     log(why + ': οι εργάτες σταμάτησαν (καμία χρήση πόρων· ό,τι έτρεχε γύρισε στη σειρά)');
   };
@@ -637,6 +643,7 @@ async function supervise() {
       research: 'local-full', cpus: (os.cpus() || []).length, hw: await hwProbe().catch(() => null),
     };
     let r = null;
+    const askedAt = Date.now();
     try { r = await api.call('POST', '/api/worker/load', { load }); lostSince = 0; } catch (e) {
       if (e.fatal) { stopping = true; for (const x of runners.values()) x.p.kill(); process.exit(3); }
       // (9/12) the program does not answer: after 30″ the workers rest (their work could not be delivered anyway)
@@ -646,7 +653,7 @@ async function supervise() {
     // (9/12) «Παύση» / «Τερματισμός» heard in seconds · the end of the pause (only a rest of this kind ends here; a
     //  computer stopped from Ρυθμίσεις → Υπολογιστές stays stopped)
     if (r && r.paused && !dormant) await rest(r.closing ? 'το πρόγραμμα κλείνει' : 'Παύση από το πρόγραμμα');
-    else if (r && r.paused === false && r.active !== false && dormant && restFor) wake(restFor === 'Παύση από το πρόγραμμα' ? 'τέλος της παύσης' : 'το πρόγραμμα απαντά ξανά');
+    else if (r && r.paused === false && r.active !== false && dormant && restFor && askedAt > restAt) wake(restFor === 'Παύση από το πρόγραμμα' ? 'τέλος της παύσης' : 'το πρόγραμμα απαντά ξανά');
   };
   setInterval(() => { report().catch(() => {}); }, Number(process.env.SFK_LOAD_MS) || 3000);
   setInterval(retireIdle, 60000).unref();
@@ -676,6 +683,7 @@ async function supervise() {
       const c = caps();
       // (the lane of the AI questions goes on: a person is waiting for that answer, and it takes seconds)
       if (c.battery !== paused) { paused = c.battery; applyPerf(); log(paused ? 'μπαταρία: καμία νέα εργασία' : 'ρεύμα: συνέχεια'); }
+      const helloAt = Date.now();
       const h = await api.call('POST', '/api/worker/hello', { caps: c });
       // a newer worker in the cloud: it updates itself (its own files only, checked) and starts again
       if (h && h.rev) {
@@ -707,11 +715,11 @@ async function supervise() {
       if (!should && !dormant) {
         if (h && h.paused) await rest(h.closing ? 'το πρόγραμμα κλείνει' : 'Παύση από το πρόγραμμα');
         else {
-          dormant = true; restFor = '';
+          dormant = true; restFor = ''; restAt = Date.now();
           await stopRunners(h && h.mode === 'off' ? 'ο υπολογιστής σταμάτησε από τις Ρυθμίσεις' : 'το πρόγραμμα έκλεισε', (i) => i < K);
           log(h && h.mode === 'off' ? 'σταμάτησε από τις Ρυθμίσεις (κανένας πόρος δεν χρησιμοποιείται)' : 'το πρόγραμμα είναι κλειστό: αναμονή χωρίς χρήση πόρων');
         }
-      } else if (should && dormant) wake();
+      } else if (should && dormant && !restFor && helloAt > restAt) wake();
     } catch (e) {
       if (e.fatal) { log(e.message); stopping = true; for (const x of runners.values()) x.p.kill(); process.exit(3); }
       log('σύνδεση: ' + e.message);

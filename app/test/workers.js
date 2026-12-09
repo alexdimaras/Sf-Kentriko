@@ -350,17 +350,21 @@ function web() {
     await sleep(1500);
     // (9/12 «όταν πατάω τερματισμό να κλείνει κατευθείαν») out in seconds: no full save first — the data stay on the disk
     //  and go to the database after the start (the value restored above is checked right after it)
-    const tClose = Date.now();
+    const tClose = Date.now(), o3 = r3.out().length;
     const exited = new Promise((r) => server.once('exit', (c) => r(c)));
     server.kill('SIGTERM');
     const code0 = await Promise.race([exited, sleep(15000).then(() => 'still running')]);
     const closeMs = Date.now() - tClose;
     ok(code0 === 0 && closeMs < 7000, `the program closes at once (${Math.round(closeMs / 100) / 10}″, code ${code0}) — before: a full save first, 20″ and more`, String(code0));
-    const rested = await until(() => /το πρόγραμμα δεν απαντά \(έκλεισε;\): οι εργάτες σταμάτησαν/.test(r3.out()), 15000);
+    // (it hears «κλείνει» in its next report if it was working then, else the silence: both are a rest — never work on)
+    const rested = await until(() => /(το πρόγραμμα δεν απαντά \(έκλεισε;\)|το πρόγραμμα κλείνει): οι εργάτες σταμάτησαν/.test(r3.out().slice(o3)), 15000);
     ok(rested, 'the program gone: the computer\'s workers rest (nothing of the computer is used for work nobody receives)', r3.out().slice(-400));
     await startServer(); await login();
-    const resumed = await until(() => /συνέχεια της δουλειάς/.test(r3.out().split('δεν απαντά').slice(-1)[0]), 20000);
+    const resumed = await until(() => /συνέχεια της δουλειάς \(το πρόγραμμα απαντά ξανά\)/.test(r3.out().slice(o3)), 20000);
     ok(resumed, 'the program back: the computer works again by itself', r3.out().slice(-400));
+    // (9/12) a permit whose timer fired after the rest stopped its runner crashed the whole computer program once
+    //  (ERR_IPC_CHANNEL_CLOSED, seen in a full run): through rest and wake it stays up, nothing thrown
+    ok(r3.p.exitCode == null && r3.p.signalCode == null && !/ERR_IPC_CHANNEL_CLOSED|Unhandled 'error'/.test(r3.out()), 'rest and wake: the computer\'s program never falls over (a message to a runner already stopped is ignored)', r3.out().slice(-400));
     { const w3id = (await get('/api/workers')).workers.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0].id; await post('/api/workers/revoke', { id: w3id }); await sleep(1500); }
     ok((await get('/api/settings')).minShops === before, 'after a restart the restored data are still there' + (process.env.COORD_PG ? ' (read back from the database)' : ''), String((await get('/api/settings')).minShops));
     ws = await get('/api/workers');

@@ -971,6 +971,22 @@ const routes = {
     pulseCache.at = Date.now();
     return pulseCache.v;
   },
+  // (9/12 «να βλέπω με ένα πολύ ωραίο UI τι κάνει όντως τώρα σε όλα και τι ρεαλιστικά απομένει») «Τώρα, ζωντανά»: one
+  //  answer for the board of the Κέντρο εργασιών and the pop-up of the bar (lib/nowview.js) — 3″ for every screen
+  'GET /api/now': async () => {
+    if (nowCache.v && Date.now() - nowCache.at < 3000) return nowCache.v;
+    const pulse = await routes['GET /api/pulse']();
+    const L = pulseLeft.v || {};
+    const snap = coordReady ? await coord.snapshot(1) : { live: [] };
+    const wv = coordReady ? await coord.workersView() : [];
+    const loads = new Map();
+    for (const w of wv) { const l = workerLoad.get(w.id); if (l) loads.set(w.name, l); }
+    const sh = require('./lib/aishift');
+    nowCache.v = require('./lib/nowview').build({ pulse, web: L.web, market: L.market, jobs: snap.live, loads, aiOn: !!(settings.all().localAI || {}).enabled, aiCurrent: sh.current(), aiAreas: L.ai || [],
+      workers: wv.map((w) => ({ name: w.name, online: !!w.online, active: workerActive(w), mode: w.mode })) });
+    nowCache.at = Date.now();
+    return nowCache.v;
+  },
   'POST /api/work/run': async (b, _q, ctx) => {
     const id = String(b.id || '');
     pulseLeft.at = 0; pulseCache.at = 0; // the bar counts again at once
@@ -998,6 +1014,8 @@ const routes = {
       out.web = researchView(ws.filter((w) => w.load).map((w) => w.load), lq);
       const able = ws.filter((w) => w.online && w.caps && (w.caps.types || []).includes('codes.web') && workerActive(w));
       out.web.why = pause.on() ? pause.TEXT : settings.all().webResearchAuto === false ? 'Η αυτόματη έρευνα internet είναι κλειστή (Ρυθμίσεις).' : !able.length ? (ws.some((w) => w.online) ? 'Ο υπολογιστής είναι ανοιχτός αλλά σταματημένος ή σε μπαταρία (κάρτα υπολογιστή → «Πάντα»).' : 'Κανένας υπολογιστής ανοιχτός: η έρευνα internet γίνεται στον υπολογιστή.') : '';
+      // (9/12) what is left, realistically, and when it ends (lib/eta.js) — said plainly when the computers do not search now
+      out.web.fc = require('./lib/eta').forecast({ left: out.web.waiting, arrivals: ((researchMemo.v || {}).backlog || {}).arrivals || [], perHour: out.web.perHour, running: !out.web.why, paused: pause.on(), why: out.web.why.replace(/[.:].*$/, '') });
     }
     try {
       const meta = store.read('market-meta', {}) || {};
@@ -1348,8 +1366,15 @@ function researchView(loads, live) {
   const byEngine = {}; for (const l of loads) for (const [k, v] of Object.entries(l.perHour.byEngine || {})) byEngine[k] = (byEngine[k] || 0) + v;
   const spanMin = loads.reduce((a, l) => Math.max(a, l.perHour.spanMin || 0), 0);
   const gpu = loads.map((l) => l.hw && l.hw.gpu).filter(Boolean)[0] || null;
-  return { looked: st.looked || 0, found: st.withCode || 0, waiting: left, dueNow, inFlight, inJobs, soon24h: bl.soon24h || 0, nextAt: bl.nextAt || null, never: bl.never || 0, perHour,
-    rateSettling: spanMin > 0 && spanMin < 10, spanMin, hoursLeft: perHour > 0 ? Math.round((left / perHour) * 100) / 100 : null, endsAt: perHour > 0 && left ? Date.now() + (left / perHour) * 3600000 : null,
+  // (9/12 «λέει 2985/2999 — θέλω ρεαλιστικό νούμερο, πόσο μένει περίπου») the pace = the computers' own measure AND what
+  //  really finished in the last hour; the end = when everything due is caught up, with what comes in the meantime
+  //  (lib/eta.js) — the caller says whether the computers work now (`fc` is made there, it knows why not)
+  const eta = require('./lib/eta');
+  const pace = eta.pace({ live: perHour, done1h: bl.done1h, done3h: bl.done3h });
+  const fc = eta.forecast({ left, arrivals: bl.arrivals || [], perHour: pace });
+  return { looked: st.looked || 0, found: st.withCode || 0, waiting: left, dueNow, inFlight, inJobs, soon24h: bl.soon24h || 0, nextAt: bl.nextAt || null, never: bl.never || 0, perHour: pace, livePerHour: perHour,
+    done1h: bl.done1h || 0, hist: bl.hist || [], fc,
+    rateSettling: spanMin > 0 && spanMin < 10, spanMin, hoursLeft: fc.hours, endsAt: fc.endsAt,
     searchesPerHour: loads.reduce((a, l) => a + (l.perHour.searches || 0), 0), byEngine, gpu, eff: st.eff || null };
 }
 let updatePack = null;
@@ -1750,7 +1775,7 @@ async function systemCheck() {
   Object.assign(st, await systemStatus());
   return Object.assign(st, { checked: true, ms: Date.now() - t0, steps });
 }
-const pulseLeft = { at: 0, v: null }, pulseCache = { at: 0, v: null };
+const pulseLeft = { at: 0, v: null }, pulseCache = { at: 0, v: null }, nowCache = { at: 0, v: null };
 async function askComputerAI(pathName, body, timeout, meta) {
   if (!coordReady) throw new Error('Το πρόγραμμα ξεκινάει· δοκίμασε σε λίγο.');
   const ws = await aiWorkers();
@@ -2399,7 +2424,7 @@ pause.onChange((on, st) => {
     feedSoon();
   }
   // only the short answer is asked again (the heavy counts do not change with a pause): the bar says it at once
-  try { pulseCache.at = 0; } catch (_) { /* not yet */ }
+  try { pulseCache.at = 0; nowCache.at = 0; } catch (_) { /* not yet */ }
 });
 function closeSoon(code, why) { setTimeout(() => { closeNow(code, why).catch(() => process.exit(code)); }, 60); }
 for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => { closeNow(0, 'σήμα ' + sig).catch(() => process.exit(0)); });

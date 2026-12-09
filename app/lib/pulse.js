@@ -79,9 +79,13 @@ function build(o) {
     const inLine = live.filter((j) => j.type === 'codes.web' || j.type === 'codes.one').reduce((a, j) => a + (Number(j.total) || 0) - (Number(j.done) || 0), 0);
     const today = Number(w.today) || 0;
     const mine = (o.program || []).some((j) => j.type === 'codes');
+    // (9/12 «λέει 2985/2999 — θέλω ένα ρεαλιστικό νούμερο, να ξέρω πόσο μένει περίπου») the bar: what is left, rounded,
+    //  and when it ends (lib/eta.js: everything due + what comes meanwhile, at the measured pace) — not «today / today +
+    //  the few groups already in line», whose total grew with every group that went in
+    const fc = w.fc || null;
     if (P && !mine) lane = { state: 'paused', text: PAUSED_TEXT + (queued || js.length ? ` (${js.length + queued === 1 ? '1 ομάδα περιμένει' : nf(js.length + queued) + ' ομάδες περιμένουν'} στη σειρά)` : '') };
     else if (js.length || queued) {
-      const tot = today + Math.max(0, inLine);
+      const tot = fc ? today + fc.total : today + Math.max(0, inLine);
       // (9/12) after the first pass: rounds again on what still misses something — said so, with what they brought
       const head = w.phase === 'again' ? `ξαναψάχνει όσα έχουν κενά · σήμερα ${nf(today)}${w.newToday != null ? ` (${nf(w.newToday)} βρήκαν κάτι νέο)` : ''}` : `σήμερα ${nf(today)} προϊόντα`;
       lane = { state: 'working', text: `${head} · τώρα ${js.length === 1 ? '1 ομάδα' : js.length + ' ομάδες'}${tt ? ` (${frac(d, tt)})` : ''}${queued ? ` · ${queued === 1 ? '1 ομάδα' : queued + ' ομάδες'} στη σειρά` : ''}`, done: today, total: tot || tt };
@@ -89,7 +93,8 @@ function build(o) {
     } else if (w.waiting && w.why) lane = { state: 'waiting', text: w.why };
     else if (w.waiting) lane = { state: 'waiting', text: queued ? `${queued} ομάδες στη σειρά: ξεκινούν μόλις ελευθερωθεί εργάτης` : 'Μπαίνουν στη σειρά σε λίγο (κάθε λεπτό).' };
     else lane = { state: 'idle', text: 'Κανένα προϊόν δεν περιμένει έρευνα τώρα.' };
-    lane.left = [w.waiting ? `μένουν ${nf(w.waiting)}` : '', w.perHour ? `${nf(w.perHour)}/ώρα` : '', w.total ? `κατανόηση: ${w.pct}% πλήρως (${nf(w.complete)} από ${nf(w.total)})` : ''].filter(Boolean).join(' · ');
+    lane.left = [fc ? fc.text : w.waiting ? `μένουν ${nf(w.waiting)}` : '', !fc && w.perHour ? `${nf(w.perHour)}/ώρα` : '', w.total ? `κατανόηση: ${w.pct}% πλήρως (${nf(w.complete)} από ${nf(w.total)})` : ''].filter(Boolean).join(' · ');
+    if (fc && (fc.left || fc.comes)) { lane.short = fc.short; lane.eta = { approx: fc.approx, hours: fc.hours, endsAt: fc.endsAt, keepsUp: fc.keepsUp, perHour: fc.perHour }; }
     lanes.push(Object.assign({ id: 'web', title: 'Έρευνα internet' }, lane));
   }
   // ---- price research (competitor catalogs) ----

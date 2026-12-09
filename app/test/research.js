@@ -317,6 +317,51 @@ function page(o) {
     W('web-codes', keep); store.forget('web-codes');
   }
 
+  section('(9/12) «Λέει 2985/2999 — θέλω ρεαλιστικό νούμερο, πόσο μένει περίπου» + «Τώρα, ζωντανά»');
+  {
+    const E = require(APP + '/lib/eta');
+    ok(E.about(3775) === 3800 && E.about(437) === 440 && E.about(38) === 38 && E.about(12345) === 12300, 'ένα «περίπου» νούμερο: 3.775 → ~3.800 · 437 → ~440 · τα μικρά ακριβώς');
+    ok(E.duration(0.2) === '~10′' && E.duration(1) === '~1 ώρα' && E.duration(1.4) === '~1½ ώρα' && E.duration(6.09) === '~6 ώρες' && E.duration(48) === '~2 μέρες', 'ο χρόνος σε απλές λέξεις (λεπτά · μιάμιση ώρα · ώρες · μέρες)');
+    ok(E.pace({ live: 600, done1h: 400 }) === 500 && E.pace({ done1h: 300 }) === 300 && E.pace({ done1h: 5, done3h: 600 }) === 200 && E.pace({}) === 0, 'ο ρυθμός: ο υπολογιστής (≤10′) μαζί με ό,τι τελείωσε την τελευταία ώρα — μετά από παύση οι 3 ώρες');
+    const t0 = Date.UTC(2026, 11, 9, 12), even = Array.from({ length: 600 }, (_, i) => t0 + (i + 0.5) * (864e5 / 600)); // 25 / hour come due
+    const f1 = E.forecast({ now: t0, left: 1000, perHour: 500, arrivals: even });
+    ok(f1.hours > 2.05 && f1.hours < 2.16 && f1.comes >= 50 && f1.comes <= 54 && f1.keepsUp && f1.short === 'μένουν ~1.050 · ~2 ώρες', 'μένουν = όσα περιμένουν + όσα έρχονται στο μεταξύ (1.000 + ~52 σε ~2,1 ώρες με 500/ώρα)', JSON.stringify(f1));
+    const f2 = E.forecast({ now: t0, left: 1000, perHour: 20, arrivals: even });
+    ok(f2.never && f2.hours == null && /συνεχώς/.test(f2.short) && /δεν τελειώνει ποτέ/.test(f2.text), 'έρχονται πιο γρήγορα απ\' όσα ψάχνει: το λέει («συνεχώς»), δεν δίνει ψεύτικη ώρα', f2.text);
+    const f3 = E.forecast({ now: t0, left: 1000, perHour: 30, arrivals: even });
+    ok(!f3.never && !f3.keepsUp && f3.hours > 24 && /μέρ/.test(f3.short), 'λίγο πιο γρήγορα από όσα έρχονται: τελειώνει, σε μέρες (και το λέει)', f3.short);
+    ok(/Σε παύση: συνεχίζει με «Συνέχεια»/.test(E.forecast({ now: t0, left: 3775, perHour: 620, running: false, paused: true }).text) && /μετριέται/.test(E.forecast({ now: t0, left: 3775 }).text), 'σε παύση / χωρίς μετρημένο ρυθμό: το λέει, χωρίς ώρα τέλους');
+    const f0 = E.forecast({ now: t0, left: 0, perHour: 300, arrivals: [t0 + 36e5] });
+    ok(f0.short === 'τίποτα δεν περιμένει' && !/~0/.test(f0.text), 'τίποτα δεν περιμένει: το λέει (ποτέ «μένουν ~0»)');
+    // the user's bar: «2.985/2.999» (today / today + the 14 already in line) → what is left and when it ends
+    const P2 = require(APP + '/lib/pulse');
+    const fc = E.forecast({ left: 3775, perHour: 620 });
+    const ln = P2.build({ live: [{ type: 'codes.web', status: 'running', done: 6, total: 20 }], program: [], workers: [{ name: 'PC', online: true, active: true, jobs: 1 }], aiOn: false, left: { web: { today: 2985, phase: 'again', fc } } }).lanes.find((l) => l.id === 'web');
+    ok(ln.short === 'μένουν ~3.800 · ~6 ώρες' && ln.total === 2985 + 3775 && ln.eta && ln.eta.approx === 3800 && !/2\.999/.test(JSON.stringify(ln)), 'η γραμμή πάνω: «μένουν ~3.800 · ~6 ώρες» (όχι «2.985/2.999»), η μπάρα = σήμερα / (σήμερα + ό,τι μένει)', JSON.stringify({ short: ln.short, total: ln.total }));
+    const PJ = fs.readFileSync(APP + '/public/js/pulse.js', 'utf8');
+    ok(/l\.state === 'working' && l\.short \? l\.short/.test(PJ), 'η οθόνη δείχνει αυτό το κείμενο στη γραμμή');
+    // the counts of the server: when the next ones come, what finished in the last hours (the pace and the little chart)
+    const bl = cf.backlog();
+    ok(Array.isArray(bl.arrivals) && Array.isArray(bl.hist) && bl.hist.length === 12 && typeof bl.done1h === 'number' && bl.done3h >= bl.done1h && bl.hist.reduce((a, b) => a + b, 0) >= bl.done3h, 'ο server μετρά: πότε έρχονται οι επόμενοι, ό,τι τελείωσε την τελευταία ώρα / 3 ώρες, ανά ώρα για 12 ώρες', JSON.stringify({ n: bl.arrivals.length, done1h: bl.done1h, hist: bl.hist }));
+    // «Τώρα, ζωντανά»: the real moves of the computers in plain words
+    const N = require(APP + '/lib/nowview');
+    ok(N.stepOf({ k: 'q', t: 'knife.gr: spyderco manbug' }) === 'ψάχνει «spyderco manbug» μέσα στο knife.gr' && N.stepOf({ k: 'open', u: 'https://www.knife.gr/p/1' }) === 'ανοίγει knife.gr' && N.stepOf({ k: 'page', u: 'https://b.gr/x', o: 'same' }) === 'b.gr: βρήκε το ίδιο προϊόν' && /αποτελέσματα · ανοίγει 3 σελίδες/.test(N.stepOf({ k: 'r', n: 8, o: 3 })), 'κάθε κίνηση της έρευνας σε απλές λέξεις (αναζήτηση, σελίδα, αποτέλεσμα, AI)');
+    const T0 = Date.now();
+    const pulse = P2.build({ live: [{ type: 'codes.web', status: 'running', done: 1, total: 10 }, { type: 'market.shop', status: 'running', done: 120, total: 400, msg: 'Knife.gr: σελίδα 120/400' }], program: [], workers: [{ name: 'PC-1', online: true, active: true, jobs: 2 }], aiOn: true, aiCurrent: null, left: { web: { today: 2985, fc }, market: { of: 20, done: 12, catalogs: { pagesLeft: 900, whole: 15, of: 20 } }, ai: [{ id: 'photos', label: 'Φωτογραφίες', left: 30, total: 100, pct: 70, hours: 1.5 }] } });
+    const nv = N.build({ now: T0, pulse, web: { today: 2985, fc, hist: [0, 0, 10, 300, 520, 610, 640, 600, 590, 620, 630, 200], complete: 436, total: 10193, pct: 4 }, market: { of: 20, done: 12, resting: [{ name: 'Block.gr' }], catalogs: { pagesLeft: 900, whole: 15, of: 20 } },
+      jobs: [{ type: 'codes.web', status: 'running', worker: 'PC-1', what: 'ΦΑΚΟΣ', act: [{ k: 'q', t: 'bing: x', p: 'ΣΟΥΓΙΑΣ SPYDERCO MANBUG', at: T0 - 4000 }, { k: 'open', u: 'https://www.knife.gr/p/1', at: T0 - 2000 }] },
+        { type: 'market.shop', status: 'running', worker: 'PC-1', msg: 'Knife.gr: σελίδα 120/400', done: 120, total: 400, progressAt: T0 - 1000 }, { type: 'codes.web', status: 'queued' }],
+      workers: [{ name: 'PC-1', online: true, active: true }, { name: 'PC-2', online: false }], loads: new Map([['PC-1', { at: T0, cpu: 85, busy: 7, slots: 8, ai: { busy: false }, perHour: { products: 610 } }]]), aiOn: true, aiAreas: [{ id: 'photos', label: 'Φωτογραφίες', left: 30, total: 100, pct: 70, hours: 1.5 }] });
+    ok(nv.web.left === 3800 && nv.web.ends === '~6 ώρες' && nv.web.now.length === 1 && nv.web.now[0].product === 'ΣΟΥΓΙΑΣ SPYDERCO MANBUG' && nv.web.now[0].step === 'ανοίγει knife.gr' && nv.web.share === Math.round((100 * 2985) / (2985 + 3775)) && nv.web.hist.length === 12, 'internet: ~3.800 μένουν, ~6 ώρες, ΤΩΡΑ ποιο προϊόν και τι κάνει (μόνο όσα τρέχουν), το ποσοστό της σημερινής δουλειάς', JSON.stringify(nv.web.now));
+    ok(nv.market.left === 7 && nv.market.now[0].shop === 'Knife.gr' && /σελίδα 120\/400/.test(nv.market.now[0].step) && nv.market.resting[0] === 'Block.gr' && nv.market.pagesLeft === 900, 'τιμές: πόσα καταστήματα μένουν σήμερα, ποιο διαβάζεται τώρα και πού είναι, ποια μπλοκάρουν');
+    ok(nv.pcs[0].name === 'PC-1' && nv.pcs[0].state === 'working' && nv.pcs[0].cpu === 85 && /1 internet · 1 τιμές/.test(nv.pcs[0].doing) && nv.pcs[1].state === 'off', 'υπολογιστές: ποιος δουλεύει, επεξεργαστής %, τι κάνει (κλειστός = κλειστός)', JSON.stringify(nv.pcs));
+    ok(nv.ai.on && nv.ai.left === 30 && nv.ai.ends === '~1½ ώρα' && nv.ai.areas[0].pct === 70 && /Τώρα ψάχνει στο internet, διαβάζει τιμές/.test(nv.head), 'AI: τι περιμένει έλεγχο και πότε τελειώνει · μία πρόταση για όλα πάνω', nv.head);
+    const nvP = N.build({ now: T0, pulse: P2.build({ paused: { on: true, at: 'x', by: 'admin' }, live: [], program: [], workers: [{ name: 'PC-1', online: true, active: false }], aiOn: false, left: {} }), web: {}, market: {}, jobs: [], workers: [{ name: 'PC-1', online: true, active: false }], loads: new Map() });
+    ok(nvP.paused && /Σε παύση/.test(nvP.head) && nvP.pcs[0].state === 'paused' && nvP.web.state === 'paused', 'σε παύση: ο πίνακας το λέει παντού');
+    const IX = fs.readFileSync(APP + '/public/index.html', 'utf8'), SW = fs.readFileSync(APP + '/public/sw.js', 'utf8'), VW2 = fs.readFileSync(APP + '/public/js/v-work.js', 'utf8'), NB = fs.readFileSync(APP + '/public/js/nowboard.js', 'utf8');
+    ok(/js\/nowboard\.js/.test(IX) && /'\/js\/nowboard\.js'/.test(SW) && /App\.nowBoard\(nbBox\)/.test(VW2) && /App\.nowBoard\(x, \{ compact: true \}\)/.test(PJ) && /\/api\/now/.test(NB), 'ο πίνακας «Τώρα, ζωντανά» στο Κέντρο εργασιών και στο pop-up της γραμμής (ένα αρχείο)');
+  }
+
   // a research result without availability (an older computer): never «in stock»
   W('market', {}); store.forget('market');
   // a shop of the internet that is not ours to trust yet: shown as «new shop», counted after a yes for the shop
