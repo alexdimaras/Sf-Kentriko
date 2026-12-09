@@ -798,8 +798,52 @@ function setManual(site, pid, field, value, by) {
   if (!p0) throw new Error('Δεν βρέθηκε το προϊόν.');
   const to = manualValue(site, p0, field, value);
   const r = writeManual([{ site, p0, field, to }], by)[0];
+  let headings = 0;
+  if (field === 'name') { try { const x = followTitle(site, Number(pid), to, r.id); if (x) headings = writeFollow([x], by); } catch (e) { console.error('heading follows title:', e.message); } }
   refreshProduct(site, Number(pid));
-  return { id: r.id, to };
+  return headings ? { id: r.id, to, headings } : { id: r.id, to };
+}
+/**
+ * (9/12) The heading at the start of the description says the title: when a person approves a title (a proposal or
+ * their own), the heading follows it AT ONCE — approved with it, by the same person, the rest of the text untouched.
+ * Not when: the description has no heading, the person approved a description of their own, or the heading names
+ * another model word (LOW ⇄ MID: a contradiction for a person, headingClash). → true when the heading was approved.
+ */
+function followTitle(site, pid, title, nameId, dec0) {
+  if (typeof title !== 'string' || !title.trim()) return null;
+  const catalog = require('./catalog');
+  const p = catalog.byId(site).get(Number(pid));
+  if (!p) return null;
+  const descId = `${site}:${Number(pid)}:desc`;
+  const own = (dec0 || store.read(KEY, {}) || {})[descId];
+  // (a description the person approved — a new text — is theirs: never written over; one that followed a title, again)
+  if (own && own.status === 'approved' && !own.withTitle) return null;
+  const hd = descHeading(p.desc);
+  if (!hd) return null;
+  // (a word only the heading has is fine when it is one the person took out of the title — the code C216GPBBK; any other
+  // — LOW ⇄ MID — is a contradiction for a person)
+  const clash = headingClash(hd.text, title);
+  if (clash && clash.generic) return null;
+  if (clash) { const gone = headingClash(p.name, title); const out = new Set(gone && !gone.generic ? gone.onlyHeading : []); if (clash.onlyHeading.some((w) => !out.has(w))) return null; }
+  const target = U.titleCase(title, catalog.accents());
+  if (U.foldKey(hd.text) === U.foldKey(target)) return null;
+  return { site, p0: p, field: 'desc', to: manualValue(site, p, 'desc', { html: hd.before + U.escapeHtml(target) + hd.after }), via: 'ακολουθεί τον τίτλο', nameId };
+}
+/** The headings that follow their titles, written in one go (one moment: undone together in «Πρόσφατα»). */
+function writeFollow(list, by) {
+  if (!list.length) return 0;
+  writeManual(list, by);
+  store.update(KEY, {}, (d) => { for (const x of list) { const k = `${x.site}:${Number(x.p0.id)}:desc`; if (d[k]) d[k].withTitle = x.nameId; } return d; });
+  try { refreshProducts(list.map((x) => [x.site, Number(x.p0.id)])); } catch (_) { invalidate(); }
+  return list.length;
+}
+/** The title's «Αναίρεση»: the heading that followed it goes back too (only that one — never a description of the person). */
+function unfollowTitle(site, pid, nameId, by) {
+  const descId = `${site}:${Number(pid)}:desc`;
+  const d = (store.read(KEY, {}) || {})[descId];
+  if (!d || d.withTitle !== nameId) return false;
+  decide0([descId], 'pending', by);
+  return true;
 }
 /** A person's value for a field, checked as when it is written by hand on the product's page. */
 function manualValue(site, p0, field, value) {
@@ -1626,7 +1670,30 @@ function planOf(items) {
 // (a title approved, changed or refused teaches the shop's naming: lib/knowledge.js — written after the decision)
 const learnQueue = [];
 function decide(ids, status, by, edited) {
-  try { return decide0(ids, status, by, edited); } finally {
+  try {
+    const r = decide0(ids, status, by, edited);
+    // (9/12 «αν αλλάξω τίτλο να πάει αυτόματα και η διόρθωση ακαριαία για περιγραφή») a title approved → the heading of
+    // its description follows at once (approved with it); the title's «Αναίρεση» takes it back too
+    const names = [].concat(ids || []).filter((id) => /:name$/.test(String(id)));
+    if (names.length && (status === 'approved' || status === 'pending')) {
+      const dec = store.read(KEY, {}) || {};
+      const byId = status === 'approved' ? new Map(compute().items.map((c) => [c.id, c])) : null;
+      let followed = 0;
+      const go = [];
+      for (const id of names) {
+        const [site, pid] = String(id).split(':');
+        if (status === 'pending') { if (unfollowTitle(site, Number(pid), id, by)) followed++; continue; }
+        const d = dec[id];
+        if (!d || d.status !== 'approved') continue;
+        const c = byId.get(id);
+        const title = d.edited !== undefined ? d.edited : c ? c.to : '';
+        try { const x = followTitle(site, Number(pid), title, id, dec); if (x) go.push(x); } catch (e) { console.error('heading follows title:', e.message); }
+      }
+      followed += writeFollow(go, by);
+      if (followed && r) r.headings = followed;
+    }
+    return r;
+  } finally {
     // (the photo memory, written after the decision: not inside the write of the decisions)
     if (photoQueue.length) { for (const f of photoQueue.splice(0)) { try { f(); } catch (e) { console.error('photo memory:', e.message); } } invalidate(); }
     if (learnQueue.length) {

@@ -250,7 +250,7 @@
             h('div', { class: 'dlg-foot' }, btn('Άκυρο', () => modal.close()), btn('Αποθήκευση και έγκριση', { cls: 'primary', icon: 'check' }, () => {
               const v = ed.value();
               if (v == null || v === '') { toast('Συμπλήρωσε την τιμή.', { err: true }); return; }
-              POST('/api/fixes/decide', { ids: [c.id], status: 'approved', edited: v }).then(() => { modal.close(); toast('Αποθηκεύτηκε και εγκρίθηκε με τη δική σου τιμή.'); load(); }).catch(fail);
+              POST('/api/fixes/decide', { ids: [c.id], status: 'approved', edited: v }).then((r) => { modal.close(); toast('Αποθηκεύτηκε και εγκρίθηκε με τη δική σου τιμή.' + (r && r.headings ? ' Η επικεφαλίδα της περιγραφής ακολούθησε τον τίτλο.' : '')); load(); }).catch(fail);
             }))), { wide: c.field === 'cats' });
           return;
         }

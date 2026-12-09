@@ -163,7 +163,7 @@
     ctx = ctx || {};
     const b = ev && ev.currentTarget;
     switch (a.do) {
-      case 'fix': lock(b, true); return POST('/api/fixes/decide', { ids: [a.id], status: 'approved' }).then(() => done(ctx, 'Εγκρίθηκε — μπαίνει στο αρχείο των Διορθώσεων.')).catch((e) => { lock(b, false); fail(e); });
+      case 'fix': lock(b, true); return POST('/api/fixes/decide', { ids: [a.id], status: 'approved' }).then((r) => done(ctx, 'Εγκρίθηκε — μπαίνει στο αρχείο των Διορθώσεων.' + (r && r.headings ? ' Η επικεφαλίδα της περιγραφής ακολούθησε τον τίτλο.' : ''))).catch((e) => { lock(b, false); fail(e); });
       case 'undo':
         return App.confirmBox('Αναίρεση;', 'Η έγκριση γυρίζει πίσω (μια δική σου αλλαγή σβήνεται, μια πρόταση ξαναπεριμένει). Μένει γραμμή στο ιστορικό.', 'Αναίρεση').then((ok) => {
           if (!ok) return null;

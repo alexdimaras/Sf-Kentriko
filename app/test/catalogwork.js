@@ -38,6 +38,7 @@ const SF = {
     { id: 51, name: 'PENTAGON', parent: 50 },
     { id: 60, name: 'ΓΑΝΤΙΑ', parent: 0 },
     { id: 61, name: 'PENTAGON', parent: 60, desc: '<h2 style="text-align: center"><img src="https://findlogos.example.com/pentagon.png" /></h2><h2 style="text-align: center">Γάντια PENTAGON</h2><p style="text-align: center">Τα γάντια της PENTAGON αντέχουν σε κάθε δουλειά και κάθε καιρό.</p>' },
+    { id: 90, name: 'ΜΑΧΑΙΡΙΑ', parent: 0, desc: '<h2 style="text-align: center">Μαχαίρια</h2><p style="text-align: center">Μαχαίρια και σουγιάδες για κάθε δουλειά στο πεδίο και στην πόλη.</p>' },
     { id: 70, name: 'ΑΡΒΥΛΑ', parent: 0 },
     { id: 71, name: 'PENTAGON', parent: 70, desc: `<h2 style="text-align: center"><img src="${OWN_LOGO}" /></h2><h2 style="text-align: center">Άρβυλα PENTAGON</h2><p style="text-align: center">Η PENTAGON σχεδιάζει εξοπλισμό για επαγγελματίες και λάτρεις της φύσης από το 2006. Τα άρβυλα της PENTAGON είναι άνετα για πολλές ώρες πορείας.</p>` },
   ],
@@ -48,6 +49,10 @@ const SF = {
     P(20, 'ΚΑΡΑΜΠΙΝΑ BENELLI M2', 'BENELLI', [20, 21]), P(21, 'ΚΑΡΑΜΠΙΝΑ BENELLI M4', 'BENELLI', [20, 21]),
     P(30, 'ΚΑΘΑΡΙΣΤΙΚΟ HOPPES NO 9', 'HOPPES', [30, 31]), P(31, 'ΛΑΔΙ HOPPES ELITE', 'HOPPES', [30, 31]),
     P(50, 'ΜΠΟΥΦΑΝ PENTAGON ARTAXES SOFTSHELL ΜΑΥΡΟ', 'PENTAGON', [50, 51]), P(51, 'ΜΠΟΥΦΑΝ PENTAGON HYDRA SOFTSHELL ΧΑΚΙ', 'PENTAGON', [50, 51]),
+    // (9/12: a code written like a model name, after the model's name — its sibling C216GP says it is an item number)
+    Object.assign(P(80, 'ΣΟΥΓΙΑΣ SPYDERCO EFFICIENT G-10 BLACK BLADE PLAIN C216GPBBK', 'SPYDERCO', [90]), { sku: 'C216GPBBK', desc: '<h2>Σουγιάς Spyderco Efficient G-10 Black Blade Plain C216gpbbk</h2><p>Ο σουγιάς Efficient έχει λάμα από ατσάλι και λαβή G-10 που κρατά σταθερά.</p>' }),
+    Object.assign(P(81, 'ΣΟΥΓΙΑΣ SPYDERCO EFFICIENT G-10 BLACK PLAIN C216GP', 'SPYDERCO', [90]), { sku: 'C216GP' }),
+    Object.assign(P(82, 'ΦΑΚΟΣ NITECORE MULTI TASK HYBRID MH40PRO', 'NITECORE', [90]), { sku: 'MH40PRO' }),
     P(60, 'ΓΑΝΤΙΑ PENTAGON DUTY ΜΑΥΡΑ', 'PENTAGON', [60, 61]), P(70, 'ΑΡΒΥΛΑ PENTAGON ACHILLES ΜΑΥΡΑ', 'PENTAGON', [70, 71]),
   ],
 };
@@ -121,7 +126,7 @@ const BC = require('../lib/brandcheck');
     const p = CD.parse(SF.categories.find((c) => c.id === 71).desc);
     ok(p.logo === OWN_LOGO && p.heading === 'Άρβυλα PENTAGON' && p.center && p.paras.length === 1, '23. ανάγνωση περιγραφής: λογότυπο, τίτλος, κέντρο, παράγραφος', JSON.stringify(p));
     const st = CD.style('sf', { cats: SF.categories });
-    ok(st.n === 4 && st.logo === 50 && st.center === 50 && st.heading === 50, '24. το ύφος μετριέται από τις δικές μας περιγραφές', JSON.stringify(st));
+    ok(st.n === 5 && st.logo === 40 && st.center === 60 && st.heading === 60, '24. το ύφος μετριέται από τις δικές μας περιγραφές', JSON.stringify(st));
     const F = CD.facts('sf', { id: 51 });
     ok(F.brandKey === 'PENTAGON' && F.kind === 'ΜΠΟΥΦΑΝ', '25. μάρκα από την κατηγορία, είδος από τη γονική', JSON.stringify([F.brandKey, F.kind]));
     ok(F.brandSays.length === 1 && /σχεδιάζει εξοπλισμό/.test(F.brandSays[0].text) && F.brandSays[0].from === 'ΑΡΒΥΛΑ › PENTAGON', '26. πρόταση για τη μάρκα από δική μας περιγραφή, με την πηγή της', JSON.stringify(F.brandSays));
@@ -194,11 +199,34 @@ const BC = require('../lib/brandcheck');
     ok(L.field === 'brand' && x && x.acts.some((a) => a.do === 'edit' && a.field === 'brand') && x.acts.some((a) => a.do === 'research'), '51. προϊόν χωρίς πρόταση: «Γράψε τη μάρκα» και «Έρευνα internet» εκεί που το βλέπεις', JSON.stringify(x && x.acts));
   }
 
+  section('Κωδικός στον τίτλο που μοιάζει με μοντέλο (C216GPBBK) · ο τίτλος παίρνει μαζί του την επικεφαλίδα της περιγραφής');
+  {
+    const CK = require('../lib/checks');
+    const catalog = require('../lib/catalog');
+    const ctx = CK.titleContext('sf');
+    const p80 = catalog.byId('sf').get(80);
+    const tf = CK.titleFix(p80, ctx);
+    ok(tf.fix === 'ΣΟΥΓΙΑΣ SPYDERCO EFFICIENT G-10 BLACK BLADE PLAIN' && tf.steps.some((x) => x.kind === 'code' && x.level === 'medium'), '53. C216GPBBK στο τέλος, με αδελφό κωδικό C216GP του ίδιου μοντέλου (EFFICIENT): πρόταση να φύγει, για έλεγχο (όχι σίγουρη)', JSON.stringify(tf));
+    ok(!CK.codesInTitle('ΦΑΚΟΣ NITECORE MULTI TASK HYBRID MH40PRO', catalog.byId('sf').get(82), ctx).length, '54. MH40PRO (το όνομα του μοντέλου, χωρίς αδελφό κωδικό) μένει στον τίτλο');
+    const fixes = require('../lib/fixes');
+    fixes.invalidate();
+    const r = fixes.setManual('sf', 80, 'name', tf.fix, 'owner');
+    const man = (store.read('fixes-manual', {})['sf:80'] || {}).desc;
+    ok(r.headings === 1 && man && /^<h2>Σουγιάς Spyderco Efficient G-10 Black Blade Plain<\/h2>/.test(man.to.html) && /λαβή G-10/.test(man.to.html), '55. αλλάζεις τον τίτλο: η επικεφαλίδα της περιγραφής ακολουθεί αμέσως (το υπόλοιπο κείμενο ίδιο)', JSON.stringify(man));
+    ok((store.read('fixes', {})['sf:80:desc'] || {}).status === 'approved', '56. και εγκρίνεται μαζί του');
+    fixes.decide(['sf:80:name'], 'pending', 'owner');
+    ok(!(store.read('fixes-manual', {})['sf:80'] || {}).desc && !(store.read('fixes', {})['sf:80:desc']), '57. «Αναίρεση» του τίτλου: φεύγει και η επικεφαλίδα που τον ακολούθησε');
+    fixes.setManual('sf', 80, 'desc', '<h2>Δική μου επικεφαλίδα για τον σουγιά</h2><p>Δικό μου κείμενο για τον σουγιά, γραμμένο με το χέρι.</p>', 'owner');
+    const r2 = fixes.setManual('sf', 80, 'name', tf.fix, 'owner');
+    ok(!r2.headings && /Δική μου επικεφαλίδα/.test(store.read('fixes-manual', {})['sf:80'].desc.to.html), '58. περιγραφή που έγραψες εσύ: ο τίτλος δεν τη γράφει από πάνω', JSON.stringify(r2));
+    fixes.decide(['sf:80:name', 'sf:80:desc'], 'pending', 'owner');
+  }
+
   const after = store.read('catalog-sf');
   // (the catalog keeps the descriptions packed — descZ — on its own: what a site shows is the products' names, brands,
   // categories and the category tree)
   const shown = (c) => JSON.stringify([c.products.map((p) => [p.id, p.name, p.brand, p.cats]), c.categories]);
-  ok(shown(after) === shown(JSON.parse(before)), '52. ο κατάλογος (= τα sites) δεν άλλαξε: όλα περιμένουν το αρχείο / το κλικ σου');
+  ok(shown(after) === shown(JSON.parse(before)), '59. ο κατάλογος (= τα sites) δεν άλλαξε: όλα περιμένουν το αρχείο / το κλικ σου');
 
   console.log(`\n${passes} ok, ${fails} failed`);
   process.exit(fails ? 1 : 0);

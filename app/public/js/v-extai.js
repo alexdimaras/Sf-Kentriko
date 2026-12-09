@@ -42,7 +42,11 @@
       const hist = h('div');
       main.appendChild(h('div', { class: 'panel' }, h('h2', { style: { margin: '0 0 6px' } }, 'Τα ενεργά προβλήματα'), h('p', { class: 'faint', style: { margin: '0 0 8px' } }, 'Μετρημένα τώρα από τα πραγματικά δεδομένα. Στέλνονται μόνο όσα το πρόγραμμα ΔΕΝ μπορεί να λύσει μόνο του. Κάθε μέρος χωράει σε ΕΝΑ μήνυμα του AI (η απάντηση είναι μία γραμμή ανά προϊόν).'), probs));
       main.appendChild(work);
+      // (9/12 «ένωσε») the local models' disagreements (once «Claude χωρίς API» in Ρυθμίσεις → AI): the same copy → paste
+      const hardBox = h('div');
+      main.appendChild(hardBox);
       main.appendChild(hist);
+      if (App.aiHard) App.aiHard(hardBox, { compact: true }).catch(() => {});
 
       const draw = async () => {
         let v;

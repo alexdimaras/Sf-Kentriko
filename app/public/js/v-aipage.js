@@ -33,7 +33,7 @@
           text: a ? ((a.now.judging[0] ? `Κρίνει «${String(a.now.judging[0].title || '').slice(0, 50)}» · ` : a.now.computers.some((x) => x.busy) ? 'Σκέφτεται · ' : 'Κανένα AI δεν δουλεύει τώρα · ') + `ίδιο ${nz(a.counts.same)} · άλλο ${nz(a.counts.other)} · αβέβαιο ${nz(a.counts.unsure)} · φωτογραφίες ${nz(a.counts.vision)}`) : '', wide: true, build: () => live }));
         overview.appendChild(App.summaryRow({ title: 'Διαφωνεί με το πρόγραμμα', pill: rs ? nz(rs.doubts) : '…', pillCls: rs && rs.doubts ? 'warn' : 'ok',
           text: rs ? (rs.doubts ? 'Αντιστοιχίες τιμών που το AI λέει «όχι ίδιο» — δες τις εσύ.' : 'Καμία διαφωνία που περιμένει.') + ` · ερωτήσεις στο AI: ${nz(rs.calls)}` : '', wide: true, build: () => results }));
-        overview.appendChild(App.summaryRow({ title: 'Δύσκολες περιπτώσεις (Claude)', text: 'Όπου τα μοντέλα διαφώνησαν: κείμενο για αντιγραφή στο Claude, απάντηση με επικόλληση.', wide: true, build: () => hard }));
+        overview.appendChild(App.summaryRow({ title: 'Εξωτερικό AI (Claude, ChatGPT, Gemini)', text: 'Δύσκολες περιπτώσεις και ό,τι δεν λύνεται εδώ: αντιγραφή → επικόλληση, σε μία σελίδα.', wide: true, build: () => hard }));
       };
       // (1/12 «όχι ένα κουμπί εδώ ένα εκεί») every research and its button: ONE place, the work centre
       const toWork = h('div', { class: 'panel', style: { padding: '10px 14px' } }, h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap', alignItems: 'center' } },
@@ -146,7 +146,7 @@
       await drawResults();
 
       // ---- the hard cases: Claude by hand (no API) ----
-      if (App.aiHard) await App.aiHard(hard);
+      if (App.aiToExt) hard.appendChild(App.aiToExt());
     },
   };
 

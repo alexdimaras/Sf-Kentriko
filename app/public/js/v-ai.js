@@ -43,7 +43,7 @@
     const visionOn = h('input', { type: 'checkbox', checked: v.visionOn !== false });
     p.appendChild(h('label', { class: 'check', style: { marginTop: '10px' } }, visionOn, 'Το AI κοιτάζει τις φωτογραφίες που περιμένουν στις Διορθώσεις (μόνο όταν επιτρέπεται: νύχτα / αδρανές / «πάντα στο φουλ»· μόνο προσθέτει αμφιβολία)'));
     p.appendChild(h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap', marginTop: '8px' } },
-      btn('Αποθήκευση ρόλων', { cls: 'primary sm' }, () => POST('/api/settings', { localAI: { models: { fast: sel.fast.value, strong: sel.strong.value, vision: sel.vision.value }, vision: visionOn.checked } }).then(() => { toast('Αποθηκεύτηκε. Ισχύει από την επόμενη ερώτηση (στον υπολογιστή σε ~15″).'); clear(box); rolesPanel(box).then(() => hardPanel(box)); }).catch(fail)),
+      btn('Αποθήκευση ρόλων', { cls: 'primary sm' }, () => POST('/api/settings', { localAI: { models: { fast: sel.fast.value, strong: sel.strong.value, vision: sel.vision.value }, vision: visionOn.checked } }).then(() => { toast('Αποθηκεύτηκε. Ισχύει από την επόμενη ερώτηση (στον υπολογιστή σε ~15″).'); clear(box); App.aiPanels(box); }).catch(fail)),
       !(v.vision && v.vision.model) ? null : btn('Κοίτα τώρα 12 φωτογραφίες', { cls: 'sm', icon: 'search', title: 'Το μοντέλο της «Όρασης» κοιτάζει 12 φωτογραφίες που περιμένουν (λίγα λεπτά)' }, () => POST('/api/ai/vision-round', {}).then((job) => { toast('Το AI κοιτάζει φωτογραφίες…'); App.watchJob(job, { done: (r) => toast(r ? `Κοίταξε ${r.looked}: ${r.doubt} θέλουν ματιά${r.skipped ? ` · ${r.skipped} δεν διαβάζονται (π.χ. WebP)` : ''}.` : 'Έγινε.', { ms: 9000 }) }); }).catch(fail))));
     // what each role cost (the AI's log) and the computer's queue
     if ((v.usage || []).length) {
@@ -54,23 +54,37 @@
     for (const c of v.computers || []) p.appendChild(h('div', { class: 'faint', style: { marginTop: '6px', fontSize: '12.5px' } }, `Υπολογιστής: φορτωμένο ${c.model || '—'} · ${fmt.num(c.given)} ερωτήσεις έρευνας · ${fmt.num(c.swaps)} αλλαγές μοντέλου` + (c.waiting ? ` · ${c.waiting} περιμένουν` : '') + (c.aiAllowed ? '' : ' · τώρα σε αναμονή (δουλεύεις στο PC)')));
   }
 
-  async function hardPanel(box) {
+  async function hardPanel(box, o) {
+    // (9/12) compact: only what was answered and who agrees — the copy / paste is the row «Δύσκολες αντιστοιχίες» of
+    // the external AI (one way to send them, one box for every answer)
+    const compact = !!(o && o.compact);
     const p = h('div', { class: 'panel' });
     box.appendChild(p);
     const draw = async () => {
       let L;
       try { L = await GET('/api/ai/hard', { n: 12 }); } catch (e) { clear(p).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
       clear(p);
-      p.appendChild(h('h2', null, 'Δύσκολες περιπτώσεις → Claude'));
-      p.appendChild(h('p', { class: 'muted' }, 'Όπου τα τοπικά μοντέλα διαφώνησαν μεταξύ τους, η περίπτωση μπαίνει εδώ. Πάτα «Αντιγραφή για Claude», επικόλλησέ το στο claude.ai, και την απάντησή του επικόλλησέ τη πίσω εδώ. Χωρίς κόστος· η γνώμη του Claude φαίνεται δίπλα, δεν αλλάζει τίποτα μόνη της.'));
+      if (compact && !L.counts.answered) { p.remove(); return; }
+      if (compact) {
+        const A = L.agreement || {};
+        const pct = (x) => (x && x.n ? Math.round((100 * x.same) / x.n) + '% (' + x.n + ')' : '—');
+        p.appendChild(h('h2', null, 'Δύσκολες αντιστοιχίες: τι απάντησε το εξωτερικό AI'));
+        p.appendChild(h('p', { class: 'faint' }, `Απαντημένες ${fmt.num(L.counts.answered)} · ανοιχτές ${fmt.num(L.counts.open)} (στέλνονται από τη γραμμή «Δύσκολες αντιστοιχίες» πάνω).` + (A.n ? ` Συμφωνεί: με το δυνατό τοπικό ${pct(A.strong)} · με το γρήγορο ${pct(A.fast)} · με το αποτέλεσμα ${pct(A.result)}.` : '')));
+        const rows = L.rows.filter((x) => x.claude);
+        if (rows.length) p.appendChild(h('details', { class: 'lv-more' }, h('summary', null, `Οι τελευταίες (${rows.length})`), h('ul', { class: 'hl-list' }, rows.map((x) => h('li', null, h('b', null, x.our.name), ' ↔ ', h('a', { href: x.other.url, target: '_blank', rel: 'noopener' }, x.other.name || x.other.host),
+          h('div', { class: 'faint', style: { fontSize: '12.5px' } }, (x.opinions || []).map((o2) => `${o2.who === 'fast' ? 'γρήγορο' : 'δυνατό'}: ${VL[o2.verdict] || o2.verdict}`).join(' · ') + ` · εξωτερικό AI: ${VL[x.claude.verdict] || x.claude.verdict}${x.claude.reason ? ' — ' + x.claude.reason : ''}`))))));
+        return;
+      }
+      p.appendChild(h('h2', null, 'Διαφωνίες των τοπικών μοντέλων (ίδιο προϊόν ή όχι;)'));
+      p.appendChild(h('p', { class: 'muted' }, 'Όπου τα τοπικά μοντέλα διαφώνησαν μεταξύ τους, η σελίδα μπαίνει εδώ. Πάτα «Αντιγραφή», επικόλλησέ το στο εξωτερικό AI (Claude, ChatGPT, Gemini), και την απάντησή του επικόλλησέ τη στο κουτί αυτής της κάρτας. Χωρίς κόστος· η γνώμη του φαίνεται δίπλα, δεν αλλάζει τίποτα μόνη της.'));
       const A = L.agreement || {};
       const pct = (x) => (x && x.n ? Math.round((100 * x.same) / x.n) + '% (' + x.n + ')' : '—');
       p.appendChild(h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } },
         h('span', { class: 'pill' }, `Ανοιχτές ${fmt.num(L.counts.open)}`), h('span', { class: 'pill' }, `Με απάντηση ${fmt.num(L.counts.answered)}`),
         A.n ? h('span', { class: 'faint', style: { fontSize: '12.5px' } }, `Ο Claude συμφωνεί: με το δυνατό ${pct(A.strong)} · με το γρήγορο ${pct(A.fast)} · με το αποτέλεσμα ${pct(A.result)}`) : null));
-      const ta = h('textarea', { rows: 4, placeholder: 'Επικόλλησε εδώ την απάντηση του Claude ([{"id": …, "verdict": …}])', style: { width: '100%', marginTop: '8px' } });
+      const ta = h('textarea', { rows: 4, placeholder: 'Επικόλλησε εδώ την απάντηση του AI για τις διαφωνίες ([{"id": …, "verdict": …}])', style: { width: '100%', marginTop: '8px' } });
       p.appendChild(h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap', marginTop: '8px' } },
-        L.counts.open ? btn(`Αντιγραφή για Claude (${Math.min(20, L.counts.open)})`, { cls: 'primary sm' }, () => GET('/api/ai/hard/pack', { n: 20 }).then((r) => App.copyText(r.text)).catch(fail)) : h('span', { class: 'faint' }, 'Καμία ανοιχτή περίπτωση: τα μοντέλα δεν διαφώνησαν (ή δεν υπάρχει «Γρήγορο» μοντέλο).')));
+        L.counts.open ? btn(`Αντιγραφή (${Math.min(20, L.counts.open)})`, { cls: 'primary sm' }, () => GET('/api/ai/hard/pack', { n: 20 }).then((r) => App.copyText(r.text)).catch(fail)) : h('span', { class: 'faint' }, 'Καμία ανοιχτή περίπτωση: τα μοντέλα δεν διαφώνησαν (ή δεν υπάρχει «Γρήγορο» μοντέλο).')));
       if (L.counts.open || L.counts.answered) {
         p.appendChild(ta);
         p.appendChild(btn('Αποθήκευση απάντησης', { cls: 'sm', style: { marginTop: '6px' } }, () => POST('/api/ai/hard/answer', { text: ta.value }).then((r) => { toast(`Κρατήθηκαν ${r.saved}` + (r.unknown ? ` · ${r.unknown} άγνωστες` : '') + (r.bad ? ` · ${r.bad} με λάθος απάντηση` : '')); draw(); }).catch(fail)));
@@ -87,6 +101,9 @@
     await draw();
   }
 
-  App.aiPanels = async (box) => { await rolesPanel(box); await hardPanel(box); };
+  // (9/12 «ένωσε») the hard cases live with the rest of the external AI: one screen (#/extai) for copy → paste
+  const toExt = () => h('div', { class: 'note' }, 'Δύσκολες περιπτώσεις και κάθε αντιγραφή / επικόλληση σε εξωτερικό AI (Claude, ChatGPT, Gemini): ', h('a', { href: '#/extai' }, 'Εξωτερικό AI →'));
+  App.aiPanels = async (box) => { await rolesPanel(box); box.appendChild(toExt()); };
+  App.aiToExt = toExt;
   App.aiHard = hardPanel;
 })();
