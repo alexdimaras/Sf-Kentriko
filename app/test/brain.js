@@ -263,5 +263,31 @@ section('Μία κλίμακα βεβαιότητας (master prompt 1/12 §4)')
   const E = require(APP + '/lib/evidence');
   ok(E.crossCheck('sku', '', []).certainty === 'insufficient', 'κάθε διασταύρωση της έρευνας λέει και τη βεβαιότητα στην ίδια κλίμακα');
 }
+section('Μοντέλο μάρκας ≠ νέα κατηγορία (πραγματική περίπτωση 9/12: «ΑΕΡΟΒΟΛΑ ΤΥΦΕΚΙΑ › FENIX» για COMETA FENIX)');
+{
+  // the shape of the real tree: rifles split by brand (two brands with an EMPTY brand field, so no list knows them),
+  // torches split by brand too, and one torch brand has the same name as a line of an air-rifle brand
+  const cz = [
+    { id: 70, name: 'ΑΕΡΟΒΟΛΑ', parent: 0 }, { id: 71, name: 'ΑΕΡΟΒΟΛΑ ΤΥΦΕΚΙΑ', parent: 70 }, { id: 72, name: 'NORVALA', parent: 71 },
+    { id: 73, name: 'DIRANA', parent: 71 }, { id: 74, name: 'KOMETRA AIRGUNS', parent: 71 }, { id: 75, name: 'ΑΕΡΟΒΟΛΑ ΠΙΣΤΟΛΙΑ', parent: 70 },
+    { id: 76, name: 'NORVALA', parent: 75 }, { id: 77, name: 'DIRANA', parent: 75 },
+    { id: 80, name: 'ΦΑΚΟΙ', parent: 0 }, { id: 81, name: 'FENRAX', parent: 80 }, { id: 82, name: 'ΦΑΚΟΙ ΚΕΦΑΛΗΣ', parent: 80 }, { id: 83, name: 'FENRAX', parent: 82 },
+  ];
+  const ix = { cats: cz, byId: new Map(cz.map((c) => [c.id, c])), pathOf: (id) => { const o = []; let c = cz.find((x) => x.id === id); while (c) { o.unshift(c.name); c = cz.find((x) => x.id === c.parent); } return o; }, ancestors: (id) => { const o = []; let c = cz.find((x) => x.id === id); while (c) { o.push(c); c = cz.find((x) => x.id === c.parent); } return o; } };
+  const pr = [];
+  for (let i = 0; i < 4; i++) pr.push(P(`ΑΕΡΟΒΟΛΟ NORVALA X${i} 4.5MM`, '', [70, 71, 72]), P(`ΑΕΡΟΒΟΛΟ ΠΙΣΤΟΛΙ NORVALA P${i}`, '', [70, 75, 76]));
+  for (let i = 0; i < 4; i++) pr.push(P(`ΑΕΡΟΒΟΛΟ DIRANA D${i} 5.5MM`, '', [70, 71, 73]), P(`ΑΕΡΟΒΟΛΟ ΠΙΣΤΟΛΙ DIRANA Q${i}`, '', [70, 75, 77]));
+  for (let i = 0; i < 3; i++) pr.push(P(`ΦΑΚΟΣ FENRAX PD${i}`, '', [80, 81]), P(`ΦΑΚΟΣ ΚΕΦΑΛΗΣ FENRAX HL${i}`, '', [80, 82, 83]));
+  const kom = [];
+  for (let i = 0; i < 4; i++) kom.push(P(`ΑΕΡΟΒΟΛΟ ΕΛΑΤΗΡΙΟΥ KOMETRA MOD. FENRAX ${400 + i} S-COMPACT 5.5MM`, 'KOMETRA AIRGUNS', [70, 71, 74]));
+  pr.push(...kom);
+  const g = C.gaps('sf', { idx: ix, products: pr });
+  ok(!g.some((x) => x.value === 'FENRAX'), 'FENRAX μετά τη μάρκα KOMETRA (MOD.) = μοντέλο της, ποτέ «νέα υποκατηγορία FENRAX» στα αεροβόλα', JSON.stringify(g.map((x) => [x.parent, x.value, x.n])));
+  // each safeguard alone: a model right after the brand, even if the torches' FENRAX looked like a dimension
+  const kom2 = P('ΑΕΡΟΒΟΛΟ KOMETRA FENRAX 500', 'KOMETRA AIRGUNS', [70, 71]);
+  const g2 = C.gaps('sf', { idx: ix, products: pr.concat([kom2]) });
+  ok(!g2.some((x) => x.value === 'FENRAX'), 'και με το προϊόν μόνο στη γονική: η λέξη μετά τη μάρκα είναι μοντέλο', JSON.stringify(g2.map((x) => [x.parent, x.value, x.n])));
+}
+
 console.log(`\n${passes} ok, ${fails} failed`);
 process.exit(fails ? 1 : 0);

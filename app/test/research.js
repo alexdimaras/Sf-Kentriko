@@ -740,6 +740,13 @@ function page(o) {
     const two = [{ host: 'allaboutarmy.gr', sku: 'MT-1', code: 'MT-1' }, { host: 'allaboutarmy.com', sku: 'MT-1', code: 'MT-1' }];
     ok(CF.openNeeds(['sku'], two).includes('sku') && !CF.openNeeds(['sku'], [two[0], { host: 'military1st.co.uk', code: 'MT-1' }]).includes('sku'), 'ένα κατάστημα με δύο ονόματα = μία πηγή: ο κωδικός θέλει ακόμα δεύτερο κατάστημα (πριν: «έφτασε» και η έρευνα σταματούσε)');
     ok(CF.openNeeds(['ean'], [{ host: 'bestprice.gr', cls: 'compare', ean: '4046872358951' }, { host: 'a.gr', ean: '4046872358951' }]).includes('ean'), 'σύγκριση τιμών (BestPrice) δεν είναι μάρτυρας EAN');
+    // (9/12) «μισά για πάντα»: EAN που κανένα κατάστημα δεν δημοσιεύει
+    const two0 = [{ host: 'a-shop.gr', code: 'X1' }, { host: 'b-shop.gr', code: 'X1' }];
+    const now0 = new Date().toISOString(), old0 = new Date(Date.now() - 90 * 864e5).toISOString();
+    ok(CF.openNeeds(['ean'], two0, { rounds: 1, runAt: now0 }).includes('ean'), 'EAN: μετά από ΜΙΑ έρευνα χωρίς EAN ψάχνεται ακόμα');
+    ok(!CF.openNeeds(['ean'], two0, { rounds: 2, runAt: now0 }).includes('ean'), 'EAN: 2 έρευνες, 2 ανεξάρτητα καταστήματα με το ίδιο προϊόν, κανένα EAN → «δεν δημοσιεύεται», όχι «λείπει»');
+    ok(CF.openNeeds(['ean'], two0, { rounds: 3, runAt: old0 }).includes('ean'), 'EAN: ξανά μετά από 60 ημέρες');
+    ok(CF.openNeeds(['ean'], [two0[0], { host: 'a-shop.com', code: 'X1' }], { rounds: 3, runAt: now0 }).includes('ean'), 'EAN: ένα κατάστημα με δύο ονόματα δεν αρκεί για «δεν δημοσιεύεται»');
     const CF2 = require(APP + '/lib/codefind');
     const st0 = require(APP + '/lib/store');
     st0.write(CF2.HOSTS_KEY, { hosts: {} });

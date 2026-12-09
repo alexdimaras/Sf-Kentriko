@@ -55,6 +55,7 @@ function data() { const d = store.read(KEY, null) || {}; d.products = d.products
 function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, '').toLowerCase(); } catch (_) { return ''; } }
 const gtin = (v) => require('./market').gtinOf(v);
 const days = (iso) => (iso ? (Date.now() - new Date(iso).getTime()) / 864e5 : Infinity);
+const EAN_QUIET_DAYS = 60;
 // An explicitly configured small server without a worker: a lighter plan —
 // fewer searches and pages, and it stops as soon as what is missing is confirmed by 2 independent shops (the rule for
 // «sure»). A product left partial is searched again in full by a computer later (`dueAt`). SFK_LIGHT=1 / 0 forces it.
@@ -110,7 +111,7 @@ const ORDER = { sku: 0, price: 1, images: 2, brand: 3, ean: 4 };
  * looked for again (a second shop makes it sure); one photo source → more; a product found without a price → its
  * price; a price gets old after two weeks. Only «the same variant» counts here (never a family page).
  */
-function openNeeds(needs, hits) {
+function openNeeds(needs, hits, prev) {
   // (1/12 audit) agreement = INDEPENDENT shops: one shop under two names (allaboutarmy.gr / .com) is one, and a price
   // comparison / marketplace repeats other shops — never a witness of a code, an EAN or a brand
   const hs = (hits || []).filter((h) => h && h.host && h.cls !== 'compare' && h.cls !== 'marketplace');
@@ -119,6 +120,9 @@ function openNeeds(needs, hits) {
   for (const n of needs) {
     if (n === 'sku' && agree(hs.map((h) => U.normSku(h.code || h.sku || ''))) >= 2) continue;
     if (n === 'ean' && agree(hs.map((h) => gtin(h.ean))) >= 2) continue;
+    // (9/12) an EAN that no shop publishes: ≥2 rounds found the same product in ≥2 independent shops and none of them
+    // wrote one → «not published», not «missing» (a product stayed «half» for ever because of it); asked again in 60 days
+    if (n === 'ean' && prev && (prev.rounds || 0) >= 2 && days(prev.runAt || prev.at) <= EAN_QUIET_DAYS && new Set(hs.map((h) => U.shopOf(h.host))).size >= 2 && !hs.some((h) => gtin(h.ean))) continue;
     if (n === 'brand' && (agree(hs.map((h) => U.foldKey(h.brand || ''))) >= 2 || hs.some((h) => h.brand && (h.how === 'code' || h.how === 'ean')))) continue;
     if (n === 'images') { const withImg = hs.filter((h) => (h.images || []).length); const all = new Set(withImg.flatMap((h) => h.images).map((u) => String(u).split('?')[0].split('/').pop())); if (withImg.length >= 2 && all.size >= 2) continue; }
     if (n === 'price' && hs.filter((h) => h.cls !== 'compare' && h.price > 0 && (h.avail === 'in' || (h.avail == null && h.inStock === true)) && days(h.at) <= PRICE_DAYS).length >= 2) continue;
@@ -236,7 +240,7 @@ function candidates(limit, opts) {
       if (!needs.length) continue;
       const k = site + ':' + p.id;
       const prev = d.products[k];
-      const left = prev && prev.status ? openNeeds(needs, prev.hits) : needs;
+      const left = prev && prev.status ? openNeeds(needs, prev.hits, prev) : needs;
       if (!left.length) continue;
       const old = oldRules(prev) && now - new Date(prev.at || 0).getTime() > 864e5;
       const early = pull && dueAt(prev) > now + ahead && pullable(prev, now);
@@ -282,7 +286,7 @@ function restudy0() {
       if (site === 'st' && L.stToSf.has(p.id)) continue;
       const needs = needsOf(p, mk[site + ':' + p.id] || { stats: null }, lim);
       const prev = d.products[site + ':' + p.id];
-      const left = prev && prev.status ? openNeeds(needs, prev.hits) : needs;
+      const left = prev && prev.status ? openNeeds(needs, prev.hits, prev) : needs;
       if (!left.length) { counts.notNeeded++; continue; }
       if (!prev) counts.never++;
       else if (oldRules(prev)) counts.oldRules++;
@@ -306,7 +310,7 @@ function itemsFor(keys, mode) {
     if (!p) continue;
     const prev = d.products[k];
     const needs = needsOf(p, mk[k] || { stats: null });
-    const left = prev && prev.status ? openNeeds(needs, prev.hits) : needs;
+    const left = prev && prev.status ? openNeeds(needs, prev.hits, prev) : needs;
     // a full research looks for everything (a product with a code is checked too: its code, EAN, photos, prices)
     const all = ['sku', 'ean', 'images', 'brand', 'price'];
     out.push(Object.assign(itemOf(m[1], p, prev, mode === 'full' ? all : left.length ? left : needs.length ? needs : all), mode === 'full' ? { mode: 'full' } : {}));
@@ -1477,7 +1481,7 @@ function understanding(o) {
       const k = site + ':' + p.id;
       const prev = d.products[k];
       const needs = needsOf(p, mk[k] || { stats: null }, lim);
-      const left = prev && prev.status ? openNeeds(needs, prev.hits) : needs;
+      const left = prev && prev.status ? openNeeds(needs, prev.hits, prev) : needs;
       out.total++; out.bySite[site].total++;
       if (prev && prev.runAt) { const t = new Date(prev.runAt).getTime(); if (t >= day0.getTime()) out.researchedToday++; if (now - t < 7 * 864e5) out.researched7d++; }
       if (!left.length) { out.complete++; out.bySite[site].complete++; continue; }

@@ -34,6 +34,13 @@ function load(dir) {
     out[site] = { n: products.length, cats: cats.length };
   }
   W('settings', { firstRunDone: true });
+  // (as the sync does: a product with an empty brand field gets the brand its title writes — brandSource 'title')
+  for (const site of Object.keys(SITES)) {
+    const cat = JSON.parse(JSON.stringify(store.read('catalog-' + site)));
+    catalog.inferBrands(cat);
+    out[site].fromTitle = cat.products.filter((p) => p.brandSource === 'title').length;
+    store.write('catalog-' + site, cat);
+  }
   return out;
 }
 

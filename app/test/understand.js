@@ -28,6 +28,7 @@ const SF = {
     { id: 10, name: 'ΘΗΚΕΣ', parent: 0 }, { id: 11, name: 'PENTAGON', parent: 10 }, { id: 12, name: 'CONDOR', parent: 10 },
     { id: 20, name: 'ΕΝΔΥΣΗ', parent: 0 }, { id: 21, name: 'ΠΑΝΤΕΛΟΝΙΑ', parent: 20 }, { id: 22, name: 'ΜΠΛΟΥΖΕΣ', parent: 20 },
     { id: 30, name: 'ΚΙΑΛΙΑ', parent: 0 },
+    { id: 40, name: 'ΑΕΡΟΒΟΛΑ', parent: 0 }, { id: 50, name: 'SUPER POSE', parent: 0 }, { id: 60, name: 'ΠΙΣΤΟΛΙΑ', parent: 0 }, { id: 61, name: 'KIMBRA', parent: 60 },
   ],
   products: [
     P(1, 'ΘΗΚΗ PENTAGON ELPIS MOLLE CORDURA ΜΑΥΡΗ', 'PENTAGON', [10, 11], { sku: 'K16001-01', desc: '<p>Θήκη από ύφασμα CORDURA 500D με σύστημα MOLLE.</p><p>Υλικό: CORDURA 500D</p><p>Διαστάσεις: 20 x 12 x 6 cm</p><p>Βάρος: 180 g</p>' }),
@@ -46,13 +47,26 @@ const SF = {
     P(14, 'ΠΑΝΤΕΛΟΝΙ CONDOR STRYKER ΜΑΥΡΟ', 'CONDOR', [20, 21]),
     P(15, 'ΜΠΛΟΥΖΑ CONDOR TRIDENT ΧΑΚΙ', 'CONDOR', [20, 22]),
     P(16, 'ΣΑΚΙΔΙΟ ZEPHYRA 30L', '', [20]),
+    // (9/12: real cases — GAMO C-15 offer package, COMETA MOD. FENIX, a plain item, a model said by a code, a code typed
+    //  in Greek letters, the kind after a describing word, SUPER POSE written first by many brands, a brand's folder)
+    P(17, 'ΑΕΡΟΒΟΛΟ ΠΙΣΤΟΛΙ CO2 GARVO C-15 BLOWBACK ΠΑΚΕΤΟ ΠΡΟΣΦΟΡΑΣ', 'GARVO', [40], { sku: '1000512', desc: '<p>Αεροβόλο πιστόλι με αμπούλα CO2.</p><p>Χαρακτηριστικά:</p><p>Μεταλλικό κλείστρο και πολυμερικός κορμός</p><p>Παλινδρόμηση κλείστρου (blow-back)</p><p>Συνολικό μήκος 177 mm</p><p>Βάρος 720 γρ</p><p>Ταχύτητα 131 m/s</p><p>Σε πακέτο προσφοράς με δώρο βαλιτσάκι μεταφοράς, 3 αμπούλες και 100 στόχους.</p>' }),
+    P(18, 'ΑΕΡΟΒΟΛΟ ΕΛΑΤΗΡΙΟΥ KOMETRA MOD. FENRAX 400 5.5MM', 'KOMETRA AIRGUNS', [40], { sku: 'C400P550' }),
+    P(19, 'ΣΑΚΙΔΙΟ ΠΛΑΤΗΣ PENTAGON ΜΑΥΡΟ 75 ΛΙΤΡΑ', 'PENTAGON', [20], { sku: 'K16099-01' }),
+    P(20, 'ΧΡΗΜΑΤΟΚΙΒΩΤΙΟ KUROVA 630520', 'KUROVA', [10], { sku: 'KV-630520' }),
+    P(21, 'ΜΕΤΑΧΕΙΡΙΣΜΕΝΟ ΠΙΣΤΟΛΙ ΗΚ ΜΚ23', 'GLOCK', [60], { sku: 'HK-MK23' }),
+    P(22, 'BENELLO RAFFA ETHOS ΗΜΙΑΥΤΟΜΑΤΗ ΚΑΡΑΜΠΙΝΑ', 'BENELLO', [60], { sku: 'BN-RE1' }),
+    P(23, 'SUPER POSE ALDOR X1 12/70', 'ALDOR', [50], { sku: 'AL-X1' }),
+    P(24, 'SUPER POSE BERRIN Y2 12/70', 'BERRIN', [50], { sku: 'BE-Y2' }),
+    P(25, 'SUPER POSE CAVEX Z3 12/70', 'CAVEX', [50], { sku: 'CA-Z3' }),
+    P(26, 'KIMBRA RAPIDE SCORP 9MM', 'KIMBRA', [60, 61], { sku: 'KI-RS9' }),
+    P(27, 'KIMBRA RAPIDE BLACK 9MM', 'KIMBRA', [60, 61], { sku: 'KI-RB9' }),
   ],
 };
 const before = JSON.stringify(SF);
 store.write('catalog-sf', SF);
 store.write('catalog-st', { site: 'st', syncedAt: null, categories: [], products: [] });
 // (the kind words the sync learns from the titles — lib/catalog learnedTypes)
-store.write('types', { map: {}, list: [], nouns: ['ΘΗΚΗ', 'ΖΑΚΕΤΑ', 'ΜΠΛΟΥΖΑ', 'ΠΑΝΤΕΛΟΝΙ', 'ΚΙΑΛΙΑ', 'ΓΙΛΕΚΟ', 'ΣΑΚΙΔΙΟ'] });
+store.write('types', { map: {}, list: [], nouns: ['ΘΗΚΗ', 'ΖΑΚΕΤΑ', 'ΜΠΛΟΥΖΑ', 'ΠΑΝΤΕΛΟΝΙ', 'ΚΙΑΛΙΑ', 'ΓΙΛΕΚΟ', 'ΣΑΚΙΔΙΟ', 'ΑΕΡΟΒΟΛΟ', 'ΜΕΤΑΧΕΙΡΙΣΜΕΝΟ', 'ΗΜΙΑΥΤΟΜΑΤΗ'] });
 
 const I = require('../lib/identity');
 const B = require('../lib/brands');
@@ -102,6 +116,33 @@ const F = (u, f) => u.fields.find((x) => x.field === f) || {};
     ok(u.actions.every((a) => ['fixes', 'woo', 'research', 'check'].includes(a.where)), '6β. κάθε ενέργεια λέει πού γίνεται', JSON.stringify(u.actions.map((a) => a.where)));
     const dq = I.descQuality(catalog.byId('sf').get(16), [], []);
     ok(dq.level === 'none', '6γ. χωρίς περιγραφή: «none»', dq.level);
+  }
+
+  section('Κατανόηση από πραγματικές περιπτώσεις (9/12: GAMO C-15, COMETA FENIX, απλά είδη, είδος μετά από επίθετο)');
+  {
+    const F = (u, f) => u.fields.find((x) => x.field === f) || {};
+    const g = U(17);
+    ok(F(g, 'model').value === 'C-15', '32. CO2 / BLOWBACK = τρόπος λειτουργίας, όχι μοντέλο: μοντέλο «C-15»', F(g, 'model').value);
+    ok(/CO2/.test(F(g, 'features').value) && /Παλινδρόμηση/.test(F(g, 'features').value), '32β. χαρακτηριστικά από τον τίτλο και τη λίστα «Χαρακτηριστικά:» της περιγραφής', F(g, 'features').value);
+    const it = (F(g, 'specs').items || []).map((x) => x.label + '=' + x.value).join(' | ');
+    ok(/Συνολικό μήκος=177 mm/.test(it) && /Βάρος=720 γρ/.test(it) && /131 m\/s/.test(it), '32γ. μετρήσεις γραμμένες χωρίς «:» («Βάρος 720 γρ»)', it);
+    ok(/πακέτο/.test(F(g, 'pack').value) && /3 αμπούλες/.test(F(g, 'pack').value) && F(g, 'pack').status === 'confirmed', '32δ. πακέτο προσφοράς: τι περιλαμβάνει, από την περιγραφή (άλλο προϊόν από το σκέτο πιστόλι)', JSON.stringify([F(g, 'pack').value, F(g, 'pack').status]));
+    const c = U(18);
+    ok(F(c, 'model').value === 'FENRAX 400' && F(c, 'line').value !== 'MOD', '33. «MOD.» δεν είναι σειρά ούτε μοντέλο: μοντέλο «FENRAX 400»', JSON.stringify([F(c, 'model').value, F(c, 'line').value]));
+    ok(F(c, 'brand').status === 'confirmed' && /KOMETRA/.test(F(c, 'brand').source), '33β. μάρκα «KOMETRA AIRGUNS», ο τίτλος γράφει «KOMETRA»: δεύτερη δήλωση', JSON.stringify([F(c, 'brand').status, F(c, 'brand').source]));
+    const pl = U(19);
+    ok(pl.level === 'good' && F(pl, 'model').plain && !pl.missing.some((m) => m.field === 'model'), '34. απλό είδος (ΣΑΚΙΔΙΟ ΠΛΑΤΗΣ μάρκα χρώμα λίτρα): δεν «λείπει μοντέλο» — Κατανοητό', JSON.stringify([pl.level, F(pl, 'model').how]));
+    const kv = U(20);
+    ok(F(kv, 'model').value === '630520' && /κωδικός/.test(F(kv, 'model').source), '34β. χωρίς όνομα μοντέλου, με κωδικό στον τίτλο: ο κωδικός το ταυτίζει', JSON.stringify(F(kv, 'model')));
+    const hk = U(21);
+    ok(!F(hk, 'model').plain && hk.level !== 'good', '34γ. κωδικός με ελληνικά γράμματα (ΗΚ ΜΚ23): ΔΕΝ είναι «απλό είδος»', JSON.stringify([hk.level, F(hk, 'model')]));
+    ok(/ΠΙΣΤΟΛΙ/.test(F(hk, 'kind').value), '35. ΜΕΤΑΧΕΙΡΙΣΜΕΝΟ ΠΙΣΤΟΛΙ: το είδος είναι ΠΙΣΤΟΛΙ (το επίθετο περιγράφει)', F(hk, 'kind').value);
+    const bn = U(22);
+    ok(/ΚΑΡΑΜΠΙΝΑ/.test(F(bn, 'kind').value) && F(bn, 'kind').status === 'inferred', '35β. είδος στη μέση του τίτλου μετά από επίθετο: ΚΑΡΑΜΠΙΝΑ (υπόθεση — πρέπει να πάει πρώτο)', JSON.stringify([F(bn, 'kind').value, F(bn, 'kind').status]));
+    const sp = U(23);
+    ok(F(sp, 'kind').value === 'SUPER POSE' && F(sp, 'kind').status === 'confirmed', '36. «SUPER POSE …» στην κατηγορία SUPER POSE, γραμμένο πρώτο από 3 μάρκες: είδος', JSON.stringify(F(sp, 'kind')));
+    const km = U(26);
+    ok(F(km, 'kind').value !== 'KIMBRA', '36β. «KIMBRA …» στον φάκελο KIMBRA: μάρκα, ποτέ είδος', JSON.stringify(F(km, 'kind')));
   }
 
   section('Κατηγορίες Α–Ε (§4)');

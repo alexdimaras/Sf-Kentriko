@@ -1146,7 +1146,7 @@ function detectAttribute(site, kind) {
   return hit ? hit.name : (kind === 'brand' ? 'Κατασκευαστής' : kind === 'size' ? 'Μέγεθος' : 'Χρώμα');
 }
 
-module.exports = { fetchAll,
+module.exports = { fetchAll, inferBrands,
   warmLateGen, setBanned, warmBanned, warmLearned, warmLinks, setLazy, bothVer,
   readStatus, readStarted, readEnded, closeOpenReads,
   SITES, load, siteUrl, probe, syncSite, makeProgress, fetchAll, csvDetect, csvImport, summary, productsView, productDetail, links, setManualLink,

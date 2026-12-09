@@ -274,7 +274,30 @@ function gaps(site, input) {
   const brandKeys = new Set(P.rows.filter((r) => r.p.brand).map((r) => B.coreKey(r.p.brand)));
   try { if (!input) for (const k of require('./catalog').knownBrands().keys()) brandKeys.add(B.coreKey(k)); } catch (_) { /* tests */ }
   const firstWords = new Map(); for (const r of P.rows) { const w = words(r.p.name)[0]; if (w) { firstWords.set(w, (firstWords.get(w) || 0) + 1); const pf = '^' + w.slice(0, 5); firstWords.set(pf, (firstWords.get(pf) || 0) + 1); } }
-  const isBrand = (name) => { const ws = words(name); return brandKeys.has(B.coreKey(ws.join(''))) || ws.some((w) => w.length >= 3 && brandKeys.has(B.coreKey(w))) || !!B.resolve(name); };
+  // (9/12) a category named like a brand BY ITS OWN PRODUCTS: a Latin name that most of them write right after the kind
+  // — «ΑΕΡΟΒΟΛΟ NORICA …», «ΦΑΚΟΣ FENIX PD36R» — is a brand even when their brand field is empty (real catalog: FENIX of
+  // the torches looked like a «dimension» of the tree and «ΑΕΡΟΒΟΛΑ ΤΥΦΕΚΙΑ › FENIX» was proposed for COMETA FENIX)
+  const greek = /[\u0370-\u03ff\u1f00-\u1fff]/;
+  const titleBrandCats = new Set();
+  {
+    const tally = new Map();
+    for (const r of P.rows) {
+      const raw = U.decodeEntities(String(r.p.name || '')).toUpperCase().split(/[^A-Z0-9\u0370-\u03ff\u1f00-\u1fff.]+/).map((w) => w.replace(/^\.+|\.+$/g, '')).filter(Boolean);
+      const lead = raw.findIndex((w) => !greek.test(w) && !/^\d/.test(w));
+      const after = lead >= 0 ? words(raw.slice(lead).join(' ')) : [];
+      for (const id of r.cats) {
+        const c = idx.byId.get(id);
+        if (!c || greek.test(c.name || '')) continue;
+        const cw = words(c.name);
+        if (!cw.length) continue;
+        const t = tally.get(id) || tally.set(id, { hit: 0, n: 0 }).get(id);
+        t.n++;
+        if (after.slice(0, cw.length).join(' ') === cw.join(' ')) t.hit++;
+      }
+    }
+    for (const [id, t] of tally) if (t.hit >= 2 && t.hit / t.n >= 0.6) titleBrandCats.add(words(idx.byId.get(id).name).join(' '));
+  }
+  const isBrand = (name) => { const ws = words(name); return brandKeys.has(B.coreKey(ws.join(''))) || ws.some((w) => w.length >= 3 && brandKeys.has(B.coreKey(w))) || !!B.resolve(name) || titleBrandCats.has(ws.join(' ')); };
   const isColour = (name) => { try { return require('./market').coloursOf(name).size > 0 && words(name).length <= 2; } catch (_) { return false; } };
   const isKind = (name) => { const w = words(name)[0] || ''; return (firstWords.get(w) || 0) >= MIN_SUP || (w.length >= 4 && (firstWords.get('^' + w.slice(0, 5)) || 0) >= MIN_SUP) || (firstWords.get(w.replace(/(Α|Ε|ΕΣ|ΟΙ|ΙΑ|ΑΔΕΣ|S)$/, '')) || 0) >= MIN_SUP || /^(T-?SHIRT|ΓΑΝΤΙ|ΚΑΠΕΛ|ΠΑΝΤΕΛΟΝ|ΜΠΟΥΦΑΝ|ΦΟΥΤΕΡ|ΖΩΝ|ΘΗΚ|ΣΑΚΙΔ)/.test(w); };
   const plain = (name) => !isBrand(name) && !isColour(name) && !isKind(name);
@@ -294,14 +317,22 @@ function gaps(site, input) {
     // (without a category: where the engine would put it first)
     let all = r.all;
     if (!r.cats.length) { m0 = m0 || model(site, input); const s0 = suggest(site, r.p, { model: m0 })[0]; if (s0) { all = new Set(P.anc(s0.id)); } }
+    // (the words right after its brand — «COMETA MOD. FENIX 400» — are its line / model, never a value of the tree)
+    const tw = words(r.p.name), bw = words(r.p.brand);
+    let mpos = -1;
+    { const i = bw.length ? tw.indexOf(bw[0]) : -1; if (i >= 0) { mpos = i + 1; while (mpos < tw.length && bw.includes(tw[mpos])) mpos++; if (/^(MOD|MODEL|ΜΟΝΤΕΛΟ|MOΔEΛO)$/.test(tw[mpos] || '')) mpos++; } }
     for (const [k, list] of facets) {
       if (!t.includes(' ' + k + ' ')) continue;
       if (list.some((c) => all.has(c.id))) continue; // already in a category of that value
+      if (mpos >= 0 && tw.slice(mpos, mpos + k.split(' ').length).join(' ') === k) continue;
       // the branches of this product (its categories' parents) that hold other values of dimensions
       for (const id of all) {
         const kids = children.get(id) || [];
         const fk = kids.filter((c) => facets.has(words(c.name).join(' ')) && plain(c.name));
         if (fk.length < 2 || kids.some((c) => words(c.name).join(' ') === k)) continue;
+        // (already in a brand's subcategory of this branch: the branch is split by brand for it — a brand's own
+        //  category is split by its lines, not by a value beside the brands)
+        if (kids.some((c) => r.cats.includes(c.id) && isBrand(c.name))) continue;
         const key = id + '|' + k;
         const e = out.get(key) || out.set(key, { parentId: id, parent: idx.pathOf(id).join(' › '), value: list[0].name, siblings: fk.slice(0, 6).map((c) => c.name), elsewhere: list.map((c) => idx.pathOf(c.id).join(' › ')).slice(0, 3), products: [] }).get(key);
         if (e.products.length < 50) e.products.push({ id: r.p.id, name: r.p.name });
