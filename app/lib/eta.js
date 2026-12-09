@@ -9,15 +9,20 @@
 //   ρυθμός  = ό,τι μέτρησε ο υπολογιστής τα τελευταία ≤10′ και ό,τι τελείωσε στην τελευταία ώρα (ο μέσος όρος τους)
 //   τέλος   = πότε «προλαβαίνει» όλα: η πρώτη στιγμή που τα εναπομείναντα μηδενίζονται με αυτόν τον ρυθμό, μαζί με όσα
 //             έρχονται στο μεταξύ — ή «δεν προλαβαίνει» αν έρχονται γρηγορότερα απ' όσα ψάχνει
+// (10/12 «δεν δείχνει όλα τα υπόλοιπα — όσο περνάει η ώρα δείχνει κι άλλα· λέει τελειώνει 11:40 αλλά δεν ξέρω πόσα είναι
+//  πραγματικά») «μένουν» = ΟΛΗ η δουλειά που κάνει ο υπολογιστής όσο δουλεύει (codefind.workPool): ό,τι ήρθε η ώρα του +
+//  οι ξαναέλεγχοι των επόμενων 48 ωρών + όσα παίρνει νωρίτερα όταν είναι ελεύθερος. «Έρχονται» = πότε μπαίνει στη δουλειά
+//  κάθε άλλο προϊόν, για 14 μέρες (horizonH). Ο αριθμός μόνο κατεβαίνει όσο δουλεύει· ό,τι έρχεται μετά λέγεται χωριστά.
 // Καθαρές συναρτήσεις: τα τεστ δίνουν τα δικά τους νούμερα.
 
 const nf = (n) => (Number(n) || 0).toLocaleString('el-GR');
 
 /** A round number that says «about»: 3.775 → 3.800 · 437 → 440 · 38 → 38 (small numbers exactly). */
-function about(n) {
+function stepOf(n) { return n < 50 ? 1 : n < 500 ? 10 : n < 5000 ? 50 : 100; }
+function about(n, step) {
   n = Math.max(0, Math.round(Number(n) || 0));
-  const step = n < 50 ? 1 : n < 500 ? 10 : n < 5000 ? 50 : 100;
-  return Math.round(n / step) * step;
+  const s = step || stepOf(n);
+  return Math.round(n / s) * s;
 }
 
 /** Hours in words: 0,2 → «~10′» · 1,4 → «~1½ ώρα» · 5,2 → «~5 ώρες» · 30 → «~1 μέρα» · 60 → «~2½ μέρες». */
@@ -45,22 +50,29 @@ function pace(o) {
 }
 
 /**
- * in:  { now, left: due now + in the queue, arrivals: [ms when each of the next 24 h becomes due] (any order),
- *        perHour, running: the computers work now, why: why not (paused / closed) }
- * out: { left, comes, total, approx, perHour, hours, endsAt, keepsUp, never, arrivePerHour, short, text }
- *   total = left + what comes until it is caught up = the work until «nothing waits»
+ * in:  { now, left: the work now (all of it: due + re-checks it takes early + in the queue),
+ *        arrivals: [ms when each other product enters the work] (any order), horizonH: how far `arrivals` reach (24),
+ *        perHour, running: the computers work now, why: why not (paused / closed),
+ *        parts: { due, early } — of `left`: its time has come / a re-check taken early (for the words only) }
+ * out: { left, comes, total, approx, perHour, hours, endsAt, keepsUp, never, arrivePerHour, next: { at, n } | null,
+ *        short, text }
+ *   total = left + what comes until it is through = the work until «nothing waits»
+ *   next  = after the end: when the next products come and how many in the 24 hours from then
  */
 function forecast(o) {
   const now = o.now || Date.now();
+  const H = Math.max(24, Number(o.horizonH) || 24);
   const left = Math.max(0, Math.round(Number(o.left) || 0));
   const rate = Math.max(0, Number(o.perHour) || 0);
-  const arr = (o.arrivals || []).map(Number).filter((t) => t > now && t <= now + 864e5).sort((a, b) => a - b);
-  const arrivePerHour = Math.round(arr.length / 24);
-  const out = { left, comes: 0, total: left, approx: about(left), perHour: rate, hours: null, endsAt: null, keepsUp: null, arrivePerHour };
-  // nothing waits now: said so (never «μένουν ~0»), with what the next 24 hours bring
+  const arr = (o.arrivals || []).map(Number).filter((t) => t > now && t <= now + H * 36e5).sort((a, b) => a - b);
+  const arrivePerHour = Math.round(arr.length / H);
+  const out = { left, comes: 0, total: left, approx: about(left), perHour: rate, hours: null, endsAt: null, keepsUp: null, arrivePerHour, next: null };
+  const nextAfter = (t) => { const a = arr.filter((x) => x > t); return a.length ? { at: a[0], n: a.filter((x) => x < a[0] + 864e5).length } : null; };
+  const in24 = arr.filter((t) => t <= now + 864e5).length;
+  // nothing waits now: said so (never «μένουν ~0»), with what comes next
   if (!left) {
-    out.short = 'τίποτα δεν περιμένει'; out.hours = 0; out.keepsUp = true;
-    out.text = 'Τίποτα δεν περιμένει έρευνα τώρα.' + (arr.length ? ` Στις επόμενες 24 ώρες έρχεται η σειρά ~${nf(about(arr.length))} για ξαναέλεγχο (~${nf(Math.max(1, arrivePerHour))}/ώρα) — μπαίνουν μόνα τους.` : '');
+    out.short = 'τίποτα δεν περιμένει'; out.hours = 0; out.keepsUp = true; out.next = nextAfter(now);
+    out.text = 'Τίποτα δεν περιμένει έρευνα τώρα.' + (in24 ? ` Στις επόμενες 24 ώρες έρχεται η σειρά ~${nf(about(in24))} για ξαναέλεγχο — μπαίνουν μόνα τους.` : out.next ? ` Οι επόμενοι ξαναέλεγχοι (~${nf(about(out.next.n))}) έρχονται σε ${duration((out.next.at - now) / 36e5).replace('~', '')}.` : '');
     return out;
   }
   if (rate > 0) {
@@ -73,10 +85,10 @@ function forecast(o) {
     }
     let more = 0;
     if (end == null) {
-      // past the 24 hours we know: the same flow of re-checks goes on (~arrivePerHour) — it ends only if it is faster
+      // past the hours we know: the same flow of re-checks goes on (~arrivePerHour) — it ends only if it is faster
       const net = rate - arrivePerHour;
-      if (t < 24 && r <= rate * (24 - t)) end = t + r / rate;
-      else { const r24 = t < 24 ? r - rate * (24 - t) : r; end = net > 0 ? Math.max(24, t) + r24 / net : Infinity; more = isFinite(end) ? Math.round((end - Math.max(24, t)) * arrivePerHour) : 0; }
+      if (t < H && r <= rate * (H - t)) end = t + r / rate;
+      else { const rH = t < H ? r - rate * (H - t) : r; end = net > 0 ? Math.max(H, t) + rH / net : Infinity; more = isFinite(end) ? Math.round((end - Math.max(H, t)) * arrivePerHour) : 0; }
     }
     out.comes = comes + more;
     out.total = left + out.comes;
@@ -85,11 +97,23 @@ function forecast(o) {
     out.hours = isFinite(end) ? Math.round(end * 100) / 100 : null;
     out.endsAt = isFinite(end) ? now + end * 36e5 : null;
     out.never = !isFinite(end);
-    // it keeps up when it is through everything (and what comes in the 24 hours) within a day
+    // it keeps up when it is through everything (and what comes in the meantime) within a day
     out.keepsUp = isFinite(end) && end <= 24;
+    if (isFinite(end)) out.next = nextAfter(out.endsAt);
   }
   const running = o.running !== false;
-  const comesTxt = out.comes ? ` (${nf(about(left))} περιμένουν τώρα + ~${nf(about(out.comes))} ξαναέλεγχοι που έρχεται η σειρά τους στο μεταξύ)` : '';
+  // of the work now: whose time has come / re-checks taken early (the computer is free) — and what comes in the meantime
+  //  (rounded with the step of the whole, so that the two parts add up to it: ~3.750 + ~100 = ~3.850)
+  const P = o.parts || null;
+  const early = P ? Math.min(left, Math.max(0, Math.round(Number(P.early) || 0))) : 0;
+  const earlyR = early ? about(early, stepOf(left)) : 0;
+  out.parts = { onTime: about(left) - Math.min(about(left), earlyR), early: Math.min(about(left), earlyR) };
+  const bits = [];
+  if (earlyR && earlyR < about(left)) bits.push(`${nf(out.parts.onTime)} ήρθε η ώρα τους`, `${nf(out.parts.early)} ξαναέλεγχοι νωρίτερα, όσο ο υπολογιστής είναι ελεύθερος`);
+  else if (earlyR) bits.push(`ξαναέλεγχοι νωρίτερα, όσο ο υπολογιστής είναι ελεύθερος`);
+  else if (out.comes) bits.push(`${nf(about(left))} περιμένουν τώρα`);
+  if (out.comes) bits.push(`~${nf(about(out.comes))} που έρχεται η σειρά τους στο μεταξύ`);
+  const comesTxt = bits.length ? ` (${bits.join(' + ')})` : '';
   if (!running) {
     out.short = `μένουν ~${nf(out.approx)}`;
     out.text = `Μένουν ~${nf(out.approx)} προϊόντα${comesTxt}. ${o.paused ? 'Σε παύση: συνεχίζει με «Συνέχεια».' : (o.why || 'Οι υπολογιστές δεν ψάχνουν τώρα') + ' — συνεχίζει μόλις ξαναρχίσει ο υπολογιστής.'}`;
@@ -104,9 +128,9 @@ function forecast(o) {
     out.text = `Μένουν ~${nf(out.approx)} προϊόντα${comesTxt}: τελειώνει σε ${duration(out.hours)} με ~${nf(rate)}/ώρα (έρχονται και ~${nf(arrivePerHour)}/ώρα για ξαναέλεγχο, γι' αυτό παίρνει πάνω από μία μέρα).`;
   } else {
     out.short = `μένουν ~${nf(out.approx)} · ${duration(out.hours)}`;
-    out.text = `Μένουν ~${nf(out.approx)} προϊόντα${comesTxt}: τελειώνει σε ${duration(out.hours)} με ~${nf(rate)}/ώρα. Μετά ψάχνει μόνο ό,τι έρχεται η σειρά του (~${nf(arrivePerHour)}/ώρα).`;
+    out.text = `Μένουν ~${nf(out.approx)} προϊόντα${comesTxt}: τελειώνει σε ${duration(out.hours)} με ~${nf(rate)}/ώρα.` + (out.next ? ` Μετά ψάχνει μόνο ό,τι έρχεται η σειρά του (επόμενοι ~${nf(about(out.next.n))}, ${duration((out.next.at - (out.endsAt || now)) / 36e5).replace('~', '')} αργότερα).` : ' Μετά ψάχνει μόνο ό,τι έρχεται η σειρά του.');
   }
   return out;
 }
 
-module.exports = { about, duration, pace, forecast };
+module.exports = { about, stepOf, duration, pace, forecast };

@@ -54,6 +54,41 @@
     box.appendChild(h('div', { class: 'nb-spark-x' }, h('span', null, 'πριν 12 ώρες'), h('span', null, 'τώρα')));
     return box;
   }
+  // (10/12 «δεν ξέρω πόσα είναι πραγματικά») the next 14 days: how many products enter the work each day (today = the work
+  // now + what enters later today, in the accent) — the same marks as the 12 hours (one hue, a tooltip per bar)
+  function aheadChart(days) {
+    const H = 40, n = days.length;
+    if (!n || !days.some((x) => x.n > 0)) return null;
+    const max = Math.max(...days.map((x) => x.n), 1), bw = 100 / n;
+    const dname = (ms, i) => i === 0 ? 'σήμερα' : i === 1 ? 'αύριο' : new Date(ms).toLocaleDateString('el-GR', { weekday: 'short', day: 'numeric', month: 'numeric' });
+    let bars = '';
+    days.forEach((x, i) => {
+      const bh = x.n ? Math.max(3, Math.round((x.n / max) * (H - 4))) : 0;
+      const bx = (i * bw + 0.6).toFixed(2), w = (bw - 1.2).toFixed(2);
+      bars += `<g><title>${esc(dname(x.at, i))}: ${x.n ? '~' + esc(num(x.n)) + (i === 0 ? ' (η δουλειά τώρα + όσα μπαίνουν αργότερα σήμερα)' : ' μπαίνουν στη δουλειά') : 'τίποτα'}</title><rect x="${bx}" y="0" width="${w}" height="${H}" fill="transparent"/>` +
+        (bh ? `<path class="${i === 0 ? 'cur' : ''}" d="M${bx},${H} v-${Math.max(0, bh - 2)} q0,-2 2,-2 h${(bw - 1.2 - 4).toFixed(2)} q2,0 2,2 v${Math.max(0, bh - 2)} z"/>` : '') + '</g>';
+    });
+    const box = h('div', { class: 'nb-spark nb-ahead' });
+    const nextBig = days.slice(1).reduce((a, x, i) => (x.n > (a ? a.n : 0) ? Object.assign({ i: i + 1 }, x) : a), null);
+    box.appendChild(h('div', { class: 'nb-spark-h' }, h('span', null, 'Τι μπαίνει στη δουλειά τις επόμενες 14 μέρες'), nextBig && nextBig.n ? h('b', null, `μεγαλύτερο: ${dname(nextBig.at, nextBig.i)} ~${num(nextBig.n)}`) : null));
+    box.appendChild(h('div', { class: 'nb-spark-svg', html: `<svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" role="img" aria-label="Προϊόντα που μπαίνουν στη δουλειά ανά μέρα, 14 μέρες, μέγιστο ${esc(num(max))}">${bars}</svg>` }));
+    box.appendChild(h('div', { class: 'nb-spark-x' }, h('span', null, 'σήμερα'), h('span', null, dname(days[n - 1].at, n - 1))));
+    return box;
+  }
+  // (10/12 «γιατί να είναι μέχρι το 12, γιατί τόσο αργές») what holds it back, from the computers' own measures
+  const ENG_W = { ok: 'απαντά', partly: 'απαντά μερικές φορές', blocked: 'αρνείται (μπλοκάρει / ζητά cookies)', failing: 'δεν απαντά', paused: 'σε παύση τώρα', idle: '' };
+  function speedBox(sp) {
+    if (!sp) return null;
+    const box = h('details', { class: 'nb-speed' });
+    box.appendChild(h('summary', null, h('span', null, 'Γιατί δεν πάει πιο γρήγορα;'), sp.perProduct ? h('b', null, `~${num(sp.perProduct.sec)}″ ανά προϊόν`) : null));
+    if (sp.perProduct) box.appendChild(h('div', { class: 'nb-meta' }, `Κάθε προϊόν, μέσος όρος 24 ωρών: ~${fmt.num(sp.perProduct.searches)} αναζητήσεις · ~${num(sp.perProduct.pages)} σελίδες καταστημάτων · ~${num(sp.perProduct.sec)}″ (${num(sp.perProduct.n)} προϊόντα μετρημένα).`));
+    if (sp.parts.length) box.appendChild(h('div', { class: 'nb-areas' }, ...sp.parts.map((x) => h('div', null,
+      h('div', { class: 'nb-area-t' }, h('span', null, x.label[0].toUpperCase() + x.label.slice(1)), h('b', null, `${x.pct}% · ~${num(x.sec)}″`)), meter(x.pct)))));
+    for (const t of sp.lines) box.appendChild(h('p', { class: 'nb-speed-p' }, t));
+    if (sp.engines.length) box.appendChild(h('div', { class: 'nb-engs' }, ...sp.engines.map((x) => h('span', { class: 'nb-eng s-' + x.state, title: `${x.label}: ${ENG_W[x.state] || ''}${x.all ? ` · 24 ώρες: ${num(x.ok)} από ${num(x.all)} απαντήσεις` : ''}` },
+      h('i', { 'aria-hidden': 'true' }, x.state === 'ok' ? '✓' : x.state === 'partly' ? '◐' : x.state === 'paused' ? '❚❚' : '✕'), x.label, x.share && (x.state === 'ok' || x.state === 'partly') ? h('em', null, x.share + '%') : null))));
+    return box;
+  }
   function nowList(rows, empty) {
     const box = h('div', { class: 'nb-now' }, h('div', { class: 'nb-now-h' }, h('span', { class: 'nb-live sm', 'aria-hidden': 'true' }), 'Τώρα'));
     if (!rows.length) { box.appendChild(h('div', { class: 'nb-empty' }, empty)); return box; }
@@ -74,10 +109,17 @@
       h('div', { class: 'nb-hero' },
         big(w.left ? '~' + num(w.left) : '✓', w.left ? 'προϊόντα μένουν' : 'όλα έτοιμα', ends),
         h('div', { class: 'nb-side' }, h('div', null, h('b', null, num(w.today)), h('span', null, 'έγιναν σήμερα')), h('div', null, h('b', null, w.pct + '%'), h('span', { title: 'Προϊόντα που η έρευνα internet ολοκλήρωσε: δεν λείπει τίποτα από όσα ψάχνει' }, `με όλα τα στοιχεία · ${num(w.complete)} από ${num(w.total)}`)))),
-      w.left ? h('div', null, meter(w.share), h('div', { class: 'nb-meta' }, `${w.share}% της σημερινής δουλειάς έγινε` + (w.comes ? ` · μέσα σε αυτά ~${num(w.comes)} ξαναέλεγχοι που έρχεται η σειρά τους στο μεταξύ` : ''))) : null,
+      // (10/12) what the number is made of — so it never «finds more» as the hours pass — and what comes after it
+      w.left ? h('div', null, meter(w.share), h('div', { class: 'nb-meta' }, [`${w.share}% της σημερινής δουλειάς έγινε`,
+        w.early ? `${num(w.onTime)} ήρθε η ώρα τους + ${num(w.early)} ξαναέλεγχοι νωρίτερα, όσο ο υπολογιστής είναι ελεύθερος` : '',
+        w.comes ? `+ ~${num(w.comes)} που έρχεται η σειρά τους στο μεταξύ` : ''].filter(Boolean).join(' · '))) : null,
+      w.next && w.state !== 'paused' && !w.never ? h('div', { class: 'nb-meta nb-next' }, `Μετά: ${clock(w.next.at)} ξεκινούν ~${num(w.next.n)} ακόμα ξαναέλεγχοι — μπαίνουν μόνοι τους.`) : null,
       w.left && w.keepsUp === false && w.state !== 'paused' ? h('div', { class: 'nb-note warn' }, w.never ? `Έρχονται ~${num(w.arrivePerHour)}/ώρα για ξαναέλεγχο και ψάχνει ~${num(w.perHour)}/ώρα: δεν προλαβαίνει. Ένας ακόμα υπολογιστής ή «Ενίσχυση» στην κάρτα του υπολογιστή βοηθούν.` : `Παίρνει πάνω από μία μέρα: έρχονται και ~${num(w.arrivePerHour)}/ώρα για ξαναέλεγχο όσο ψάχνει (~${num(w.perHour)}/ώρα).`) : null,
       nowList(rows, w.state === 'paused' ? 'Σε παύση — κανένα προϊόν δεν ψάχνεται.' : w.groups ? 'Ξεκινά η επόμενη ομάδα…' : 'Κανένα προϊόν δεν ψάχνεται αυτή τη στιγμή.'),
-      spark(w.hist || [], w.perHour));
+      spark(w.hist || [], w.perHour),
+      aheadChart(w.days || []),
+      w.total ? h('div', { class: 'nb-meta nb-cat' }, `Όλος ο κατάλογος (${num(w.total)}): ${num(w.complete)} με όλα όσα ψάχνει · ${num(w.needing)} λείπει κάτι — ξαναψάχνονται σε κύκλους, όσο υπάρχει πιθανότητα να βρεθεί κάτι νέο` + (w.beyond ? ` (${num(w.beyond)} μετά τις 14 μέρες)` : '') + '.') : null,
+      speedBox(w.speed));
   }
   function pcCard(d) {
     const rows = d.pcs.map((p) => {

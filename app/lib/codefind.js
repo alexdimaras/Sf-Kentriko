@@ -234,6 +234,68 @@ function pullable(prev, now) {
   if (prev.status === 'not_found' || prev.status === 'no_results') return age >= PULL_EMPTY_MS * Math.pow(2, Math.min(3, dry));
   return false;
 }
+/** When a product BECOMES pullable (the same rule as pullable(), as a time): Infinity when it never is. */
+function pullAt(prev) {
+  if (!prev || !prev.status || FAILED.has(prev.status)) return Infinity;
+  const at = new Date(prev.at || 0).getTime();
+  const dry = Math.min(4, Number(prev.dry) || 0);
+  if (prev.status === 'partial' || prev.status === 'family_only') return at + PULL_PARTIAL_MS * Math.pow(2, dry);
+  if (prev.status === 'not_found' || prev.status === 'no_results') return at + PULL_EMPTY_MS * Math.pow(2, Math.min(3, dry));
+  return Infinity;
+}
+/**
+ * (10/12 «δεν δείχνει όλα τα υπόλοιπα — όσο περνάει η ώρα δείχνει κι άλλα· λέει τελειώνει 11:40 αλλά δεν ξέρω πόσα είναι
+ * πραγματικά») The WHOLE work the computers do while they work on — what feedWebResearch gives them, by the same rules as
+ * candidates(), in one scan: what is due now (and the results of older rules) · whenever a runner is free, the re-checks
+ * of the next 48 hours · and the products it may take early (pullable; setting webResearchPull). The old count was the
+ * first part only: the computer went on with the other two and the number «found» more as the hours passed.
+ * + WHEN each other product enters that work (its re-check comes within 48 h, or it may be taken early), next 14 days,
+ * and how many products have nothing missing / something missing in all.
+ * → { pool, due, ahead, early, later, entries: [ms], byDay: [n × 14 local days from today], complete, needing, never, total }
+ */
+const AHEAD_MS = 48 * 36e5, ENTRY_DAYS = 14;
+function workPool(o) {
+  const opt = o || {};
+  const now = opt.now || Date.now();
+  let pullOn = true;
+  try { pullOn = require('./settings').all().webResearchPull !== false; } catch (_) { /* default */ }
+  const catalog = require('./catalog');
+  const L = catalog.links();
+  const d = data();
+  const mk = require('./market').results();
+  const lim = limits();
+  const out = { at: now, pool: 0, due: 0, ahead: 0, early: 0, later: 0, entries: [], byDay: new Array(ENTRY_DAYS).fill(0), complete: 0, needing: 0, never: 0, total: 0, pullOn };
+  const day0 = new Date(now); day0.setHours(0, 0, 0, 0);
+  const dayOf = (t) => Math.floor((t - day0.getTime()) / 864e5);
+  for (const site of catalog.SITES) {
+    for (const p of catalog.load(site).products) {
+      if (p.type === 'variation' || p.status === 'draft' || p.status === 'private') continue;
+      if (site === 'st' && L.stToSf.has(p.id)) continue;
+      out.total++;
+      const k = site + ':' + p.id;
+      const needs = needsOf(p, mk[k] || { stats: null }, lim);
+      const prev = d.products[k];
+      const left = !needs.length ? needs : prev && prev.status ? openNeeds(needs, prev.hits, prev) : needs;
+      if (!left.length) { out.complete++; continue; }
+      out.needing++;
+      if (!prev || !prev.status) out.never++;
+      const due = dueAt(prev);
+      const at = new Date((prev && prev.at) || 0).getTime();
+      const old = oldRules(prev);
+      if (due <= now || (old && now - at > 864e5)) { out.due++; out.pool++; continue; }
+      if (due <= now + AHEAD_MS) { out.ahead++; out.pool++; continue; }
+      if (pullOn && pullable(prev, now)) { out.early++; out.pool++; continue; }
+      out.later++;
+      const enter = Math.min(due - AHEAD_MS, pullOn ? pullAt(prev) : Infinity, old ? at + 864e5 : Infinity);
+      if (enter <= now + ENTRY_DAYS * 864e5) {
+        out.entries.push(Math.max(now + 1, enter));
+        const di = dayOf(Math.max(now, enter));
+        if (di >= 0 && di < ENTRY_DAYS) out.byDay[di]++;
+      }
+    }
+  }
+  return out;
+}
 function candidates(limit, opts) {
   const ahead = Math.max(0, Number((opts || {}).ahead) || 0); // (1/12) idle computer: what is due in the next hours, now
   const pull = !!(opts || {}).pull;
@@ -1441,29 +1503,25 @@ function stateOf(keys) {
   return out;
 }
 /**
- * (30/11) What is left, honestly: due NOW (all of them — not the first 2.000), never researched, coming in the next
- * 24 hours (their time has not come: a retry after a failure, a fresh look at a price…) and the first of them.
+ * (30/11) What is left, honestly — (10/12) ALL the work of the computers (workPool: due now + the re-checks of the next 48
+ * hours + what a free computer takes early), WHEN each other product enters it (14 days), and what really finished in the
+ * last 1 / 3 hours (the pace) + the products of each of the last 12 hours (the little chart of the Κέντρο εργασιών).
+ * dueNow = only what is due now (as before); soon24h / nextAt = what enters the work in the next 24 hours, and when first.
  */
 function backlog() {
-  const due = candidates();
-  const d = data();
   const now = Date.now();
-  let soon = 0, nextAt = null;
-  // (9/12 «ένα ρεαλιστικό νούμερο — να ξέρω πόσο μένει περίπου») WHEN each of the next 24 hours comes (lib/eta.js: what
-  //  comes while the waiting ones are searched counts too) · what really finished in the last 1 / 3 hours (the pace) ·
-  //  the products of each of the last 12 hours (the little chart of the Κέντρο εργασιών)
-  const arrivals = [], hist = new Array(12).fill(0);
+  const P = workPool({ now });
+  const d = data();
+  const hist = new Array(12).fill(0);
   let done1h = 0, done3h = 0;
   for (const e of Object.values(d.products)) {
-    if (e.runAt) {
-      const ago = now - new Date(e.runAt).getTime();
-      if (ago >= 0 && ago < 12 * 36e5) { hist[11 - Math.floor(ago / 36e5)]++; if (ago < 36e5) done1h++; if (ago < 3 * 36e5) done3h++; }
-    }
-    if (!((e.needsLeft || []).length || FAILED.has(e.status))) continue;
-    const t = dueAt(e);
-    if (t > now && t <= now + 864e5) { soon++; arrivals.push(t); if (!nextAt || t < nextAt) nextAt = t; }
+    if (!e.runAt) continue;
+    const ago = now - new Date(e.runAt).getTime();
+    if (ago >= 0 && ago < 12 * 36e5) { hist[11 - Math.floor(ago / 36e5)]++; if (ago < 36e5) done1h++; if (ago < 3 * 36e5) done3h++; }
   }
-  return { dueNow: due.length, never: due.filter((x) => !d.products[x.k]).length, sf: due.filter((x) => x.k.startsWith('sf:')).length, st: due.filter((x) => x.k.startsWith('st:')).length, soon24h: soon, nextAt, arrivals, done1h, done3h, hist };
+  const soon = P.entries.filter((t) => t <= now + 864e5);
+  return { dueNow: P.due, pool: P.pool, ahead: P.ahead, early: P.early, later: P.later, never: P.never, needing: P.needing, complete: P.complete, total: P.total, pullOn: P.pullOn,
+    byDay: P.byDay, entries: P.entries, soon24h: soon.length, nextAt: P.entries.length ? P.entries.reduce((a, b) => (b < a ? b : a), Infinity) : null, done1h, done3h, hist };
 }
 /**
  * (30/11 «να δούμε αν κάνει σωστά αναζητήσεις ή αν σπαταλάει χρόνο») The researches of the last `hours`: searches per
@@ -1561,4 +1619,4 @@ function understanding(o) {
   undMemo = { at: Date.now(), v: out };
   return out;
 }
-module.exports = { sameCodeOf, understanding, pullable, dryFactor, shopSet, listingUrl, learnHosts, hostAdvice, HOSTS_KEY, backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };
+module.exports = { sameCodeOf, understanding, pullable, pullAt, workPool, dryFactor, shopSet, listingUrl, learnHosts, hostAdvice, HOSTS_KEY, backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };

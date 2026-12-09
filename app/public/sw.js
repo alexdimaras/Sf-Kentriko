@@ -3,7 +3,7 @@
    scripts come from here first; a fresh copy is fetched behind and used at the next opening. Nothing of the shop's
    data ever passes through here: every /api/ request goes straight to the program. */
 'use strict';
-const SHELL = 'sfk-shell-v13';
+const SHELL = 'sfk-shell-v14';
 const FILES = ['/', '/app.css', '/icon.svg', '/manifest.webmanifest',
   '/js/conn.js', '/js/core.js', '/js/acts.js', '/js/panels.js', '/js/v-today.js', '/js/v-products.js', '/js/v-checks.js', '/js/v-new.js', '/js/v-suppliers.js', '/js/v-market.js', '/js/v-learn.js', '/js/v-live.js', '/js/v-flow.js', '/js/v-fixes.js', '/js/v-settings.js', '/js/v-health.js', '/js/v-ai.js', '/js/v-aipage.js', '/js/v-work.js', '/js/v-sites.js', '/js/v-extai.js', '/js/pulse.js', '/js/nowboard.js', '/js/boot.js'];
 const fresh = (c) => Promise.all(FILES.map((f) => fetch(f, { cache: 'no-store', credentials: 'same-origin' }).then((r) => (r.ok ? c.put(f, r) : null)).catch(() => null)));

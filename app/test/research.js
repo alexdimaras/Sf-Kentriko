@@ -342,7 +342,18 @@ function page(o) {
     ok(/l\.state === 'working' && l\.short \? l\.short/.test(PJ), 'η οθόνη δείχνει αυτό το κείμενο στη γραμμή');
     // the counts of the server: when the next ones come, what finished in the last hours (the pace and the little chart)
     const bl = cf.backlog();
-    ok(Array.isArray(bl.arrivals) && Array.isArray(bl.hist) && bl.hist.length === 12 && typeof bl.done1h === 'number' && bl.done3h >= bl.done1h && bl.hist.reduce((a, b) => a + b, 0) >= bl.done3h, 'ο server μετρά: πότε έρχονται οι επόμενοι, ό,τι τελείωσε την τελευταία ώρα / 3 ώρες, ανά ώρα για 12 ώρες', JSON.stringify({ n: bl.arrivals.length, done1h: bl.done1h, hist: bl.hist }));
+    ok(Array.isArray(bl.entries) && Array.isArray(bl.hist) && bl.hist.length === 12 && typeof bl.done1h === 'number' && bl.done3h >= bl.done1h && bl.hist.reduce((a, b) => a + b, 0) >= bl.done3h, 'ο server μετρά: πότε έρχονται οι επόμενοι, ό,τι τελείωσε την τελευταία ώρα / 3 ώρες, ανά ώρα για 12 ώρες', JSON.stringify({ n: bl.entries.length, done1h: bl.done1h, hist: bl.hist }));
+    // (10/12) «δεν δείχνει όλα τα υπολοιπόμενα — όσο περνά η ώρα βρίσκει κι άλλα»: μένουν = ΟΛΗ η δουλειά που θα κάνει ο υπολογιστής
+    const wp = cf.workPool();
+    ok(wp.pool === wp.due + wp.ahead + wp.early && wp.pool === cf.candidates(0, { ahead: 48 * 36e5, pull: true }).length && bl.pool === wp.pool && bl.byDay.length === 14 && wp.complete + wp.needing <= wp.total, 'μένουν = ό,τι ήρθε η ώρα του + ξαναέλεγχοι των 48 ωρών + νωρίτερα όσο ο υπολογιστής είναι ελεύθερος — ακριβώς ό,τι θα του δώσει ο server', JSON.stringify({ pool: wp.pool, due: wp.due, ahead: wp.ahead, early: wp.early }));
+    ok(wp.entries.every((t) => t > wp.at && t <= wp.at + 14 * 864e5 + 1) && wp.byDay.reduce((a, b) => a + b, 0) === wp.entries.length, 'οι επόμενοι: πότε μπαίνει ο καθένας (14 μέρες), ανά μέρα', JSON.stringify(wp.byDay));
+    const ot = Date.now() - 3 * 864e5 - 1000;
+    ok(cf.pullAt({ status: 'partial', at: new Date(ot).toISOString(), dry: 0 }) <= Date.now() && cf.pullAt({ status: 'search_failed', at: new Date(ot).toISOString() }) === Infinity && cf.pullAt({ status: 'found', at: new Date(ot).toISOString() }) === Infinity, 'πότε ένα προϊόν γίνεται «νωρίτερος ξαναέλεγχος» (μόνο όσα έχουν κενά, ποτέ όσα απέτυχαν)');
+    const wave = Array.from({ length: 3000 }, (_, i) => t0 + 30 * 36e5 + i * 1000); // a big wave tomorrow
+    const fw = E.forecast({ now: t0, left: 3857, perHour: 410, arrivals: wave, horizonH: 14 * 24, parts: { due: 2800, early: 1057 } });
+    ok(fw.approx === 3850 && fw.parts && fw.parts.onTime + fw.parts.early === fw.approx && fw.next && fw.next.at >= t0 + 30 * 36e5 && fw.next.n === 3000 && /ξαναέλεγχοι νωρίτερα/.test(fw.text) && /Μετά ψάχνει μόνο ό,τι έρχεται η σειρά του/.test(fw.text), 'τα μέρη αθροίζουν στο σύνολο (3.750 + 100 = ~3.850) · λέει πότε έρχονται οι επόμενοι και πόσοι (το «κύμα» της επόμενης μέρας)', JSON.stringify({ approx: fw.approx, parts: fw.parts, next: fw.next, text: fw.text }));
+    const fw2 = E.forecast({ now: t0, left: 3857, perHour: 410, arrivals: [t0 + 5 * 36e5], horizonH: 14 * 24 });
+    ok(fw2.comes === 1 && fw2.approx >= 3850, 'ό,τι μπαίνει πριν τελειώσει μετράει στα «μένουν»', JSON.stringify(fw2));
     // «Τώρα, ζωντανά»: the real moves of the computers in plain words
     const N = require(APP + '/lib/nowview');
     ok(N.stepOf({ k: 'q', t: 'knife.gr: spyderco manbug' }) === 'ψάχνει «spyderco manbug» μέσα στο knife.gr' && N.stepOf({ k: 'open', u: 'https://www.knife.gr/p/1' }) === 'ανοίγει knife.gr' && N.stepOf({ k: 'page', u: 'https://b.gr/x', o: 'same' }) === 'b.gr: βρήκε το ίδιο προϊόν' && /αποτελέσματα · ανοίγει 3 σελίδες/.test(N.stepOf({ k: 'r', n: 8, o: 3 })), 'κάθε κίνηση της έρευνας σε απλές λέξεις (αναζήτηση, σελίδα, αποτέλεσμα, AI)');
@@ -359,6 +370,13 @@ function page(o) {
     const nvP = N.build({ now: T0, pulse: P2.build({ paused: { on: true, at: 'x', by: 'admin' }, live: [], program: [], workers: [{ name: 'PC-1', online: true, active: false }], aiOn: false, left: {} }), web: {}, market: {}, jobs: [], workers: [{ name: 'PC-1', online: true, active: false }], loads: new Map() });
     ok(nvP.paused && /Σε παύση/.test(nvP.head) && nvP.pcs[0].state === 'paused' && nvP.web.state === 'paused', 'σε παύση: ο πίνακας το λέει παντού');
     const IX = fs.readFileSync(APP + '/public/index.html', 'utf8'), SW = fs.readFileSync(APP + '/public/sw.js', 'utf8'), VW2 = fs.readFileSync(APP + '/public/js/v-work.js', 'utf8'), NB = fs.readFileSync(APP + '/public/js/nowboard.js', 'utf8');
+    // (10/12) «Γιατί να είναι μέχρι το 12, γιατί να είναι τόσο αργές»: από τις πραγματικές μετρήσεις
+    const eff = { n: 80, secondsPerProduct: { total: 52, search: 31, shops: 6, pages: 13, ai: 2 }, searchesPerProduct: 6.9, pagesPerProduct: 23, engines: { bing: { ok: 520, failed: 20 }, ddg: { ok: 10, blocked: 80 }, yahoo: { ok: 0, failed: 60 } } };
+    const sp = N.speedOf(eff, [{ name: 'PC-1', busy: 6, slots: 6, perf: { label: 'Κανονική', max: 12, slots: 6, waitShare: 70 } }]);
+    ok(sp && sp.limit === 'engines' && sp.max === 12 && sp.allowed === 6 && sp.lines.some((l) => /Εργάτες: έως 12/.test(l) && /ένας ανά πυρήνα/.test(l)) && sp.lines.some((l) => /περισσότεροι εργάτες δεν θα την έκαναν πιο γρήγορη/.test(l)) && sp.engines.find((e) => e.id === 'bing').state === 'ok' && sp.engines.find((e) => e.id === 'ddg').state === 'blocked' && sp.engines.find((e) => e.id === 'yahoo').state === 'failing' && sp.waitPct === 70, 'το «12» = ένας εργάτης ανά πυρήνα · το ταβάνι είναι ο ρυθμός των μηχανών αναζήτησης (οι εργάτες περιμένουν 70%) — με αριθμούς', JSON.stringify(sp));
+    ok(N.speedOf(null, []) === null, 'χωρίς μετρήσεις: τίποτα (όχι ψεύτικα νούμερα)');
+    ok(/function aheadChart/.test(NB) && /function speedBox/.test(NB) && /Γιατί δεν πάει πιο γρήγορα;/.test(NB) && /Τι μπαίνει στη δουλειά τις επόμενες 14 μέρες/.test(NB) && /nb-next/.test(NB) && /Όλος ο κατάλογος/.test(NB), 'η κάρτα internet: μέρη, επόμενο κύμα, 14 μέρες, όλος ο κατάλογος, «Γιατί δεν πάει πιο γρήγορα;»');
+    ok(/sfk-shell-v14/.test(SW), 'νέα έκδοση οθόνης (το κινητό παίρνει τα νέα αρχεία)');
     ok(/js\/nowboard\.js/.test(IX) && /'\/js\/nowboard\.js'/.test(SW) && /App\.nowBoard\(nbBox\)/.test(VW2) && /App\.nowBoard\(x, \{ compact: true \}\)/.test(PJ) && /\/api\/now/.test(NB), 'ο πίνακας «Τώρα, ζωντανά» στο Κέντρο εργασιών και στο pop-up της γραμμής (ένα αρχείο)');
   }
 

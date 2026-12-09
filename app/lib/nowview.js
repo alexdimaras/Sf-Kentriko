@@ -29,6 +29,60 @@ function stepOf(a) {
   return '';
 }
 
+const ENGINE = { bing: 'Bing', ddg: 'DuckDuckGo', yahoo: 'Yahoo', searxng: 'SearXNG', brave: 'Brave', google: 'Google', skroutz: 'Skroutz', bestprice: 'BestPrice', serper: 'Google (κλειδί)', bingapi: 'Bing (κλειδί)' };
+const PART = { search: 'αναζητήσεις στις μηχανές', pages: 'άνοιγμα σελίδων καταστημάτων', shops: 'αναζήτηση μέσα στα καταστήματα', ai: 'ερωτήσεις στο AI' };
+/**
+ * (10/12 «γιατί να είναι μέχρι το 12, γιατί να είναι τόσο αργές») WHAT holds the internet research back, from what was
+ * measured on the computers — never a guess: where the seconds of one product go (last 24 h, codefind.efficiency), how
+ * often the runners wait for their turn at the search engines (perf.govern, waitShare), which engines answer (24 h + now),
+ * and why this many runners (one per core / memory; the profile of now). → null when nothing was measured yet.
+ * eff: codefind.efficiency(24) · loads: [load] of the computers that report now
+ */
+function speedOf(eff, loads) {
+  const E = eff || {};
+  const S = E.secondsPerProduct || null;
+  const L = (loads || []).filter(Boolean);
+  if (!(S && S.total > 0) && !L.length) return null;
+  const parts = S && S.total > 0 ? Object.keys(PART).map((k) => ({ k, label: PART[k], sec: Math.round(Number(S[k]) || 0), pct: Math.round((100 * (Number(S[k]) || 0)) / S.total) })).filter((x) => x.pct > 0).sort((a, b) => b.pct - a.pct) : [];
+  const ws = L.map((l) => l.perf && l.perf.waitShare).filter((x) => x != null);
+  const waitPct = ws.length ? Math.round(ws.reduce((a, b) => a + b, 0) / ws.length) : null;
+  const max = L.reduce((a, l) => a + ((l.perf && l.perf.max) || l.slots || 0), 0);
+  const allowed = L.reduce((a, l) => a + ((l.perf && l.perf.slots) || l.slots || 0), 0);
+  const busy = L.reduce((a, l) => a + (l.busy || 0), 0);
+  const searchesPerHour = L.reduce((a, l) => a + ((l.perHour && l.perHour.searches) || 0), 0);
+  const pausedNow = new Set(L.flatMap((l) => Object.entries(l.engines || {}).filter(([, v]) => v === 'paused').map(([k]) => k)));
+  // the engines of the last 24 hours: who answered, who refused (a page of cookies, «too many»), who failed
+  const eng = Object.entries(E.engines || {}).filter(([id]) => id !== 'shop' && id !== 'catalog').map(([id, v]) => {
+    const all = (v.ok || 0) + (v.failed || 0) + (v.blocked || 0);
+    const okShare = all ? (v.ok || 0) / all : 0;
+    const state = pausedNow.has(id) ? 'paused' : !all ? 'idle' : okShare >= 0.7 ? 'ok' : okShare >= 0.2 ? 'partly' : (v.blocked || 0) >= (v.failed || 0) ? 'blocked' : 'failing';
+    return { id, label: ENGINE[id] || id, ok: v.ok || 0, all, state };
+  }).filter((x) => x.all || x.state === 'paused');
+  const okAll = eng.reduce((a, x) => a + x.ok, 0);
+  for (const x of eng) x.share = okAll ? Math.round((100 * x.ok) / okAll) : 0;
+  eng.sort((a, b) => b.ok - a.ok);
+  const working = eng.filter((x) => x.state === 'ok' || x.state === 'partly');
+  const top = parts[0] || null;
+  const limit = waitPct != null && waitPct >= 50 ? 'engines' : top && top.k === 'pages' && top.pct >= 45 ? 'pages' : top && top.k === 'ai' && top.pct >= 30 ? 'ai' : top && top.k === 'search' ? 'engines' : top ? top.k : 'unknown';
+  const lines = [];
+  if (limit === 'engines') {
+    lines.push(`Το όριο είναι οι μηχανές αναζήτησης: από τον ίδιο υπολογιστή δέχονται μία αναζήτηση κάθε 1–8″ η καθεμία — πιο γρήγορα μπλοκάρουν.${working.length ? ` Τώρα απαντούν ${working.map((x) => x.label).join(', ')}.` : ''}`);
+    lines.push(waitPct != null ? `Οι εργάτες περιμένουν τη σειρά τους το ${waitPct}% του χρόνου: περισσότεροι εργάτες δεν θα την έκαναν πιο γρήγορη — θα περίμεναν κι αυτοί.` : 'Οι εργάτες περιμένουν κυρίως τη σειρά τους στις μηχανές: περισσότεροι εργάτες δεν θα βοηθούσαν.');
+  } else if (limit === 'pages') lines.push(`Τον περισσότερο χρόνο τον παίρνει το άνοιγμα σελίδων καταστημάτων (~${nf(Math.round(E.pagesPerProduct || 0))} ανά προϊόν): κάθε κατάστημα διαβάζεται ευγενικά, λίγες σελίδες τη φορά.`);
+  else if (limit === 'ai') lines.push('Τον περισσότερο χρόνο τον παίρνει το AI: ένα μοντέλο στον υπολογιστή απαντά μία ερώτηση τη φορά (μόνο σε ελεύθερο PC ή τη νύχτα).');
+  else if (limit === 'shops') lines.push('Τον περισσότερο χρόνο τον παίρνει η αναζήτηση μέσα στα ίδια τα καταστήματα της μάρκας.');
+  // why this many runners (the «12»): one per core with the memory it has; how many the profile of now allows
+  // (the profile of the computer — «Κανονική» = half of them while someone works on it, so that the PC does not drag)
+  const prof = L.length === 1 ? L[0].perf || null : null;
+  const PROF = { 'Ήπια': 'το πολύ 2', 'Κανονική': 'οι μισοί, έως 6, για να μη σέρνεται το PC όσο δουλεύεις', 'Ενίσχυση': 'όλοι' };
+  if (max) lines.push(`Εργάτες: έως ${nf(max)}${L.length > 1 ? ` σε ${L.length} υπολογιστές` : ''} — ένας ανά πυρήνα του επεξεργαστή, όσο φτάνει η μνήμη${allowed && allowed < max ? `· τώρα επιτρέπονται ${nf(allowed)}${prof && prof.label ? ` («${prof.label}»: ${prof.reason ? cut(prof.reason, 90) : PROF[prof.label] || ''})` : ''}` : ''}${busy ? `· δουλεύουν ${nf(busy)}` : ''}.${allowed && allowed < max && prof && prof.label === 'Κανονική' ? ' Όλοι μαζί δουλεύουν τη νύχτα ή όταν το PC είναι αδρανές («Πότε στο φουλ» στην κάρτα του υπολογιστή).' : ''}`);
+  return {
+    limit, waitPct, max, allowed, busy, searchesPerHour,
+    perProduct: S && S.total > 0 ? { sec: Math.round(S.total), searches: Math.round((E.searchesPerProduct || 0) * 10) / 10, pages: Math.round(E.pagesPerProduct || 0), n: S.n || 0 } : null,
+    parts, engines: eng.slice(0, 6), lines,
+  };
+}
+
 /**
  * in: { now, pulse: lib/pulse build(), web: research/left web (+ understanding: today, phase…), market: research/left market,
  *       jobs: coord.snapshot().live, workers: [{ name, online, active, mode }], loads: Map/obj name → load,
@@ -53,6 +107,13 @@ function build(o) {
   }).sort((a, b) => (b.person - a.person) || (b.at - a.at)).slice(0, 5);
   const L = lane('web');
   const today = Number(w.today) || 0;
+  // (10/12) of the work now: whose time has come / re-checks a free computer takes early · the next 14 days, day by day
+  // (today = the work now + what enters later today) · beyond them · the whole catalog
+  const early = Math.min(fc.left, (Number(w.ahead) || 0) + (Number(w.early) || 0));
+  const byDay = (w.byDay || []).slice(0, 14);
+  const d0 = new Date(now); d0.setHours(0, 0, 0, 0);
+  const days = byDay.map((n, i) => ({ at: new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + i).getTime(), n: i === 0 ? fc.left + n : n }));
+  const inDays = byDay.reduce((a, b) => a + b, 0);
   const web = {
     state: L.state, word: L.word, text: L.text,
     left: fc.approx, comes: fc.comes ? eta.about(fc.comes) : 0, waitingNow: eta.about(fc.left),
@@ -61,6 +122,11 @@ function build(o) {
     today, share: today + fc.total ? Math.round((100 * today) / (today + fc.total)) : 100,
     hist: (w.hist || []).slice(-12), groups: webJobs.length, now: webNow,
     complete: w.complete || 0, total: w.total || 0, pct: w.pct || 0, phase: w.phase || '',
+    onTime: fc.parts ? fc.parts.onTime : eta.about(Math.max(0, fc.left - early)), early: fc.parts ? fc.parts.early : eta.about(early), pullOn: w.pullOn !== false,
+    next: fc.next ? { at: fc.next.at, n: eta.about(fc.next.n) } : null,
+    days: days.some((x) => x.n > 0) ? days : [], beyond: Math.max(0, (Number(w.later) || 0) - inDays),
+    needing: w.needing || Math.max(0, (w.total || 0) - (w.complete || 0)),
+    speed: speedOf(w.eff, (o.workers || []).map((x) => { const l = (o.loads instanceof Map ? o.loads.get(x.name) : (o.loads || {})[x.name]) || null; return l && now - (l.at || 0) < 20000 && x.online ? l : null; })),
   };
 
   // ---- price research (competitor catalogs) ----
@@ -109,4 +175,4 @@ function build(o) {
   return { at: now, paused, closing: !!((o.pulse || {}).paused || {}).closing, head, pc: { state: pc.state, text: pc.text }, pcs, web, market, ai };
 }
 
-module.exports = { build, stepOf, PAGE };
+module.exports = { build, stepOf, speedOf, PAGE, ENGINE };

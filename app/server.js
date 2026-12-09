@@ -1015,7 +1015,7 @@ const routes = {
       const able = ws.filter((w) => w.online && w.caps && (w.caps.types || []).includes('codes.web') && workerActive(w));
       out.web.why = pause.on() ? pause.TEXT : settings.all().webResearchAuto === false ? 'Η αυτόματη έρευνα internet είναι κλειστή (Ρυθμίσεις).' : !able.length ? (ws.some((w) => w.online) ? 'Ο υπολογιστής είναι ανοιχτός αλλά σταματημένος ή σε μπαταρία (κάρτα υπολογιστή → «Πάντα»).' : 'Κανένας υπολογιστής ανοιχτός: η έρευνα internet γίνεται στον υπολογιστή.') : '';
       // (9/12) what is left, realistically, and when it ends (lib/eta.js) — said plainly when the computers do not search now
-      out.web.fc = require('./lib/eta').forecast({ left: out.web.waiting, arrivals: ((researchMemo.v || {}).backlog || {}).arrivals || [], perHour: out.web.perHour, running: !out.web.why, paused: pause.on(), why: out.web.why.replace(/[.:].*$/, '') });
+      out.web.fc = webForecast(out.web, { running: !out.web.why, paused: pause.on(), why: out.web.why.replace(/[.:].*$/, '') });
     }
     try {
       const meta = store.read('market-meta', {}) || {};
@@ -1352,6 +1352,16 @@ function cleanLoad(l) {
 function storeName() { return (() => { const c = cloudsave.status(); return !c.enabled ? 'στον φάκελο του διακομιστή' : c.where === 'βάση δεδομένων' ? 'στη βάση δεδομένων (και αντίγραφο στο GitHub κάθε μέρα)' : 'στο ιδιωτικό αποθετήριο GitHub'; })(); }
 let researchMemo = { at: 0, v: null };
 /** The research on the internet as a whole: how many products are left, how fast the computers go, how long it takes. */
+/**
+ * (10/12) The forecast of the internet research from a view of researchView (+ o: running / paused / why): the work now,
+ * WHEN each other product enters it (14 days, kept in the memo — never sent to a screen: thousands of times), its parts.
+ */
+function webForecast(w, o) {
+  const bl = ((researchMemo.v || {}).backlog) || {};
+  const entries = bl.entries || null;
+  return require('./lib/eta').forecast(Object.assign({ left: w.waiting, arrivals: entries || bl.arrivals || [], horizonH: entries ? 14 * 24 : 24, perHour: w.perHour,
+    parts: { due: w.dueNow || 0, early: (w.ahead || 0) + (w.early || 0) } }, o || {}));
+}
 function researchView(loads, live) {
   if (Date.now() - researchMemo.at > 30000 || !researchMemo.v) { try { const cf0 = require('./lib/codefind'); researchMemo = { at: Date.now(), v: Object.assign(cf0.status(), { backlog: cf0.backlog(), eff: cf0.efficiency(24) }) }; } catch (_) { researchMemo = { at: Date.now(), v: { looked: 0, withCode: 0, waiting: 0 } }; } }
   const st = researchMemo.v;
@@ -1362,7 +1372,10 @@ function researchView(loads, live) {
   let inFlight = 0, inJobs = 0;
   for (const j of live || []) { const n = ((j.payload && j.payload.items) || []).length; inJobs++; inFlight += Math.max(0, n - (j.status === 'queued' ? 0 : Number((j.progress || {}).done) || 0)); }
   const dueNow = Math.max(0, bl.dueNow - (live ? inFlight : 0));
-  const left = dueNow + inFlight;
+  // (10/12 «δεν δείχνει όλα τα υπόλοιπα — όσο περνάει η ώρα δείχνει κι άλλα») ALL the work the computers go through while
+  //  they work (codefind.workPool: due + re-checks of the next 48 h + what a free computer takes early — the products in
+  //  the queue are among them until their result comes); the old count was the first part only
+  const left = bl.pool != null ? Math.max(bl.pool, inFlight) : dueNow + inFlight;
   const byEngine = {}; for (const l of loads) for (const [k, v] of Object.entries(l.perHour.byEngine || {})) byEngine[k] = (byEngine[k] || 0) + v;
   const spanMin = loads.reduce((a, l) => Math.max(a, l.perHour.spanMin || 0), 0);
   const gpu = loads.map((l) => l.hw && l.hw.gpu).filter(Boolean)[0] || null;
@@ -1371,8 +1384,10 @@ function researchView(loads, live) {
   //  (lib/eta.js) — the caller says whether the computers work now (`fc` is made there, it knows why not)
   const eta = require('./lib/eta');
   const pace = eta.pace({ live: perHour, done1h: bl.done1h, done3h: bl.done3h });
-  const fc = eta.forecast({ left, arrivals: bl.arrivals || [], perHour: pace });
+  const view = { waiting: left, dueNow: bl.dueNow || 0, ahead: bl.ahead || 0, early: bl.early || 0, perHour: pace };
+  const fc = webForecast(view);
   return { looked: st.looked || 0, found: st.withCode || 0, waiting: left, dueNow, inFlight, inJobs, soon24h: bl.soon24h || 0, nextAt: bl.nextAt || null, never: bl.never || 0, perHour: pace, livePerHour: perHour,
+    ahead: bl.ahead || 0, early: bl.early || 0, later: bl.later || 0, needing: bl.needing || 0, complete: bl.complete || 0, total: bl.total || 0, byDay: bl.byDay || [], pullOn: bl.pullOn !== false,
     done1h: bl.done1h || 0, hist: bl.hist || [], fc,
     rateSettling: spanMin > 0 && spanMin < 10, spanMin, hoursLeft: fc.hours, endsAt: fc.endsAt,
     searchesPerHour: loads.reduce((a, l) => a + (l.perHour.searches || 0), 0), byEngine, gpu, eff: st.eff || null };

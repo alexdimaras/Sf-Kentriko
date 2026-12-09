@@ -1534,6 +1534,26 @@ h3.crit { color: var(--signal); }
 .nb-area-t { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
 .nb-area-t b { font-weight: 600; white-space: nowrap; }
 .nb-areas .nb-meter { height: 5px; margin: 3px 0 4px; }
+/* (10/12) what the work is made of, the next 14 days, the whole catalog, «Γιατί δεν πάει πιο γρήγορα;» */
+.nb-next { margin-top: 6px; color: var(--ink-2); }
+.nb-cat { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line-2); }
+.nb-speed { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line-2); }
+.nb-speed > summary { display: flex; justify-content: space-between; gap: 10px; cursor: pointer; list-style: none; font-size: 13px; font-weight: 600; color: var(--ink); padding: 2px 0; }
+.nb-speed > summary::-webkit-details-marker { display: none; }
+.nb-speed > summary > span::before { content: '▸'; display: inline-block; width: 1em; color: var(--ink-3); transition: transform .2s ease; }
+.nb-speed[open] > summary > span::before { transform: rotate(90deg); }
+.nb-speed > summary b { color: var(--ink-2); font-weight: 600; white-space: nowrap; }
+.nb-speed > summary:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; border-radius: 4px; }
+.nb-speed .nb-meta { margin-top: 6px; }
+.nb-speed-p { margin: 8px 0 0; font-size: 13px; color: var(--ink-2); line-height: 1.45; }
+.nb-engs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.nb-eng { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 12px; background: var(--surface-2); color: var(--ink-2); }
+.nb-eng i { font-style: normal; font-size: 11px; }
+.nb-eng em { font-style: normal; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.nb-eng.s-ok { background: var(--ok-soft); color: color-mix(in srgb, var(--ok) 80%, var(--ink)); }
+.nb-eng.s-partly, .nb-eng.s-paused { background: var(--amber-soft); color: color-mix(in srgb, var(--amber) 80%, var(--ink)); }
+.nb-eng.s-blocked, .nb-eng.s-failing { background: var(--signal-soft); color: color-mix(in srgb, var(--signal) 80%, var(--ink)); }
+@media (prefers-reduced-motion: reduce) { .nb-speed > summary > span::before { transition: none; } }
 .nb.compact .nb-head { display: none; }
 .nb.compact .nb-big b { font-size: 30px; }
 .nb.compact .nb-card { box-shadow: none; }
