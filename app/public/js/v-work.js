@@ -49,6 +49,20 @@
         undBox.appendChild(h('div', { class: 'faint', style: { fontSize: '13px', marginTop: '4px' } },
           `Σήμερα ερευνήθηκαν ${fmt.num(u.researchedToday)} · 7 ημέρες ${fmt.num(u.researched7d)} · ξανά στις επόμενες 24 ώρες: ${fmt.num(u.next24h)} · σε 7 ημέρες: ${fmt.num(u.next7d)}` +
           (u.pullable ? ` · ο ελεύθερος υπολογιστής παίρνει μπροστά ${fmt.num(u.pullable)} (κάτι λείπει, πέρασαν ≥3 μέρες)` : '')));
+        // (9/12 «τελείωσαν τα "δεν ερευνήθηκαν" — δεν ξέρω τι κάνει, ούτε αν το κάνει σωστά») what it does now, what
+        // today's rounds brought, what the half-done ones still miss
+        const t = u.today || {}, miss = u.missing || {};
+        const line = (label, txt) => h('div', { style: { fontSize: '13.5px', marginTop: '6px' } }, h('b', null, label + ' '), txt);
+        if (u.phase === 'again') undBox.appendChild(line('Τι κάνει τώρα:', 'όλα τα προϊόντα ερευνήθηκαν τουλάχιστον μία φορά. Ξαναψάχνει όσα είναι «μισά», «δεν βρέθηκαν» ή «απέτυχαν», για να βρει δεύτερο κατάστημα, EAN, τιμή ή φωτογραφίες. Όσα δεν φέρνουν τίποτα νέο ξαναψάχνονται όλο και πιο αραιά, ώστε ο χρόνος να πηγαίνει σε όσα μπορεί ακόμα να βρει.'));
+        else if (u.phase === 'first') undBox.appendChild(line('Τι κάνει τώρα:', `ερευνά πρώτη φορά όσα δεν ερευνήθηκαν ακόμα (${fmt.num(u.never)}), και ανάμεσα ξαναψάχνει όσα ήρθε η σειρά τους.`));
+        else undBox.appendChild(line('Τι κάνει τώρα:', 'τίποτα δεν λείπει: ξαναψάχνει μόνο όταν αλλάξει κάτι.'));
+        if (u.researchedToday) {
+          const parts = [[t.closed, `βρήκαν κάτι που έλειπε${t.completed ? ` (${fmt.num(t.completed)} έγιναν πλήρη)` : ''}`, 'ok'], [t.shops, 'βρήκαν νέο κατάστημα (θέλει κι άλλο για σίγουρο)', 'ok'], [t.same, 'ίδια με πριν — τίποτα νέο στο internet', ''], [t.failed, 'απέτυχαν (μηχανές/σελίδες) — ξανά σύντομα', 'crit'], [t.unmeasured, 'πριν την ενημέρωση (χωρίς μέτρηση)', '']].filter(([n]) => n);
+          undBox.appendChild(line(`Τι έφεραν οι σημερινές ${fmt.num(u.researchedToday)} έρευνες:`, parts.map(([n, l]) => `${fmt.num(n)} ${l}`).join(' · ') || '—'));
+        }
+        const NEED = [['ean', 'EAN'], ['price', 'τιμή από 2 καταστήματα'], ['images', 'φωτογραφίες'], ['sku', 'κωδικός'], ['brand', 'μάρκα']];
+        const need = NEED.filter(([k]) => miss[k]).map(([k, l]) => `${l} ${fmt.num(miss[k])}`);
+        if (need.length) undBox.appendChild(line('Τι λείπει σε όσα δεν είναι πλήρη (ένα προϊόν μπορεί να θέλει πολλά):', need.join(' · ') + (u.oneShop ? ` — ${fmt.num(u.oneShop)} τα έχει ΜΟΝΟ ένα κατάστημα στο internet (για «σίγουρο» θέλει δεύτερο)` : '') + (u.dry ? ` · ${fmt.num(u.dry)} ψάχτηκαν 2+ φορές χωρίς τίποτα νέο: ξανά αραιότερα` : '') + '.'));
       };
       drawUnd();
       const draw = async () => {

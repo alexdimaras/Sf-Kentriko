@@ -73,7 +73,9 @@ function build(o) {
     const today = Number(w.today) || 0;
     if (js.length || queued) {
       const tot = today + Math.max(0, inLine);
-      lane = { state: 'working', text: `σήμερα ${nf(today)} προϊόντα · τώρα ${js.length === 1 ? '1 ομάδα' : js.length + ' ομάδες'}${tt ? ` (${frac(d, tt)})` : ''}${queued ? ` · ${queued === 1 ? '1 ομάδα' : queued + ' ομάδες'} στη σειρά` : ''}`, done: today, total: tot || tt };
+      // (9/12) after the first pass: rounds again on what still misses something — said so, with what they brought
+      const head = w.phase === 'again' ? `ξαναψάχνει όσα έχουν κενά · σήμερα ${nf(today)}${w.newToday != null ? ` (${nf(w.newToday)} βρήκαν κάτι νέο)` : ''}` : `σήμερα ${nf(today)} προϊόντα`;
+      lane = { state: 'working', text: `${head} · τώρα ${js.length === 1 ? '1 ομάδα' : js.length + ' ομάδες'}${tt ? ` (${frac(d, tt)})` : ''}${queued ? ` · ${queued === 1 ? '1 ομάδα' : queued + ' ομάδες'} στη σειρά` : ''}`, done: today, total: tot || tt };
       busy.web = { done: d, total: tt, text: tt ? `Τρέχει ${frac(d, tt)}` : 'Τρέχει…' };
     } else if (w.waiting && w.why) lane = { state: 'waiting', text: w.why };
     else if (w.waiting) lane = { state: 'waiting', text: queued ? `${queued} ομάδες στη σειρά: ξεκινούν μόλις ελευθερωθεί εργάτης` : 'Μπαίνουν στη σειρά σε λίγο (κάθε λεπτό).' };

@@ -281,6 +281,42 @@ function page(o) {
   // nothing found → later and later
   const nf = { status: 'not_found', at: now, empties: 1 }, nf3 = { status: 'not_found', at: now, empties: 3 };
   ok(Math.round((cf.dueAt(nf) - Date.now()) / 864e5) === 7 && Math.round((cf.dueAt(nf3) - Date.now()) / 864e5) === 30, 'not found anywhere: again in 7 days, then 14, then 30');
+  section('(9/12) Γύροι ξανά: τι έφερε κάθε γύρος · όσοι δεν φέρνουν τίποτα, αραιότερα · τι φαίνεται');
+  {
+    const keep = store.read('web-codes');
+    W('web-codes', {}); store.forget('web-codes');
+    const T = (ms) => new Date(Date.now() + ms).toISOString();
+    const Dd = (days) => new Date(Date.now() - days * 864e5).toISOString();
+    const hitA = r.hits.find((h) => h.host === 'shop-a.gr');
+    const round = (hits, at) => ({ status: 'partial', hits, needsLeft: ['sku'], rv: cf.RESEARCH_VERSION, trace: { at, queries: [], pages: [] } });
+    const get = () => store.read('web-codes').products['sf:1'];
+    cf.save({ 'sf:1': round([hitA], T(1000)) });
+    let g = get();
+    ok(g.gain && g.gain.shops === 1 && g.dry === 0 && g.gain.left.includes('sku'), 'πρώτος γύρος: ένα νέο κατάστημα — ο κωδικός θέλει και δεύτερο', JSON.stringify([g.gain, g.dry]));
+    cf.save({ 'sf:1': round([hitA], T(2000)) });
+    g = get();
+    ok(g.gain.shops === 0 && !g.gain.closed.length && g.dry === 1 && cf.dueAt(g) - Date.now() <= 10 * 864e5 + 1000, 'ίδιο κατάστημα ξανά: τίποτα νέο → «άκαρπος» 1 (ακόμα 10 μέρες: ένας γύρος μπορεί να είναι τύχη)', JSON.stringify([g.gain, g.dry]));
+    cf.save({ 'sf:1': round([hitA], T(3000)) });
+    g = get();
+    ok(g.dry === 2 && cf.dueAt(g) - Date.now() > 19 * 864e5 && cf.dueAt(Object.assign({}, g, { dry: 5 })) - Date.now() <= 60 * 864e5 + 1000, 'δεύτερος άκαρπος γύρος → ξανά σε 20 μέρες (όχι 10)· το πολύ 60', String(Math.round((cf.dueAt(g) - Date.now()) / 864e5)));
+    ok(!cf.pullable(Object.assign({}, g, { at: Dd(7) })) && cf.pullable(Object.assign({}, g, { at: Dd(13) })) && cf.pullable({ status: 'partial', at: Dd(4), dry: 0 }), 'ο ελεύθερος υπολογιστής: μετά από 12 μέρες (όχι κάθε 3) — πρώτα ό,τι μπορεί ακόμα να αλλάξει');
+    ok(!cf.pullable({ status: 'not_found', at: Dd(8), dry: 1 }) && cf.pullable({ status: 'not_found', at: Dd(11), dry: 1 }), 'τίποτα στο internet + άκαρπος γύρος: 10 μέρες (όχι 5)');
+    cf.save({ 'sf:1': round(r.hits, T(4000)) });
+    g = get();
+    ok(g.dry === 0 && g.gain.shops >= 1 && g.gain.closed.includes('sku'), 'βρέθηκε δεύτερο κατάστημα: κλείνει ο κωδικός, το «άκαρπο» μηδενίζεται', JSON.stringify([g.gain, g.dry]));
+    cf.save({ 'sf:1': { status: 'search_failed', hits: [], rv: cf.RESEARCH_VERSION, trace: { at: T(5000), queries: [], pages: [] } } });
+    ok(get().dry === 0 && get().gain.closed.length === 0, 'γύρος που απέτυχε (μηχανές): δεν μετράει ως «άκαρπος»');
+    cf.save({ 'sf:1': round(r.hits, T(6000)) });
+    const u = cf.understanding({ fresh: true });
+    ok(u.researchedToday >= 1 && u.today.same + u.today.closed + u.today.shops + u.today.failed + u.today.unmeasured === u.researchedToday && u.missing && 'ean' in u.missing && ['first', 'again', 'done'].includes(u.phase), 'η κατανόηση λέει τι έφεραν οι σημερινοί γύροι, τι λείπει και τι κάνει τώρα', JSON.stringify([u.today, u.missing, u.phase]));
+    const P = require(APP + '/lib/pulse');
+    const lane = (w) => P.build({ live: [{ type: 'codes.web', running: true, done: 3, total: 10, status: 'running' }], program: [], workers: [{ name: 'PC', online: true, active: true, jobs: 1 }], aiOn: false, left: { web: w } }).lanes.find((x) => x.id === 'web');
+    ok(/ξαναψάχνει όσα έχουν κενά · σήμερα 2\.940 \(120 βρήκαν κάτι νέο\)/.test(lane({ today: 2940, phase: 'again', newToday: 120 }).text) && /^σήμερα 50 προϊόντα/.test(lane({ today: 50, phase: 'first' }).text), 'ο παλμός λέει τι κάνει: πρώτη έρευνα ή ξανά (και πόσα βρήκαν κάτι νέο)', lane({ today: 2940, phase: 'again', newToday: 120 }).text);
+    const VW = fs.readFileSync(APP + '/public/js/v-work.js', 'utf8');
+    ok(/Τι κάνει τώρα:/.test(VW) && /Τι έφεραν οι σημερινές/.test(VW) && /Τι λείπει σε όσα δεν είναι πλήρη/.test(VW), 'το Κέντρο εργασιών το γράφει κάτω από την μπάρα');
+    W('web-codes', keep); store.forget('web-codes');
+  }
+
   // a research result without availability (an older computer): never «in stock»
   W('market', {}); store.forget('market');
   // a shop of the internet that is not ours to trust yet: shown as «new shop», counted after a yes for the shop

@@ -963,7 +963,7 @@ const routes = {
       let ai = [];
       try { ai = require('./lib/aishift').coverage().areas; } catch (_) { ai = []; }
       let und = null; try { und = require('./lib/codefind').understanding(); } catch (_) { und = null; }
-      pulseLeft.v = { web: Object.assign({}, L.web || {}, und ? { today: und.researchedToday, complete: und.complete, total: und.total, pct: und.pct } : {}), market: L.market || {}, ai }; pulseLeft.at = Date.now();
+      pulseLeft.v = { web: Object.assign({}, L.web || {}, und ? { today: und.researchedToday, complete: und.complete, total: und.total, pct: und.pct, phase: und.phase, newToday: ((und.today || {}).closed || 0) + ((und.today || {}).shops || 0) } : {}), market: L.market || {}, ai }; pulseLeft.at = Date.now();
     }
     const ws = coordReady ? (await coord.workersView()).map((w) => { const l = workerLoad.get(w.id); const fresh = l && Date.now() - l.at < 20000; return { name: w.name, online: !!w.online, active: workerActive(w), jobs: live.filter((j) => j.worker === w.name && j.status !== 'queued' && j.type !== 'ai.call').length, aiBusy: !!(fresh && l.ai && l.ai.busy) }; }) : [];
     const sh = require('./lib/aishift');

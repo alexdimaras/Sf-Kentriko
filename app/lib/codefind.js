@@ -143,8 +143,17 @@ function dueAt(prev) {
   // the lighter research of the small cloud machine left something open: again in 2 days (a computer then does the whole plan)
   if (prev.light && prev.status === 'partial') return at + 2 * 864e5;
   if (prev.status === 'not_found' || prev.status === 'no_results' || prev.status === 'family_only') return at + [7, 14, 30][Math.min(2, Math.max(0, (prev.empties || 1) - 1))] * 864e5;
-  return at + 10 * 864e5; // something found, something still missing
+  // something found, something still missing: 10 days; (9/12) after 2+ rounds that brought nothing new (no new shop, no
+  // field closed — `dry`) 20, 40, then 60 days: the same searches would find the same shops
+  return at + Math.min(60, 10 * dryFactor(prev)) * 864e5;
 }
+/**
+ * (9/12 «τελείωσαν τα "δεν ερευνήθηκαν" — δεν ξέρω τι κάνει, δεν βλέπω να κατεβαίνουν τα μισά») How many rounds in a row
+ * brought nothing new to a product (`dry`, written by save): 0–1 → as before; 2 → ×2; 3 → ×4; 4+ → ×6.
+ */
+function dryFactor(prev) { const d = Number(prev && prev.dry) || 0; return d >= 4 ? 6 : d >= 2 ? Math.pow(2, d - 1) : 1; }
+/** The independent shops of a product's hits (a comparison site or a marketplace is no shop of its own). */
+function shopSet(hits) { return new Set((hits || []).filter((h) => h && h.host && h.cls !== 'compare' && h.cls !== 'marketplace').map((h) => U.shopOf(h.host))); }
 
 /** The pages of the competitors' catalogs that the price research found for a product (read like search results). */
 function knownPages(key) {
@@ -218,8 +227,11 @@ const PULL_PARTIAL_MS = 3 * 864e5, PULL_EMPTY_MS = 5 * 864e5;
 function pullable(prev, now) {
   if (!prev || !prev.status || FAILED.has(prev.status)) return false;
   const age = (now || Date.now()) - new Date(prev.at || 0).getTime();
-  if (prev.status === 'partial' || prev.status === 'family_only') return age >= PULL_PARTIAL_MS;
-  if (prev.status === 'not_found' || prev.status === 'no_results') return age >= PULL_EMPTY_MS;
+  // (9/12) a round that brought nothing new doubles the wait (3 → 6 → 12 → 24 → 48 days; nothing found: 5 → 10 → 20 → 40):
+  // the free computer takes first what may still change, not the same searches every 3 days
+  const dry = Math.min(4, Number(prev.dry) || 0);
+  if (prev.status === 'partial' || prev.status === 'family_only') return age >= PULL_PARTIAL_MS * Math.pow(2, dry);
+  if (prev.status === 'not_found' || prev.status === 'no_results') return age >= PULL_EMPTY_MS * Math.pow(2, Math.min(3, dry));
   return false;
 }
 function candidates(limit, opts) {
@@ -245,7 +257,7 @@ function candidates(limit, opts) {
       const old = oldRules(prev) && now - new Date(prev.at || 0).getTime() > 864e5;
       const early = pull && dueAt(prev) > now + ahead && pullable(prev, now);
       if (dueAt(prev) > now + ahead && !old && !early) continue;
-      const score = left.reduce((a, n) => a + WEIGHT[n], 0) + (prev ? 0 : 3) + (p.inStock !== false ? 1 : 0) - (old && dueAt(prev) > now ? 1 : 0) - (early ? (prev.status === 'partial' ? 2 : 4) : 0);
+      const score = left.reduce((a, n) => a + WEIGHT[n], 0) + (prev ? 0 : 3) + (p.inStock !== false ? 1 : 0) - (old && dueAt(prev) > now ? 1 : 0) - (early ? (prev.status === 'partial' ? 2 : 4) : 0) - Math.min(3, Number(prev && prev.dry) || 0);
       out.push(Object.assign(itemOf(site, p, prev, left), { rank: Math.min(...left.map((x) => ORDER[x])), score }));
       if (limit && out.length > limit * 4) break; // enough to choose from (never the whole catalog in memory twice)
     }
@@ -1107,6 +1119,14 @@ function save(results) {
   try { engineStats(results); } catch (_) { /* the counting never stops the saving */ }
   const traces = {};
   const merged = {};
+  // (9/12) what each product misses, to say what a round brought (a field closed, a new shop) — read once, before
+  const needsBy = {};
+  try {
+    const catalog = require('./catalog');
+    const mk = require('./market').results();
+    const lim = limits();
+    for (const k of Object.keys(results || {})) { const m = String(k).match(/^(sf|st):(\d+)$/); const p = m ? catalog.byId(m[1]).get(Number(m[2])) : null; if (p) needsBy[k] = needsOf(p, mk[k] || { stats: null }, lim); }
+  } catch (_) { /* without it: no measure of the round, as before */ }
   store.updateSoon(KEY, {}, (d) => {
     d.products = d.products || {}; d.shops = d.shops || {};
     for (const [k, r] of Object.entries(results)) {
@@ -1117,7 +1137,7 @@ function save(results) {
       const e = { at: now, hits, read: r.read || 0 };
       // the same research handed in twice (a part during the work, then the whole): counted once
       const again = !!(r.trace && r.trace.at && prev && prev.runAt === r.trace.at);
-      if (r.status && again) { Object.assign(e, { status: prev.status, okAt: prev.okAt, queries: prev.queries, needsLeft: prev.needsLeft, sum: prev.sum, rounds: prev.rounds, fails: prev.fails, empties: prev.empties, runAt: prev.runAt, at: prev.at, family: prev.family, mode: prev.mode, stop: prev.stop }); }
+      if (r.status && again) { Object.assign(e, { status: prev.status, okAt: prev.okAt, queries: prev.queries, needsLeft: prev.needsLeft, sum: prev.sum, rounds: prev.rounds, fails: prev.fails, empties: prev.empties, runAt: prev.runAt, at: prev.at, family: prev.family, mode: prev.mode, stop: prev.stop, gain: prev.gain, dry: prev.dry }); }
       else if (r.status) {
         const ok = SUCCESS.has(r.status);
         const gotNew = (r.hits || []).length > 0;
@@ -1135,6 +1155,19 @@ function save(results) {
         if (r.aiq) e.aiq = r.aiq;
         // a failed or cut research changes nothing of what was found before
         if (FAILED.has(r.status) && prev) e.hits = mergeHits(prev, { status: r.status, hits: r.hits || [], trace: null });
+        // (9/12) what this round brought: shops not seen before, fields it closed. A round of a researched product that
+        // brought neither is «dry» (counted in a row): it is searched again later and later (dueAt, pullable)
+        const needs = needsBy[k];
+        if (needs) {
+          const was = prev && prev.status;
+          const before = was ? openNeeds(needs, prev.hits, prev) : needs;
+          const after = openNeeds(needs, e.hits, e);
+          const seen = shopSet(was ? prev.hits : []);
+          const shops = [...shopSet((r.hits || []).filter((h) => h && h.host && !own.has(h.host)))].filter((x) => !seen.has(x)).length;
+          const closed = before.filter((n) => !after.includes(n));
+          e.gain = { shops, closed, left: after };
+          e.dry = FAILED.has(r.status) ? (prev && prev.dry) || 0 : !was || shops || closed.length ? 0 : ((prev && prev.dry) || 0) + 1;
+        }
         if (r.trace) traces[k] = Object.assign({ status: r.status }, r.trace, { sum: r.sum || null }, r.run ? { run: r.run } : {});
       }
       // every research of the product, in a line: a person's (last 10) apart from the program's (last 3)
@@ -1472,7 +1505,9 @@ function understanding(o) {
   const now = Date.now();
   const mk = require('./market').results();
   const lim = limits();
-  const out = { total: 0, complete: 0, partial: 0, empty: 0, failed: 0, never: 0, next24h: 0, next7d: 0, pullable: 0, bySite: { sf: { total: 0, complete: 0 }, st: { total: 0, complete: 0 } }, researchedToday: 0, researched7d: 0 };
+  const out = { total: 0, complete: 0, partial: 0, empty: 0, failed: 0, never: 0, next24h: 0, next7d: 0, pullable: 0, bySite: { sf: { total: 0, complete: 0 }, st: { total: 0, complete: 0 } }, researchedToday: 0, researched7d: 0,
+    // (9/12) what the rounds of today brought · what the products not yet complete miss · how many shops showed them
+    today: { closed: 0, shops: 0, same: 0, failed: 0, unmeasured: 0, completed: 0 }, missing: { sku: 0, price: 0, images: 0, brand: 0, ean: 0 }, oneShop: 0, dry: 0 };
   const day0 = new Date(); day0.setHours(0, 0, 0, 0);
   for (const site of catalog.SITES) {
     for (const p of catalog.load(site).products) {
@@ -1483,8 +1518,25 @@ function understanding(o) {
       const needs = needsOf(p, mk[k] || { stats: null }, lim);
       const left = prev && prev.status ? openNeeds(needs, prev.hits, prev) : needs;
       out.total++; out.bySite[site].total++;
-      if (prev && prev.runAt) { const t = new Date(prev.runAt).getTime(); if (t >= day0.getTime()) out.researchedToday++; if (now - t < 7 * 864e5) out.researched7d++; }
+      if (prev && prev.runAt) {
+        const t = new Date(prev.runAt).getTime();
+        if (t >= day0.getTime()) {
+          out.researchedToday++;
+          const g = prev.gain;
+          if (FAILED.has(prev.status)) out.today.failed++;
+          else if (!g) out.today.unmeasured++;
+          else if ((g.closed || []).length) { out.today.closed++; if (!left.length) out.today.completed++; }
+          else if (g.shops) out.today.shops++;
+          else out.today.same++;
+        }
+        if (now - t < 7 * 864e5) out.researched7d++;
+      }
       if (!left.length) { out.complete++; out.bySite[site].complete++; continue; }
+      if (prev && prev.status) {
+        for (const n of left) if (n in out.missing) out.missing[n]++;
+        if (shopSet(prev.hits).size === 1) out.oneShop++;
+        if ((Number(prev.dry) || 0) >= 2) out.dry++;
+      }
       if (!prev || !prev.status) { out.never++; continue; }
       if (FAILED.has(prev.status)) out.failed++;
       else if (prev.status === 'not_found' || prev.status === 'no_results') out.empty++;
@@ -1495,7 +1547,9 @@ function understanding(o) {
     }
   }
   out.pct = out.total ? Math.round((100 * out.complete) / out.total) : 0;
+  // what the research does now, in words: the first pass while products were never researched; then rounds again
+  out.phase = out.never ? 'first' : out.partial + out.empty + out.failed ? 'again' : 'done';
   undMemo = { at: Date.now(), v: out };
   return out;
 }
-module.exports = { sameCodeOf, understanding, pullable, listingUrl, learnHosts, hostAdvice, HOSTS_KEY, backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };
+module.exports = { sameCodeOf, understanding, pullable, dryFactor, shopSet, listingUrl, learnHosts, hostAdvice, HOSTS_KEY, backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };
