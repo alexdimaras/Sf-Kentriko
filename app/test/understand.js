@@ -273,7 +273,7 @@ const F = (u, f) => u.fields.find((x) => x.field === f) || {};
     ok(nk2 && nk2.done === 1 && nk2.acts[0].items.length === 1 && nk2.acts[0].items[0].id === 9, '24. αναίρεση μίας έγκρισης: το προϊόν ξαναμπαίνει στη λίστα, το άλλο μένει εγκεκριμένο', JSON.stringify(nk2));
     // what to do first: each line with its button
     const pr = CH.priority([{ id: 'brand-wrong', n: 3 }, { id: 'pi-brand-unknown', n: 5 }, { id: 'cat-new', n: 2 }]);
-    ok(pr.length === 3 && pr.every((x) => (x.acts || []).length) && pr[0].acts[0].do === 'go' && pr[1].acts.some((a) => a.do === 'research-metric') && pr[2].acts[0].do === 'panel', '25. «Τι να κάνω πρώτα»: κουμπί σε κάθε γραμμή (Διορθώσεις φιλτραρισμένες, έρευνα, πάνελ)', JSON.stringify(pr.map((x) => x.acts)));
+    ok(pr.length === 3 && pr.every((x) => (x.acts || []).length) && pr[0].acts[0].do === 'list' && pr[0].acts.some((a) => a.do === 'go' && a.params.field === 'brand') && pr[1].acts.some((a) => a.do === 'research-metric') && pr[2].acts[0].do === 'panel', '25. «Τι να κάνω πρώτα»: κουμπί σε κάθε γραμμή — πρώτα «Δες και αποφάσισε εδώ» (9/12), μετά Διορθώσεις φιλτραρισμένες, έρευνα, πάνελ', JSON.stringify(pr.map((x) => x.acts)));
     // a new category: its parent must exist; an existing child of the same name is used, not made twice
     let bad = '';
     try { fixes.setManual('sf', 9, 'cats', { newCat: true, parentId: 999, name: 'Χ' }, 'owner'); } catch (e) { bad = e.message; }

@@ -30,7 +30,7 @@ function load(dir) {
     const raw = pages(dir, prefix + '-p-');
     const cats = pages(dir, prefix + '-categories-');
     const products = raw.map((p) => catalog.fromStoreApi(p));
-    W('catalog-' + site, { syncedAt: raw.length ? new Date().toISOString() : null, source: 'api', products, categories: cats.map((c) => ({ id: c.id, name: U.decodeEntities(c.name || ''), slug: c.slug || '', parent: c.parent || 0, count: c.count || 0 })) });
+    W('catalog-' + site, { syncedAt: raw.length ? new Date().toISOString() : null, source: 'api', products, categories: [...new Map(cats.map((c) => [c.id, catalog.catFromStoreApi(c)])).values()] });
     out[site] = { n: products.length, cats: cats.length };
   }
   W('settings', { firstRunDone: true });

@@ -199,7 +199,11 @@ function cleanSku(s) { s = String(s == null ? '' : s); return U.collapse(s.index
 function safeDecode(s) { try { return decodeURIComponent(s); } catch (_) { return s; } }
 
 function catFromStoreApi(c) {
-  return { id: c.id, name: U.untexturize(U.decodeEntities(c.name)), slug: safeDecode(c.slug), parent: c.parent || 0, count: c.count || 0, url: c.permalink || '' };
+  // (9/12) the description and the picture of the category too: the style the shop writes them in is learnt from them
+  // (lib/catdesc.js), and a category with a description is the one kept when two are the same (lib/catmerge.js)
+  const desc = String(c.description || '').trim().slice(0, 20000);
+  const image = c.image && typeof c.image === 'object' ? String(c.image.src || '') : '';
+  return Object.assign({ id: c.id, name: U.untexturize(U.decodeEntities(c.name)), slug: safeDecode(c.slug), parent: c.parent || 0, count: c.count || 0, url: c.permalink || '' }, desc ? { desc } : {}, image ? { image } : {});
 }
 
 // ---------- Store API sync ----------
@@ -375,7 +379,8 @@ async function syncSite(site, job, opts) {
   prog.note('κατηγορίες…');
   const cats = await fetchAll(base, 'products/categories', '', { cancelled });
   if (cancelled()) return null;
-  const categories = cats.items.map(catFromStoreApi);
+  // (a category read twice, when the pages moved while being read, is one category: 9/12, #3694 twice in sf)
+  const categories = [...new Map(cats.items.map((c) => [c.id, catFromStoreApi(c)])).values()];
   prog.note('');
 
   const hooks = { onTotal: (n) => prog.addTotal(n), onItems: (n) => prog.add(n), cancelled, signal: job && job.signal, onWait: (ms, cf) => { prog.note(`Cloudflare (${cf.kind}): αναμονή ${Math.round(ms / 1000)}″ και συνέχεια…`); job && job.log(`${name}: το Cloudflare ζήτησε παύση (${cf.kind}${cf.code ? ' ' + cf.code : ''}) — αναμονή ${Math.round(ms / 1000)}″, μετά συνεχίζει από την ίδια σελίδα`); } };
@@ -1146,7 +1151,7 @@ function detectAttribute(site, kind) {
   return hit ? hit.name : (kind === 'brand' ? 'Κατασκευαστής' : kind === 'size' ? 'Μέγεθος' : 'Χρώμα');
 }
 
-module.exports = { fetchAll, inferBrands,
+module.exports = { fetchAll, inferBrands, catFromStoreApi,
   warmLateGen, setBanned, warmBanned, warmLearned, warmLinks, setLazy, bothVer,
   readStatus, readStarted, readEnded, closeOpenReads,
   SITES, load, siteUrl, probe, syncSite, makeProgress, fetchAll, csvDetect, csvImport, summary, productsView, productDetail, links, setManualLink,

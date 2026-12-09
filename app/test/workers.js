@@ -216,7 +216,7 @@ function web() {
     // (1/12 «όλα συγκεντρωτικά, όχι ένα κουμπί εδώ ένα εκεί») the work centre: every pending work in order, each with its button
     const wk = await get('/api/work');
     const ids = wk.steps.map((x) => x.id);
-    ok(Array.isArray(wk.now) && ['sync', 'market', 'web', 'fixes'].every((x) => ids.includes(x)) && ids.indexOf('sync') < ids.indexOf('market') && ids.indexOf('market') < ids.indexOf('web') && wk.steps.every((x) => x.title && x.state && (x.button || x.state === 'done')), 'Κέντρο εργασιών: όλες οι εκκρεμότητες με σειρά, κατάσταση και κουμπί', JSON.stringify(ids));
+    ok(Array.isArray(wk.now) && ['sync', 'market', 'web', 'fixes'].every((x) => ids.includes(x)) && ids.indexOf('sync') < ids.indexOf('market') && ids.indexOf('market') < ids.indexOf('web') && wk.steps.every((x) => x.title && x.state && (x.button || x.panel || x.state === 'done')) && ['health', 'brands', 'cat-merge', 'cat-desc', 'cat-new'].every((x) => ids.includes(x)), 'Κέντρο εργασιών: όλες οι εκκρεμότητες με σειρά, κατάσταση και κουμπί (ή «Άνοιξε εδώ» — 9/12: Υγεία, Μάρκες, Ενοποίηση, Περιγραφές, Νέες υποκατηγορίες)', JSON.stringify(ids));
     const run = await post('/api/work/run', { id: 'web' });
     ok(run && typeof run.text === 'string' && run.text.length > 3, 'το κουμπί «Ξεκίνα τώρα» απαντά τι έκανε (ή γιατί όχι)', JSON.stringify(run));
     const mk = await get('/api/market?site=sf');

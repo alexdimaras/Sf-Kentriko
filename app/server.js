@@ -260,7 +260,7 @@ const routes = {
   // (29/11 master §12) «Υγεία καταλόγου»: the last measurement and the one before; a new one; the products behind a figure
   'GET /api/catalog-health': () => require('./lib/cataloghealth').view(),
   'POST /api/catalog-health/measure': () => jobs.start('health', 'Υγεία καταλόγου: μέτρηση', async (job) => { job.progress(0, 1, 'Μετράω όλο τον κατάλογο…'); await new Promise((x) => setImmediate(x)); const r = await require('./lib/cataloghealth').runFull(); job.progress(1, 1, 'Έγινε'); return { at: r.at, total: r.total }; }),
-  'GET /api/catalog-health/items': (q) => require('./lib/cataloghealth').items(String(q.id || ''), q.site === 'st' || q.site === 'sf' ? q.site : ''),
+  'GET /api/catalog-health/items': (q) => require('./lib/cataloghealth').items(String(q.id || ''), q.site === 'st' || q.site === 'sf' ? q.site : '', { acts: q.acts === '1' }),
   // (29/11 master §4) the variable products and the duplicates of a site, from what was read (nothing searched or written)
   'GET /api/variants/audit': (q) => { const r = require('./lib/variantaudit').audit(q.site === 'st' ? 'st' : 'sf'); const kind = q.kind ? String(q.kind) : ''; const list = r.issues.filter((x) => !kind || x.kind === kind); return { site: r.site, checked: r.checked, variable: r.variable, counts: r.counts, kinds: require('./lib/variantaudit').KINDS, total: list.length, issues: list.slice(0, Math.min(500, Number(q.n) || 200)) }; },
   'GET /api/product/history': (q) => ({ rows: require('./lib/decisionlog').forProductNow(q.site === 'st' ? 'st' : 'sf', Number(q.id)).slice(0, 200) }),
@@ -921,6 +921,28 @@ const routes = {
           why: !on ? 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI).' : k.error ? `${k.error} (τελευταία προσπάθεια ${ago(k.at)} — ξαναδοκιμάζει μόνο του, ή πάτα το κουμπί)` : '', auto: `βάρδια AI (μικρές παρτίδες όταν το PC είναι ελεύθερο ή νύχτα) — ή «Κάνε τα όλα» για όλα μαζί ως το τέλος`, state: !a.left ? 'done' : (!on || k.error) ? 'waiting' : 'todo', button: 'Κάνε τα όλα' });
       }
     } catch (_) { /* no AI */ }
+    // (9/12 «θέλω να είναι συγκεντρωμένα όλα στο εργασίες») the catalog's own work: brands to check, the same category twice,
+    // descriptions of categories, subcategories the products wait for — each opens HERE (panel), with its buttons
+    try {
+      const H = require('./lib/cataloghealth');
+      const hv = H.view();
+      out.levels = hv.measured ? hv.levels : null;
+      out.levelsBefore = hv.measured ? hv.levelsBefore : null;
+      out.steps.push({ id: 'health', title: 'Υγεία καταλόγου: μέτρηση (κατανόηση, μάρκες, κατηγορίες)', left: !hv.measured ? 'δεν έχει μετρηθεί' : H.due(24) ? 'παλιά μέτρηση' : '', note: hv.measured ? `Τελευταία μέτρηση ${ago(hv.at)}` : 'Κοιτά όλα τα προϊόντα (χωρίς internet, χωρίς αλλαγές).', auto: 'μόνη της μία φορά τη μέρα', state: jobs.busy('health') ? 'running' : !hv.measured || H.due(24) ? 'todo' : 'done', button: 'Μέτρησε τώρα' });
+      let disc = null;
+      try { disc = require('./lib/brands').discoverView(); } catch (_) { disc = null; }
+      const unk = disc ? ((disc.sections.find((x) => x.id === 'unknown') || {}).items || []).filter((x) => x.status === 'candidate' && (x.acts || []).length) : [];
+      const checked = unk.filter((x) => x.check).length, verified = unk.filter((x) => x.check && x.check.verdict === 'verified').length;
+      const findings = disc ? disc.sections.reduce((a, x) => a + (['compat', 'titleOnly'].includes(x.id) ? 0 : x.items.filter((i) => i.status === 'candidate' && (i.acts || []).length).length), 0) : 0;
+      out.steps.push({ id: 'brands', title: 'Μάρκες: νέες, άγνωστες, άλλες γραφές (για απόφαση)', left: findings ? `${findings.toLocaleString('el-GR')} ευρήματα` : '', note: unk.length ? `Άγνωστες μάρκες: ${unk.length} · ελέγχθηκαν στο internet ${checked} (επαληθευμένες ${verified})` : 'Καμία άγνωστη μάρκα με ≥2 προϊόντα.', auto: 'ο έλεγχος στο internet γίνεται μόνος του (3 μάρκες / 2 ώρες)· η απόφαση είναι δική σου', state: [...jobs.running()].some((j) => /^brandcheck/.test(j.type)) ? 'running' : findings ? 'todo' : 'done', button: 'Έλεγξε τις άγνωστες τώρα', panel: 'brands' });
+      const M = require('./lib/catmerge');
+      const ms = M.summary('sf');
+      out.steps.push({ id: 'cat-merge', title: 'Κατηγορίες: ίδιες ή παρόμοιες (SpecialForces)', left: ms.todo ? `${ms.todo} ομάδες · ${ms.products} προϊόντα προς μετακίνηση` : '', note: `${ms.sure} σίγουρες${ms.waiting ? ` · ${ms.waiting} εγκρίθηκαν και περιμένουν το αρχείο` : ''} · μόνο από τα δικά σας δεδομένα`, auto: 'βρίσκονται μόνες τους· η μετακίνηση θέλει την έγκρισή σου', state: ms.todo ? 'todo' : 'done', panel: 'merge' });
+      const D = require('./lib/catdesc').summary('sf');
+      out.steps.push({ id: 'cat-desc', title: 'Περιγραφές κατηγοριών (SpecialForces)', left: [D.todo ? `${D.todo} κατηγορίες χωρίς περιγραφή` : '', D.approved ? `${D.approved} εγκεκριμένες για επικόλληση` : ''].filter(Boolean).join(' · '), note: 'Το κείμενο γράφεται μόνο του με το ύφος σας, από τα δικά σας κείμενα και τα προϊόντα· εγκρίνεις και το επικολλάς στο WooCommerce (το αρχείο προϊόντων δεν περνά περιγραφές κατηγοριών).', auto: 'γράφεται μόνο του όταν το ανοίγεις', state: D.todo || D.approved ? 'todo' : 'done', panel: 'desc' });
+      const nc = hv.measured ? (hv.metrics.find((x) => x.id === 'cat-new') || {}).n || 0 : 0;
+      out.steps.push({ id: 'cat-new', title: 'Νέες υποκατηγορίες που περιμένουν τα προϊόντα', left: nc ? `${nc} προτάσεις` : '', note: 'Φτιάχνονται μόνο με την εισαγωγή του αρχείου στο WooCommerce.', auto: 'βρίσκονται με τη μέτρηση', state: nc ? 'todo' : 'done', panel: 'newcats' });
+    } catch (e) { console.error('work (catalog):', e.message); }
     try {
       const plan = fixes.planOf(fixes.compute().items);
       const byId = Object.fromEntries(plan.map((x) => [x.id, x]));
@@ -956,6 +978,13 @@ const routes = {
     if (id === 'market') { const r = await routes['POST /api/market/run']({}, null, ctx); return r && r.continued ? { text: r.queued ? `Συνεχίζουν οι κατάλογοι: ${r.shops.join(', ')}` : r.why || 'Τίποτα να συνεχίσει.' } : { job: r, text: 'Η έρευνα τιμών ξεκίνησε.' }; }
     if (id === 'web') { const r = await routes['POST /api/research/web-now'](); return { text: r.why ? r.why : r.added ? `Μπήκαν ${r.added} ομάδες στη σειρά του υπολογιστή.` : 'Ήδη στη σειρά: ο υπολογιστής δουλεύει όσα μένουν.', error: !!r.why }; }
     // (2/12) the button does the WHOLE work, to the end (Σταμάτα: POST /api/ai/stop)
+    if (id === 'health') return { job: await routes['POST /api/catalog-health/measure'](), text: 'Η μέτρηση ξεκίνησε.' };
+    if (id === 'brands') {
+      const names = require('./lib/brandcheck').autoNext(5);
+      if (!names.length) return { text: 'Καμία άγνωστη μάρκα δεν περιμένει έλεγχο (ελέγχθηκαν όλες τις τελευταίες 60 μέρες).' };
+      const job = jobs.start('brandcheck-auto', `Έλεγχος νέων μαρκών (${names.length})`, async (j) => { const BC = require('./lib/brandcheck'); const outL = []; for (const n of names) { if (j.cancelled()) break; j.progress(outL.length, names.length, n); try { const r = await BC.check(n, { signal: j.signal, cancelled: () => j.cancelled() }); outL.push(`${n}: ${r.label}`); j.log(`${n}: ${r.label}`); } catch (e) { j.log(`${n}: ${e.message}`); } } return { checked: outL }; });
+      return { job, started: true, text: 'Ο έλεγχος ξεκίνησε: ' + names.join(', ') };
+    }
     if (/^ai-(photos|review|matches)$/.test(id)) { const r = require('./lib/aishift').startAll(id.slice(3)); pulseCache.at = 0; return { text: r.text, error: !!r.error, running: !!(r.started || r.running || r.queued), queued: !!r.queued }; }
     throw new Error('Άγνωστη εργασία.');
   },
@@ -1019,9 +1048,23 @@ const routes = {
   },
   // (8/12) what was found, with the change already made by a person left out (it waits in Διορθώσεις for the file)
   'GET /api/brands/discover': () => require('./lib/brands').discoverView(),
+  // (9/12) «Έλεγξε τη μάρκα»: the internet for one name (its own site + ≥2 independent shops); nothing is registered by itself
+  'POST /api/brands/check': (b) => {
+    const BC = require('./lib/brandcheck');
+    const name = String((b && b.name) || '').slice(0, 60);
+    if (!name.trim()) throw new Error('Ποιο όνομα;');
+    return jobs.start('brandcheck-' + require('./lib/brands').sq(name), 'Έλεγχος μάρκας: ' + name, async (job) => { const r = await BC.check(name, { kind: b && b.kind, signal: job.signal, cancelled: () => job.cancelled() }); require('./lib/brands').reset(); return r; });
+  },
+  'GET /api/brands/checks': () => Object.values(require('./lib/brandcheck').read()).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 200),
   // (8/12 «να πράττει») the same brand / category for many products: a preview first (dry), then only what the person kept
   'POST /api/fixes/manual-many': (b, _, ctx) => fixes.setManualMany(b.items || [], String(b.field || ''), b.value, ctx.user ? ctx.user.name : '', { dry: !!b.dry, via: b.via }),
   'GET /api/categories/new': (q) => { const site = q.site === 'st' ? 'st' : 'sf'; const r = require('./lib/catstructure').newCategoriesView(site); return { site, n: r.length, items: r.slice(0, 300) }; },
+  // (9/12) «ενοποίηση κατηγοριών»: the same category twice / names that look alike — own data only (lib/catmerge.js)
+  'GET /api/categories/merge': (q) => { const site = q.site === 'st' ? 'st' : 'sf'; const r = require('./lib/catmerge').groups(site); return { site, n: r.filter((g) => g.status !== 'no').length, items: r.slice(0, 200) }; },
+  'POST /api/categories/merge/decide': (b, _, ctx) => require('./lib/catmerge').decide(b && b.key, b && b.verdict, ctx.user ? ctx.user.name : ''),
+  // (9/12) the descriptions of the categories: the shop's style, a text from its own words for the ones without (lib/catdesc.js)
+  'GET /api/catdesc': (q) => { const site = q.site === 'st' ? 'st' : 'sf'; const r = require('./lib/catdesc').list(site); return { site, style: r.style, n: r.items.length, items: r.items.slice(0, 250) }; },
+  'POST /api/catdesc/decide': (b, _, ctx) => require('./lib/catdesc').decide(b || {}, ctx.user ? ctx.user.name : ''),
   'GET /api/identity/product': (q) => {
     const site = q.site === 'st' ? 'st' : 'sf';
     const p = catalog.byId(site).get(Number(q.id));
@@ -1223,7 +1266,7 @@ function serveReport(req, res, url) {
 let coordReady = false;
 const pairTries = new Map(); // ip -> { n, at }
 const AUDITED = {
-  'POST /api/fixes/decide': 'απόφαση για διορθώσεις', 'POST /api/work/run': 'Κέντρο εργασιών: εκτέλεση τώρα', 'POST /api/research/web-now': 'έρευνα internet τώρα (όσα μένουν)', 'POST /api/assistant/confirm': 'επιβεβαίωση οδηγίας στον βοηθό AI', 'POST /api/knowledge/adopt': 'κανόνας από τις αλλαγές του', 'POST /api/knowledge/flip': 'κοινό όνομα είδους (φορά)', 'POST /api/fixes/keep-prior': 'κράτησε την παλιά απόφαση (αντίφαση)', 'POST /api/fixes/ack': 'κράτησε τη δική του τιμή (νέο εύρημα)', 'POST /api/fixes/reason': 'λόγος απόρριψης', 'POST /api/catalog-health/measure': 'μέτρηση υγείας καταλόγου', 'POST /api/fixes/take-new': 'δέχτηκε το νέο εύρημα', 'POST /api/fixes/recheck': 'έλεγχος ξανά εγκεκριμένων', 'POST /api/product/restore': 'επαναφορά τιμής από το ιστορικό', 'POST /api/fixes/manual': 'αλλαγή με το χέρι στο προϊόν', 'POST /api/fixes/manual-many': 'ίδια αλλαγή σε πολλά προϊόντα (μάρκα / κατηγορία)', 'POST /api/brands/decide': 'απόφαση μητρώου μαρκών', 'POST /api/fixes/ai-desc': 'περιγραφή με AI για προϊόν', 'POST /api/learn/check': 'έλεγχος αντιστοιχίας (ίδιο / όχι)', 'POST /api/learn/ai': 'έλεγχος αντιστοιχιών από το AI', 'POST /api/learn/undo': 'αναίρεση ελέγχου αντιστοιχίας', 'POST /api/learn/photo': 'έλεγχος φωτογραφίας', 'POST /api/learn/photo-undo': 'αναίρεση ελέγχου φωτογραφίας', 'POST /api/fixes/approve-sure': 'έγκριση όλων των σίγουρων', 'POST /api/fixes/export': 'αρχείο διορθώσεων',
+  'POST /api/fixes/decide': 'απόφαση για διορθώσεις', 'POST /api/work/run': 'Κέντρο εργασιών: εκτέλεση τώρα', 'POST /api/research/web-now': 'έρευνα internet τώρα (όσα μένουν)', 'POST /api/assistant/confirm': 'επιβεβαίωση οδηγίας στον βοηθό AI', 'POST /api/knowledge/adopt': 'κανόνας από τις αλλαγές του', 'POST /api/knowledge/flip': 'κοινό όνομα είδους (φορά)', 'POST /api/fixes/keep-prior': 'κράτησε την παλιά απόφαση (αντίφαση)', 'POST /api/fixes/ack': 'κράτησε τη δική του τιμή (νέο εύρημα)', 'POST /api/fixes/reason': 'λόγος απόρριψης', 'POST /api/catalog-health/measure': 'μέτρηση υγείας καταλόγου', 'POST /api/fixes/take-new': 'δέχτηκε το νέο εύρημα', 'POST /api/fixes/recheck': 'έλεγχος ξανά εγκεκριμένων', 'POST /api/product/restore': 'επαναφορά τιμής από το ιστορικό', 'POST /api/fixes/manual': 'αλλαγή με το χέρι στο προϊόν', 'POST /api/fixes/manual-many': 'ίδια αλλαγή σε πολλά προϊόντα (μάρκα / κατηγορία)', 'POST /api/brands/decide': 'απόφαση μητρώου μαρκών', 'POST /api/categories/merge/decide': 'κατηγορίες: «διαφορετικές» / αναίρεση', 'POST /api/catdesc/decide': 'περιγραφή κατηγορίας (έγκριση / έγινε / αναίρεση)', 'POST /api/brands/check': 'έλεγχος μάρκας στο internet', 'POST /api/fixes/ai-desc': 'περιγραφή με AI για προϊόν', 'POST /api/learn/check': 'έλεγχος αντιστοιχίας (ίδιο / όχι)', 'POST /api/learn/ai': 'έλεγχος αντιστοιχιών από το AI', 'POST /api/learn/undo': 'αναίρεση ελέγχου αντιστοιχίας', 'POST /api/learn/photo': 'έλεγχος φωτογραφίας', 'POST /api/learn/photo-undo': 'αναίρεση ελέγχου φωτογραφίας', 'POST /api/fixes/approve-sure': 'έγκριση όλων των σίγουρων', 'POST /api/fixes/export': 'αρχείο διορθώσεων',
   'POST /api/codes/find': 'αναζήτηση κωδικών στο internet', 'POST /api/codes/shop': 'έγκριση / απόρριψη καταστήματος του internet', 'POST /api/families/decide': 'οικογένεια προϊόντων (έγκριση)', 'POST /api/families/export': 'αρχεία οικογένειας προϊόντων', 'POST /api/search-keys': 'κλειδιά αναζήτησης', 'POST /api/market/export': 'αρχείο νέων τιμών', 'POST /api/market/decide': 'ίδιο / όχι ίδιο προϊόν', 'POST /api/drafts/export': 'αρχείο νέων προϊόντων',
   'POST /api/knowledge/rule': 'κανόνας λέξεων του καταστήματος', 'POST /api/knowledge/remove': 'αναίρεση κανόνα λέξεων', 'POST /api/knowledge/forget': 'αναίρεση όσων έμαθε το πρόγραμμα',
   'POST /api/settings': 'ρυθμίσεις', 'POST /api/users': 'χρήστης (νέος / αλλαγή)', 'POST /api/users/delete': 'διαγραφή χρήστη', 'POST /api/users/session-end': 'αποσύνδεση συσκευής',
@@ -2227,6 +2270,14 @@ function afterStart() {
         if (!market.dailyDue()) {
           if (settings.all().marketAuto !== false && Date.now() - (tickErr.contAt || 0) > 10 * 60000) { tickErr.contAt = Date.now(); continueCatalogs({}).catch((e) => console.error('catalogs:', e.message)); }
           if (settings.all().supplierFindAuto !== false && supplierfind.weeklyDue() && catalog.load('sf').products.length) jobs.start('supplierfind', 'Μηνιαία αναζήτηση αντιπροσώπων', (job) => supplierfind.run(job, { limit: 40, auto: true, yieldTo: 'supplierfind-one' }), { heavy: true, auto: true });
+          // (9/12) the health of the catalog measured by itself once a day (the understanding bar, the catalog's work)
+          if (settings.all().healthAuto !== false && require('./lib/cataloghealth').due(24) && catalog.load('sf').products.length && !jobs.busy('health')) jobs.start('health', 'Υγεία καταλόγου: ημερήσια μέτρηση', async () => { const r = await require('./lib/cataloghealth').runFull(); return { at: r.at, total: r.total }; }, { auto: true });
+          // (9/12) the unknown brands of the discovery, checked on the internet by themselves: 3 names every 2 hours
+          if (settings.all().brandCheckAuto !== false && Date.now() - (tickErr.brandAt || 0) > 2 * 36e5 && catalog.load('sf').products.length) {
+            tickErr.brandAt = Date.now();
+            const names = require('./lib/brandcheck').autoNext(3);
+            if (names.length) jobs.start('brandcheck-auto', `Έλεγχος νέων μαρκών (${names.length})`, async (job) => { const BC = require('./lib/brandcheck'); const out = []; for (const n of names) { if (job.cancelled()) break; job.progress(out.length, names.length, n); try { const r = await BC.check(n, { signal: job.signal, cancelled: () => job.cancelled() }); out.push(`${n}: ${r.label}`); job.log(`${n}: ${r.label}`); } catch (e) { job.log(`${n}: ${e.message}`); } } return { checked: out }; }, { auto: true });
+          }
           return;
         }
         if (!catalog.load('sf').products.length) return;

@@ -12,7 +12,12 @@
      research  the internet research for the product · research-many / research-metric for many
      aidesc    a description by the AI of the computer, from the product's own facts (it comes for approval)
      brand     a decision of the brand registry (same / distinct / «δεν ισχύει»), undoable
-     go        another screen, already filtered · list / panel: something of the same screen */
+     go        another screen, already filtered · list / panel: something of the same screen
+     link      a page of the shop's admin, in a new tab (delete an empty category, paste a description) — by the person
+     copy      a text to the clipboard (a category description written for approval)
+     catmerge  «Όχι, είναι διαφορετικές» on two categories that look alike (remembered; «Αναίρεση» brings them back)
+     catdesc   the text of a category's description: approve · «Έγινε» (pasted in WooCommerce) · undo; catdesc-edit: change it first
+     brandcheck  «Έλεγξε τη μάρκα»: the internet for one name (its own site, independent shops) — the answer comes back here */
 'use strict';
 (function () {
   const { h, clear, btn, fmt, GET, POST, toast, fail, modal, dlgHead, watchJob } = App;
@@ -125,6 +130,28 @@
     await preview();
   }
 
+  // the text of a category description: HTML on the left, how it looks on the right; «Έγκριση» keeps the person's text
+  function descEditor(a, ctx) {
+    const ta = h('textarea', { rows: 10, style: { width: '100%', fontFamily: 'monospace', fontSize: '12.5px' } }, a.html || '');
+    // (a sandboxed frame: the text is shown as the shop shows it, and nothing in it runs)
+    const view = h('iframe', { class: 'cd-preview', sandbox: '', title: 'Προεπισκόπηση' });
+    const draw = () => { view.srcdoc = '<!doctype html><meta charset="utf-8"><style>body{font:14px/1.5 system-ui,sans-serif;margin:10px;color:#222}img{max-width:100%;height:auto}h2{font-size:18px}</style>' + ta.value; };
+    ta.addEventListener('input', draw);
+    const go = btn('Έγκριση αυτού του κειμένου', { cls: 'primary', icon: 'check' }, () => { modal.close(); run({ do: 'catdesc', key: a.key, verdict: 'approve', html: ta.value, id: a.id, path: a.path }, ctx); });
+    modal.open(h('div', null, dlgHead('Περιγραφή κατηγορίας', a.path || ''),
+      h('div', { class: 'cd-edit' }, h('div', { class: 'stack s' }, h('b', null, 'Κείμενο (HTML)'), ta), h('div', { class: 'stack s' }, h('b', null, 'Πώς φαίνεται'), view)),
+      h('div', { class: 'dlg-foot' }, btn('Άκυρο', () => modal.close()), go)), { wide: true });
+    draw();
+  }
+
+  async function copyText(t) {
+    try { await navigator.clipboard.writeText(t); return true; } catch (_) {
+      const ta = h('textarea', { style: { position: 'fixed', top: '-1000px' } }, t); document.body.appendChild(ta); ta.select();
+      let ok = false; try { ok = document.execCommand('copy'); } catch (_e) { ok = false; }
+      ta.remove(); return ok;
+    }
+  }
+
   function research(keys, label, ctx) {
     return POST('/api/codes/find', keys ? { keys } : { site: ctx.site, id: ctx.id, mode: 'full' })
       .then((job) => { toast(keys ? `Η έρευνα ξεκίνησε για ${fmt.num(keys.length)} προϊόντα: ό,τι βρεθεί έρχεται στις Διορθώσεις για έγκριση.` : 'Η έρευνα ξεκίνησε: ό,τι βρεθεί έρχεται εδώ για έγκριση.'); watchJob(job, { done: () => done(ctx, (label || 'Έρευνα') + ': τελείωσε.') }); })
@@ -158,6 +185,24 @@
         return POST('/api/brands/decide', a.body).then((rec) => {
           done(ctx, a.done || 'Καταγράφηκε στο μητρώο μαρκών.', rec && rec.id ? { ms: 9000, action: { label: 'Αναίρεση', fn: () => POST('/api/brands/decide', { verdict: 'undo', id: rec.id, names: a.body.names }).then(() => done(ctx, 'Αναιρέθηκε.')).catch(fail) } } : undefined);
         }).catch((e) => { lock(b, false); fail(e); });
+      case 'link': { const w = window.open(a.url, '_blank', 'noopener'); if (!w) toast('Ο browser μπλόκαρε το νέο παράθυρο: ' + a.url, { ms: 12000 }); return null; }
+      case 'copy': return copyText(a.text || '').then((ok) => toast(ok ? (a.done || 'Αντιγράφηκε.') : 'Δεν έγινε αντιγραφή: επίλεξε το κείμενο με το χέρι.', { err: !ok, ms: 7000 }));
+      case 'catmerge':
+        lock(b, true);
+        return POST('/api/categories/merge/decide', { key: a.key, verdict: a.verdict || 'different' })
+          .then(() => done(ctx, a.verdict === 'undo' ? 'Οι κατηγορίες ξαναεμφανίζονται για απόφαση.' : 'Καταγράφηκε: διαφορετικές κατηγορίες (δεν ξαναπροτείνονται).', a.verdict === 'undo' ? undefined : { ms: 9000, action: { label: 'Αναίρεση', fn: () => POST('/api/categories/merge/decide', { key: a.key, verdict: 'undo' }).then(() => done(ctx, 'Αναιρέθηκε.')).catch(fail) } }))
+          .catch((e) => { lock(b, false); fail(e); });
+      case 'catdesc':
+        lock(b, true);
+        return POST('/api/catdesc/decide', { key: a.key, verdict: a.verdict, html: a.html, id: a.id, path: a.path })
+          .then(() => done(ctx, a.verdict === 'approve' ? 'Εγκρίθηκε: αντέγραψέ το και επικόλλησέ το στην κατηγορία στο WooCommerce (το αρχείο προϊόντων δεν περνά περιγραφές κατηγοριών).' : a.verdict === 'done' ? 'Σημειώθηκε ότι πέρασε στο site.' : 'Αναιρέθηκε.', { ms: 9000 }))
+          .catch((e) => { lock(b, false); fail(e); });
+      case 'catdesc-edit': return descEditor(a, ctx);
+      case 'brandcheck':
+        lock(b, true); toast(`Ψάχνω στο internet για «${a.name}» (λίγα δευτερόλεπτα έως 1 λεπτό)…`);
+        return POST('/api/brands/check', { name: a.name, kind: a.kind || '' })
+          .then((job) => watchJob(job, { done: (res) => { const r = res || {}; done(ctx, `«${a.name}»: ${r.label || 'έλεγχος τελείωσε'}${(r.why || [])[0] ? ' — ' + r.why[0] : ''}`, { ms: 12000 }); } }))
+          .catch((e) => { lock(b, false); fail(e); });
       case 'go': return App.go(a.view, a.params || {});
       case 'open': return App.openProduct(a.site, a.id);
       case 'list': return ctx.list ? ctx.list() : null;
@@ -173,12 +218,12 @@
     const row = h('div', { class: 'row tight act-bar' });
     for (const a of acts) {
       if (a.do === 'choose') { row.appendChild(chooser(a, ctx)); continue; }
-      row.appendChild(btn(a.label, { cls: 'sm' + (a.primary ? ' primary' : a.ghost ? ' ghost' : ''), icon: a.do === 'research' || a.do === 'research-many' || a.do === 'research-metric' ? 'search' : a.do === 'edit' ? 'edit' : a.do === 'go' || a.do === 'panel' || a.do === 'list' ? 'arrow' : a.do === 'aidesc' ? 'bolt' : a.do === 'brand' || a.do === 'undo' ? null : 'check', title: a.show ? 'Νέα τιμή: ' + short(a.show) : a.note || '' }, (ev) => run(a, ctx, ev)));
+      row.appendChild(btn(a.label, { cls: 'sm' + (a.primary ? ' primary' : a.ghost ? ' ghost' : ''), icon: a.do === 'research' || a.do === 'research-many' || a.do === 'research-metric' || a.do === 'brandcheck' ? 'search' : a.do === 'edit' ? 'edit' : a.do === 'go' || a.do === 'panel' || a.do === 'list' || a.do === 'link' ? 'arrow' : a.do === 'aidesc' ? 'bolt' : a.do === 'brand' || a.do === 'undo' || a.do === 'catmerge' || a.do === 'copy' || a.do === 'catdesc' ? null : a.do === 'catdesc-edit' ? 'edit' : 'check', title: a.show ? 'Νέα τιμή: ' + short(a.show) : a.note || '' }, (ev) => run(a, ctx, ev)));
       // a ready proposal: «Όχι» next to its approval
       if (a.do === 'fix') row.appendChild(btn('Όχι', { cls: 'sm ghost' }, (ev) => run({ do: 'reject', id: a.id }, ctx, ev)));
     }
     return row;
   }
 
-  App.acts = { run, bar };
+  App.acts = { run, bar, copyText };
 })();

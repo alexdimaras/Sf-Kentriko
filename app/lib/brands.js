@@ -89,6 +89,7 @@ function index() {
       const e = entryOf(r.canon);
       for (const n of r.names || []) if (sq(n) !== e.key && !e.names.some((m) => sq(m.name) === sq(n))) e.names.push({ name: n, rel: r.rel || 'alias', by: r.by || 'owner', at: r.at });
       if (r.source) e.sources.push(r.source);
+      if (r.site && !e.site) e.site = r.site;
     }
   }
   for (const e of entries.values()) {
@@ -362,7 +363,8 @@ function wrongBrands(L, lead) {
 /** A person's decision on a group of names: same brand (with the canonical spelling) or different brands. Undoable. */
 function decide(o, by) {
   const ks = (o.names || []).map(sq).filter(Boolean);
-  if (ks.length < (o.verdict === 'ignore' ? 1 : 2) && o.verdict !== 'undo') throw new Error(o.verdict === 'ignore' ? 'Ποιο όνομα;' : 'Χρειάζονται δύο ονομασίες.');
+  // (9/12) one name alone: «δεν ισχύει», or a NEW brand the internet check verified (known: its official site as the source)
+  if (ks.length < (o.verdict === 'ignore' || (o.verdict === 'same' && o.known) ? 1 : 2) && o.verdict !== 'undo') throw new Error(o.verdict === 'ignore' || o.known ? 'Ποιο όνομα;' : 'Χρειάζονται δύο ονομασίες.');
   if (!['same', 'distinct', 'undo', 'ignore'].includes(o.verdict)) throw new Error('Άγνωστη απόφαση.');
   let res = null;
   store.update(KEY, {}, (d) => {
@@ -375,7 +377,7 @@ function decide(o, by) {
       res = r; return d;
     }
     const rec = { id: 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: U.nowIso(), by: by || '', verdict: o.verdict, group: groupKey(ks), names: o.names.map((n) => U.collapse(n).toUpperCase()) };
-    if (o.verdict === 'same') { rec.canon = U.collapse(o.canon || o.names[0]).toUpperCase(); rec.rel = o.rel && REL[o.rel] ? o.rel : 'alias'; if (o.source) rec.source = String(o.source).slice(0, 300); }
+    if (o.verdict === 'same') { rec.canon = U.collapse(o.canon || o.names[0]).toUpperCase(); rec.rel = o.rel && REL[o.rel] ? o.rel : 'alias'; if (o.source) rec.source = String(o.source).slice(0, 300); if (o.known) { rec.known = true; if (o.site) rec.site = String(o.site).slice(0, 200); } }
     // (8/12) «δεν ισχύει» for a finding of the discovery (a word that is not a brand, a model that is not that brand's)
     else if (o.verdict === 'ignore') { rec.sec = Object.prototype.hasOwnProperty.call(DISC, o.sec) ? o.sec : 'unknown'; rec.group = 'ignore:' + rec.sec + ':' + groupKey(ks); }
     else { rec.a = o.names[0]; rec.b = o.names[1]; }
@@ -405,9 +407,9 @@ function reset() { memo = null; }
  * → { v, at, ms, counts, sections: [{ id, label, why, action, items: [{ name, names?, rel, status, n, proof: [], examples: [{ site, id, name }] }] }] }
  */
 const DISC = {
-  unknown: ['Άγνωστες μάρκες', 'Λέξη στη θέση της μάρκας (μετά το είδος) σε προϊόντα χωρίς μάρκα, που δεν είναι μάρκα κανενός άλλου προϊόντος ούτε του μητρώου.', 'Αν είναι μάρκα: συμπλήρωσε το πεδίο μάρκας στο WooCommerce.'],
-  byModel: ['Χωρίς μάρκα — το μοντέλο είναι γνωστής μάρκας', 'Ο τίτλος γράφει όνομα μοντέλου που αλλού γράφεται μόνο σε προϊόντα μίας μάρκας.', 'Έλεγξε αν είναι το ίδιο μοντέλο και συμπλήρωσε τη μάρκα.'],
-  titleOnly: ['Μάρκα μόνο στον τίτλο (κενό πεδίο)', 'Ο τίτλος γράφει γνωστή μάρκα, το πεδίο μάρκας του site είναι κενό.', 'Συμπλήρωσε το πεδίο μάρκας στο WooCommerce (το φίλτρο μαρκών και το Google το διαβάζουν από εκεί).'],
+  unknown: ['Άγνωστες μάρκες', 'Λέξη στη θέση της μάρκας (μετά το είδος) σε προϊόντα χωρίς μάρκα, που δεν είναι μάρκα κανενός άλλου προϊόντος ούτε του μητρώου.', 'Αν το ξέρεις: «Είναι μάρκα» (μπαίνει στα προϊόντα με το αρχείο των Διορθώσεων). Αν όχι: «Έλεγξε τη μάρκα στο internet» — το site της και ≥2 καταστήματα.'],
+  byModel: ['Χωρίς μάρκα — το μοντέλο είναι γνωστής μάρκας', 'Ο τίτλος γράφει όνομα μοντέλου που αλλού γράφεται μόνο σε προϊόντα μίας μάρκας.', 'Έλεγξε αν είναι το ίδιο μοντέλο και πάτα τη μάρκα (ή «Όχι»).'],
+  titleOnly: ['Μάρκα μόνο στον τίτλο (κενό πεδίο)', 'Ο τίτλος γράφει γνωστή μάρκα, το πεδίο μάρκας του site είναι κενό.', 'Συμπλήρωσε το πεδίο μάρκας με το κουμπί (το φίλτρο μαρκών και το Google το διαβάζουν από εκεί).'],
   compat: ['Μάρκα μετά το «ΓΙΑ» — συμβατότητα, όχι μάρκα', 'Η μόνη μάρκα του τίτλου είναι αυτή που το προϊόν ΤΑΙΡΙΑΖΕΙ (θήκη ΓΙΑ GLOCK): δεν είναι η μάρκα του.', 'Μην τη βάλεις στο πεδίο μάρκας· η πραγματική μάρκα είναι άγνωστη.'],
   wrong: ['Λάθος μάρκα στο πεδίο', 'Ο τίτλος γράφει άλλη μάρκα ΚΑΙ μία ακόμη ανεξάρτητη ένδειξη συμφωνεί (κατηγορία, ίδιο μοντέλο, μητρώο).', 'Διορθώσεις → μάρκα, ή διόρθωση στο WooCommerce.'],
   maker: ['Κατασκευαστής / διανομέας στη θέση της μάρκας', 'Στο πεδίο μάρκας είναι η εταιρεία που φτιάχνει ή φέρνει το προϊόν, όχι η μάρκα του.', 'Βάλε στο πεδίο τη μάρκα που γράφει ο τίτλος.'],
@@ -652,7 +654,16 @@ function discoverView() {
       const ignore = (label) => ({ do: 'brand', body: { verdict: 'ignore', names: [x.name], sec: sec.id }, label, ghost: true, done: 'Δεν θα ξαναεμφανιστεί.' });
       const acts = [];
       if (!keys.length && ['unknown', 'byModel', 'titleOnly', 'compat', 'wrong', 'maker', 'notBrand'].includes(sec.id)) { /* nothing left to do */ }
-      else if (sec.id === 'unknown') acts.push(many(x.name, `Είναι μάρκα: «${x.name}» σε ${num(keys.length)}`, 'Κράτα μόνο τα προϊόντα που ξέρεις ότι είναι αυτής της μάρκας.'), ignore('Δεν είναι μάρκα'));
+      else if (sec.id === 'unknown') {
+        // (9/12) «Έλεγξε τη μάρκα»: what the internet showed for the name (its own site, independent shops) — a person decides
+        let ck = null;
+        try { const BC = require('./brandcheck'); ck = BC.resultOf(x.name); x.check = ck ? { verdict: ck.verdict, label: ck.label, why: ck.why, official: ck.official, shops: (ck.shops || []).slice(0, 4), at: ck.at } : null; } catch (_) { ck = null; }
+        const m = many(x.name, `Είναι μάρκα: «${x.name}» σε ${num(keys.length)}`, 'Κράτα μόνο τα προϊόντα που ξέρεις ότι είναι αυτής της μάρκας.');
+        if (ck && ck.verdict === 'notfound') m.primary = false;
+        let bc = [];
+        try { bc = require('./brandcheck').actsOf(ck, x.name); } catch (_) { bc = []; }
+        acts.push(m, ...bc, ignore('Δεν είναι μάρκα'));
+      }
       else if (sec.id === 'byModel') acts.push(many(x.to, `Μάρκα ${x.to} σε ${num(keys.length)}`, 'Το όνομα του μοντέλου μόνο του δεν αποδεικνύει ίδιο προϊόν: κράτα μόνο όσα ξέρεις.'), ignore('Δεν ισχύει'));
       else if (sec.id === 'titleOnly') acts.push(many(x.name, `Γράψε μάρκα ${x.name} σε ${num(keys.length)}`, 'Ο τίτλος τη γράφει ήδη· μπαίνει και στο πεδίο μάρκας (φίλτρα, Google).'));
       else if (sec.id === 'compat') acts.push(research, ignore('Κρύψ\' το'));
