@@ -72,6 +72,31 @@ const ok = (c, n, d) => { if (c) passes++; else fails++; console.log((c ? '  ok 
     ok(res.got3 === '{"v":"mine"}', 'ανάκαμψη μετά από αποτυχία: ό,τι άλλαξε εδώ στο μεταξύ μένει (δεν το σβήνει το παλιό της βάσης)', JSON.stringify(res));
     await db.docDelete(pool, 'pgk-a.json');
   }
+  // (9/12 «Τερματισμός να κλείνει κατευθείαν») no full save before the exit any more: a change of this PC not yet in the
+  // database stays on the disk and goes to the database at the next start — also a file already waiting for its turn
+  // (size -1 in the memory of versions: before, it was left out of «.pg-known» and the next start took the older copy)
+  {
+    const os = require('os'), fs = require('fs');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sfk-pgq-'));
+    await db.docDelete(pool, 'pgq-b.json');
+    await db.docPut(pool, 'pgq-b.json', '{"v":1}', 0, 'test');
+    const run = (code) => { const o = require('child_process').spawnSync(process.execPath, ['-e', `
+      const fs = require('fs'), path = require('path');
+      const P = require(${JSON.stringify(APP + '/lib/pgsave')}), db = require(${JSON.stringify(APP + '/lib/db')});
+      const f = path.join(process.env.SFK_DATA, 'pgq-b.json');
+      (async () => { ${code} })().catch((e) => { console.log(JSON.stringify({ error: e.message })); process.exit(1); });`], { env: Object.assign({}, process.env, { SFK_DATABASE_URL: process.env.COORD_PG, SFK_DATA: dir }), encoding: 'utf8', timeout: 120000 });
+      try { return JSON.parse(String(o.stdout).trim().split('\n').pop()); } catch (_) { return { raw: o.stdout + o.stderr }; } };
+    // 1st run: read, then a change here; a second reading marks it «to be written»; the program closes at once
+    const a = run(`fs.writeFileSync(f, '{"v":1}'); await P.restore(); await new Promise((x) => setTimeout(x, 30)); fs.writeFileSync(f, '{"v":"changed-here"}');
+      await P.restore(); P.flushKnown(); const k = JSON.parse(fs.readFileSync(path.join(process.env.SFK_DATA, '.pg-known'), 'utf8'))['pgq-b.json'];
+      console.log(JSON.stringify({ k })); process.exit(0);`);
+    // 2nd run (the next start): the change of this PC is kept, and the next save puts it in the database
+    const b = run(`await P.restore(); const here = fs.readFileSync(f, 'utf8'); await P.save('αλλαγές'); const pool = await db.connect(process.env.SFK_DATABASE_URL);
+      const inDb = (await db.docGetRaw(pool, 'pgq-b.json')).buf.toString(); console.log(JSON.stringify({ here, inDb })); process.exit(0);`);
+    ok(a.k && a.k.size === -1 && a.k.version === 1, '«Τερματισμός» at once: a file waiting for its turn is remembered as «to be written» (.pg-known)', JSON.stringify(a));
+    ok(b.here === '{"v":"changed-here"}' && b.inDb === '{"v":"changed-here"}', 'the next start keeps the change of this PC and writes it to the database — nothing lost by closing at once', JSON.stringify(b));
+    await db.docDelete(pool, 'pgq-b.json');
+  }
   // the health check of «Σύστημα» (audit 23/11): the database proved by a real question and a test write read back
   {
     const health = require(APP + '/lib/health');

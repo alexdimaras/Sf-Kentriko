@@ -278,6 +278,8 @@
               return;
             }
             if (a.confirm && !(await confirmBox(a.label + ';', a.confirm, a.label))) return;
+            // (9/12 «να κλείνει κατευθείαν») «Τερματισμός»: the screen says it at once, and «έκλεισε» in a few seconds
+            if (a.kind === 'stop') { POST(a.post).then(() => App.closing('Το πρόγραμμα κλείνει')).catch(fail); return; }
             POST(a.post).then(() => (a.kind === 'restart' ? waitRestart(a.label) : toast(a.done || 'Έγινε.'))).catch(fail);
           }))) : null,
           x.id === 'phone' && /^https:/.test(String(x.text)) ? h('div', { style: { marginTop: '6px' } }, h('a', { href: String(x.text).split(' ')[0], target: '_blank', rel: 'noopener' }, 'Άνοιγμα')) : null); };
@@ -674,7 +676,7 @@
         box.appendChild(bundlePanel(false));
         box.appendChild(h('div', { class: 'panel' }, h('h2', null, 'Εμφάνιση'), h('div', { style: { maxWidth: '260px' } }, field('Θέμα', theme))));
         box.appendChild(h('div', { class: 'panel' }, h('h2', null, 'Πρόγραμμα'), h('p', { class: 'muted' }, 'Έκδοση ' + st.version + '. Το πρόγραμμα τρέχει μόνο σε αυτόν τον υπολογιστή και δεν στέλνει δεδομένα πουθενά, εκτός από την ανάγνωση των δημόσιων σελίδων των sites και των ανταγωνιστών.'),
-          btn('Κλείσιμο προγράμματος', { cls: 'danger', icon: 'power' }, async () => { if (await confirmBox('Κλείσιμο του προγράμματος;', 'Για να το ξανανοίξεις, τρέξε πάλι το SF-Kentro.exe.', 'Κλείσιμο', true)) { await POST('/api/shutdown').catch(() => {}); document.body.innerHTML = '<div style="padding:60px;font:16px system-ui">Το πρόγραμμα έκλεισε. Μπορείς να κλείσεις αυτό το παράθυρο.</div>'; } })));
+          btn('Κλείσιμο προγράμματος', { cls: 'danger', icon: 'power' }, async () => { if (await confirmBox('Κλείσιμο του προγράμματος;', 'Για να το ξανανοίξεις, τρέξε πάλι το SF-Kentro.exe.', 'Κλείσιμο', true)) { await POST('/api/shutdown').catch(() => {}); App.closing('Το πρόγραμμα κλείνει'); } })));
       }
     },
   };

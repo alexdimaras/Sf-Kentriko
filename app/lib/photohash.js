@@ -309,7 +309,8 @@ function start() {
   if (timer) return;
   const tick = async () => {
     let next = 15 * 60000;
-    if (!busy) { busy = true; try { const r = await round(); if (r.left) next = 3 * 60000; } catch (_) { /* next time */ } busy = false; }
+    // (9/12) «Παύση»: no downloading / decoding of photos in the background (a round again after «Συνέχεια»)
+    if (!busy && !require('./pause').on()) { busy = true; try { const r = await round(); if (r.left) next = 3 * 60000; } catch (_) { /* next time */ } busy = false; } else if (!busy) next = 60000;
     timer = setTimeout(tick, next); timer.unref();
   };
   timer = setTimeout(tick, 90000); timer.unref();

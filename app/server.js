@@ -58,6 +58,9 @@ const audit = require('./lib/audit');
 const events = require('./lib/events'); // one log of what went wrong, from every part (lib/events.js)
 const engine = require('./lib/engine');
 const bg = require('./lib/bg');
+const pause = require('./lib/pause'); // (9/12) «Παύση»: one switch for all the work the program does by itself
+// (9/12) «Τερματισμός» at once: from that moment the computers are told to stop and the queue gives nothing (closeNow)
+let closing = 0;
 const U = require('./lib/util');
 const { AsyncLocalStorage } = require('async_hooks');
 const reqCtx = new AsyncLocalStorage(); // which browser tab caused a change (so it is not told about its own changes)
@@ -818,23 +821,20 @@ const routes = {
   'POST /api/system/update-now': async () => {
     const la = require('./lib/localapp');
     if (!la.canRestart()) throw new Error('Η ενημέρωση από εδώ γίνεται μόνο όταν το πρόγραμμα ανοίγει από το εικονίδιο «SF Kentro» της επιφάνειας εργασίας.');
-    try { require('./lib/bandwidth').flush(); } catch (_) { /* a counter only */ }
-    try { require('./lib/photohash').flush(); } catch (_) { /* a cache only */ }
-    await Promise.race([cloudsave.save('ενημέρωση', { force: true }), new Promise((r) => setTimeout(r, 20000))]).catch(() => {});
+    // (9/12) no full save first (it took 20″ and more): the data stays on this PC's disk and goes to the database after
+    //  the restart — see closeNow
     events.record({ severity: 'info', service: 'server', code: 'LOCAL_UPDATE', message: `Ενημέρωση του προγράμματος στον υπολογιστή (${la.view().current || '—'} → ${la.view().latest || 'νεότερη'})` });
-    setTimeout(() => process.exit(4), 600).unref();
-    return { ok: true };
+    closeSoon(4, 'ενημέρωση');
+    return { ok: true, closing: true };
   },
   // the program on the PC, started without a window: stopped / its log read from inside the program
   'POST /api/system/stop': async () => {
     const la = require('./lib/localapp');
     if (!la.canRestart()) throw new Error('Τερματισμός από εδώ γίνεται μόνο όταν το πρόγραμμα ανοίγει από το εικονίδιο «SF Kentro».');
-    try { require('./lib/bandwidth').flush(); } catch (_) { /* a counter only */ }
-    try { require('./lib/photohash').flush(); } catch (_) { /* a cache only */ }
-    await Promise.race([cloudsave.save('τέλος', { force: true }), new Promise((r) => setTimeout(r, 20000))]).catch(() => {});
+    // (9/12 «όταν πατάω τερματισμό να κλείνει κατευθείαν»): the answer at once, the program out in a few seconds (closeNow)
     events.record({ severity: 'info', service: 'server', code: 'LOCAL_STOP', message: 'Τερματισμός του προγράμματος στον υπολογιστή (από την οθόνη).' });
-    setTimeout(() => process.exit(0), 600).unref();
-    return { ok: true };
+    closeSoon(0, 'τερματισμός');
+    return { ok: true, closing: true };
   },
   // «Έλεγχος για ενημέρωση»: asked now, answered plainly (the newest, or which one is newer)
   'POST /api/system/check-update': async () => require('./lib/localapp').checkUpdate(),
@@ -861,7 +861,7 @@ const routes = {
   'POST /api/workers/when': async (b) => ({ ok: await coord.setWhen(String(b.id || ''), { night: b.night, idle: b.idle, full: b.full }) }),
   'POST /api/workers/revoke': async (b) => ({ ok: await coord.revoke(String(b.id || '')) }),
   'GET /api/audit': (q) => audit.list(Math.min(1000, Number(q.n) || 200)),
-  'POST /api/shutdown': () => { if (SERVER) throw new Error('Ο διακομιστής δεν κλείνει από εδώ.'); setTimeout(() => process.exit(0), 300); return { ok: true }; },
+  'POST /api/shutdown': () => { if (SERVER) throw new Error('Ο διακομιστής δεν κλείνει από εδώ.'); closeSoon(0, 'κλείσιμο'); return { ok: true, closing: true }; },
 
   // Users and sessions (server mode)
   'GET /api/session': (q, _, ctx) => ({ mode: MODE, version: VERSION, user: ctx.user || null, csrf: ctx.csrf || '', setup: SERVER && !users.count(), addrs: ctx.user ? knownAddrs() : undefined }),
@@ -967,13 +967,15 @@ const routes = {
     }
     const ws = coordReady ? (await coord.workersView()).map((w) => { const l = workerLoad.get(w.id); const fresh = l && Date.now() - l.at < 20000; return { name: w.name, online: !!w.online, active: workerActive(w), jobs: live.filter((j) => j.worker === w.name && j.status !== 'queued' && j.type !== 'ai.call').length, aiBusy: !!(fresh && l.ai && l.ai.busy) }; }) : [];
     const sh = require('./lib/aishift');
-    pulseCache.v = require('./lib/pulse').build({ live, program: jobs.running(), workers: ws, aiOn: !!(settings.all().localAI || {}).enabled, aiCurrent: sh.current(), aiLine: sh.queued ? sh.queued() : [], aiWaiting: ((sh.view().waiting) || {}).why || '', left: pulseLeft.v });
+    pulseCache.v = require('./lib/pulse').build({ paused: pauseView(), live, program: jobs.running(), workers: ws, aiOn: !!(settings.all().localAI || {}).enabled, aiCurrent: sh.current(), aiLine: sh.queued ? sh.queued() : [], aiWaiting: ((sh.view().waiting) || {}).why || '', left: pulseLeft.v });
     pulseCache.at = Date.now();
     return pulseCache.v;
   },
   'POST /api/work/run': async (b, _q, ctx) => {
     const id = String(b.id || '');
     pulseLeft.at = 0; pulseCache.at = 0; // the bar counts again at once
+    // (9/12) paused: the research on the computers waits — said, not pretended (what runs here goes on as asked)
+    if (pause.on() && (id === 'web' || id === 'market')) return { paused: true, text: 'Σε παύση: οι υπολογιστές δεν ψάχνουν τώρα. Πάτα «Συνέχεια» και ξαναδοκίμασε.' };
     if (id === 'sync') return Object.assign({ started: true }, await routes['POST /api/sync']({ sites: ['sf', 'st'] }, null, ctx));
     if (id === 'market') { const r = await routes['POST /api/market/run']({}, null, ctx); return r && r.continued ? { text: r.queued ? `Συνεχίζουν οι κατάλογοι: ${r.shops.join(', ')}` : r.why || 'Τίποτα να συνεχίσει.' } : { job: r, text: 'Η έρευνα τιμών ξεκίνησε.' }; }
     if (id === 'web') { const r = await routes['POST /api/research/web-now'](); return { text: r.why ? r.why : r.added ? `Μπήκαν ${r.added} ομάδες στη σειρά του υπολογιστή.` : 'Ήδη στη σειρά: ο υπολογιστής δουλεύει όσα μένουν.', error: !!r.why }; }
@@ -995,7 +997,7 @@ const routes = {
       const lq = await coord.liveOf('codes.web');
       out.web = researchView(ws.filter((w) => w.load).map((w) => w.load), lq);
       const able = ws.filter((w) => w.online && w.caps && (w.caps.types || []).includes('codes.web') && workerActive(w));
-      out.web.why = settings.all().webResearchAuto === false ? 'Η αυτόματη έρευνα internet είναι κλειστή (Ρυθμίσεις).' : !able.length ? (ws.some((w) => w.online) ? 'Ο υπολογιστής είναι ανοιχτός αλλά σταματημένος ή σε μπαταρία (κάρτα υπολογιστή → «Πάντα»).' : 'Κανένας υπολογιστής ανοιχτός: η έρευνα internet γίνεται στον υπολογιστή.') : '';
+      out.web.why = pause.on() ? pause.TEXT : settings.all().webResearchAuto === false ? 'Η αυτόματη έρευνα internet είναι κλειστή (Ρυθμίσεις).' : !able.length ? (ws.some((w) => w.online) ? 'Ο υπολογιστής είναι ανοιχτός αλλά σταματημένος ή σε μπαταρία (κάρτα υπολογιστή → «Πάντα»).' : 'Κανένας υπολογιστής ανοιχτός: η έρευνα internet γίνεται στον υπολογιστή.') : '';
     }
     try {
       const meta = store.read('market-meta', {}) || {};
@@ -1096,6 +1098,13 @@ const routes = {
   // (2/12) «Τι κρατά το AI»: οι φυλαγμένες απαντήσεις ανά ρόλο / μοντέλο, τι γλιτώθηκε, αν είναι στη βάση
   'GET /api/ai/memory': () => require('./lib/aipool').memory(),
   'POST /api/ai/stop': () => { pulseCache.at = 0; return require('./lib/aishift').stopAll(); },
+  // (9/12) «Παύση» / «Συνέχεια»: everything the program does by itself, on every computer (lib/pause.js)
+  'GET /api/pause': () => pauseView(),
+  'POST /api/pause': (b, _q, ctx) => {
+    const v = pause.set(b.on !== false, ctx && ctx.user ? ctx.user.name : '');
+    pulseCache.at = 0; pulseLeft.at = 0;
+    return Object.assign(pauseView(), { text: v.on ? 'Παύση: οι υπολογιστές σταματούν τη δουλειά τους σε λίγα δευτερόλεπτα· ό,τι έτρεχε συνεχίζει από εκεί με «Συνέχεια».' : 'Συνέχεια: η δουλειά ξαναρχίζει από εκεί που έμεινε.' });
+  },
   'POST /api/ai/shift/now': async () => { const sh = require('./lib/aishift'); const c = sh.current(); if (c) return { running: true, text: `Το AI δουλεύει ήδη: ${c.label}` }; sh.tick().catch(() => {}); return { started: true, text: 'Ξεκίνησε μία παρτίδα της βάρδιας.' }; },
   'GET /api/assistant': (q) => require('./lib/assistant').history(q.n),
   'POST /api/assistant/say': (b, _, ctx) => require('./lib/assistant').say(String(b.text || ''), ctx.user ? ctx.user.name : ''),
@@ -1406,17 +1415,21 @@ async function handleWorker(req, res, url, q, key0) {
       // in the middle — its worker (also an older one, which stops all its runners at once when told «not active») goes on
       // until the job ends, then rests (seen 24/11: jobs cut when a screen stayed idle, retried, then failed)
       // (only «with the program open»: a computer a person switched off gives its jobs back at once — coord.setMode)
-      const holds = w.mode === 'app' && !workerActive(w) ? await coord.heldBy(w.id) : 0;
-      return send(res, 200, { ok: true, version: VERSION, name: w.name, mode: w.mode || 'off', perf: w.perf || 'normal', when: require('./lib/userpresence').normWhen(w.when), active: workerActive(w) || holds > 0, finishing: holds, rev: WORKER_REV }); }
+      // (9/12) «Παύση» / «Τερματισμός»: stop now — the jobs it holds go back to the queue (they go on from there later)
+      const stopNow = pause.on() || !!closing;
+      const holds = !stopNow && w.mode === 'app' && !workerActive(w) ? await coord.heldBy(w.id) : 0;
+      return send(res, 200, { ok: true, version: VERSION, name: w.name, mode: w.mode || 'off', perf: w.perf || 'normal', when: require('./lib/userpresence').normWhen(w.when), active: workerActive(w) || holds > 0, finishing: holds, paused: stopNow, closing: !!closing, rev: WORKER_REV }); }
     // what went wrong on a computer, into the program's log (said with the computer's name; never trusted as more than text)
     if (key0 === 'POST /api/worker/event') {
       const sv = ['worker', 'search', 'ai'].includes(b.service) ? b.service : 'worker';
       events.record({ severity: ['info', 'warn', 'error'].includes(b.severity) ? b.severity : 'warn', service: sv, code: String(b.code || 'WORKER').slice(0, 40), message: `${w.name}: ${String(b.message || '').slice(0, 300)}` });
       return send(res, 200, { ok: true });
     }
-    if (key0 === 'POST /api/worker/load') { workerLoad.set(w.id, cleanLoad(b.load)); return send(res, 200, { ok: true }); }
+    // (9/12) the answer says «stop» at once (the computer reports every 3″): «Παύση» / «Τερματισμός» reach it in seconds
+    if (key0 === 'POST /api/worker/load') { workerLoad.set(w.id, cleanLoad(b.load)); return send(res, 200, { ok: true, paused: pause.on() || !!closing, closing: !!closing, active: workerActive(w) }); }
     // a question to its AI is answered whatever the mode; other work only when it is on
-    if (key0 === 'POST /api/worker/claim') { const quick = Array.isArray(b.types) && b.types.length === 1 && b.types[0] === 'ai.call'; if (!quick && !workerActive(w)) return send(res, 200, { jobs: [], paused: true, mode: w.mode || 'off' }); return send(res, 200, { jobs: await coord.claim(w.id, b.max, b.types) }); }
+    // (9/12) paused: only a question to the AI that a person asked and waits for; closing: nothing
+    if (key0 === 'POST /api/worker/claim') { const quick = Array.isArray(b.types) && b.types.length === 1 && b.types[0] === 'ai.call'; if (closing || (pause.on() && !quick)) return send(res, 200, { jobs: [], paused: true, mode: w.mode || 'off' }); if (!quick && !workerActive(w)) return send(res, 200, { jobs: [], paused: true, mode: w.mode || 'off' }); return send(res, 200, { jobs: await coord.claim(w.id, b.max, b.types, { personOnly: pause.on() }) }); }
     // (attempt: which try of the job this computer is doing — an older try that wakes up late changes nothing; older
     // workers send none and are taken as before)
     if (key0 === 'POST /api/worker/heartbeat') return send(res, 200, await coord.heartbeat(w.id, String(b.id || ''), b.progress, b.log, b.partial, b.attempt));
@@ -1610,7 +1623,7 @@ async function systemStatus() {
     if (pl && lv.canRestart) pl.actions = [
       { label: 'Έλεγχος για ενημέρωση', post: '/api/system/check-update', kind: 'check' },
       { label: 'Επανεκκίνηση', kind: 'restart', post: '/api/system/update-now', confirm: 'Επανεκκίνηση του προγράμματος; Ξανανοίγει μόνο του σε 1–2 λεπτά (ό,τι τρέχει συνεχίζει μετά).', done: 'Επανεκκίνηση: η σελίδα ξανανοίγει μόνη της σε 1–2 λεπτά.' },
-      { label: 'Τερματισμός', kind: 'stop', post: '/api/system/stop', confirm: 'Τερματισμός του προγράμματος; Για να ξανανοίξει: το εικονίδιο «SF Kentro». Οι έρευνες που τρέχουν συνεχίζουν από εκεί που έμειναν.', done: 'Το πρόγραμμα κλείνει (όλα σωσμένα).' },
+      { label: 'Τερματισμός', kind: 'stop', post: '/api/system/stop', confirm: 'Τερματισμός του προγράμματος; Κλείνει σε λίγα δευτερόλεπτα — όλα μένουν σωσμένα και οι έρευνες συνεχίζουν από εκεί που έμειναν. Για να ξανανοίξει: το εικονίδιο «SF Kentro».', done: 'Το πρόγραμμα κλείνει (όλα σωσμένα).' },
       { label: 'Αρχείο καταγραφής', get: '/api/system/log' },
       settings.all().localAutoUpdate !== false
         ? { label: 'Κλείσε την αυτόματη ενημέρωση', post: '/api/system/auto-update', confirm: 'Να μην ενημερώνεται μόνο του σε ήσυχη ώρα; Θα χρειάζεται «Ενημέρωση τώρα» με το χέρι.', done: 'Η αυτόματη ενημέρωση έκλεισε.' }
@@ -1752,7 +1765,7 @@ async function askComputerAI(pathName, body, timeout, meta) {
   if (!can.length) throw Object.assign(new Error(`Κανένας υπολογιστής δεν έχει το μοντέλο ${model} (έχουν: ${[...new Set(ws.flatMap((w) => w.models))].join(', ') || 'κανένα'}). Στο PC: ollama pull ${model}`), { code: 'model_missing' });
   const target = can.slice().sort((a, b) => Number(a.busy) - Number(b.busy))[0];
   const wait = timeout || 300000;
-  const j = await coord.enqueue('ai.call', { path: pathName, body: body || null, model, worker: can.length === 1 ? target.id : '', timeout: wait }, { priority: 50, label: 'Τοπικό AI (Ollama)' });
+  const j = await coord.enqueue('ai.call', { path: pathName, body: body || null, model, worker: can.length === 1 ? target.id : '', timeout: wait }, { priority: 50, label: 'Τοπικό AI (Ollama)', by: pause.person() ? 'person' : '' });
   // the computer must take it soon (its AI lane asks every 1,5″): a question nobody takes is said, not waited for
   const takeBy = Date.now() + 45000;
   const until = Date.now() + wait + 60000;
@@ -1787,7 +1800,7 @@ async function feedWebResearch() {
   const live = await coord.liveOf('codes.web');
   // the screens show which products wait for the search
   market.setQueuedWeb(live.flatMap((j) => ((j.payload && j.payload.items) || []).map((x) => x.k)));
-  if (settings.all().webResearchAuto === false) return;
+  if (settings.all().webResearchAuto === false || pause.on() || closing) return; // (9/12: «Παύση» — nothing new in line)
   const ws = (await coord.workersView()).filter((w) => w.online && w.caps && (w.caps.types || []).includes('codes.web') && !w.caps.battery && workerActive(w));
   if (!ws.length) return;
   // every runner of every computer busy, and two groups more waiting for each computer — the runners that work NOW (its
@@ -1840,6 +1853,7 @@ async function feedWebResearch() {
  */
 async function continueCatalogs(o) {
   const opt = o || {};
+  if (!opt.manual && (pause.on() || closing)) return { queued: 0, why: pause.TEXT };
   if (!coordReady || !(await useWorkers())) return { queued: 0, why: 'Κανένας υπολογιστής: οι κατάλογοι διαβάζονται στον υπολογιστή.' };
   const research = require('./lib/research');
   const resting = research.shopsResting();
@@ -1989,7 +2003,8 @@ async function handleApi(req, res, url) {
     // bodies: small before login; a few MB for everything else; files (copies, CSV, supplier lists) up to 60 MB
     const limit = SERVER && !ctx.user ? 64 * 1024 : BIG_BODY.has(key0) ? 60 * 1024 * 1024 : 4 * 1024 * 1024;
     const body = req.method === 'POST' ? await readBody(req, limit) : {};
-    const out = await reqCtx.run({ client: ctx.client }, () => fn(req.method === 'GET' ? q : body, q, ctx, null));
+    // (9/12) what a screen asks for is a person's: it runs also while paused (lib/pause.js)
+    const out = await reqCtx.run({ client: ctx.client }, () => pause.as(true, () => fn(req.method === 'GET' ? q : body, q, ctx, null)));
     // (8/12) a preview (dry) changes nothing: not in the log of actions
     if (AUDITED[key0] && !(body && body.dry === true)) audit.record(ctx.user ? ctx.user.name : (SERVER ? '' : 'αυτός ο υπολογιστής'), AUDITED[key0], '', audit.summary(body)).catch(() => {});
     send(res, 200, out === undefined ? { ok: true } : out, null, Object.assign(timing(), ctx.cookies.length ? { 'Set-Cookie': ctx.cookies } : null));
@@ -2135,7 +2150,7 @@ function workerZip() {
 const UI_GRACE_MS = Number(process.env.SFK_UI_GRACE_MS) || 5 * 60000;
 function uiOpen() { return Date.now() - lastUiAt < UI_GRACE_MS || [...streams].some((st) => st.sid && alive(st)); }
 /** Should this computer TAKE work now? 'off' (the default: a new computer uses nothing until it is switched on) · 'app': while the program is open · 'always'. */
-function workerActive(w) { const m = (w && w.mode) || 'off'; return m === 'off' ? false : m === 'app' ? uiOpen() : true; }
+function workerActive(w) { if (pause.on() || closing) return false; const m = (w && w.mode) || 'off'; return m === 'off' ? false : m === 'app' ? uiOpen() : true; }
 // which change of the code runs here: the commit, title and date from GitHub (public)
 const build = { version: VERSION, sha: String(process.env.SFK_GIT_COMMIT || '').slice(0, 40), branch: process.env.SFK_SOURCE_BRANCH || 'local-first-no-render', startedAt: new Date(STARTED_AT).toISOString(), message: '', committedAt: '' };
 function buildInfo() { return Object.assign({}, build, { url: build.sha ? 'https://github.com/alexdimaras/Sf-Kentriko/commit/' + build.sha : '' }); }
@@ -2226,7 +2241,7 @@ function afterStart() {
   };
   // (30/11) the AI's eyes on the photos waiting in Διορθώσεις — after the matches, under the same «when» of the computer
   // (night / idle / always); only with a model that sees (role «Όραση»: gemma3:4b); nothing changes on the sites
-  const aiMayNow = () => ![...workerLoad.values()].some((l) => Date.now() - l.at < 60000 && l.presence && l.presence.aiAllowed === false);
+  const aiMayNow = () => !pause.on() && ![...workerLoad.values()].some((l) => Date.now() - l.at < 60000 && l.presence && l.presence.aiAllowed === false);
   const photoVisionRound = async () => {
     if (!(settings.all().localAI || {}).enabled || (settings.all().localAI || {}).vision === false || jobs.heavyWorking() || !aiMayNow()) return null;
     const r = await require('./lib/photocheck').visionRound(Number(process.env.SFK_VISION_ROUND_N) || 12, { allowed: aiMayNow }).catch((e) => ({ error: e.message }));
@@ -2239,7 +2254,7 @@ function afterStart() {
   // batches step aside before their next question (only when the program talks to the Ollama of THIS computer — in the
   // cloud the AI's questions go through that same line of the worker, there is nothing to step aside from)
   require('./lib/aipool').setYield(() => require('./lib/localai').where() === 'local' && [...workerLoad.values()].some((l) => Date.now() - l.at < 10000 && l.ai && (l.ai.busy || l.ai.waiting > 0)));
-  require('./lib/aishift').start({ allowed: aiMayNow, heavy: () => jobs.heavyWorking(),
+  require('./lib/aishift').start({ allowed: aiMayNow, paused: () => pause.on() || !!closing, heavy: () => jobs.heavyWorking(),
     events: (x) => events.record({ severity: 'info', service: 'ai', code: 'AI_SHIFT_' + x.kind.toUpperCase(), message: `Βάρδια AI · ${x.label}: ${x.r.did}${x.r.doubt ? ` · αμφιβολία σε ${x.r.doubt}` : ''}${x.r.left != null ? ` · μένουν ${x.r.left}` : ''}` }) });
   // (said at once in Συμβάντα when the update of the computers cannot be built here)
   setTimeout(() => { const pk = updatePackCheck(); if (!pk.ok) events.record({ severity: 'error', service: 'worker', code: 'WORKER_UPDATE_PACK_BROKEN', message: 'Η ενημέρωση των υπολογιστών δεν φτιάχνεται στο cloud: ' + pk.error }); }, 30 * 1000).unref();
@@ -2264,6 +2279,7 @@ function afterStart() {
     const tick = () => {
       try {
         if (!engine.status().ready) return;
+        if (pause.on() || closing) return; // (9/12) «Παύση»: the program starts nothing by itself
         const busy = jobs.running().some((j) => j.heavy);
         if (busy) return;
         // once a week, after the daily research: look for suppliers of brands without one (for approval)
@@ -2312,15 +2328,81 @@ function afterStart() {
 }
 
 process.on('uncaughtException', (e) => { console.error('Error:', e && e.stack ? e.stack : e); try { events.record({ severity: 'error', service: 'server', code: 'UNCAUGHT', message: e && e.message ? e.message : String(e), detail: e && e.stack ? String(e.stack).split('\n').slice(1, 4).join(' | ') : '' }); } catch (_) { /* fine */ } });
-// One shutdown path: flush local notes and wait for the configured database/backup before stopping (up to 20 seconds).
-for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, async () => {
+// ---------- (9/12) one way out, at once («όταν πατάω τερματισμό να κλείνει κατευθείαν η εφαρμογή») ----------
+// Before: a FULL save to the database first (every big file: 20″ and more), and the computers went on with their jobs
+// until they noticed the program was gone. Now, ≤ ~4″:
+//  1. the data on this PC's disk, at once (nothing of it waits for the network);
+//  2. the computers hear «stop» at their next report (every 3″): they stop their workers and give their jobs back to the
+//     queue — the work goes on from there at the next start; the AI and the program's own jobs stop too; SearXNG ends;
+//  3. a save to the database already on its way gets ≤3″; what changed since stays on the disk and goes to the database
+//     at the next start (lib/pgsave.js: «.pg-known» remembers it, restoreOnce keeps the change of this PC).
+function flushLocal() {
   try { users.flush(); } catch (_) { /* ignore */ }
   try { events.flush(); } catch (_) { /* ignore */ }
   try { require('./lib/bandwidth').flush(); } catch (_) { /* a counter only */ }
   try { require('./lib/photohash').flush(); } catch (_) { /* a cache only */ }
-  try { await Promise.race([cloudsave.save('κλείσιμο'), new Promise((x) => setTimeout(x, 20000))]); } catch (_) { /* ignore */ }
-  process.exit(0);
+  try { store.flushSoon(); } catch (_) { /* written at the exit too */ }
+}
+const sleep = (ms) => new Promise((x) => setTimeout(x, ms));
+/**
+ * The computers that WORK now (a report in the last 6″ — they report every 3″ — with a job in hand) heard «stop» (a
+ * report after `since`) → how many; waits ≤ ms. A computer already gone or doing nothing is not waited for.
+ */
+async function workersHeard(since, ms) {
+  const want = [...workerLoad.entries()].filter(([, l]) => l && since - l.at < 6000 && ((l.busy || 0) > 0 || (l.held || []).length)).map(([id]) => id);
+  if (!want.length) return 0;
+  while (Date.now() - since < ms) {
+    if (want.every((id) => { const l = workerLoad.get(id); return l && l.at > since; })) { await sleep(700); return want.length; } // (+ their jobs back in line)
+    await sleep(150);
+  }
+  return want.length;
+}
+async function closeNow(code, why) {
+  if (closing) return;
+  closing = Date.now();
+  console.log(`κλείσιμο (${why}): τα δεδομένα στον δίσκο, οι υπολογιστές σταματούν, έξοδος σε λίγα δευτερόλεπτα`);
+  flushLocal();
+  // (never longer than this, whatever hangs)
+  setTimeout(() => { flushLocal(); process.exit(code); }, Number(process.env.SFK_CLOSE_MAX_MS) || 6000).unref();
+  try { require('./lib/aishift').halt(); } catch (_) { /* not started */ }
+  try { jobs.stopAuto(); } catch (_) { /* fine */ }
+  try { require('./lib/searxng').stop(); } catch (_) { /* not started */ }
+  const waits = [workersHeard(closing, Number(process.env.SFK_CLOSE_WORKERS_MS) || 3500)];
+  // the last changes go out too, side by side with the wait for the computers and never longer than ~4″: only what changed
+  // (a light save, not the old full one of 20″+); what does not make it stays on this disk, marked «to be written», and
+  // goes to the database at the next start (.pg-known) — nothing is lost either way
+  waits.push(Promise.race([(async () => {
+    const cur = cloudsave.inFlight ? cloudsave.inFlight() : null;
+    if (cur) await cur.catch(() => null);
+    return cloudsave.save('κλείσιμο');
+  })(), sleep(Number(process.env.SFK_CLOSE_SAVE_MS) || 4000)]));
+  // (the phone's link this program started itself ends with it — kept on «Ενημέρωση», the link stays the same)
+  if (code === 0) { try { const T = require('./lib/tunnel'); if (T.view().own) waits.push(T.stop()); } catch (_) { /* none */ } }
+  try { await Promise.all(waits.map((p) => Promise.resolve(p).catch(() => null))); } catch (_) { /* out anyway */ }
+  try { if (cloudsave.flushKnown) cloudsave.flushKnown(); } catch (_) { /* the next start reads what it can */ }
+  flushLocal();
+  process.exit(code);
+}
+/** After the answer of the request has gone out (the screen hears «κλείνει» at once). */
+/** (9/12) «Παύση» for the screens: { on, at, by, closing, text } */
+function pauseView() { const v = pause.view(); return Object.assign(v, { closing: !!closing, text: v.on ? pause.TEXT : '' }); }
+// (9/12) «Παύση» pressed: what runs now stops (the program's own jobs here, the AI at its next question; the computers at
+//  their next report, every 3″); «Συνέχεια»: what waited goes on — the research is fed again at once
+pause.onChange((on, st) => {
+  if (on) {
+    try { require('./lib/aishift').halt(); } catch (_) { /* not started */ }
+    let n = 0; try { n = jobs.stopAuto(); } catch (_) { /* fine */ }
+    events.record({ severity: 'info', service: 'server', code: 'PAUSE_ON', message: `Παύση${st.by ? ' (' + st.by + ')' : ''}: σταματά ό,τι κάνει το πρόγραμμα μόνο του — έρευνες στους υπολογιστές, AI, αυτόματοι έλεγχοι${n ? ` · σταμάτησαν ${n} εργασίες εδώ` : ''}. Ό,τι έτρεχε συνεχίζει με «Συνέχεια».` });
+  } else {
+    try { jobs.resume(); } catch (_) { /* fine */ }
+    events.record({ severity: 'info', service: 'server', code: 'PAUSE_OFF', message: `Συνέχεια${st.by ? ' (' + st.by + ')' : ''}: η δουλειά ξαναρχίζει από εκεί που έμεινε.` });
+    feedSoon();
+  }
+  // only the short answer is asked again (the heavy counts do not change with a pause): the bar says it at once
+  try { pulseCache.at = 0; } catch (_) { /* not yet */ }
 });
+function closeSoon(code, why) { setTimeout(() => { closeNow(code, why).catch(() => process.exit(code)); }, 60); }
+for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => { closeNow(0, 'σήμα ' + sig).catch(() => process.exit(0)); });
 process.on('unhandledRejection', (e) => { console.error('Error:', e && e.stack ? e.stack : e); try { events.record({ severity: 'error', service: 'server', code: 'UNHANDLED_REJECTION', message: e && e.message ? e.message : String(e), detail: e && e.stack ? String(e.stack).split('\n').slice(1, 4).join(' | ') : '' }); } catch (_) { /* fine */ } });
 
 void execFile;

@@ -395,6 +395,19 @@ async function makeBackend() {
     ok(n === 2 && a1.payload.items.map((x) => x.k).join() === 'sf:1,sf:3' && a2.status === 'cancelled', 'βγαίνει από κάθε ομάδα σε αναμονή· η άδεια ομάδα φεύγει· οι άλλες συνεχίζουν', JSON.stringify([n, a1.payload.items, a2.status]));
   }
 
+  section('(9/12) «Παύση»: μόνο ό,τι ζήτησε άνθρωπος (ερώτηση στο AI του υπολογιστή)');
+  {
+    coord.register('test.ask', { label: 'Ερώτηση', cloudOk: false, apply: (jj, r) => r });
+    const cP = await coord.newPairing('alex');
+    const pz = await coord.pair(cP.code, 'PC Παύση', { cpus: 4, ramMB: 8000, slots: 2 });
+    const bg = await coord.enqueue('test.ask', { q: 'by itself' }, { priority: 60 });
+    const mine = await coord.enqueue('test.ask', { q: 'a person' }, { priority: 10, by: 'person' });
+    const got = await coord.claim(pz.id, 2, ['test.ask'], { personOnly: true });
+    ok(got.length === 1 && got[0].id === mine.id && (await coord.job(bg.id)).status === 'queued', 'paused: the computer is given only what a person asked for, even before work of a higher priority', JSON.stringify(got.map((x) => x.id)));
+    const after = await coord.claim(pz.id, 2, ['test.ask']);
+    ok(after.length === 1 && after[0].id === bg.id, '«Συνέχεια»: the rest is given as before');
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   if (backend.close) await backend.close();
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }

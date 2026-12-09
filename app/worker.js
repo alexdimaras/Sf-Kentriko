@@ -576,6 +576,23 @@ async function supervise() {
   const retireIdle = () => {
     for (const [i, r] of runners) if (i < K && !r.lane && r.paused && !r.job && i >= wanted() && Date.now() - (r.pausedAt || Date.now()) > IDLE_RETIRE_MS) { r.retired = true; r.stopped = true; try { r.p.kill(); } catch (_) { /* gone */ } }
   };
+  // (9/12 «το PC σέρνεται… να πατάω pause» · «Τερματισμός να κλείνει κατευθείαν») the workers of this computer stop AT
+  //  ONCE — their jobs go back to the queue and go on from there later — when the program says «Παύση» or «κλείνω» (in the
+  //  answer to the load report, every 3″), or when it has not answered for 30″ (closed some other way): nothing of this
+  //  computer is used for work nobody can receive. They start again when the program says so / answers again.
+  let restFor = '', lostSince = 0;
+  const rest = async (why) => {
+    if (dormant || stopping) return;
+    dormant = true; restFor = why;
+    await stopRunners(why, (i) => i < K);
+    log(why + ': οι εργάτες σταμάτησαν (καμία χρήση πόρων· ό,τι έτρεχε γύρισε στη σειρά)');
+  };
+  const wake = (why) => {
+    if (!dormant || stopping) return;
+    dormant = false; restFor = '';
+    for (let i = 0; i < wanted(); i++) if (!runners.has(i)) start(i);
+    log('συνέχεια της δουλειάς' + (why ? ' (' + why + ')' : ''));
+  };
   for (let i = 0; i < wanted(); i++) start(i);
   // one more runner, only for questions to the AI of this computer (answered in seconds, never behind the long jobs)
   start(K, 'ai.call');
@@ -619,7 +636,17 @@ async function supervise() {
       // (30/11) the research profile of this computer (never the cloud's light one) and what its hardware does now
       research: 'local-full', cpus: (os.cpus() || []).length, hw: await hwProbe().catch(() => null),
     };
-    try { await api.call('POST', '/api/worker/load', { load }); } catch (e) { if (e.fatal) { stopping = true; for (const x of runners.values()) x.p.kill(); process.exit(3); } }
+    let r = null;
+    try { r = await api.call('POST', '/api/worker/load', { load }); lostSince = 0; } catch (e) {
+      if (e.fatal) { stopping = true; for (const x of runners.values()) x.p.kill(); process.exit(3); }
+      // (9/12) the program does not answer: after 30″ the workers rest (their work could not be delivered anyway)
+      if (!lostSince) lostSince = Date.now();
+      else if (Date.now() - lostSince > (Number(process.env.SFK_LOST_REST_MS) || 30000)) await rest('το πρόγραμμα δεν απαντά (έκλεισε;)');
+    }
+    // (9/12) «Παύση» / «Τερματισμός» heard in seconds · the end of the pause (only a rest of this kind ends here; a
+    //  computer stopped from Ρυθμίσεις → Υπολογιστές stays stopped)
+    if (r && r.paused && !dormant) await rest(r.closing ? 'το πρόγραμμα κλείνει' : 'Παύση από το πρόγραμμα');
+    else if (r && r.paused === false && r.active !== false && dormant && restFor) wake(restFor === 'Παύση από το πρόγραμμα' ? 'τέλος της παύσης' : 'το πρόγραμμα απαντά ξανά');
   };
   setInterval(() => { report().catch(() => {}); }, Number(process.env.SFK_LOAD_MS) || 3000);
   setInterval(retireIdle, 60000).unref();
@@ -678,14 +705,13 @@ async function supervise() {
       } else P = next;
       const should = !h || h.active !== false;
       if (!should && !dormant) {
-        dormant = true;
-        await stopRunners(h && h.mode === 'off' ? 'ο υπολογιστής σταμάτησε από τις Ρυθμίσεις' : 'το πρόγραμμα έκλεισε', (i) => i < K);
-        log(h && h.mode === 'off' ? 'σταμάτησε από τις Ρυθμίσεις (κανένας πόρος δεν χρησιμοποιείται)' : 'το πρόγραμμα είναι κλειστό: αναμονή χωρίς χρήση πόρων');
-      } else if (should && dormant) {
-        dormant = false;
-        for (let i = 0; i < wanted(); i++) if (!runners.has(i)) start(i);
-        log('συνέχεια της δουλειάς');
-      }
+        if (h && h.paused) await rest(h.closing ? 'το πρόγραμμα κλείνει' : 'Παύση από το πρόγραμμα');
+        else {
+          dormant = true; restFor = '';
+          await stopRunners(h && h.mode === 'off' ? 'ο υπολογιστής σταμάτησε από τις Ρυθμίσεις' : 'το πρόγραμμα έκλεισε', (i) => i < K);
+          log(h && h.mode === 'off' ? 'σταμάτησε από τις Ρυθμίσεις (κανένας πόρος δεν χρησιμοποιείται)' : 'το πρόγραμμα είναι κλειστό: αναμονή χωρίς χρήση πόρων');
+        }
+      } else if (should && dormant) wake();
     } catch (e) {
       if (e.fatal) { log(e.message); stopping = true; for (const x of runners.values()) x.p.kill(); process.exit(3); }
       log('σύνδεση: ' + e.message);

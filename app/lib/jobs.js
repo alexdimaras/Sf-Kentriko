@@ -7,7 +7,10 @@
 //  • Light jobs (one supplier, one brand, one product) start at once, also while a heavy one is running.
 //  • Stopping answers at once: the job is marked «σταματάει», its open requests to other sites are cut, and it
 //    ends at its next step. A job still waiting in line is simply taken out.
+//  • (9/12) «Παύση» (lib/pause.js): what the program would start by itself (auto) is not started while it is on; what a
+//    person starts runs as usual, and the work inside it counts as «asked by a person» (its AI questions are answered).
 const { uid } = require('./util');
+const pause = require('./pause');
 
 const jobs = new Map();
 const listeners = new Set();
@@ -32,6 +35,9 @@ const heavyRunning = () => [...jobs.values()].filter((j) => j.heavy && j.status 
  */
 function start(type, label, fn, opts) {
   opts = opts || {};
+  // (9/12) paused: the program starts nothing by itself (said in the answer; nothing is kept for later — the next round
+  //  of the program starts it again after «Συνέχεια»)
+  if (opts.auto && pause.on()) return { id: '', type, label, status: 'paused', paused: true, heavy: !!opts.heavy, auto: true, done: 0, total: 0, indet: true, msg: pause.TEXT, log: [], result: null, error: null, startedAt: null, endedAt: null };
   for (const j of jobs.values()) {
     if (j.type === type && live(j)) return view(j); // one of each kind at a time
   }
@@ -70,7 +76,7 @@ function run(job) {
     waitingOnQueue(on) { job.waitsOnQueue = on !== false; },
   };
   const fn = job.fn; job.fn = null;
-  Promise.resolve().then(() => runner(() => fn(api))).then((r) => {
+  Promise.resolve().then(() => runner(() => pause.as(!job.auto, () => fn(api)))).then((r) => {
     job.result = r === undefined ? null : r;
     job.status = job.cancel ? 'cancelled' : 'done';
   }).catch((e) => {
@@ -91,7 +97,8 @@ function run(job) {
 /** The next job in line: a person's request first, then the oldest. */
 function next() {
   while (heavyRunning() < heavyLimit) {
-    const q = [...jobs.values()].filter((j) => j.status === 'queued').sort((a, b) => (a.auto ? 1 : 0) - (b.auto ? 1 : 0) || a.createdAt - b.createdAt)[0];
+    // (9/12) paused: a job the program queued by itself waits (a person's goes on)
+    const q = [...jobs.values()].filter((j) => j.status === 'queued' && !(j.auto && pause.on())).sort((a, b) => (a.auto ? 1 : 0) - (b.auto ? 1 : 0) || a.createdAt - b.createdAt)[0];
     if (!q) return;
     run(q);
   }
@@ -119,6 +126,18 @@ function cancel(id) {
   }
   return view(j);
 }
+/**
+ * (9/12) «Παύση»: the jobs the program started by itself and that work HERE stop now (each ends at its next step; the
+ * next round of the program starts it again after «Συνέχεια»). A job that only waits for the shops' computers stays: the
+ * queue gives them nothing while paused. A person's job goes on. → how many were stopped
+ */
+function stopAuto() {
+  let n = 0;
+  for (const j of jobs.values()) if (j.auto && j.status === 'running' && !j.waitsOnQueue && !j.cancel) { cancel(j.id); j.msg = 'Σταματάει (Παύση)…'; n++; }
+  return n;
+}
+/** (9/12) «Συνέχεια»: the program's own jobs that waited in line go on */
+function resume() { next(); changed(); }
 function running() { return [...jobs.values()].filter(live).map(view); }
 function recent() { return [...jobs.values()].sort((a, b) => b.createdAt - a.createdAt).slice(0, 10).map(view); }
 /** Is a job of this kind running or waiting? */
@@ -128,4 +147,4 @@ async function whileBusy(type, stop) {
   while (busy(type) && !(stop && stop())) await new Promise((r) => setTimeout(r, 400));
 }
 
-module.exports = { heavyWorking, start, get, cancel, running, recent, onChange, setRunner, setHeavyLimit, busy, whileBusy };
+module.exports = { heavyWorking, start, get, cancel, stopAuto, resume, running, recent, onChange, setRunner, setHeavyLimit, busy, whileBusy };

@@ -1276,7 +1276,53 @@ html.lb-open, html.lb-open body { overflow: hidden; }
 }
 @media (max-width: 600px) { .pl .pl-bar { display: none; } }
 
-@media (min-width: 901px) { .pulse-in { padding-right: 250px; } }
+@media (min-width: 901px) { .pulse { padding-right: 250px; } .pulse-in { padding-right: 8px; } }
+
+/* ---- (9/12) «Παύση» / «Συνέχεια»: the switch of the whole program (public/js/pulse.js App.pause, lib/pause.js) ---- */
+.pulse { display: flex; align-items: center; }
+.pulse-in { flex: 1; min-width: 0; }
+.pl-pause { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 32px; margin: 0 16px 0 4px; padding: 0 14px 0 11px; border-radius: 99px; border: 1px solid var(--ranger-2); background: var(--ranger); color: var(--ranger-ink); font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; transition: background .15s, border-color .15s, transform .1s, box-shadow .15s; }
+.pl-pause:hover { background: var(--ranger-2); }
+.pl-pause:active { transform: scale(.96); }
+.pl-pause:disabled { opacity: .6; cursor: progress; }
+.pl-pause .pz-ico { display: inline-grid; place-items: center; }
+.pl-pause .pz-ico svg { width: 13px; height: 13px; fill: currentColor; display: block; }
+.pl-pause.is-paused { background: var(--coyote); border-color: var(--coyote); color: var(--coyote-ink); box-shadow: 0 0 0 3px color-mix(in srgb, var(--coyote) 28%, transparent); }
+.pl-pause.is-paused:hover { background: color-mix(in srgb, var(--coyote) 88%, #000); }
+.pulse.is-paused { background: color-mix(in srgb, var(--amber-soft) 90%, transparent); border-bottom-color: color-mix(in srgb, var(--amber) 50%, var(--line-2)); }
+.s-paused .pl-dot { width: 9px; height: 9px; border-radius: 1px; background: linear-gradient(90deg, var(--amber) 0 35%, transparent 35% 65%, var(--amber) 65% 100%); }
+.pl.s-paused { border-color: color-mix(in srgb, var(--amber) 50%, var(--line-2)); background: color-mix(in srgb, var(--amber-soft) 55%, var(--surface)); }
+@media (max-width: 900px) { .pl-pause { height: 30px; margin-right: 10px; padding: 0 11px 0 9px; } }
+
+.pz-hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 22px 18px 16px; margin-bottom: 14px; border-radius: var(--r-l); border: 1px solid var(--line-2); background: radial-gradient(120% 150% at 50% 0%, color-mix(in srgb, var(--ok-soft) 70%, var(--surface)) 0%, var(--surface) 62%); box-shadow: var(--shadow); }
+.pz-hero.is-paused { border-color: color-mix(in srgb, var(--amber) 45%, var(--line-2)); background: radial-gradient(120% 150% at 50% 0%, color-mix(in srgb, var(--amber-soft) 90%, var(--surface)) 0%, var(--surface) 65%); }
+.pz-big { display: inline-flex; flex-direction: column; align-items: center; gap: 8px; padding: 6px 10px; border: 0; border-radius: 18px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+.pz-big:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.pz-big:disabled { cursor: progress; opacity: .7; }
+.pz-ring { position: relative; display: grid; place-items: center; width: 96px; height: 96px; border-radius: 50%; background: var(--ranger); color: var(--ranger-ink); box-shadow: 0 14px 30px -14px rgba(28,34,29,.6), inset 0 1px 0 rgba(255,255,255,.14); transition: transform .14s ease, background .2s ease; }
+.pz-ring svg { width: 40px; height: 40px; fill: currentColor; display: block; }
+.pz-big.is-running .pz-ring::after { content: ''; position: absolute; inset: -7px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--ok) 60%, transparent); animation: pzbreath 2.6s ease-in-out infinite; pointer-events: none; }
+.pz-big.is-paused .pz-ring { background: var(--coyote); color: var(--coyote-ink); }
+.pz-big.is-paused .pz-ring svg { transform: translateX(3px); }
+.pz-big:hover .pz-ring { transform: scale(1.04); }
+.pz-big:active .pz-ring { transform: scale(.95); }
+.pz-word { font-size: 18px; font-weight: 750; letter-spacing: .01em; }
+.pz-state { font-size: 15px; font-weight: 650; max-width: 640px; }
+.pz-sub { margin: 0; max-width: 600px; color: var(--ink-2); font-size: 13.5px; line-height: 1.5; }
+.modal .pz-big { flex-direction: column; padding: 2px; }
+.modal .pz-ring { width: 62px; height: 62px; }
+.modal .pz-ring svg { width: 26px; height: 26px; }
+.modal .pz-word { font-size: 14px; }
+@keyframes pzbreath { 0%, 100% { transform: scale(1); opacity: .9; } 50% { transform: scale(1.09); opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .pz-big.is-running .pz-ring::after { animation: none; } .pz-ring { transition: none; } }
+
+/* (9/12) after «Τερματισμός»: said at once, «έκλεισε» when it stops answering */
+.closing-screen { position: fixed; inset: 0; z-index: 3000; display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, var(--ranger) 94%, transparent); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); color: var(--ranger-ink); animation: toastin .18s ease-out; }
+.cl-card { display: grid; justify-items: center; gap: 12px; max-width: 460px; text-align: center; }
+.cl-card h2 { font-size: 22px; }
+.cl-sub { margin: 0; opacity: .85; font-size: 14.5px; line-height: 1.5; }
+.cl-spin { width: 46px; height: 46px; border-radius: 50%; border: 3px solid rgba(255,255,255,.22); border-top-color: var(--ranger-ink); animation: plspin .8s linear infinite; }
+.cl-ok { display: grid; place-items: center; width: 58px; height: 58px; border-radius: 50%; background: var(--ok); color: #fff; font-size: 30px; font-weight: 700; }
 
 /* (1/12 §4) the one certainty scale on the cards of Διορθώσεις */
 .fx-conf.confirmed { background: var(--ok-soft); color: var(--ok); }

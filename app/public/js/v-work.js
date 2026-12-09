@@ -23,6 +23,28 @@
   App.views.work = {
     async render(main) {
       main.appendChild(pageHead('Κέντρο εργασιών', 'Όλα όσα κάνει ή περιμένει το πρόγραμμα, με τη σειρά τους. Κάθε γραμμή: τι μένει, αν γίνεται μόνο του, και κουμπί για να γίνει τώρα. Τίποτα δεν αλλάζει στα sites χωρίς την έγκρισή σου.'));
+      // (9/12 «το PC σέρνεται… να πατάω pause, κουμπί μεγάλο στο κέντρο, ωραίο») the switch of the whole program, first
+      //  and in the middle: what works now, and one press stops it all (the same switch is on the bar of every screen)
+      const pzBox = h('section', { class: 'pz-hero', 'aria-label': 'Παύση / Συνέχεια όλης της δουλειάς' });
+      main.appendChild(pzBox);
+      const drawPause = (d) => {
+        if (!main.isConnected && pzBox._seen) return false;
+        pzBox._seen = true;
+        const on = App.pause.on();
+        const p = (d && d.paused) || {};
+        const busyNow = ((d && d.lanes) || []).filter((l) => l.state === 'working').map((l) => l.title);
+        clear(pzBox);
+        pzBox.classList.toggle('is-paused', on);
+        pzBox.appendChild(App.pause.button());
+        const since = p.at ? new Date(p.at).toLocaleTimeString('el-GR', { hour: '2-digit', minute: '2-digit' }) : '';
+        pzBox.appendChild(h('div', { class: 'pz-state' }, on ? `Σε παύση${since ? ' από τις ' + since : ''}${p.by ? ' (' + p.by + ')' : ''}` : busyNow.length ? 'Δουλεύει τώρα: ' + busyNow.join(' · ') : 'Όλα έτοιμα — τίποτα βαρύ δεν τρέχει αυτή τη στιγμή'));
+        pzBox.appendChild(h('p', { class: 'pz-sub' }, on
+          ? 'Τίποτα δεν τρέχει μόνο του: οι υπολογιστές είναι ελεύθεροι. Ό,τι πατάς εσύ (ένα προϊόν, μια ερώτηση στο AI) γίνεται κανονικά. Πάτα «Συνέχεια» — ξαναρχίζει από εκεί που έμεινε.'
+          : 'Αν ο υπολογιστής σέρνεται, πάτα «Παύση»: σταματούν οι έρευνες και το AI σε λίγα δευτερόλεπτα, σε όλους τους υπολογιστές. Τίποτα δεν χάνεται.'));
+        return true;
+      };
+      drawPause(App.pulse.get());
+      App.pulse.onChange(drawPause);
       // (9/12) TWO different things, each with its own name: what the program UNDERSTANDS of each product (title, fields,
       // categories — Υγεία καταλόγου) and how complete the INTERNET research of each product is
       const lvBox = h('div', { class: 'panel', style: { padding: '10px 14px' } });

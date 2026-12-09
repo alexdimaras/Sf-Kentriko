@@ -122,7 +122,11 @@ function pickModel(models, wanted) {
 let remote = null;
 function setRemote(r) { remote = typeof r === 'function' ? { call: r } : r; }
 function where() { return remote ? 'computer' : 'local'; }
+// (9/12) «Παύση» (lib/pause.js): a question nobody asked for (the AI's shift, the photos in the background) is not sent
+//  while paused — said with code 'paused', never counted as a failure; a person's question is answered
+const ASKS = /^\/api\/(generate|chat|embed)/;
 async function call(path, body, timeout, meta) {
+  if (ASKS.test(String(path || ''))) { const P = require('./pause'); if (P.blocks()) throw Object.assign(P.error('AI'), { ai: true }); }
   if (remote) return remote.call(path, body, timeout, meta || {});
   return ollamaFetch(resolveUrl(cfg().url), path, body && body.imageUrls ? await withImages(body) : body, { timeout });
 }
@@ -269,6 +273,7 @@ async function ask(prompt, opts) {
   let r;
   try { r = await call('/api/generate', body, o.timeout || GEN_TIMEOUT, { model }); } catch (e) {
     // (into the program's log: which model, what went wrong — the test of «Σύστημα» says the same in words)
+    if (e && e.code === 'paused') throw e; // (the pause: nothing was asked, nothing failed)
     logUse(o.task || 'text', { model, ms: Date.now() - t0, tokens: 0, ok: false });
     if (!o.quietLog) { try { require('./events').record({ severity: 'error', service: 'ai', code: 'AI_' + String(e.code || 'FAILED').toUpperCase(), message: `${model}: ${e.message}` }); } catch (_) { /* fine */ } }
     throw e;

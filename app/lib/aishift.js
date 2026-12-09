@@ -100,7 +100,7 @@ async function reviewRound(n, onStep) {
     out.looked++;
     if (r && r.data && !r.data.consistent) out.doubt++;
     store.update(REVIEW, {}, (d) => { d.items = d.items || {}; d.items[c.id] = Object.assign(AP.meta('review', r, REVIEW_V), { hash: hashOf(c), ok: r && r.data ? r.data.consistent : null, why: r && r.data ? r.data.why : '', model: r ? r.model || model : model, at: U.nowIso() }); const ks = Object.keys(d.items); if (ks.length > 20000) for (const k of ks.slice(0, ks.length - 20000)) delete d.items[k]; return d; });
-  }, { stop: () => !(cur && cur.by === 'button') && deps && deps.allowed && !deps.allowed() }); // (a person pressed the button: it runs)
+  }, { stop: () => halted() || (!(cur && cur.by === 'button') && deps && deps.allowed && !deps.allowed()) }); // (a person pressed the button: it runs — until «Παύση»)
   AP.count('review', share.shared, 'shared');
   out.shared = share.shared;
   out.left = Math.max(0, pool.length - out.looked - (out.unclear || 0));
@@ -141,12 +141,19 @@ function reviewOf(c) { const x = ((store.read(REVIEW, null) || {}).items || {})[
 // (1/12 «να βλέπω οπτικά την πρόοδο του AI … να φαίνεται στο κουμπί») what the AI does THIS moment: which work, item i
 // of n, which product, since when, started by the shift or by a button — for the bar on every screen and the buttons
 let cur = null;
+// (9/12) «Παύση»: what runs at that moment stops at its next question (also a run a person started earlier); what a
+//  person starts AFTER the pause runs
+let haltAt = 0;
+const halted = () => !!(cur && haltAt && cur.startedAt <= haltAt);
+/** «Παύση» pressed: every run stops now (the line too) → what was running */
+function halt() { haltAt = Date.now(); line = []; if (all) all.stop = true; return cur ? Object.assign({}, cur) : null; }
+const PAUSED = /σε παύση/i;
 const step = (i, of, item) => { if (cur) { cur.did = i; cur.of = of || cur.of; cur.item = String(item || '').slice(0, 90); cur.stepAt = Date.now(); } };
 const RUN = {
-  photos: async () => { const r = await require('./photocheck').visionRound(all ? 30 : Number(process.env.SFK_VISION_ROUND_N) || 12, { allowed: cur && cur.by === 'button' ? () => true : deps && deps.allowed, onStep: step }); return { did: r.looked || 0, skipped: (r.skipped || 0) + (r.errors || 0), left: r.left != null ? r.left : null /* (1/12 audit: visionRound's «left» already leaves out what it looked at) */, doubt: r.doubt || 0, error: r.error || '', model: r.model || '' }; },
+  photos: async () => { const r = await require('./photocheck').visionRound(all ? 30 : Number(process.env.SFK_VISION_ROUND_N) || 12, { allowed: cur && cur.by === 'button' ? () => !halted() : () => !halted() && (!(deps && deps.allowed) || deps.allowed()), onStep: step }); return { did: r.looked || 0, skipped: (r.skipped || 0) + (r.errors || 0), left: r.left != null ? r.left : null /* (1/12 audit: visionRound's «left» already leaves out what it looked at) */, doubt: r.doubt || 0, error: r.error || '', model: r.model || '' }; },
   // (2/12 «να μην περιορίζεται σε τόσα τη φορά») a run to the end takes bigger batches (fewer pauses between them)
   review: async () => { const r = await reviewRound(all ? 40 : 10, step); return { did: r.looked, unclear: r.unclear || 0, left: r.left, doubt: r.doubt, error: r.error || '', model: r.model }; },
-  matches: async () => { const r = await require('./accuracy').aiRound(all ? 40 : Number(process.env.SFK_AI_ROUND_N) || 15, { onStep: step }); return { did: r.judged || 0, left: r.left != null ? r.left : null, error: r.error || '', model: '' }; },
+  matches: async () => { const r = await require('./accuracy').aiRound(all ? 40 : Number(process.env.SFK_AI_ROUND_N) || 15, { onStep: step, stop: halted }); return { did: r.judged || 0, left: r.left != null ? r.left : null, error: r.error || '', model: '' }; },
 };
 async function runTracked(k, by) {
   cur = { kind: k.id, label: k.label, by, did: 0, of: 0, item: '', startedAt: Date.now(), stepAt: Date.now(), ...(all && all.kind === k.id ? { all: { done: all.done, total: all.total } } : {}) };
@@ -240,6 +247,7 @@ async function tick() {
   if (busy) return { skipped: 'busy' };
   const s = require('./settings').all();
   if (!(s.localAI && s.localAI.enabled)) { waiting('Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI).'); return { waiting: 'off' }; }
+  if (deps && deps.paused && deps.paused()) { waiting(require('./pause').TEXT); return { waiting: 'paused' }; }
   if (deps && deps.heavy && deps.heavy()) { waiting('Τρέχει βαριά εργασία (π.χ. ημερήσια ενημέρωση): συνεχίζει μετά.'); return { waiting: 'heavy' }; }
   if (deps && deps.allowed && !deps.allowed()) { waiting('Δουλεύεις στον υπολογιστή με το AI: συνεχίζει όταν είναι ελεύθερος ή τη νύχτα («Πότε στο φουλ» στην κάρτα του υπολογιστή).'); return { waiting: 'presence' }; }
   busy = true;
@@ -262,6 +270,8 @@ async function tick() {
       if (st.error && st.at && Date.now() - new Date(st.at).getTime() < 15 * 60e3) continue; // (a failure: the next kind; this one again in 15′)
       let r;
       try { r = await runTracked(k, 'auto'); } catch (e) { r = { did: 0, left: st.left == null ? null : st.left, error: e.message || String(e) }; }
+      // (9/12) stopped by «Παύση»: what was done is kept; nothing is a failure (it goes on after «Συνέχεια»)
+      if (r.error && PAUSED.test(r.error)) { if (r.did) note(k.id, { at: U.nowIso(), did: r.did, left: r.left, total: (st.total || 0) + r.did }); waiting(require('./pause').TEXT); return { waiting: 'paused' }; }
       note(k.id, Object.assign({ at: U.nowIso() }, r, { total: (st.total || 0) + (r.did || 0) }));
       store.update(KEY, { kinds: {} }, (x) => { x.waiting = null; return x; });
       if (r.did && deps && deps.events) deps.events({ kind: k.id, label: k.label, r });
@@ -288,6 +298,7 @@ async function runKind(id) {
     const st = (data().kinds || {})[id] || {};
     let r;
     try { r = await runTracked(KINDS.find((k) => k.id === id), 'button'); } catch (e) { r = { did: 0, left: st.left == null ? null : st.left, error: e.message || String(e) }; }
+    if (r.error && PAUSED.test(r.error)) r.error = ''; // (9/12: stopped by «Παύση» — not a failure)
     note(id, Object.assign({ at: U.nowIso() }, r, { total: (st.total || 0) + (r.did || 0) }));
     return r;
   } finally { busy = false; }
@@ -351,4 +362,4 @@ function view() {
     kinds: KINDS.map((k) => Object.assign({ id: k.id, label: k.label, what: k.what }, (d.kinds || {})[k.id] || {})) };
 }
 
-module.exports = { queued, rereadReviews, current, startKind, startAll, stopAll, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };
+module.exports = { queued, rereadReviews, current, startKind, startAll, stopAll, halt, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };

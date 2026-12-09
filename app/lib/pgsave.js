@@ -130,7 +130,10 @@ function recoverLater() {
 }
 const KNOWN_FILE = () => path.join(store.dir(), '.pg-known');
 function loadKnown() { try { const o = JSON.parse(fs.readFileSync(KNOWN_FILE(), 'utf8')); return o && typeof o === 'object' ? o : {}; } catch (_) { return {}; } }
-function saveKnown() { try { const o = {}; for (const [k, v] of known) if (v && v.size >= 0) o[k] = v; fs.writeFileSync(KNOWN_FILE(), JSON.stringify(o)); } catch (_) { /* the next save tries again */ } }
+// (9/12) a file waiting to be written to the database (size -1: changed here since that version) is remembered too —
+//  before, it was left out of «.pg-known», and if the program closed before its turn the next start took the database's
+//  older copy over the change of this PC (seen as a risk with «Τερματισμός» at once; it was there with a crash too)
+function saveKnown() { try { const o = {}; for (const [k, v] of known) if (v && (v.size >= 0 || (v.size === -1 && v.version > 0))) o[k] = v; fs.writeFileSync(KNOWN_FILE(), JSON.stringify(o)); } catch (_) { /* the next save tries again */ } }
 
 /** Write back what changed since the last time (nothing is sent when nothing changed). */
 // Large files are paced to avoid repeated full uploads while research is running; small changes save immediately.
@@ -220,7 +223,15 @@ function start() {
 }
 
 function status() { return Object.assign({}, state, { tls: require('./db').tlsMode() }); }
+/** (9/12) the save on its way now (null: none) — «Τερματισμός» lets it end for a moment, never starts a full one */
+function inFlight() { return saving; }
+/**
+ * (9/12) «Τερματισμός» at once: what was written to the database so far is remembered in «.pg-known» now. Every file that
+ * changed on this PC since then stays on its disk and goes to the database at the next start (restoreOnce keeps a local
+ * change over the version it was based on) — nothing waits for the network, nothing is lost.
+ */
+function flushKnown() { if (!restored) return; knownDirty = false; saveKnown(); }
 /** The shared database's pool (the coordinator and the audit log use the same one). */
 function poolNow() { return state.enabled ? getPool() : Promise.resolve(null); }
 
-module.exports = { _restoreOnce: (o) => restoreOnce(o), _known: known, recoverLater, restore, save, start, status, poolNow, backupNow, KEEP };
+module.exports = { _restoreOnce: (o) => restoreOnce(o), _known: known, recoverLater, restore, save, start, status, inFlight, flushKnown, poolNow, backupNow, KEEP };

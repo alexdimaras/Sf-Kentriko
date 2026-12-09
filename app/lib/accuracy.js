@@ -282,7 +282,7 @@ async function aiRound(n, opts) {
     // (2/12) with the role, the model and the raw answer: a better reading later re-reads it, without asking again
     store.update(KEY, {}, (d) => { d.ai = d.ai || {}; d.ai[id2] = Object.assign(AP.meta('learn', v, AI_V), { k, url: c.url, host: U.hostOf(c.url), verdict: v.verdict, why: v.why, model: v.model, at: U.nowIso(), prog: { match: c.match, how: c.how || '' } }); const ks = Object.keys(d.ai); if (ks.length > MAX) for (const x of ks.slice(0, ks.length - MAX)) delete d.ai[x]; return d; });
     judged++;
-  });
+  }, { stop: o.stop }); // (9/12: «Παύση» — stops at the next question)
   changed();
   return { judged, error, left: Math.max(0, pool.length - judged) };
 }

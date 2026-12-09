@@ -110,6 +110,69 @@ function shop(n, tag) {
     ok(jobs.get(pj.id).status === 'cancelled', 'and the job ends as «cancelled»', jobs.get(pj.id).status);
   }
 
+  section('(9/12) «Παύση»: τίποτα μόνο του · ό,τι πατάς εσύ γίνεται κανονικά');
+  {
+    const pause = require(APP + '/lib/pause');
+    const localai = require(APP + '/lib/localai');
+    ok(!pause.on() && pause.view().on === false, 'no pause at first');
+    // a job of the program working here, and one that only waits for the computers
+    const gA = gate(); let sawCancel = false;
+    const autoRun = jobs.start('pz-auto', 'Αυτόματη εδώ', async (job) => { job.signal.addEventListener('abort', () => { sawCancel = true; gA.open(); }); await gA.p; }, { auto: true });
+    const gW = gate();
+    const autoWait = jobs.start('pz-wait', 'Περιμένει τους υπολογιστές', async (job) => { job.waitingOnQueue(); await gW.p; }, { auto: true });
+    await sleep(10);
+    let heard = null; pause.onChange((on) => { heard = on; });
+    pause.set(true, 'tester');
+    ok(pause.on() && pause.view().by === 'tester' && heard === true, '«Παύση»: kept in the settings and told (the server stops what runs)');
+    const settingsNow = JSON.parse(fs.readFileSync(path.join(process.env.SFK_DATA, 'settings.json'), 'utf8'));
+    ok(settingsNow.pause && settingsNow.pause.on === true, 'it stays after a restart (kept with the settings) until «Συνέχεια»');
+    const n = jobs.stopAuto();
+    await sleep(20);
+    ok(n === 1 && sawCancel && jobs.get(autoRun.id).status === 'cancelled' && jobs.get(autoWait.id).status === 'running', 'what the program does by itself HERE stops at once; a job that only waits for the computers stays (the queue gives them nothing)', JSON.stringify([n, jobs.get(autoRun.id).status, jobs.get(autoWait.id).status]));
+    let ranAuto = false;
+    const skipped = jobs.start('pz-auto2', 'Αυτόματη', async () => { ranAuto = true; }, { auto: true });
+    await sleep(10);
+    ok(skipped.status === 'paused' && !skipped.id && /Συνέχεια/.test(skipped.msg) && !ranAuto, 'paused: the program starts nothing by itself (said, never run)', JSON.stringify(skipped.status));
+    let inside = null;
+    const mineJ = jobs.start('pz-mine', 'Του χρήστη', async () => { inside = pause.person(); });
+    await sleep(20);
+    ok(jobs.get(mineJ.id).status === 'done' && inside === true, 'what a person starts runs as usual — its work counts as «asked by a person»');
+    // a heavy job of the program already in line waits while paused; «Συνέχεια» lets it go
+    const gH = gate(), ran = [];
+    const hp = jobs.start('pz-heavy-mine', 'Βαριά του χρήστη', async () => { ran.push('mine'); await gH.p; }, { heavy: true });
+    void hp;
+    pause.set(false); const qa = jobs.start('pz-heavy-auto', 'Βαριά αυτόματη', async () => { ran.push('auto'); }, { heavy: true, auto: true }); pause.set(true);
+    gH.open(); await sleep(30);
+    ok(ran.join(',') === 'mine' && jobs.get(qa.id).status === 'queued', 'a job of the program waiting in line stays in line while paused', JSON.stringify([ran, jobs.get(qa.id).status]));
+    // the AI: a question nobody asked is not sent; a person's is answered
+    let sent = 0;
+    localai.setRemote({ call: async () => { sent++; return { response: 'ok' }; } });
+    let e1 = null; try { await localai.ask('x', { force: true, model: 'm' }); } catch (e) { e1 = e; }
+    ok(e1 && e1.code === 'paused' && /Συνέχεια/.test(e1.message) && sent === 0, 'paused: a question to the AI that nobody asked is not sent (code «paused» — not written as a failure)', e1 && e1.message);
+    const a2 = await pause.as(true, () => localai.ask('x', { force: true, model: 'm' }));
+    ok(a2.text === 'ok' && sent === 1, 'a question a person asks is answered also while paused');
+    let tagsOk = false; try { await localai.ollamaFetch('http://127.0.0.1:1', '/api/tags', null, { timeout: 200 }); } catch (e) { tagsOk = e.code !== 'paused'; }
+    ok(tagsOk, 'a look at the models (not a question) is not held by the pause');
+    // «Συνέχεια»
+    pause.set(false, 'tester'); jobs.resume(); await sleep(30);
+    ok(!pause.on() && heard === false && ran.join(',') === 'mine,auto', '«Συνέχεια»: told, and what waited in line goes on', JSON.stringify(ran));
+    const a3 = await localai.ask('x', { force: true, model: 'm' });
+    ok(a3.text === 'ok' && sent === 2, 'after «Συνέχεια» the AI answers the program again');
+    localai.setRemote(null);
+    gW.open(); await sleep(10);
+    // the bar on every screen: «Σε παύση» on what only the computers / the program by itself would move
+    const PU = require(APP + '/lib/pulse');
+    const live = [{ type: 'codes.web', status: 'running', total: 10, done: 2, worker: 'PC' }, { type: 'market.shop', status: 'running', total: 5, done: 1, worker: 'PC' }];
+    const pp = PU.build({ paused: { on: true, at: '2026-12-09T10:00:00Z', by: 'admin' }, live, workers: [{ name: 'PC', online: true, active: false, jobs: 2 }], aiOn: true, left: { web: { waiting: 5 } } });
+    ok(pp.paused.on && pp.pc.state === 'paused' && pp.lanes.filter((l) => ['ai', 'web', 'market'].includes(l.id)).every((l) => l.state === 'paused' && l.word === 'Σε παύση') && !pp.working, 'the bar: PC and every lane «Σε παύση» (the same word everywhere), nothing «working»', JSON.stringify(pp.lanes.map((l) => l.state)));
+    const pm = PU.build({ paused: { on: true }, live: [], program: [{ type: 'codes', label: 'Έρευνα στο internet: ΦΑΚΟΣ', done: 1, total: 3 }], workers: [], aiOn: true });
+    ok(pm.lanes.find((l) => l.id === 'web').state === 'working', 'a research a person started during the pause shows as working (it is not hidden under «Σε παύση»)');
+    const pc0 = PU.build({ paused: { on: false, closing: true }, live: [], workers: [{ name: 'PC', online: true, active: false }] });
+    ok(pc0.closing && /κλείνει/.test(pc0.pc.text) && pc0.paused.on === false, 'closing: the bar says «Το πρόγραμμα κλείνει…»');
+    const pn = PU.build({ live, workers: [{ name: 'PC', online: true, active: true, jobs: 2 }], aiOn: true });
+    ok(pn.paused.on === false && pn.pc.state === 'working' && pn.lanes.find((l) => l.id === 'web').state === 'working', 'without the pause: as before');
+  }
+
   // an http request is cut by the stop (no waiting for a slow shop)
   const hang = http.createServer(() => { /* never answers */ });
   await new Promise((r) => hang.listen(0, '127.0.0.1', r));

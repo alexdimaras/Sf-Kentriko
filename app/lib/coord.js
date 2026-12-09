@@ -101,7 +101,9 @@ function fits(w, j) {
 // quick work (a question to the AI of a computer): a lane of its own on each computer, never behind the long jobs
 // (and the research of ONE product a person waits for: its own lane too — codes.one, lib/jobtypes.js)
 const QUICK = new Set(['ai.call', 'codes.one']);
-async function claim(workerId, max, types) {
+// (9/12) o.personOnly («Παύση»): only what a person asked for and is waiting for (a question to the AI of this computer)
+async function claim(workerId, max, types, o) {
+  const personOnly = !!(o && o.personOnly);
   const w = await backend.worker(workerId);
   if (!w || w.revoked) return [];
   await touchWorker(w, {});
@@ -117,7 +119,7 @@ async function claim(workerId, max, types) {
   const kinds = [...handlers.keys()].filter((t) => (!only || only.has(t)) && fits(w, { type: t, payload: {} }));
   if (!kinds.length) return [];
   for (let i = 0; i < room; i++) {
-    const j = await backend.takeNext((x) => fits(w, x) && (!only || only.has(x.type)) && (!x.notBefore || x.notBefore <= now()), (x) => {
+    const j = await backend.takeNext((x) => fits(w, x) && (!only || only.has(x.type)) && (!personOnly || x.by === 'person') && (!x.notBefore || x.notBefore <= now()), (x) => {
       // (7/12) the time it waited in line, from its creation (or from the moment it was allowed again) — counted once per try
       perf().jobTimes(x.type, now() - Math.max(Date.parse(x.createdAt) || now(), Number(x.notBefore) || 0), null);
       x.status = 'assigned'; x.workerId = w.id; x.workerName = w.name; x.attempts++; x.leaseUntil = now() + LEASE_MS;

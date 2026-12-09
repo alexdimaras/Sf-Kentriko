@@ -296,6 +296,28 @@ function web() {
     ok(mk2.rows.filter((r) => !/GLOVE/.test(r.name)).every((r) => r.competitors.filter((c) => c.competitorId === bId).length === 1), 'each product has exactly one offer of that competitor (no double result)');
     void r2;
 
+    // (9/12 «το PC σέρνεται… να πατάω pause») ONE press stops the work of every computer in seconds, and «Συνέχεια»
+    //  starts it again — said on the bar of every screen and in the log
+    section('(9/12) «Παύση» / «Συνέχεια»: ένα πάτημα, όλοι οι υπολογιστές');
+    {
+      const t0 = Date.now();
+      const pz = await post('/api/pause', { on: true });
+      ok(pz.on === true && /Παύση/.test(pz.text || ''), '«Παύση»: answered at once', JSON.stringify(pz));
+      const heard = await until(() => /Παύση από το πρόγραμμα: οι εργάτες σταμάτησαν/.test(r2.out()), 12000);
+      ok(heard, `the computer stops its workers in seconds, at its next report (${Math.round((Date.now() - t0) / 100) / 10}″)`, r2.out().slice(-400));
+      const pu = await get('/api/pulse');
+      ok(pu.paused && pu.paused.on && pu.pc.state === 'paused' && pu.lanes.find((l) => l.id === 'web').state === 'paused', 'every screen\'s bar says «Σε παύση»', JSON.stringify([pu.pc, pu.paused]));
+      const wr = await post('/api/work/run', { id: 'web' });
+      ok(wr.paused && /Συνέχεια/.test(wr.text || ''), 'a research on the computers asked during the pause is answered plainly (it waits for «Συνέχεια»)', JSON.stringify(wr));
+      ok((await get('/api/pause')).on === true, 'the pause is kept (GET /api/pause)');
+      const t1 = Date.now();
+      const rs = await post('/api/pause', { on: false });
+      const back = await until(() => /συνέχεια της δουλειάς \(τέλος της παύσης\)/.test(r2.out()), 12000);
+      ok(rs.on === false && back, `«Συνέχεια»: the computer starts its workers again (${Math.round((Date.now() - t1) / 100) / 10}″)`, r2.out().slice(-400));
+      const ev = await get('/api/diagnostics?severity=info');
+      ok(ev.events.some((e) => e.code === 'PAUSE_ON') && ev.events.some((e) => e.code === 'PAUSE_OFF'), 'both are written in the log (Συμβάντα)');
+    }
+
     section('Αφαίρεση υπολογιστή');
     ws = await get('/api/workers');
     // the newest computer («two»), busy or not: a removed computer must stop even in the middle of a job
@@ -317,8 +339,29 @@ function web() {
     ok(rs && rs.files > 3 && (await get('/api/settings')).minShops === before, 'the copy put back: the setting as it was', JSON.stringify([rs && rs.files, (await get('/api/settings')).minShops]));
 
     section('Επανεκκίνηση του cloud');
-    server.kill('SIGTERM'); await sleep(1500);
+    // (9/12) a computer working when the program goes away some other way (a closed window, a crash): it does not go on
+    //  with work nobody can receive — its workers rest after a while (here 3″, really 30″) and start again when it answers
+    const w3 = startWorker('three');
+    await pairWorker(w3);
+    for (const x of (await get('/api/workers')).workers) if (x.mode === 'off') await post('/api/workers/mode', { id: x.id, mode: 'always' });
+    w3.env.SFK_LOST_REST_MS = '3000'; w3.env.SFK_LOAD_MS = '1000';
+    const r3 = w3.run();
+    await until(async () => (await get('/api/workers')).workers.some((x) => x.name && x.online && x.mode === 'always' && (x.caps || {}).rev), 8000);
+    await sleep(1500);
+    // (9/12 «όταν πατάω τερματισμό να κλείνει κατευθείαν») out in seconds: no full save first — the data stay on the disk
+    //  and go to the database after the start (the value restored above is checked right after it)
+    const tClose = Date.now();
+    const exited = new Promise((r) => server.once('exit', (c) => r(c)));
+    server.kill('SIGTERM');
+    const code0 = await Promise.race([exited, sleep(15000).then(() => 'still running')]);
+    const closeMs = Date.now() - tClose;
+    ok(code0 === 0 && closeMs < 7000, `the program closes at once (${Math.round(closeMs / 100) / 10}″, code ${code0}) — before: a full save first, 20″ and more`, String(code0));
+    const rested = await until(() => /το πρόγραμμα δεν απαντά \(έκλεισε;\): οι εργάτες σταμάτησαν/.test(r3.out()), 15000);
+    ok(rested, 'the program gone: the computer\'s workers rest (nothing of the computer is used for work nobody receives)', r3.out().slice(-400));
     await startServer(); await login();
+    const resumed = await until(() => /συνέχεια της δουλειάς/.test(r3.out().split('δεν απαντά').slice(-1)[0]), 20000);
+    ok(resumed, 'the program back: the computer works again by itself', r3.out().slice(-400));
+    { const w3id = (await get('/api/workers')).workers.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0].id; await post('/api/workers/revoke', { id: w3id }); await sleep(1500); }
     ok((await get('/api/settings')).minShops === before, 'after a restart the restored data are still there' + (process.env.COORD_PG ? ' (read back from the database)' : ''), String((await get('/api/settings')).minShops));
     ws = await get('/api/workers');
     const mk3 = await get('/api/market?site=sf');
