@@ -198,6 +198,133 @@
         Object.entries(L.sites || {}).map(([site, x]) => h('span', { class: 'lv-site' }, sitePill(site), ` ${String(x.pct).replace('.', ',')}%`))));
   }
 
-  App.panels = { merge, desc, brands, newcats, items };
+  // ---------- (10/12 «όλες τις αλλαγές από παντού στις Διορθώσεις») four more places that wait for a yes ----------
+  // a decision taken here: the card leaves at once, a «Αναίρεση» in the message, the counter follows
+  const gone = (card, count) => { card.classList.add('leaving'); setTimeout(() => card.remove(), 170); if (count) count.textContent = fmt.num(Math.max(0, Number(String(count.textContent).replace(/\D/g, '')) - 1)); };
+  const headLine = (n, what) => { const c = h('b', null, fmt.num(n)); return { node: h('div', { class: 'pn-count' }, c, ' ', what), c }; };
+
+  /** The same model as separate products, one per colour (lib/families.js): only the ones ≥2 shops confirm. */
+  function families() {
+    const box = h('div', { class: 'stack s' });
+    async function load() {
+      clear(box).appendChild(loading('Φέρνω τις οικογένειες…'));
+      let r;
+      try { r = await GET('/api/families/pending', { n: 80 }); } catch (e) { clear(box).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
+      const hl = headLine(r.n, r.n === 1 ? 'οικογένεια περιμένει' : 'οικογένειες περιμένουν');
+      clear(box).appendChild(hl.node);
+      box.appendChild(h('p', { class: 'faint' }, 'Το ίδιο μοντέλο, σήμερα ως ξεχωριστά προϊόντα (ένα ανά χρώμα). Προτείνεται ένα προϊόν με επιλογή χρώματος ΜΟΝΟ όταν ≥2 ανεξάρτητα καταστήματα το δείχνουν έτσι' + (r.possible ? ` (άλλες ${fmt.num(r.possible)} μοιάζουν, αλλά περιμένουν απόδειξη — δεν προτείνονται)` : '') + '. Με την έγκριση, τα αρχεία μετατροπής φτιάχνονται από τη σελίδα του προϊόντος («Οικογένεια προϊόντος») — τίποτα δεν αλλάζει στο site μόνο του.'));
+      if (!r.items.length) { box.appendChild(empty('Καμία επιβεβαιωμένη οικογένεια για απόφαση.')); return; }
+      const card = (f) => {
+        const el = h('div', { class: 'pn-card sure' });
+        const decide = (answer) => POST('/api/families/decide', { site: f.site, key: f.key, answer }).then(() => {
+          gone(el, hl.c);
+          toast(answer === 'approved' ? `Εγκρίθηκε: «${f.title}». Τα αρχεία μετατροπής: σελίδα του προϊόντος → «Οικογένεια προϊόντος».` : `«${f.title}»: άλλα προϊόντα — δεν ξαναπροτείνεται.`, { ms: 9000, action: { label: 'Αναίρεση', fn: () => POST('/api/families/decide', { site: f.site, key: f.key, answer: '' }).then(() => load()).catch(fail) } });
+        }).catch(fail);
+        el.append(...[
+          h('div', { class: 'pn-head' }, sitePill(f.site), h('b', null, f.title), h('span', { class: 'pill sm ok' }, `${f.members.length} χρώματα · σιγουριά ${f.confidence}%`)),
+          h('div', { class: 'fam-row' }, f.members.map((m) => h('a', { href: '#', class: 'fam-m', title: m.name, onclick: (e) => { e.preventDefault(); App.openProduct(f.site, m.id); } },
+            m.img ? App.thumb(m.img, 'fam-img') : h('span', { class: 'fam-img' }), h('span', { class: 'fam-c' }, m.colour), h('span', { class: 'faint' }, fmt.money(m.price) + (m.inStock ? '' : ' · εξαντλημένο'))))),
+          h('div', { class: 'faint' }, 'Απόδειξη: ' + f.evidence.join(' · ')),
+          (f.webColours || []).length ? h('div', { class: 'faint' }, 'Στο internet υπάρχει και σε: ' + f.webColours.join(', ')) : null,
+          h('div', { class: 'row tight' },
+            btn('Έγκριση: ίδιο μοντέλο', { cls: 'sm primary', icon: 'check' }, () => decide('approved')),
+            btn('Όχι, άλλα προϊόντα', { cls: 'sm ghost' }, () => decide('rejected')),
+            btn('Άνοιξε το προϊόν', { cls: 'sm ghost', icon: 'arrow' }, () => App.openProduct(f.site, f.members[0].id)))].filter(Boolean));
+        return el;
+      };
+      box.appendChild(shortList(r.items, card, 12));
+    }
+    load();
+    return box;
+  }
+
+  /** The shops the research met on the internet, selling ≥3 of our products (lib/codefind.suggestedShops). */
+  function shops() {
+    const box = h('div', { class: 'stack s' });
+    async function load() {
+      clear(box).appendChild(loading('Φέρνω τα καταστήματα…'));
+      let r;
+      try { r = await GET('/api/codes'); } catch (e) { clear(box).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
+      const list = (r.shops || []).filter((x) => !x.approved && x.kind === 'shop');
+      const hl = headLine(list.length, list.length === 1 ? 'κατάστημα για απόφαση' : 'καταστήματα για απόφαση');
+      clear(box).appendChild(hl.node);
+      box.appendChild(h('p', { class: 'faint' }, 'Καταστήματα που η έρευνα στο internet βρήκε να πουλάνε τουλάχιστον 3 ίδια προϊόντα με εσάς. Οι τιμές τους φαίνονται ως «νέο κατάστημα» και ΔΕΝ μετράνε μέχρι να πεις ότι είναι πραγματικό κατάστημα. «Και στους ανταγωνιστές» = να διαβάζεται όλος ο κατάλογός του.'));
+      if (!list.length) { box.appendChild(empty('Κανένα νέο κατάστημα για απόφαση.')); return; }
+      const card = (x) => {
+        const el = h('div', { class: 'pn-card' });
+        const answer = (a) => POST('/api/codes/shop', { host: x.host, answer: a }).then(() => {
+          gone(el, hl.c);
+          toast(a === 'approve' ? `${x.host}: οι τιμές του μετράνε πλέον (για ίδια, διαθέσιμα προϊόντα).` : `${x.host}: δεν ξαναπροτείνεται.`, { ms: 8000, action: { label: 'Αναίρεση', fn: () => POST('/api/codes/shop', { host: x.host, answer: '' }).then(() => load()).catch(fail) } });
+        }).catch(fail);
+        el.append(
+          h('div', { class: 'pn-head' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(x.url); } }, h('b', null, x.host)), h('span', { class: 'pill sm warn' }, `${fmt.num(x.count)} ίδια προϊόντα`)),
+          h('div', { class: 'faint' }, `Το συνάντησε η έρευνα ${fmt.num(x.seen || x.count)} φορές${x.at ? ' · τελευταία ' + fmt.ago(x.at) : ''}`),
+          h('div', { class: 'row tight' },
+            btn('Έγκριση τιμών', { cls: 'sm primary', icon: 'check', title: 'Πραγματικό κατάστημα: οι τιμές του (για ίδια προϊόντα, διαθέσιμα) να μετράνε' }, () => answer('approve')),
+            btn('Και στους ανταγωνιστές', { cls: 'sm', icon: 'new', title: 'Να διαβάζεται όλος ο κατάλογός του (WooCommerce / Shopify / χάρτης site)' }, () => POST('/api/competitors', { url: x.url, name: x.host.replace(/\.(gr|com|eu)$/, '') }).then(() => toast(`${x.host}: μπήκε στους ανταγωνιστές — γίνεται έλεγχος ανάγνωσης.`)).catch(fail)),
+            btn('Όχι', { cls: 'sm ghost', title: 'Δεν είναι αξιόπιστο / σχετικό: να μην προτείνεται, οι τιμές του να μη φαίνονται' }, () => answer('reject'))));
+        return el;
+      };
+      box.appendChild(shortList(list, card, 15));
+    }
+    load();
+    return box;
+  }
+
+  /** Suppliers' pages found for brands without a price list (lib/supplierfind.js). */
+  const SCONF = { high: ['Σίγουρη', 'ok'], medium: ['Πιθανή', 'warn'], low: ['Αδύναμη', ''] };
+  function suppliers() {
+    const box = h('div', { class: 'stack s' });
+    async function load() {
+      clear(box).appendChild(loading('Φέρνω τους αντιπροσώπους που βρέθηκαν…'));
+      let r;
+      try { r = await GET('/api/supplierfind'); } catch (e) { clear(box).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
+      const rows = (r.rows || []).filter((x) => x.status === 'found');
+      const hl = headLine(rows.length, rows.length === 1 ? 'μάρκα με πιθανό αντιπρόσωπο' : 'μάρκες με πιθανό αντιπρόσωπο');
+      clear(box).appendChild(hl.node);
+      box.appendChild(h('p', { class: 'faint' }, `Για μάρκες χωρίς τιμοκατάλογο (${fmt.num((r.counts || {}).unsupplied || 0)}) το πρόγραμμα ψάχνει ποιος τις φέρνει στην Ελλάδα. «Έγκριση» = γίνεται αντιπρόσωπος της μάρκας· τα στοιχεία του (τηλέφωνο, email, τιμοκατάλογος) τα ελέγχεις στους «Αντιπροσώπους».`));
+      if (!rows.length) { box.appendChild(empty('Κανένας αντιπρόσωπος για έγκριση τώρα.')); box.appendChild(btn('Άνοιξε τους Αντιπροσώπους', { cls: 'sm', icon: 'arrow' }, () => App.go('suppliers'))); return; }
+      const card = (b) => {
+        const el = h('div', { class: 'pn-card' });
+        const cands = (b.candidates || []).filter((c) => c.kind !== 'competitor').slice(0, 3);
+        el.append(...[h('div', { class: 'pn-head' }, h('b', null, b.brand), h('span', { class: 'faint' }, `${fmt.num((b.stats || {}).ourProducts || 0)} προϊόντα σας`)),
+          cands.map((c) => {
+            const conf = SCONF[c.confidence] || SCONF.low;
+            const i = c.info || {};
+            return h('div', { class: 'pn-fix' }, h('span', { class: 'pill sm ' + conf[1] }, conf[0]), ' ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(c.url); } }, h('b', null, i.name || c.title || c.host)), h('span', { class: 'faint' }, ' · ' + c.host),
+              h('div', { class: 'faint' }, (c.why || []).slice(0, 3).join(' · ')),
+              h('div', { class: 'row tight' },
+                btn('Έγκριση', { cls: 'sm primary', icon: 'check' }, () => POST('/api/supplierfind/approve', { key: b.key, host: c.host }).then((x) => { gone(el, hl.c); toast(x && x.existing ? `Η μάρκα ${b.brand} προστέθηκε στον αντιπρόσωπο ${x.supplier.name}.` : `Νέος αντιπρόσωπος για ${b.brand}: έλεγξε τα στοιχεία του.`, { ms: 9000, action: { label: 'Αντιπρόσωποι', fn: () => App.go('suppliers') } }); }).catch(fail)),
+                btn('Όχι αυτός', { cls: 'sm ghost' }, () => POST('/api/supplierfind/reject', { key: b.key, host: c.host }).then(() => load()).catch(fail))));
+          })].flat().filter(Boolean));
+        return el;
+      };
+      box.appendChild(shortList(rows, card, 10));
+    }
+    load();
+    return box;
+  }
+
+  /** What the catalog check found, the most urgent first (lib/cataloghealth.priority), each list with Ναι / Όχι. */
+  function health(o) {
+    const box = h('div', { class: 'stack s' });
+    async function load() {
+      clear(box).appendChild(loading('Φέρνω τα ευρήματα…'));
+      let v;
+      try { v = await GET('/api/catalog-health'); } catch (e) { clear(box).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
+      clear(box);
+      if (!v.measured) { box.appendChild(empty('Ο κατάλογος δεν έχει μετρηθεί ακόμα.')); box.appendChild(btn('Μέτρηση τώρα', { cls: 'sm primary', icon: 'sync' }, () => POST('/api/catalog-health/measure', {}).then((job) => App.watchJob(job, { done: () => load() })).catch(fail))); return; }
+      box.appendChild(h('p', { class: 'faint' }, `Μέτρηση ${when(v.at)}. Ό,τι είναι ΛΑΘΟΣ πρώτα, μετά ό,τι είναι άγνωστο, μετά ό,τι λείπει. Πολλά από αυτά έχουν ήδη πρόταση στις «Αλλαγές προϊόντων»· εδώ τα βλέπεις ανά είδος, με Ναι / Όχι ανά προϊόν.`));
+      if (!(v.priority || []).length) { box.appendChild(empty('Τίποτα επείγον.')); return; }
+      box.appendChild(h('div', { class: 'pn-list' }, v.priority.map((x, i) => h('div', { class: 'pn-card prio' },
+        h('div', { class: 'pn-head' }, h('span', { class: 'prio-n' }, String(i + 1)), h('b', null, x.label), h('span', { class: 'pill sm warn' }, fmt.num(x.n))),
+        h('div', { class: 'faint' }, x.why),
+        App.acts.bar(x.acts, { list: () => items(x.id, x.label, () => load()), panel: (o && o.panel) || null, refresh: () => load() })))));
+    }
+    load();
+    return box;
+  }
+
+  App.panels = { merge, desc, brands, newcats, items, families, shops, suppliers, health };
   App.levelsBar = levelsBar;
 })();

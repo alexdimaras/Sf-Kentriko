@@ -258,6 +258,60 @@ const BC = require('../lib/brandcheck');
   const shown = (c) => JSON.stringify([c.products.map((p) => [p.id, p.name, p.brand, p.cats]), c.categories]);
   ok(shown(after) === shown(JSON.parse(before)), '71. ο κατάλογος (= τα sites) δεν άλλαξε: όλα περιμένουν το αρχείο / το κλικ σου');
 
+  {
+    section('Διορθώσεις — φίλτρα με μετρητές (ο μετρητής κάθε φίλτρου = ό,τι αφήνουν τα ΑΛΛΑ φίλτρα)');
+    const fixes = require('../lib/fixes'), U = require('../lib/util');
+    fixes.invalidate();
+    const V = (q) => fixes.view(Object.assign({ site: 'sf', status: 'pending', per: 100 }, q));
+    const v0 = V({});
+    const F = v0.facets;
+    const sum = (o) => Object.values(o).reduce((a, n) => a + n, 0);
+    ok(v0.changes > 0 && v0.changes === v0.cards.reduce((a, c) => a + c.changes.length, 0) && v0.total === v0.cards.length, '72. «N προϊόντα · M αλλαγές»: οι αλλαγές = όσες έχουν οι κάρτες', JSON.stringify([v0.changes, v0.total]));
+    ok(sum(F.cert) === v0.changes && sum(F.fields) === v0.changes && sum(F.origins) === v0.changes && F.brands.reduce((a, b) => a + b.n, 0) === v0.changes, '73. χωρίς φίλτρο: κάθε αλλαγή μετριέται μία φορά σε Σιγουριά, Τι αλλάζει, Προέλευση, Μάρκα', JSON.stringify(F));
+    ok(Object.keys(F.cert).every((k) => v0.certOrder.includes(k)) && v0.certs.confirmed === 'Επιβεβαιωμένο' && v0.sorts.sure && v0.flags.stock && v0.fieldGroup.name, '74. ονόματα για την οθόνη: σιγουριά, σήματα, σειρά, ομάδα ανά πεδίο', JSON.stringify(Object.keys(v0)));
+    const each = (list, q) => list.every(([k, n]) => V(q(k)).changes === n);
+    ok(each(Object.entries(F.cert), (k) => ({ cert: k })), '75. Σιγουριά: ο μετρητής = όσες αλλαγές δείχνει το φίλτρο', JSON.stringify(F.cert));
+    ok(each(F.brands.map((b) => [b.k === '-' ? '-' : b.label, b.n]), (k) => ({ brand: k })) && V({ brand: '-' }).changes === (F.brands.find((b) => b.k === '-') || { n: 0 }).n, '76. Μάρκα (και «Χωρίς μάρκα»): ο μετρητής = όσες δείχνει το φίλτρο', JSON.stringify(F.brands));
+    ok(F.cats.length && each(F.cats.map((c) => [c.k, c.n]), (k) => ({ cat: k })), '77. Κατηγορία (η πρώτη του δέντρου): ο μετρητής = όσες δείχνει το φίλτρο', JSON.stringify(F.cats));
+    ok(each(Object.entries(F.fields), (k) => ({ field: k })), '78. Τι αλλάζει (πεδίο): ο μετρητής = όσες δείχνει το φίλτρο', JSON.stringify(F.fields));
+    const k1 = Object.keys(F.cert)[0];
+    const vc = V({ cert: k1 });
+    ok(JSON.stringify(vc.facets.cert) === JSON.stringify(F.cert) && sum(vc.facets.fields) === vc.changes, '79. διαλέγοντας σιγουριά, οι άλλες σιγουριές μένουν με τους αριθμούς τους· τα άλλα φίλτρα μετράνε μόνο αυτή', JSON.stringify(vc.facets));
+    const f1 = Object.keys(F.fields)[0], g1 = v0.fieldGroup[f1];
+    ok(JSON.stringify(V({ field: f1 }).facets.fields) === JSON.stringify(F.fields) && JSON.stringify(V({ group: g1 }).facets.fields) === JSON.stringify(F.fields), '80. «Τι αλλάζει»: ομάδα και πεδίο είναι ένα φίλτρο (τα νούμερα δεν αλλάζουν όταν διαλέγεις ένα από τα δύο)');
+    const b1 = F.brands.find((b) => b.k !== '-');
+    const vb = b1 && V({ brand: b1.label.toLowerCase(), cert: k1 });
+    ok(b1 && vb.changes <= Math.min(b1.n, F.cert[k1]) && vb.cards.every((c) => U.foldKey(c.brand) === b1.k), '81. δύο φίλτρα μαζί: μόνο όσα περνούν και τα δύο (μάρκα με μικρά γράμματα = ίδια μάρκα)', JSON.stringify(vb && [vb.changes, b1]));
+    const vq = b1 && V({ q: b1.label.toLowerCase() });
+    ok(vq && vq.cards.length && vq.cards.every((c) => U.foldKey(c.name + ' ' + c.brand).includes(b1.k)), '82. αναζήτηση: βρίσκει και από τη μάρκα', JSON.stringify(vq && vq.cards.map((c) => c.name)));
+    const vn = V({ sort: 'name' });
+    ok(vn.sort === 'name' && vn.cards.every((c, i, a) => !i || String(a[i - 1].name).localeCompare(String(c.name), 'el') <= 0) && V({ sort: 'κάτι' }).sort === 'sure' && V({ status: 'approved' }).sort === 'recent', '83. σειρά: αλφαβητικά όταν ζητηθεί· άγνωστη σειρά = «πιο σίγουρα πρώτα»· στις αποφασισμένες = πιο πρόσφατα');
+    ok(v0.cards.every((c) => 'brand' in c && 'inStock' in c && 'price' in c) && V({ brand: 'ΚΑΜΙΑ ΤΕΤΟΙΑ' }).changes === 0 && V({ brand: 'ΚΑΜΙΑ ΤΕΤΟΙΑ' }).facets.brands[0].n === 0, '84. κάθε κάρτα έχει μάρκα/διαθεσιμότητα/τιμή · μάρκα που δεν υπάρχει: 0, και φαίνεται ως επιλογή για να βγει');
+
+    section('Διορθώσεις — «Από παντού»: ό,τι περιμένει απόφαση σε όλο το πρόγραμμα (μόνο ανάγνωση)');
+    const inbox = require('../lib/inbox');
+    const ib = inbox.view({ fresh: true });
+    const ids = ib.parts.map((x) => x.id);
+    ok(['products', 'brands', 'cat-merge', 'cat-new', 'cat-desc', 'families', 'shops', 'suppliers', 'health', 'ai-hard'].every((x) => ids.includes(x)), '85. όλα τα σημεία: αλλαγές προϊόντων, μάρκες, κατηγορίες (ίδιες, νέες, περιγραφές), οικογένειες, καταστήματα, αντιπρόσωποι, Υγεία, δύσκολες περιπτώσεις', JSON.stringify(ids));
+    const pr = ib.parts.find((x) => x.id === 'products');
+    ok(pr.n === fixes.compute().items.filter((c) => c.status === 'pending').length && ib.parts.every((x) => inbox.AREAS[x.area] && typeof x.n === 'number' && x.label), '86. «Αλλαγές προϊόντων» = όλες όσες περιμένουν (και τα δύο sites)· κάθε σημείο με περιοχή, αριθμό, όνομα', JSON.stringify(pr));
+    const hp = ib.parts.find((x) => x.id === 'health');
+    ok(hp.overlap === true && ib.total === ib.parts.filter((x) => !x.overlap).reduce((a, x) => a + x.n, 0), '87. το σύνολο δεν μετράει δύο φορές τα ευρήματα της Υγείας (πολλά είναι ήδη αλλαγές προϊόντων)', JSON.stringify([ib.total, hp]));
+    const cm = ib.parts.find((x) => x.id === 'cat-merge'), cd = ib.parts.find((x) => x.id === 'cat-desc');
+    ok(cm.n === require('../lib/catmerge').summary('sf').todo && cm.panel === 'merge' && cd.panel === 'desc' && ib.parts.find((x) => x.id === 'ai-hard').go === 'extai', '88. κάθε αριθμός είναι του ίδιου του σημείου (ίδιες κατηγορίες = ό,τι λέει η ενοποίηση) και ανοίγει το δικό του πάνελ', JSON.stringify([cm, cd]));
+    ok(inbox.view({}).at === ib.at, '89. κρατιέται 60″ (δεύτερη ανάγνωση χωρίς νέο υπολογισμό)');
+    const fp = require('../lib/families').pending();
+    ok(typeof fp.n === 'number' && typeof fp.possible === 'number' && Array.isArray(fp.items) && fp.items.length <= fp.n && fp.items.every((f) => f.members.length >= 2 && f.key && f.site), '90. οικογένειες για απόφαση: μόνο επιβεβαιωμένες, με τα μέλη τους', JSON.stringify(fp));
+
+    section('Διορθώσεις — η οθόνη (στατικός έλεγχος)');
+    const rd = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    const vf = rd('public/js/v-fixes.js'), pn = rd('public/js/panels.js'), srv = rd('server.js');
+    ok(/\/api\/fixes\/inbox/.test(vf) && /facetsNode/.test(vf) && /drawRail/.test(vf) && /fx-tokens/.test(vf) && /cert, brand, cat, flag, sort/.test(vf), '91. Διορθώσεις: «Από παντού», φίλτρα στο πλάι, ενεργά φίλτρα, όλα στη διεύθυνση');
+    ok(/App\.panels = \{[^}]*families[^}]*shops[^}]*suppliers[^}]*health/.test(pn) && /'GET \/api\/fixes\/inbox'/.test(srv) && /'GET \/api\/families\/pending'/.test(srv) && Number((rd('public/sw.js').match(/sfk-shell-v(\d+)/) || [])[1]) >= 15, '92. πάνελ οικογενειών, καταστημάτων, αντιπροσώπων, Υγείας · οι δύο νέες διαδρομές (μόνο ανάγνωση) · νέα έκδοση οθονών');
+    ok(!/'POST \/api\/fixes\/inbox'/.test(srv) && !/\.append\([^)]*: null\)/.test(pn), '93. «Από παντού» δεν έχει δική του έγκριση: οι αποφάσεις μένουν στις ίδιες διαδρομές');
+    ok(shown(store.read('catalog-sf')) === shown(JSON.parse(before)), '94. μετά τα φίλτρα και το «Από παντού»: ο κατάλογος δεν άλλαξε');
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.log('  FAIL εξαίρεση: ' + (e.stack || e)); console.log(`\n${passes} ok, ${fails + 1} failed`); process.exit(1); });

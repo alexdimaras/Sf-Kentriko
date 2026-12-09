@@ -1602,6 +1602,35 @@ function quality(site) {
 }
 
 // ---------- the screen ----------
+// (10/12 «ενσωμάτωσε έξυπνα τις διορθώσεις, ωραία φίλτρα») the filters of the screen and how many each leaves
+const CERT_ORDER = ['confirmed', 'high', 'medium', 'low', 'conflicting', 'insufficient'];
+const CERTS = { confirmed: 'Επιβεβαιωμένο', high: 'Υψηλή', medium: 'Μέτρια', low: 'Χαμηλή', conflicting: 'Αντιφατικά', insufficient: 'Ανεπαρκή' };
+const FLAGS = { contra: 'Αντίφαση με παλιότερη έγκριση', review: 'Νεότερο εύρημα σε δική σου τιμή', na: 'Δεν μπήκε στο site', ai: 'Το AI διαφωνεί', weak: 'Μία μόνο πηγή', edited: 'Αλλαγμένο από εσένα', stock: 'Διαθέσιμα προϊόντα' };
+const SORTS = { sure: 'Πιο σίγουρα πρώτα', many: 'Περισσότερες αλλαγές', value: 'Ακριβότερα προϊόντα πρώτα', name: 'Αλφαβητικά', recent: 'Πιο πρόσφατα' };
+const certOf = (c) => c.certainty || (c.level === 'high' ? 'high' : 'medium');
+const flagOf = {
+  contra: (c) => c.status === 'pending' && !!(c.prior && c.prior.status !== 'rejected'),
+  review: (c) => !!c.review, na: (c) => !!c.notApplied, ai: (c) => !!c.aiDoubt, weak: (c) => !!c.weakProof, edited: (c) => !!c.edited,
+};
+/** The product behind each change: brand, the top categories, in stock, price (one walk per catalog, kept by its version). */
+const metaMemo = new Map();
+function productMeta(site) {
+  const catalog = require('./catalog');
+  const map = catalog.byId(site);
+  const hit = metaMemo.get(site);
+  if (hit && hit.map === map) return hit.meta;
+  const idx = catalog.categoryIndex(site);
+  const meta = new Map();
+  for (const [id, p] of map) {
+    const roots = new Set();
+    for (const cid of p.cats || []) { const a = idx.ancestors(cid); const top = a[a.length - 1]; if (top) roots.add(U.untexturize(U.decodeEntities(top.name))); }
+    const brand = String(p.brand || '').trim();
+    meta.set(id, { brand, bkey: brand ? U.foldKey(brand) : '', roots: [...roots], inStock: p.inStock !== false, price: Number(p.price) || 0 });
+  }
+  metaMemo.set(site, { map, meta });
+  return meta;
+}
+
 function view(q) {
   q = q || {};
   const all = compute().items;
@@ -1625,25 +1654,77 @@ function view(q) {
   }
   for (const c of all) if (c.status === 'approved') counts.sites[c.site]++;
   for (const f of BULK_FIELDS) counts.sureBy[f] = sureOf(f, site).length;
-  let list = all.filter((c) => (!site || c.site === site) && c.status === status && (!q.group || c.group === q.group) && (!origin || c.origin === origin) && (q.level !== 'high' || c.level === 'high') && (q.notApplied !== '1' || c.notApplied) && (!q.field || c.field === q.field || (q.field === 'one' && ONE_BY_ONE.has(c.field))) && (!q.proof || c.proof === q.proof)
+  // (10/12) the filters: each is a test; the count of a filter = what the OTHER filters leave (as in a shop's filters)
+  const meta = { sf: productMeta('sf'), st: productMeta('st') };
+  const mOf = (c) => meta[c.site].get(c.pid) || { brand: '', bkey: '', roots: [], inStock: true, price: 0 };
+  const cert = CERTS[q.cert] ? q.cert : '';
+  const flag = FLAGS[q.flag] ? q.flag : '';
+  const bq = q.brand ? (q.brand === '-' ? '-' : U.foldKey(q.brand)) : '';
+  const words = q.q ? U.foldKey(q.q).split(' ').filter(Boolean) : [];
+  const T = {
+    group: (c) => !q.group || c.group === q.group,
+    origin: (c) => !origin || c.origin === origin,
+    level: (c) => q.level !== 'high' || c.level === 'high',
+    na: (c) => q.notApplied !== '1' || !!c.notApplied,
+    field: (c) => !q.field || c.field === q.field || (q.field === 'one' && ONE_BY_ONE.has(c.field)),
+    proof: (c) => !q.proof || c.proof === q.proof,
     // (29/11 master §3) a contradiction of an earlier decision · a newer finding on a value the person wrote
-    && (q.state !== 'contra' || (c.prior && c.prior.status !== 'rejected')) && (q.state !== 'review' || !!c.review) && (q.state !== 'look' || !!(c.review || c.weakProof || c.aiDoubt)));
-  if (q.q) { const t = U.foldKey(q.q).split(' ').filter(Boolean); list = list.filter((c) => { const h = U.foldKey(c.name + ' ' + (c.sku || '')); return t.every((x) => h.includes(x)); }); }
-  // one card per product, the products with the most (and surest) changes first
+    state: (c) => (q.state !== 'contra' || flagOf.contra(c)) && (q.state !== 'review' || !!c.review) && (q.state !== 'look' || !!(c.review || c.weakProof || c.aiDoubt)),
+    cert: (c) => !cert || certOf(c) === cert,
+    flag: (c) => !flag || (flag === 'stock' ? mOf(c).inStock : flagOf[flag](c)),
+    brand: (c) => !bq || (bq === '-' ? !mOf(c).bkey : mOf(c).bkey === bq),
+    cat: (c) => !q.cat || mOf(c).roots.includes(q.cat),
+    q: (c) => !words.length || ((h) => words.every((x) => h.includes(x)))(U.foldKey(c.name + ' ' + (c.sku || '') + ' ' + mOf(c).brand)),
+  };
+  const keys = Object.keys(T);
+  const base = all.filter((c) => (!site || c.site === site) && c.status === status);
+  // («Τι αλλάζει» = group and field together: the count of a field does not depend on the group chosen, and back)
+  const pass = (c, skip) => keys.every((k) => k === skip || (skip === 'field' && k === 'group') || (skip === 'group' && k === 'field') || T[k](c));
+  const list = base.filter((c) => pass(c));
+  const facets = { fields: {}, cert: {}, flags: {}, brands: [], cats: [], origins: {}, groups: {} };
+  const brandN = new Map(), catN = new Map();
+  for (const c of base) {
+    const m = mOf(c);
+    if (pass(c, 'field')) facets.fields[c.field] = (facets.fields[c.field] || 0) + 1;
+    if (pass(c, 'cert')) { const k = certOf(c); facets.cert[k] = (facets.cert[k] || 0) + 1; }
+    if (pass(c, 'origin')) facets.origins[c.origin] = (facets.origins[c.origin] || 0) + 1;
+    if (pass(c, 'group')) facets.groups[c.group] = (facets.groups[c.group] || 0) + 1;
+    if (pass(c, 'flag')) { for (const k of Object.keys(flagOf)) if (flagOf[k](c)) facets.flags[k] = (facets.flags[k] || 0) + 1; if (m.inStock) facets.flags.stock = (facets.flags.stock || 0) + 1; }
+    if (pass(c, 'brand')) { const k = m.bkey || '-'; const e = brandN.get(k) || { k, label: m.brand || 'Χωρίς μάρκα', n: 0 }; e.n++; brandN.set(k, e); }
+    if (pass(c, 'cat')) for (const r of m.roots.length ? m.roots : []) catN.set(r, (catN.get(r) || 0) + 1);
+  }
+  facets.brands = [...brandN.values()].sort((a, b) => b.n - a.n || a.label.localeCompare(b.label, 'el')).slice(0, 60);
+  if (bq && !facets.brands.some((x) => x.k === bq)) facets.brands.unshift({ k: bq, label: q.brand === '-' ? 'Χωρίς μάρκα' : String(q.brand), n: 0 });
+  facets.cats = [...catN.entries()].map(([k, n]) => ({ k, label: k, n })).sort((a, b) => b.n - a.n).slice(0, 40);
+  if (q.cat && !facets.cats.some((x) => x.k === q.cat)) facets.cats.unshift({ k: String(q.cat), label: String(q.cat), n: 0 });
+  // one card per product
   const by = new Map();
   for (const c of list) { const k = c.site + ':' + c.pid; if (!by.has(k)) by.set(k, { site: c.site, pid: c.pid, name: c.name, img: c.img, url: c.url, sku: c.sku, changes: [] }); by.get(k).changes.push(c); }
   // (2/12 «φέρνει τον τίτλο ως δεύτερη επιλογή») what the product IS first (title, brand), then what depends on it
   const order = { name: 0, brand: 1, desc: 2, short: 3, images: 4, cats: 5, price: 6, published: 7, gla: 8, gtin: 9, sku: 10, varsku: 11 };
   const cards = [...by.values()];
-  for (const cd of cards) cd.changes.sort((a, b) => order[a.field] - order[b.field]);
+  for (const cd of cards) {
+    cd.changes.sort((a, b) => order[a.field] - order[b.field]);
+    const m = meta[cd.site].get(cd.pid);
+    if (m) { cd.brand = m.brand; cd.inStock = m.inStock; cd.price = m.price; }
+  }
   // waiting: the products with the most (and surest) changes first · decided: the newest decision first (asked 29/11:
-  // «χρονολογική σειρά στο Εγκρίθηκαν»)
+  // «χρονολογική σειρά στο Εγκρίθηκαν») · (10/12) or as the person chose
   const lastAt = (cd) => cd.changes.reduce((m, c) => (c.at && c.at > m ? c.at : m), '');
-  if (status === 'pending') cards.sort((a, b) => b.changes.filter((c) => c.level === 'high').length - a.changes.filter((c) => c.level === 'high').length || b.changes.length - a.changes.length);
-  else cards.sort((a, b) => (lastAt(a) < lastAt(b) ? 1 : lastAt(a) > lastAt(b) ? -1 : 0));
+  const sureN = (cd) => cd.changes.filter((c) => c.level === 'high').length;
+  const sort = SORTS[q.sort] ? q.sort : status === 'pending' ? 'sure' : 'recent';
+  const cmp = {
+    sure: (a, b) => sureN(b) - sureN(a) || b.changes.length - a.changes.length,
+    many: (a, b) => b.changes.length - a.changes.length || sureN(b) - sureN(a),
+    value: (a, b) => (b.price || 0) - (a.price || 0) || sureN(b) - sureN(a),
+    name: (a, b) => String(a.name).localeCompare(String(b.name), 'el'),
+    recent: (a, b) => (lastAt(a) < lastAt(b) ? 1 : lastAt(a) > lastAt(b) ? -1 : 0),
+  }[sort];
+  cards.sort(cmp);
   const per = Math.min(100, Number(q.per) || 30), page = Math.max(1, Number(q.page) || 1);
   return {
-    at: compute().at, cacheAt: compute().cacheAt, counts, total: cards.length, cards: withPriors(cards.slice((page - 1) * per, page * per).map((cd) => Object.assign({}, cd, { changes: cd.changes.map(withFrom) }))), groups: GROUPS, origins: ORIGINS, fields: FIELD, eanProof: EAN_PROOF,
+    at: compute().at, cacheAt: compute().cacheAt, counts, total: cards.length, changes: list.length, cards: withPriors(cards.slice((page - 1) * per, page * per).map((cd) => Object.assign({}, cd, { changes: cd.changes.map(withFrom) }))), groups: GROUPS, origins: ORIGINS, fields: FIELD, eanProof: EAN_PROOF,
+    facets, certs: CERTS, certOrder: CERT_ORDER, flags: FLAGS, sorts: SORTS, sort, fieldGroup: GROUP,
     quality: ['sf', 'st'].filter((x) => compute().P.q[x]).map((x) => quality(x)),
     ai: !!(settings.all().localAI || {}).enabled,
     plan: planOf(compute().items),

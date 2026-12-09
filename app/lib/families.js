@@ -341,4 +341,22 @@ function colourMatrix(site, pid) {
     note: k0 ? '' : 'Ο τίτλος δεν δείχνει ακριβώς ένα χρώμα: φαίνονται μόνο οι παραλλαγές και οι πηγές του ίδιου του προϊόντος.' };
 }
 
-module.exports = { colourMatrix, warm, list, ofProduct, decide, exportFiles, proofOf, keyOf, familyTitle, colourAttribute, KEY };
+/**
+ * (10/12 «όλες τις αλλαγές από παντού στις Διορθώσεις») the families that wait for a yes, of both sites, small: the
+ * confirmed ones (≥2 independent shops) and how many only look like one. → { items, n, possible, approved }
+ */
+function pending(n) {
+  const items = [];
+  let possible = 0, approved = 0;
+  for (const site of ['sf', 'st']) for (const f of list(site)) {
+    if (f.status === 'approved') { approved++; continue; }
+    if (f.status !== 'pending') continue;
+    if (f.proof !== 'confirmed') { possible++; continue; }
+    items.push({ key: f.key, site, title: f.title, confidence: f.confidence, colours: f.colours, webColours: f.webColours, evidence: f.evidence.slice(0, 6),
+      members: f.members.map((m) => ({ id: m.id, name: m.name, sku: m.sku, colour: m.colour, price: m.price, inStock: m.inStock, img: (m.images || [])[0] || '' })),
+      proofSources: (f.proofSources || []).slice(0, 4).map((x) => ({ site: x.site, colours: x.colours, url: (x.urls || [])[0] || '' })) });
+  }
+  return { n: items.length, possible, approved, items: items.slice(0, Math.max(1, Math.min(200, Number(n) || 40))) };
+}
+
+module.exports = { colourMatrix, warm, list, ofProduct, decide, exportFiles, proofOf, keyOf, familyTitle, colourAttribute, pending, KEY };

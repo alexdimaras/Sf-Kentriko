@@ -376,7 +376,7 @@ function page(o) {
     ok(sp && sp.limit === 'engines' && sp.max === 12 && sp.allowed === 6 && sp.lines.some((l) => /Εργάτες: έως 12/.test(l) && /ένας ανά πυρήνα/.test(l)) && sp.lines.some((l) => /περισσότεροι εργάτες δεν θα την έκαναν πιο γρήγορη/.test(l)) && sp.engines.find((e) => e.id === 'bing').state === 'ok' && sp.engines.find((e) => e.id === 'ddg').state === 'blocked' && sp.engines.find((e) => e.id === 'yahoo').state === 'failing' && sp.waitPct === 70, 'το «12» = ένας εργάτης ανά πυρήνα · το ταβάνι είναι ο ρυθμός των μηχανών αναζήτησης (οι εργάτες περιμένουν 70%) — με αριθμούς', JSON.stringify(sp));
     ok(N.speedOf(null, []) === null, 'χωρίς μετρήσεις: τίποτα (όχι ψεύτικα νούμερα)');
     ok(/function aheadChart/.test(NB) && /function speedBox/.test(NB) && /Γιατί δεν πάει πιο γρήγορα;/.test(NB) && /Τι μπαίνει στη δουλειά τις επόμενες 14 μέρες/.test(NB) && /nb-next/.test(NB) && /Όλος ο κατάλογος/.test(NB), 'η κάρτα internet: μέρη, επόμενο κύμα, 14 μέρες, όλος ο κατάλογος, «Γιατί δεν πάει πιο γρήγορα;»');
-    ok(/sfk-shell-v14/.test(SW), 'νέα έκδοση οθόνης (το κινητό παίρνει τα νέα αρχεία)');
+    ok(Number((SW.match(/sfk-shell-v(\d+)/) || [])[1]) >= 14, 'νέα έκδοση οθόνης (το κινητό παίρνει τα νέα αρχεία)');
     ok(/js\/nowboard\.js/.test(IX) && /'\/js\/nowboard\.js'/.test(SW) && /App\.nowBoard\(nbBox\)/.test(VW2) && /App\.nowBoard\(x, \{ compact: true \}\)/.test(PJ) && /\/api\/now/.test(NB), 'ο πίνακας «Τώρα, ζωντανά» στο Κέντρο εργασιών και στο pop-up της γραμμής (ένα αρχείο)');
   }
 

@@ -312,6 +312,8 @@ const routes = {
 
   // Fixes waiting for approval: everything the program can correct by itself, filled in here (never on the sites)
   'GET /api/fixes': (q) => fixes.view(q),
+  // (10/12 «όλες τις αλλαγές από παντού εδώ») every place that waits for a yes, with its count (lib/inbox.js, 60″)
+  'GET /api/fixes/inbox': (q) => require('./lib/inbox').view({ fresh: q.fresh === '1' }),
   'POST /api/fixes/decide': (b, _, ctx) => fixes.decide(b.ids || [], b.status, ctx.user ? ctx.user.name : '', b.edited),
   // (29/11 master §3) an earlier decision against a newer finding: keep the earlier one · keep mine · take the new one
   'POST /api/fixes/keep-prior': (b, _, ctx) => fixes.keepPrior(String(b.id || ''), ctx.user ? ctx.user.name : ''),
@@ -528,6 +530,7 @@ const routes = {
   'GET /api/codes': () => { const cf = require('./lib/codefind'); return Object.assign(cf.status(), { shops: cf.suggestedShops(3) }); },
   // families: the same model sold as separate products, one per colour — proposals, a yes, then the files of the change
   'GET /api/families': (q) => require('./lib/families').list(q.site === 'st' ? 'st' : 'sf'),
+  'GET /api/families/pending': (q) => require('./lib/families').pending(q.n),
   'GET /api/families/of': (q) => require('./lib/families').ofProduct(q.site === 'st' ? 'st' : 'sf', q.id) || { none: true },
   'POST /api/families/decide': (b, _, ctx) => require('./lib/families').decide(b.site === 'st' ? 'st' : 'sf', String(b.key || ''), String(b.answer || ''), ctx && ctx.user ? ctx.user.name : ''),
   'POST /api/families/export': (b) => {
