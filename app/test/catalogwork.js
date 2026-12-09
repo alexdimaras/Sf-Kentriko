@@ -222,11 +222,41 @@ const BC = require('../lib/brandcheck');
     fixes.decide(['sf:80:name', 'sf:80:desc'], 'pending', 'owner');
   }
 
+  section('Κωδικός είδους στο τέλος του τίτλου (MBKWPBK, 917SBK, 7949): πρόταση για έλεγχο · το όνομα του μοντέλου μένει');
+  {
+    const CK = require('../lib/checks');
+    const catalog = require('../lib/catalog');
+    const fixes = require('../lib/fixes');
+    const brands = new Set(['SPYDERCO', 'NITECORE', 'BENCHMADE', 'TASMANIANTIGER', 'TCH', 'LEGEND', 'FALCON']);
+    const hab = (o) => ({ brands, habits: new Map(Object.entries(o)) });
+    const MB = 'ΣΟΥΓΙΑΣ SPYDERCO MANBUG FRN BLACK WHARNCLIFFE BLACK BLADE PLAIN MBKWPBK';
+    const mb = CK.codesInTitle(MB, { sku: 'MBKWPBK', brand: 'SPYDERCO' }, hab({ SPYDERCO: { n: 154, slot: 0 } }));
+    ok(mb.join() === 'MBKWPBK' && mb.reasons.join() === 'habit', '60. MBKWPBK (μόνο γράμματα) μετά το όνομα MANBUG, μάρκα που γράφει τον κωδικό μετά το όνομα (0 από 154): βρίσκεται', JSON.stringify(mb));
+    const tf = CK.titleFix({ name: MB, sku: 'MBKWPBK', brand: 'SPYDERCO' }, Object.assign(CK.titleContext('sf'), hab({ SPYDERCO: { n: 154, slot: 0 } })));
+    const st = tf.steps.find((x) => x.kind === 'code');
+    ok(tf.fix === 'ΣΟΥΓΙΑΣ SPYDERCO MANBUG FRN BLACK WHARNCLIFFE BLACK BLADE PLAIN' && st && st.level === 'medium' && /0 από 154/.test(st.why), '61. πρόταση τίτλου χωρίς τον κωδικό, για έλεγχο (όχι σίγουρη), με τον λόγο σε αριθμούς', JSON.stringify(tf));
+    ok(!CK.codesInTitle(MB, { sku: 'MBKWPBK', brand: 'SPYDERCO' }, CK.codeContext()).length && CK.codeHabits().get('SPYDERCO').n === 2, '62. συνήθεια μάρκας μόνο με 10+ τίτλους (εδώ 2): χωρίς αυτήν, ο κωδικός μόνο-γράμματα μένει', JSON.stringify(CK.codeHabits().get('SPYDERCO')));
+    ok(!CK.codesInTitle('ΦΑΚΟΣ NITECORE MULTI TASK HYBRID MH40PRO', { sku: 'MH40PRO', brand: 'NITECORE' }, hab({ NITECORE: { n: 173, slot: 89 } })).length, '63. MH40PRO: η NITECORE γράφει τον κωδικό εκεί που μπαίνει το όνομα (89 από 173) — μένει');
+    const tr = CK.codesInTitle('ΣΟΥΓΙΑΣ BENCHMADE TRIAGE 917SBK', { sku: '917SBK', brand: 'BENCHMADE' }, hab({}));
+    ok(tr.join() === '917SBK' && tr.reasons.join() === 'shape', '64. 917SBK μετά το TRIAGE: σχήμα κωδικού είδους (αριθμός + γράμματα) — βρίσκεται', JSON.stringify(tr));
+    const tt = CK.codesInTitle('ΖΩΝΗ TASMANIAN TIGER HYP BELT 30MM 7949', { sku: '7949', brand: 'TASMANIAN TIGER' }, hab({}));
+    ok(tt.join() === '7949', '65. σκέτος αριθμός-κωδικός (7949) μετά το HYP BELT: βρίσκεται (το 30MM μένει)', JSON.stringify(tt));
+    ok(CK.codesInTitle('ΣΟΥΓΙΑΣ BENCHMADE REDOUBT 430BK BLACK PLAIN', { sku: '430BK', brand: 'BENCHMADE' }, hab({})).join() === '430BK' && !CK.codesInTitle('ΣΟΥΓΙΑΣ BENCHMADE FULL IMMUNITY 290BK CRATER BLUE', { sku: '290BK', brand: 'BENCHMADE' }, hab({})).length, '66. μετά τον κωδικό μόνο χρώματα (BLACK PLAIN): βρίσκεται· άλλες λέξεις (CRATER): μένει');
+    ok(!CK.codesInTitle('ΧΕΙΡΟΠΕΔΕΣ ΑΛΟΥΜΙΝΟΥ TCH930', { sku: 'TCH930', brand: 'TCH' }, hab({ TCH: { n: 20, slot: 0 } })).length && !CK.codesInTitle('ΣΑΚΙΔΙΟ LEGEND PATROKLOS', { sku: 'PATROKLOS', brand: 'LEGEND' }, hab({ LEGEND: { n: 20, slot: 0 } })).length, '67. κωδικός που είναι το μόνο όνομα (TCH930, PATROKLOS): μένει');
+    ok(!CK.codesInTitle('NIGHT VISION FALCON OPTICS NV007', { sku: 'NV007', brand: 'FALCON' }, hab({ FALCON: { n: 6, slot: 0 } })).length, '68. λίγοι τίτλοι της μάρκας (6): καμία συνήθεια — NV007 μένει');
+    const q = require('../lib/quality');
+    const qa = (id) => q.report('sf', id).areas.filter((x) => /κωδικ/.test(x.text));
+    ok(qa(82).some((x) => x.level === 'info' && /όνομα του μοντέλου/.test(x.text)) && qa(80).some((x) => x.level === 'warn' && /γράφει τον κωδικό/.test(x.text)), '69. η αναφορά λέει το ίδιο με τις προτάσεις: MH40PRO = όνομα μοντέλου (πληροφορία), C216GPBBK = κωδικός (με πρόταση)', JSON.stringify([qa(82), qa(80)]));
+    const fake = (pid, to) => ({ id: 'sf:' + pid + ':name', site: 'sf', pid, name: 'X', field: 'name', label: 'Τίτλος', to, status: 'approved' });
+    const g = fixes.exportGate('sf', [fake(82, 'ΦΑΚΟΣ NITECORE MULTI TASK HYBRID MH40PRO'), fake(80, 'ΣΟΥΓΙΑΣ SPYDERCO EFFICIENT G-10 BLACK BLADE PLAIN C216GPBBK')]);
+    ok(g.blocked.length === 1 && g.blocked[0].pid === 80 && g.ok.some((x) => x.pid === 82), '70. τελικός έλεγχος: τίτλος με το όνομα του μοντέλου (MH40PRO) περνά· με κωδικό είδους κρατιέται', JSON.stringify(g));
+  }
+
   const after = store.read('catalog-sf');
   // (the catalog keeps the descriptions packed — descZ — on its own: what a site shows is the products' names, brands,
   // categories and the category tree)
   const shown = (c) => JSON.stringify([c.products.map((p) => [p.id, p.name, p.brand, p.cats]), c.categories]);
-  ok(shown(after) === shown(JSON.parse(before)), '59. ο κατάλογος (= τα sites) δεν άλλαξε: όλα περιμένουν το αρχείο / το κλικ σου');
+  ok(shown(after) === shown(JSON.parse(before)), '71. ο κατάλογος (= τα sites) δεν άλλαξε: όλα περιμένουν το αρχείο / το κλικ σου');
 
   console.log(`\n${passes} ok, ${fails} failed`);
   process.exit(fails ? 1 : 0);

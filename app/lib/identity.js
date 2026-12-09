@@ -1010,7 +1010,7 @@ function understand(p, site, o) {
   // (8/12) a code-like word is not always a code (HK416, CP99, XQ35 name the model): the shop's rule of the title checks
   // (checks.codesInTitle: its own code, a maker's item number, another product's code) says which ones go
   let sureCodes = [];
-  if (tcF && live && opt.acts !== false) { try { const CK = require('./checks'); sureCodes = CK.codesInTitle(title, p, { codes: CK.catalogCodes(), titleTok: CK.titleTokens(), codeTitles: CK.codeTitles() }); } catch (_) { sureCodes = []; } }
+  if (tcF && live && opt.acts !== false) { try { const CK = require('./checks'); sureCodes = CK.codesInTitle(title, p, CK.codeContext()); } catch (_) { sureCodes = []; } }
   // (with the catalog at hand the rule decides: a code-like word it does not take out is the model's name — no action)
   if (tcF && !(live && opt.acts !== false && !sureCodes.length)) actions.push({ field: 'codes', text: sureCodes.length ? `Βγάλε τον κωδικό ${sureCodes.join(', ')} από τον τίτλο.` : `Έλεγξε: «${tcF.value}» μοιάζει με κωδικό — αν δεν είναι το όνομα του μοντέλου, βγάλ' το από τον τίτλο.`, why: 'Κανόνας: κανένας κωδικός (SKU) σε τίτλο· το όνομα του μοντέλου (π.χ. HK416, CP99) μένει.', where: sureCodes.length ? 'fixes' : 'check', fixField: 'name', titleCode: true });
   if (zF && zF.source === 'τίτλος' && zF.value) act('size', 'Το μέγεθος να γίνει ιδιότητα / παραλλαγή, όχι λέξη του τίτλου.', 'Κανόνας: μέγεθος → ιδιότητα / παραλλαγή.');

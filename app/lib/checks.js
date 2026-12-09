@@ -200,7 +200,7 @@ function* runGen() {
     const mixed = [], suspect = [], caps = [], accents = [], spaces = [], long = [], typos = [], typeFirst = [], broken = [], codeTitle = [];
     const suggestType = typeSuggester(site);
     // (the same context as the proposals: a code of another product that is in 2+ of our titles is a model — XQ35)
-    const codeCtx = { codes: catalogCodes(), brands: new Set([...catalog.knownBrands().keys()].map((k) => k.replace(/[^A-Z0-9]/g, ''))), titleTok: titleTokens(), codeTitles: codeTitles() };
+    const codeCtx = codeContext();
     const mk = require('./market');
     const colourBad = [];
     yield;
@@ -335,7 +335,11 @@ function titleContext(site) {
   const { freq, latin } = wordStats();
   const latinCommon = new Set([...latin].filter(([, n]) => n >= 3).map(([w]) => w));
   for (const b of brands) latinCommon.add(b);
-  return { latinCommon, dict: spell.dict(), freq, suggestType: typeSuggester(site), memo: new Map(), codes: catalogCodes(), brands, titleTok: titleTokens(), codeTitles: codeTitles(), bix: brandIndex() };
+  return Object.assign(codeContext(), { latinCommon, dict: spell.dict(), freq, suggestType: typeSuggester(site), memo: new Map(), brands });
+}
+/** What codesInTitle needs to judge a code of a title with the whole catalog at hand (each part is cached). */
+function codeContext() {
+  return { codes: catalogCodes(), brands: new Set([...catalog.knownBrands().keys()].map((k) => k.replace(/[^A-Z0-9]/g, ''))), titleTok: titleTokens(), codeTitles: codeTitles(), habits: codeHabits(), bix: brandIndex() };
 }
 /** In how many of our titles each code-like word stands (XQ35 in 3 titles, 223REM in 3: the name of a model, a calibre). */
 let tokMemo = null;
@@ -374,12 +378,19 @@ function codesInTitle(name, p, ctx) {
   const isUnit = (w) => /^\d+([.,]\d+)?(MM|CM|M|ML|L|LT|GR|G|KG|W|V|MAH|LM|LUMENS|ΤΜΧ|ΓΡ)$/i.test(w) || /^\d+X\d+$/i.test(w) || /^\d{1,4}$/.test(w);
   // the product's own code written as a model name (MH40PRO, SR51): letters and digits only, short — it is the model
   const modelLike = (w) => /^[A-Z0-9]{3,10}$/.test(w) && /[A-Z]/.test(w) && /\d/.test(w) && !/^[A-Z]\d{5,}$/.test(w); // (K13075, D19041: a maker's item number, not a model name)
-  const out = [], famHit = [];
-  for (const w0 of words) {
+  const out = [], famHit = [], whyOf = new Map();
+  for (let i = 0; i < words.length; i++) {
+    const w0 = words[i];
     const w = w0.replace(/^[([]+|[)\],.;:]+$/g, '');
     const k = U.normSku(w);
+    // (9/12, «ΣΟΥΓΙΑΣ SPYDERCO MANBUG … PLAIN MBKWPBK»: the product's own code that could be read as the model's name —
+    // MH40PRO-like, a bare number (7949), letters only (MBKWPBK) — goes only with a reason, for a person: itemNumberOf)
+    if (own && k === own && k.length >= 4 && (modelLike(w.toUpperCase()) || !/\d/.test(k) || isUnit(w))) {
+      const why = itemNumberOf(own, words, i, p, ctx);
+      if (why) { famHit.push(w0); out.push(w0); whyOf.set(w0, why); }
+      continue;
+    }
     if (k.length < 4 || !/\d/.test(k) || isUnit(w)) continue;
-    if (own && k === own && modelLike(w.toUpperCase())) { if (siblingOf(own, words, p, ctx)) { famHit.push(w0); out.push(w0); } continue; }
     // (…or a maker's item number by its shape — K05068, D19041: one or two letters and five digits or more — even when no
     // product of ours has it as its code; seen 24/11: «PANTS K05068» stayed in the title, the code was not in the catalog)
     const itemNo = /^[A-Z]{1,2}\d{5,}$/.test(w.toUpperCase());
@@ -397,8 +408,82 @@ function codesInTitle(name, p, ctx) {
   if (!rest.length) return [];
   // (a code shaped like a model name, taken out only because a sibling code of the same model says it is an item number:
   // a proposal for a person, never sure)
-  if (famHit.length) out.family = famHit;
+  if (famHit.length) { out.family = famHit; out.reasons = famHit.map((w) => whyOf.get(w)); if (out.reasons.includes('habit')) out.habit = habitOf(p, words, ctx); }
   return out;
+}
+/** The words that are no model name: colours, finishes, edges, materials (shared by siblingOf and itemNumberOf). */
+const NOT_NAME = /^(BLACK|WHITE|GREY|GRAY|NAVY|BLUE|RED|BROWN|GREEN|OLIVE|KHAKI|BEIGE|SAND|TAN|COYOTE|ORANGE|YELLOW|PLAIN|SERRATED|COMBO|BLADE|EDITION|SERIES|PANEL|TACTICAL|PANT|PANTS)$/;
+function notName(w) {
+  if (NOT_NAME.test(w)) return true;
+  try { if (require('./brands').MATERIALS.has(w)) return true; } catch (_) { /* fine */ }
+  try { return !!require('./market')._id.colourOfTok(w); } catch (_) { return false; }
+}
+/**
+ * (9/12, «ΣΟΥΓΙΑΣ SPYDERCO MANBUG FRN BLACK WHARNCLIFFE BLACK BLADE PLAIN MBKWPBK»: the code was in the title, the
+ * program saw it, no proposal — it has no digit, and a code that could be the model's name stayed unless a sibling code
+ * said otherwise) The product's own code is an ITEM NUMBER, not the model's name, when:
+ *   · it is written after the model's name — nothing but colours / finishes after it (… 430BK-02 BLACK PLAIN), and
+ *   · the title names the model with a Latin word besides the code, before it (MANBUG, TRIAGE, HYP BELT), and one of:
+ *     'sibling' another code of the same family names the same model (C216GP ⊂ C216GPBBK, siblingOf);
+ *     'habit'   the brand writes its codes after the model's name, not where the name goes — of 10+ titles, ≤20% right
+ *               after the brand (codeHabits: SPYDERCO 0 of 154; NITECORE 89 of 173 — MH40PRO is the model's name there);
+ *     'shape'   a number with a suffix of letters (917SBK, 74003ABR), a bare number of 4+ digits (7949), letters
+ *               and 5+ digits (ARM054335): the shapes of item numbers, not of model names.
+ * → '' or the reason. Always a proposal for a person (medium), never sure.
+ */
+function itemNumberOf(own, words, i, p, ctx) {
+  const up = (w) => w.toUpperCase().replace(/[^A-Z0-9\u0370-\u03ff]/g, '');
+  const tail = words.slice(i + 1).map((w) => up(U.stripTonos(w))).filter(Boolean);
+  if (!tail.every(notName)) return '';
+  // (the brand's words are no model name — the brand field's, else the brand the title names: «… TASMANIAN TIGER 7594»)
+  let bName = p.brand || '';
+  if (!bName && ctx && ctx.bix) { try { bName = (brandsInTitle(words.join(' '), ctx.bix)[0] || {}).name || ''; } catch (_) { bName = ''; } }
+  const brandW = new Set(U.foldKey(bName).split(/\s+/).map((x) => x.replace(/[^A-Z0-9]/g, '')).filter(Boolean));
+  const named = words.slice(0, i).map(up).filter((w) => w.length >= 3 && /^[A-Z]+$/.test(w) && !brandW.has(w) && !notName(w) && !(ctx && ctx.brands && ctx.brands.has(w)));
+  if (!named.length) return '';
+  // (letters only — MBKWPBK — is a code only by the brand's habit, and never a word other titles use: AIANTAS, KETTLE)
+  const letters = !/\d/.test(own);
+  if (letters && (own.length < 5 || ((ctx && ctx.titleTok && ctx.titleTok.get(own)) || 0) >= 2)) return '';
+  if (!letters && siblingOf(own, words, p, ctx, i)) return 'sibling';
+  const h = habitOf(p, words, ctx);
+  // (enough titles to be a habit: 10+ — «NIGHT VISION FALCON OPTICS NV007»: 6 titles of FALCON, knives and optics,
+  // said nothing, NV007 is the model's name)
+  if (h && h.n >= 10 && h.slot <= h.n * 0.2) return 'habit';
+  if (!letters && (/^\d{3,}[A-Z]{1,4}\d{0,2}$/.test(own) || /^\d{4,}$/.test(own) || /^[A-Z]{1,3}\d{5,}$/.test(own))) return 'shape';
+  return '';
+}
+/** The brand's habit (codeHabits) for a product: its brand field, else the brand its title names. */
+function habitOf(p, words, ctx) {
+  const idx = ctx && ctx.habits;
+  if (!idx) return null;
+  let key = U.foldKey(p.brand || '').replace(/[^A-Z0-9]/g, '');
+  if (!key && ctx.bix) { try { const b = brandsInTitle(words.join(' '), ctx.bix)[0]; key = b ? U.foldKey(b.name).replace(/[^A-Z0-9]/g, '') : ''; } catch (_) { key = ''; } }
+  return (key && idx.get(key)) || null;
+}
+let habitMemo = null;
+/**
+ * How each brand writes its own codes in our titles (both sites): of the titles that have their own code (n), how many
+ * write it right after the brand, where the model's name goes (slot). brand key → { n, slot }.
+ */
+function codeHabits() {
+  const lists = catalog.SITES.map((s) => catalog.load(s).products);
+  if (habitMemo && habitMemo.lists.every((l, i) => l === lists[i])) return habitMemo.map;
+  const map = new Map();
+  for (const l of lists) for (const p of l) {
+    if (p.type === 'variation' || !p.brand) continue;
+    const own = U.normSku(p.sku || '');
+    if (own.length < 4) continue;
+    const words = String(p.name || '').split(/\s+/);
+    const i = words.findIndex((w) => U.normSku(w.replace(/^[([]+|[)\],.;:]+$/g, '')) === own);
+    if (i < 0) continue;
+    const bw = U.foldKey(p.brand).split(/\s+/).map((x) => x.replace(/[^A-Z0-9]/g, '')).filter(Boolean);
+    const key = bw.join('');
+    const r = map.get(key) || map.set(key, { n: 0, slot: 0 }).get(key);
+    r.n++;
+    if (i > 0 && bw.includes(U.foldKey(words[i - 1]).replace(/[^A-Z0-9]/g, ''))) r.slot++;
+  }
+  habitMemo = { lists, map };
+  return map;
 }
 /**
  * (9/12, «ΣΟΥΓΙΑΣ SPYDERCO EFFICIENT … PLAIN C216GPBBK»: the code looks like a model name — MH40PRO is one — and stayed)
@@ -406,20 +491,16 @@ function codesInTitle(name, p, ctx) {
  * same family (C216GP ⊂ C216GPBBK) and its title shares a model word with this title (EFFICIENT): the model is named
  * by that word, the codes tell its versions apart. Needs ctx.codeTitles (codeTitles()); without it: the old way.
  */
-function siblingOf(own, words, p, ctx) {
+function siblingOf(own, words, p, ctx, at) {
   const idx = ctx && ctx.codeTitles;
   if (!idx || own.length < 5) return false;
   const list = idx.get(own.slice(0, 4)) || [];
-  // (only a code written LAST, after the model's name — «… EFFICIENT … PLAIN C216GPBBK»; AX800 of «BERETTA AX800 SUPREMA»
-  // or HS503R of «HOLOSUN HS503R RED» name the model and stay)
-  const last = U.normSku(String(words[words.length - 1] || '').replace(/[)\],.;:]+$/g, ''));
-  if (last !== own) return false;
+  // (only a code written after the model's name — «… EFFICIENT … PLAIN C216GPBBK»; AX800 of «BERETTA AX800 SUPREMA»
+  // or HS503R of «HOLOSUN HS503R RED» name the model and stay: itemNumberOf checks the place; alone, the last word)
+  if (at === undefined) { const last = U.normSku(String(words[words.length - 1] || '').replace(/[)\],.;:]+$/g, '')); if (last !== own) return false; }
   const brandW = new Set(String(p.brand || '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean));
-  let MATS = new Set();
-  try { MATS = require('./brands').MATERIALS || new Set(); } catch (_) { MATS = new Set(); }
-  const COL = /^(BLACK|WHITE|GREY|GRAY|NAVY|BLUE|RED|BROWN|GREEN|OLIVE|KHAKI|BEIGE|SAND|TAN|COYOTE|ORANGE|YELLOW|PLAIN|SERRATED|COMBO|BLADE|EDITION|SERIES|PANEL|TACTICAL|PANT|PANTS)$/;
   // (a model word is a LATIN word as written: a Greek word folded to Latin-looking letters — ΜΠΑΤΑΡΙΑ — is not one)
-  const mine = new Set(words.map((w) => w.toUpperCase().replace(/[^A-Z0-9\u0370-\u03ff]/g, '')).filter((w) => w.length >= 4 && /^[A-Z]+$/.test(w) && !brandW.has(w) && !COL.test(w) && !MATS.has(w)));
+  const mine = new Set(words.map((w) => w.toUpperCase().replace(/[^A-Z0-9\u0370-\u03ff]/g, '')).filter((w) => w.length >= 4 && /^[A-Z]+$/.test(w) && !brandW.has(w) && !NOT_NAME.test(w) && !notName(w)));
   for (const x of list) {
     if (x.code === own || !(own.startsWith(x.code) || x.code.startsWith(own)) || Math.min(own.length, x.code.length) < 5) continue;
     if (x.words.some((w) => mine.has(w))) return true;
@@ -442,6 +523,13 @@ function codeTitles() {
   ctMemo = { lists, map };
   return map;
 }
+/** Why a code that could be the model's name was taken out (itemNumberOf), in words for the owner. */
+function codeWhy(codes) { const w = CODE_WHY[(codes.reasons || [])[0]] || CODE_WHY.sibling; return typeof w === 'function' ? w(codes.habit) : w; }
+const CODE_WHY = {
+  sibling: 'μοιάζει με όνομα μοντέλου, αλλά το ίδιο μοντέλο έχει και άλλον κωδικό της ίδιας σειράς — είναι κωδικός έκδοσης',
+  habit: (h) => `το μοντέλο έχει ήδη όνομα πριν από τον κωδικό, και στους τίτλους μας η μάρκα γράφει τον κωδικό της μετά το όνομα${h ? ` (μόνο ${h.slot} από ${h.n} τίτλους τον έχουν αμέσως μετά τη μάρκα, εκεί που μπαίνει το όνομα)` : ''} — είναι κωδικός είδους`,
+  shape: 'το μοντέλο έχει ήδη όνομα πριν από τον κωδικό, και ο κωδικός έχει σχήμα κωδικού είδους (αριθμός με γράμματα χρώματος/έκδοσης) — δεν είναι το όνομα του μοντέλου',
+};
 /**
  * Every title rule of the checks, one after the other, on one title → { fix, steps:[{ kind, why, level }] }.
  * level high = mechanical (spaces, capitals, accents, letters of the wrong alphabet); medium = needs a look
@@ -460,7 +548,7 @@ function titleFix(p, ctx) {
   const codes = codesInTitle(t, p, ctx);
   if (codes.length) {
     t = U.collapse(t.split(/\s+/).filter((w) => !codes.includes(w)).join(' ').replace(/\(\s*\)|\[\s*\]/g, ''));
-    if (codes.family) steps.push({ kind: 'code', why: `Κωδικός μέσα στον τίτλο (${codes.join(', ')}): μοιάζει με όνομα μοντέλου, αλλά το ίδιο μοντέλο έχει και άλλον κωδικό της ίδιας σειράς — είναι κωδικός έκδοσης· μένει στο πεδίο κωδικού (έλεγξέ το)`, level: 'medium' });
+    if (codes.family) steps.push({ kind: 'code', why: `Κωδικός μέσα στον τίτλο (${codes.join(', ')}): ${codeWhy(codes)}· μένει στο πεδίο κωδικού (έλεγξέ το)`, level: 'medium', reason: (codes.reasons || [])[0] || 'sibling' });
     else steps.push({ kind: 'code', why: `Κωδικός μέσα στον τίτλο (${codes.join(', ')}): ο κωδικός μένει στο πεδίο κωδικού, όχι στον τίτλο`, level: codes.every((w) => [U.normSku(p.sku || ''), U.normSku(String(p.sku || '').split(/[-_/ ]/)[0])].includes(U.normSku(w))) ? 'high' : 'medium' });
   }
   const fm = U.fixMixedScript(t, ctx.latinCommon, ctx.dict, ctx.freq);
@@ -770,4 +858,4 @@ function ignoredItems(checkId) {
   return keys.map((k) => { const [site, id] = k.split(':'); const p = catalog.load(site).products.find((x) => x.id === Number(id)); return p ? { site, id: p.id, name: p.name, sku: p.sku } : { site, id: Number(id), name: '(δεν υπάρχει πια)' }; });
 }
 
-module.exports = { brandToAdd, sameBrand, brandIn, brandIndex, brandsInTitle, brandConflicts, leadOf, codesInTitle, catalogCodes, titleTokens, codeTitles, warmWords, setWords, wordsForSave, run, raw, rebuild, setRaw, setLazy, isDirty, cached, invalidate, fixFile, get, setIgnored, ignoredItems, wordStats, titleContext, titleFix, typeSuggester, ignored };
+module.exports = { brandToAdd, sameBrand, brandIn, brandIndex, brandsInTitle, brandConflicts, leadOf, codesInTitle, catalogCodes, titleTokens, codeTitles, codeHabits, codeContext, itemNumberOf, warmWords, setWords, wordsForSave, run, raw, rebuild, setRaw, setLazy, isDirty, cached, invalidate, fixFile, get, setIgnored, ignoredItems, wordStats, titleContext, titleFix, typeSuggester, ignored };

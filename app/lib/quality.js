@@ -90,7 +90,14 @@ function report(site, id) {
   // ---- title ----
   const name = U.collapse(p.name || '');
   if (name !== name.toUpperCase()) add('Τίτλος', 'warn', 'Ο τίτλος δεν είναι όλος κεφαλαία.', 'Κανόνας του καταστήματος: μόνο κεφαλαία (ΕΙΔΟΣ ΜΑΡΚΑ ΜΟΝΤΕΛΟ [ΧΡΩΜΑ]).', 'name');
-  if (p.sku && U.normSku(p.sku).length >= 4 && U.normSku(name).includes(U.normSku(p.sku))) add('Τίτλος', 'warn', `Ο τίτλος γράφει τον κωδικό (${p.sku}).`, 'Κανένας κωδικός στον τίτλο: ο κωδικός μένει στο πεδίο SKU.', 'name');
+  // (9/12, «… MANBUG … PLAIN MBKWPBK»: «γράφει τον κωδικό» was said, and no proposal came — the same rule says both now:
+  // a code the title checks take out has its proposal in Διορθώσεις; the model's name (MH40PRO) is said as such)
+  if (p.sku && U.normSku(p.sku).length >= 4 && U.normSku(name).includes(U.normSku(p.sku))) {
+    let out = true;
+    try { const CK = require('./checks'); out = CK.codesInTitle(name, p, CK.codeContext()).length > 0; } catch (_) { out = true; }
+    if (out) add('Τίτλος', 'warn', `Ο τίτλος γράφει τον κωδικό (${p.sku}).`, 'Κανένας κωδικός στον τίτλο: ο κωδικός μένει στο πεδίο SKU (η πρόταση είναι στις Διορθώσεις).', 'name');
+    else add('Τίτλος', 'info', `Ο κωδικός (${p.sku}) είναι και το όνομα του μοντέλου στον τίτλο: μένει.`, 'Κανένας κωδικός σε τίτλο, εκτός αν είναι το όνομα του μοντέλου (π.χ. MH40PRO της NITECORE). Αν δεν είναι, άλλαξε τον τίτλο με το χέρι.', 'name');
+  }
   if (p.brand && !U.foldKey(name).replace(/[^A-Z0-9Α-Ω]/g, '').includes(U.foldKey(p.brand).replace(/[^A-Z0-9Α-Ω]/g, ''))) add('Τίτλος', 'warn', `Η μάρκα (${p.brand}) δεν φαίνεται στον τίτλο.`, 'ΕΙΔΟΣ ΜΑΡΚΑ ΜΟΝΤΕΛΟ.', 'name');
   const words = U.foldKey(name).split(/[^A-Z0-9Α-Ω]+/).filter((w) => w.length >= 3);
   const rep = words.find((w, i) => words.indexOf(w) !== i);

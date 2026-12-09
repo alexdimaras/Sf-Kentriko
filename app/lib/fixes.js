@@ -1878,6 +1878,12 @@ function exportGate(site, list) {
   const checks = (store.read('photo-checks', null) || {}).items || {};
   const out = { ok: [], notes: [], held: [], blocked: [] };
   const put = (k, c, why) => out[k].push({ id: c.id, pid: c.pid, name: c.name, field: c.field, label: c.label, why });
+  // (9/12) the own code in a title is held only when the title checks take it out: the model's only name (MH40PRO of
+  // «ΦΑΚΟΣ NITECORE MH40PRO», TCH930) stays — before, every such title was held, a caps fix of a Nitecore title too
+  let cctx = null;
+  const codeOut = (t, p, code) => {
+    try { const CK = require('./checks'); cctx = cctx || CK.codeContext(); return CK.codesInTitle(t, p, cctx).some((w) => U.normSku(w.replace(/^[([]+|[)\],.;:]+$/g, '')) === code); } catch (_) { return true; }
+  };
   for (const c of items) {
     const p = byId.get(c.pid);
     if (!p) { put('blocked', c, 'Το προϊόν δεν υπάρχει πια στο site (διαβάστηκε ξανά).'); continue; }
@@ -1896,7 +1902,7 @@ function exportGate(site, list) {
       const t = String(c.to || '');
       const code = U.normSku(p.sku || '');
       if (!t.trim()) why = 'Κενός τίτλος.';
-      else if (code.length >= 5 && t.split(/\s+/).some((w) => U.normSku(w) === code)) why = `Ο τίτλος γράφει τον κωδικό ${p.sku} (κανένας κωδικός σε τίτλο).`;
+      else if (code.length >= 5 && t.split(/\s+/).some((w) => U.normSku(w) === code) && codeOut(t, p, code)) why = `Ο τίτλος γράφει τον κωδικό ${p.sku} (κανένας κωδικός σε τίτλο).`;
       else if (/[a-zα-ωάέήίόύώ]/.test(t)) why = 'Ο τίτλος έχει πεζά γράμματα (μόνο κεφαλαία).';
     } else if (c.field === 'desc' && c.to && c.to.html && stripText(c.to.html).length >= 20) {
       // (1/12, pack 10:20: «Διόπτρα Holosun…» approved as the heading of «ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ HOLOSUN…» — the heading had
