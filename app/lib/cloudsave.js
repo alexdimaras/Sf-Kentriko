@@ -116,23 +116,27 @@ async function restoreOnce() {
     return { files: 0, first: true };
   }
   // three at a time, each straight from the network to the disk (never a whole file in memory)
-  let size = 0, next = 0;
+  let size = 0, next = 0, broken = false;
   const one = async () => {
     for (;;) {
-      const e = parts[next++];
+      const e = broken ? null : parts[next++]; // (10/12) one file failed: the others stop taking new files
       if (!e) return;
       const name = e.path.slice(DIR.length + 1, -3);
       const r = await fetch(`${API}/repos/${REPO}/git/blobs/${e.sha}`, { headers: HEADERS('application/vnd.github.raw+json'), signal: AbortSignal.timeout(300000) });
       await denied(r);
       if (!r.ok) throw new Error(`GitHub: δεν διαβάστηκε το ${name} (${r.status}).`);
       const target = path.join(store.dir(), name), tmp = target + '.cloud-' + process.pid;
-      try { await pipeline(Readable.fromWeb(r.body), zlib.createGunzip(), fs.createWriteStream(tmp)); fs.renameSync(tmp, target); } catch (err) { try { fs.unlinkSync(tmp); } catch (_) { /* none */ } throw new Error(`GitHub: το ${name} δεν διαβάστηκε ολόκληρο (${err.message}).`); }
+      try { await pipeline(Readable.fromWeb(r.body), zlib.createGunzip(), fs.createWriteStream(tmp)); fs.renameSync(tmp, target); } catch (err) { broken = true; try { fs.unlinkSync(tmp); } catch (_) { /* none */ } throw new Error(`GitHub: το ${name} δεν διαβάστηκε ολόκληρο (${err.message}).`); }
       const st = await statOf(name);
       known.set(name, { sha: e.sha, gz: e.size || 0, size: st.size, mtimeMs: st.mtimeMs });
       size += e.size || 0;
     }
   };
-  await Promise.all([one(), one(), one()]);
+  // (10/12, R5) every download ends (or cleans its own temp file) before the error is told — before, the next try began
+  //  while the other two were still writing, and «.cloud-<pid>» halves stayed in the data folder
+  const done = await Promise.allSettled([one(), one(), one()]);
+  const bad = done.find((x) => x.status === 'rejected');
+  if (bad) throw bad.reason;
   store.forgetAll();
   state.loadedAt = new Date().toISOString();
   state.files = parts.length; state.size = size;

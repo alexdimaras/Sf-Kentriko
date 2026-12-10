@@ -105,7 +105,9 @@ const SIZES = new Set(['XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL', '2XL', '3XL', '
 const WEAK = new Set(['CORDURA', 'NYLON', 'LEATHER', 'COTTON', 'POLYESTER', 'RIPSTOP', 'MOLLE', 'VELCRO', 'CANVAS', 'NEOPRENE', 'KEVLAR', 'TPU', 'ABS', 'ALUMINUM', 'ALUMINIUM', 'STEEL', 'RUBBER', 'SILICONE', 'PVC', 'EVA', 'G10', 'UNIVERSAL', 'UTILITY', 'MULTI', 'ADJUSTABLE', 'BASIC', 'CLASSIC', 'STANDARD', 'QUICK', 'DRY', 'QUICKDRY', 'FIELD', 'DUTY', 'HEAVY', 'LIGHT', 'LIGHTWEIGHT', 'SPORT', 'PREMIUM', 'HD', 'TACTICAL', 'COMBAT', 'SHOOTING', 'HUNTING', 'OPERATOR', 'ASSAULT', 'PATROL', 'RANGER', 'SPECIAL', 'FORCES', 'SECURITY', 'TRAINING']);
 // Words that say what the product is or describe it: they must not decide the "same model" question.
 const FILLER = new Set(['TACTICAL', 'NEW', 'ORIGINAL', 'MEN', 'MENS', 'UNISEX', 'WITH', 'AND', 'FOR', 'THE', 'OF', 'IN', 'SET', 'KIT', 'LUMENS', 'LUMEN', 'EDITION', 'SERIES', 'STYLE', 'TYPE', 'MODEL', 'MOD', 'ARMY', 'MILITARY', 'POLICE', 'OUTDOOR', 'OUTDOORS', 'GEAR', 'COLOR', 'COLOUR', 'BY', 'TO', 'A', 'W', 'WATERPROOF', 'LED', 'PCS', 'PC',
-  'PANTS', 'PANT', 'TROUSERS', 'TROUSER', 'SHORTS', 'SHIRT', 'TSHIRT', 'TEE', 'POLO', 'JACKET', 'PARKA', 'SOFTSHELL', 'FLEECE', 'HOODIE', 'SWEATSHIRT', 'VEST', 'BOOT', 'BOOTS', 'SHOES', 'SHOE', 'CAP', 'HAT', 'BERET', 'BEANIE', 'GLOVES', 'GLOVE', 'POUCH', 'HOLSTER', 'CASE', 'BELT', 'BACKPACK', 'RUCKSACK', 'BAG', 'FLASHLIGHT', 'TORCH', 'HEADLAMP', 'KNIFE', 'SOCKS', 'SCOPE', 'RIFLESCOPE', 'BINOCULAR', 'BINOCULARS', 'WATCH', 'SUNGLASSES', 'GLASSES', 'PATCH']);
+  'PANTS', 'PANT', 'TROUSERS', 'TROUSER', 'SHORTS', 'SHIRT', 'TSHIRT', 'TEE', 'POLO', 'JACKET', 'PARKA', 'SOFTSHELL', 'FLEECE', 'HOODIE', 'SWEATSHIRT', 'VEST', 'BOOT', 'BOOTS', 'SHOES', 'SHOE', 'CAP', 'HAT', 'BERET', 'BEANIE', 'GLOVES', 'GLOVE', 'POUCH', 'HOLSTER', 'CASE', 'BELT', 'BACKPACK', 'RUCKSACK', 'BAG', 'FLASHLIGHT', 'TORCH', 'HEADLAMP', 'KNIFE', 'SOCKS', 'SCOPE', 'RIFLESCOPE', 'BINOCULAR', 'BINOCULARS', 'WATCH', 'SUNGLASSES', 'GLASSES', 'PATCH',
+  // (10/12 audit: «Holosun HS510C Red Dot» was only «similar» to «ΣΚΟΠΕΥΤΙΚΟ HOLOSUN HS510C» for the word DOT) what a sight IS
+  'SIGHT', 'REFLEX']);
 // A competitor title with one of these extra words is another version of the model.
 const MODIFIERS = new Set(['PRO', 'PLUS', 'MAX', 'MINI', 'MICRO', 'NANO', 'LITE', 'II', 'III', 'IV', 'V2', 'V3', 'V4', 'MK2', 'MKII', 'MK3', 'GEN', 'GEN2', 'GEN3', 'GEN4', 'GEN5', 'ULTRA', 'ELITE', 'COMPACT', 'CARRY', 'SUBCOMPACT', 'SLIM', 'XL', 'XXL', 'LONG', 'SHORT', 'LOW', 'MID', 'HIGH', 'WOMEN', 'WOMENS', 'LADY', 'LADIES', 'KIDS', 'KID', 'JUNIOR', 'JR', 'YOUTH', 'GTX', 'GORETEX', 'WP', 'WIDE', 'SE', 'EVO', 'RS', 'LE', 'SPECIAL', 'LIMITED', 'TI', 'TITANIUM', 'CARBON', 'SIDEZIP', 'SZ', 'ZIP', 'INSULATED', 'COMPOSITE', 'SAFETY', 'XP', 'XT', 'XR', 'R', 'RT', 'T', 'X',
   'SMALL', 'MEDIUM', 'LARGE', 'REGULAR', 'PORTED', 'HOLLOW', 'THREADED', 'LASER', 'WOOD', 'WALNUT', 'SYNTHETIC', 'POLYMER', 'STAINLESS', 'INOX', 'BLUED', 'CERAKOTE', 'TARGET', 'COMP', 'COMPETITION', 'MATCH', 'OR', 'NEXTGEN', 'ADVANCED', 'MITT', 'MITTS', 'MITTEN', 'LEFT', 'RIGHT', 'LH', 'RH']);
@@ -611,6 +613,8 @@ function unrelatedTitleCodes(f, cf) {
   return f.codes.length > 0 && cf.codes.length > 0;
 }
 const asBefore = (x) => (x.tcodes.length ? Object.assign({}, x, { keys: x.keys0, alpha: x.alpha ? x.keys0.filter((k) => /[A-Z]/.test(k)) : undefined, digits: x.digits ? x.keys0.filter((k) => /\d/.test(k)) : undefined, tcodes: EMPTY }) : x);
+// (a SET / KIT is often the product itself — ΣΕΤ ΚΑΘΑΡΙΣΜΟΥ; an offer pack / combo is what a shop put together)
+const offerPack = (x) => (x.seq || []).some((t) => /^(ΠΑΚΕΤΟ|COMBO|BUNDLE|ΠΡΟΣΦΟΡΑΣ)$/.test(t));
 function compareCore(f, cand, cf) {
   if (unrelatedTitleCodes(f, cf)) { f = asBefore(f); cf = asBefore(cf); }
   // no brand on our side: theirs, if our title says it too
@@ -727,7 +731,10 @@ function compareCore(f, cand, cf) {
   // their model words that we do not have
   const ourSet = new Set(f.keys0 || f.keys); // (7/12) our code set apart from the model words, written in their title: no «extra» word
   const brandSet = new Set(f.bt);
-  const extra = cf.keys.filter((k) => !ourSet.has(k) && !brandSet.has(k) && ![...ourSet].some((o) => o.length >= 3 && k.length >= 3 && (o.includes(k) || k.includes(o))));
+  // (10/12 audit: «Holosun HS510C Red Dot» was only «similar» to «ΣΚΟΠΕΥΤΙΚΟ HOLOSUN HS510C») «RED DOT» / «GREEN DOT» is
+  // what the product IS (a sight), not another model word — only after a colour word, so a model named DOT still counts
+  const dotKind = (k) => k === 'DOT' && cf.seq && cf.seq.some((t, i) => t === 'DOT' && i > 0 && colourOfTok(cf.seq[i - 1]));
+  const extra = cf.keys.filter((k) => !ourSet.has(k) && !brandSet.has(k) && !dotKind(k) && ![...ourSet].some((o) => o.length >= 3 && k.length >= 3 && (o.includes(k) || k.includes(o))));
   const theirKeys = cf.keys.filter((k) => !brandSet.has(k));
   const back = theirKeys.length ? (theirKeys.length - extra.length) / theirKeys.length : 1;
   // different kind of product (shirt vs pants, pouch vs bag): not the same, whatever the model words say
@@ -795,6 +802,9 @@ function compareCore(f, cand, cf) {
     else if (codeClash(f.code, cf.code)) { match = 'similar'; model = ''; why = `Άλλος κωδικός: εμείς ${f.code.base}, εκείνοι ${cf.code.base}`; }
     else if (f.gtin && cf.gtin && f.gtin !== cf.gtin) { match = 'similar'; model = ''; why = 'Άλλο EAN'; }
     else if (f.bundle !== cf.bundle) { match = 'similar'; pkg = 'different'; model = ''; why = cf.bundle ? 'Εκείνοι πουλάνε σετ / πακέτο' : 'Εμείς πουλάμε σετ / πακέτο'; }
+    // (10/12, owner's #130 «πακέτα — GAMO C-15 ΠΑΚΕΤΟ ΠΡΟΣΦΟΡΑΣ») a pack on both sides whose contents neither title names:
+    // two shops' «offer packs» hold different things — without a code / EAN it is for a person, never counted by itself
+    else if (offerPack(f) && offerPack(cf) && !f.parts.length && !cf.parts.length && !(f.gtin && f.gtin === cf.gtin)) { match = 'similar'; pkg = 'unknown'; why = 'Πακέτο και στα δύο, χωρίς να φαίνεται τι περιέχει: επιβεβαίωσε ότι είναι το ίδιο περιεχόμενο'; }
     else if (partMissing) { match = 'similar'; why = pkg === 'different' ? 'Εκείνοι γράφουν ότι η θήκη δεν περιλαμβάνεται (το δικό μας έχει θήκη)' : 'Το δικό μας έχει και κάτι ακόμα («με …») που δεν φαίνεται στο δικό τους'; }
     else if (partExtra) { match = 'similar'; why = 'Το δικό τους έχει και κάτι ακόμα («με …») που δεν έχει το δικό μας'; }
     else if (!codeHit && kindClash(f, cf)) { match = 'similar'; model = ''; why = `Άλλο είδος; Εμείς «${f.kind}», εκείνοι «${cf.kind}»`; }
@@ -1216,7 +1226,8 @@ function stats(list, ctx) {
     unknownStock: list.filter((c) => c.flag === 'unknown').length,
     suspect: list.filter((c) => c.flag === 'suspect').length,
     // how much to trust the market price: 3+ shops high, 2 medium, 1 low
-    confidence: prices.length >= 3 ? 'high' : prices.length === 2 ? 'medium' : prices.length === 1 ? 'low' : '',
+    // (10/12: counted in independent shops — two domains of one shop are one)
+    shops: nShops(use), confidence: nShops(use) >= 3 ? 'high' : nShops(use) === 2 ? 'medium' : prices.length ? 'low' : '',
   };
 }
 
@@ -1252,6 +1263,14 @@ const ACTIONS = { lower: 'Μείωσε', raise: 'Μπορείς να ανεβά�
  *  watch  — something looks cheaper/dearer, but the proof is too weak (one shop, suspect prices): no change
  *  nodata — no comparable offer
  */
+// (10/12 audit) ONE shop is one witness, whatever its domain: a competitor «allaboutarmy.gr» and an internet page of
+// «allaboutarmy.com» are the same shop (util.shopOf, D-30y) — an address by number keeps its port (local test servers)
+function shopKey(c) {
+  let host = '';
+  try { const u = new URL(c.url); host = u.hostname.replace(/^www\./, '').toLowerCase(); if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return host + ':' + u.port; } catch (_) { /* no url */ }
+  return U.shopOf(host || c.shop || '') || String(c.shop || c.url || '');
+}
+const nShops = (list) => new Set(list.map(shopKey)).size;
 function decision(ours, st, list, floor, costVat) {
   const s = settings.all();
   const minShops = Math.max(2, Math.round(Number(s.minShops) || 2)); // one shop alone: only shown, never an action (decision 23/11)
@@ -1278,20 +1297,20 @@ function decision(ours, st, list, floor, costVat) {
   const dearer = used.filter((c) => c.price > ours * 1.02);
   const band = `μέση αγοράς ${money(st.median)}, από ${money(st.min)} έως ${money(st.max)}`;
   if (ours > st.median * 1.05) {
-    if (cheaper.length < minShops) {
+    if (nShops(cheaper) < minShops) {
       const c = cheaper.slice().sort((a, b) => a.price - b.price)[0] || used[0];
-      const who = cheaper.length > 1 ? `Μόνο ${cheaper.length} καταστήματα είναι φθηνότερα (φθηνότερο: ${c.shop}, ${money(c.price)}).` : `Μόνο 1 κατάστημα (${c.shop}, ${money(c.price)}) είναι φθηνότερο από εσένα.`;
+      const who = nShops(cheaper) > 1 ? `Μόνο ${nShops(cheaper)} καταστήματα είναι φθηνότερα (φθηνότερο: ${c.shop}, ${money(c.price)}).` : `Μόνο 1 κατάστημα (${c.shop}, ${money(c.price)}) είναι φθηνότερο από εσένα.`;
       return Object.assign({ action: 'watch', reason: `${who} Για αλλαγή τιμής χρειάζονται τουλάχιστον ${minShops}: ίσως έχει παλιό απόθεμα, προσφορά ή λάθος.${susText}` }, none);
     }
     const sug = suggest(st, floor);
-    if (!(sug.price < ours * 0.99)) return Object.assign({ action: 'hold', reason: `${cheaper.length} καταστήματα είναι φθηνότερα (${band}), αλλά είσαι ήδη στο κατώτατο όριο κόστους.${susText}` }, none);
-    return { action: 'lower', suggested: sug.price, raised: sug.raised, reason: `${cheaper.length} καταστήματα είναι φθηνότερα από εσένα (${band}).${sug.raised ? ' Η πρόταση σταματάει στο κατώτατο όριο κόστους.' : ''}${susText}` };
+    if (!(sug.price < ours * 0.99)) return Object.assign({ action: 'hold', reason: `${nShops(cheaper)} καταστήματα είναι φθηνότερα (${band}), αλλά είσαι ήδη στο κατώτατο όριο κόστους.${susText}` }, none);
+    return { action: 'lower', suggested: sug.price, raised: sug.raised, reason: `${nShops(cheaper)} καταστήματα είναι φθηνότερα από εσένα (${band}).${sug.raised ? ' Η πρόταση σταματάει στο κατώτατο όριο κόστους.' : ''}${susText}` };
   }
   if (ours < st.median * 0.85) {
-    if (dearer.length < minShops) return Object.assign({ action: 'watch', reason: `Είσαι πολύ φθηνότερος από ${dearer.length > 1 ? dearer.length + ' καταστήματα' : 'το ' + (dearer[0] || used[0]).shop + ' (' + money((dearer[0] || used[0]).price) + ')'}, αλλά για αύξηση χρειάζονται τουλάχιστον ${minShops}.${susText}` }, none);
+    if (nShops(dearer) < minShops) return Object.assign({ action: 'watch', reason: `Είσαι πολύ φθηνότερος από ${dearer.length > 1 ? dearer.length + ' καταστήματα' : 'το ' + (dearer[0] || used[0]).shop + ' (' + money((dearer[0] || used[0]).price) + ')'}, αλλά για αύξηση χρειάζονται τουλάχιστον ${minShops}.${susText}` }, none);
     const sug = suggest(st, floor);
     if (!(sug.price > ours * 1.01)) return Object.assign({ action: 'hold', reason: `Η τιμή σου είναι μέσα στην αγορά (${band}).` }, none);
-    return { action: 'raise', suggested: sug.price, raised: sug.raised, reason: `${dearer.length} καταστήματα το πουλάνε ακριβότερα (${band}): χάνεις κέρδος χωρίς λόγο.${susText}` };
+    return { action: 'raise', suggested: sug.price, raised: sug.raised, reason: `${nShops(dearer)} καταστήματα το πουλάνε ακριβότερα (${band}): χάνεις κέρδος χωρίς λόγο.${susText}` };
   }
   return Object.assign({ action: 'hold', reason: `Η τιμή σου είναι μέσα στην αγορά (${band}).${susText}` }, none);
 }
@@ -1362,8 +1381,12 @@ function mergeWeb(byKey) {
     // (only prices in euro; a page that showed another currency gave none) · in stock only when the page said so
     // (unknown stays unknown) · the date is the day the PAGE was read, not the day of this merge
     // (a price comparison's «from» price is not a shop's offer: shown with its source, never counted — 29/11)
-    const offers = (hits || []).filter((h) => Number(h.price) > 0 && h.host && h.cls !== 'compare' && !compHosts.has(h.host) && !rejected.has(h.host) && (!h.currency || h.currency === 'EUR')).map((h) => Object.assign({
-      pendingShop: needOk && !approved.has(h.host) && h.cls !== 'supplier' && h.cls !== 'maker',
+    // (10/12) the brand's OFFICIAL site (registry, decided here — never by a computer's word) sells at its list price,
+    // often abroad: never a market price. A site that only LOOKS like the brand's (cls «maker») is a shop like any other:
+    // its price counts after a person's yes for it (before 10/12 it counted at once — and miltec-shop.gr was «maker»).
+    const OS = require('./officialsite');
+    const offers = (hits || []).filter((h) => Number(h.price) > 0 && h.host && h.cls !== 'compare' && h.cls !== 'official' && !OS.isOfficial(h.host, p.brand) && !compHosts.has(h.host) && !rejected.has(h.host) && (!h.currency || h.currency === 'EUR')).map((h) => Object.assign({
+      pendingShop: needOk && !approved.has(h.host) && h.cls !== 'supplier',
     }, webOffer(h, at)));
     const prev = all[key] || null;
     if (!offers.length && !(prev && prev.competitors.some((c) => c.web))) continue;
@@ -1611,7 +1634,7 @@ async function run(targets, job, opts) {
 }
 const PROGRESS = 'market-progress';
 // bump when the rules of «the same product» change: every shop is then compared again once
-const MATCH_VERSION = 12; // 12: (8/12) a size read from the code (74369-019-L ≠ -XL), the maker's MPN, a code written in our title, provisional suffix rules; the same EAN / whole code with titles naming another colour / size / generation = conflict, never «the same» // 11: brand FIELDS first (two brands = two products; same EAN / code / our brand in their title with another field = conflict), another embroidery = another product // 10: a number after the model code is the variant (K13079-01 ≠ -06), more colour words, sizes S/M/L, one letter is no model word // 9: a colour word inside the model name both titles write (BLACK EAGLE, URBAN LINE) is the model, not the colour // 8: a competitor's product in several colours (Shopify, kept one by one): OUR colour's price / stock / code, or «another variant» when they lack it // 7: the same valid EAN is checked before «another brand» (MIL-TEC / Sturm / Mil Tec) // 6: another colour = the same family, another variant (not counted) // 5: 5: EANs of their variants count; same model code + another EAN = similar // 4: 4: a product without a brand takes theirs when our title names it // 3: pieces written as PCS / ΤΕΜ / ΤΜΧ are the same word
+const MATCH_VERSION = 13; // 13: (10/12) DOT / SIGHT / REFLEX are what a sight IS, not a model word (Holosun HS510C Red Dot = HS510C); a pack on both sides with unnamed contents = for a person // 12: (8/12) a size read from the code (74369-019-L ≠ -XL), the maker's MPN, a code written in our title, provisional suffix rules; the same EAN / whole code with titles naming another colour / size / generation = conflict, never «the same» // 11: brand FIELDS first (two brands = two products; same EAN / code / our brand in their title with another field = conflict), another embroidery = another product // 10: a number after the model code is the variant (K13079-01 ≠ -06), more colour words, sizes S/M/L, one letter is no model word // 9: a colour word inside the model name both titles write (BLACK EAGLE, URBAN LINE) is the model, not the colour // 8: a competitor's product in several colours (Shopify, kept one by one): OUR colour's price / stock / code, or «another variant» when they lack it // 7: the same valid EAN is checked before «another brand» (MIL-TEC / Sturm / Mil Tec) // 6: another colour = the same family, another variant (not counted) // 5: 5: EANs of their variants count; same model code + another EAN = similar // 4: 4: a product without a brand takes theirs when our title names it // 3: pieces written as PCS / ΤΕΜ / ΤΜΧ are the same word
 
 /** The date on this PC's calendar (not UTC), e.g. 2026-10-29. */
 function localDay(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }

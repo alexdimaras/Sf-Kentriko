@@ -100,6 +100,8 @@ function supplierSite() {
   ok(d.action === 'watch' && !d.suggested, 'one cheaper shop (even with stock) only informs, never lowers the price', d.action);
   d = decide(100, [off('a', 80), off('b', 82)]);
   ok(d.action === 'lower' && d.suggested === 78.9, 'two shops agree → lower (median − 3%, ,90 ending)', d.action + ' ' + d.suggested);
+  d = decide(100, [off('allaboutarmy.gr', 80), off('allaboutarmy.com', 82)]);
+  ok(d.action === 'watch' && d.st.shops === 1 && d.st.confidence === 'low', '(10/12) one shop under two domains is ONE shop: never a change of price', d.action + ' ' + d.st.shops);
   d = decide(100, [off('a', 70), off('b', 72)], { cost: 60 });
   ok(d.action === 'nodata' && d.st.suspect === 2, 'prices under our cost are suspect (old stock / mistake) and do not count', d.action);
   d = decide(100, [off('a', 90), off('b', 92), off('c', 45)]);

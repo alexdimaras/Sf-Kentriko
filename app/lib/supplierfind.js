@@ -509,6 +509,10 @@ function brandInDomain(host, brand) {
   const b = U.slugify(brand).replace(/-/g, '');
   return b.length >= 3 && host.replace(/[.-]/g, '').includes(b);
 }
+// (10/12) the brand's own site: the registry's, or an address that IS the brand (not «brand + shop»: miltec-shop.gr)
+function makerSite(host, brand) {
+  try { const OS = require('./officialsite'); return OS.isOfficial(host, brand) || (!/\.gr$/.test(host) && OS.looksOfficial(host, OS.keysOf(brand))); } catch (_) { return brandInDomain(host, brand) && !/\.gr$/.test(host); }
+}
 function score(brand, hits, comps) {
   const byHost = new Map();
   for (const h of hits) {
@@ -537,7 +541,7 @@ function score(brand, hits, comps) {
     let kind = 'distributor';
     const comp = comps.find((c) => c.host === e.host);
     if (comp) { kind = 'competitor'; s -= 3; why.push(`είναι ανταγωνιστής (${comp.name}) — μπορεί να είναι και εισαγωγέας`); }
-    else if (brandInDomain(e.host, brand) && !/\.gr$/.test(e.host)) { kind = 'maker'; why.push('το site της ίδιας της μάρκας: ρώτα τους ποιος είναι ο αντιπρόσωπος στην Ελλάδα'); }
+    else if (makerSite(e.host, brand)) { kind = 'maker'; why.push('το site της ίδιας της μάρκας: ρώτα τους ποιος είναι ο αντιπρόσωπος στην Ελλάδα'); }
     else if (brandInDomain(e.host, brand)) { s += 2; why.push('ελληνικό site με το όνομα της μάρκας'); }
     if (SHOPISH.test(text) && !DIST.test(text)) { s -= 1; }
     out.push({ host: e.host, url: e.url, title: e.title, snippet: e.snippet, pages: e.pages.slice(0, 3), score: Math.round(s * 10) / 10, why, kind, gr, dist });

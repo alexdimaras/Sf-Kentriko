@@ -1,0 +1,141 @@
+'use strict';
+// SF Κέντρο — the OFFICIAL site of a brand (owner 10/12 «να καταλαβαίνει το site επίσημο κατασκευαστή του»):
+// which address is the brand's own, what the registry knows, a person's yes / no, what the research does with it
+// (searched first, classed «official»), what it is trusted for (code / EAN / photos as sure as the supplier's — or as one
+// shop, by the setting) and that its price never counts. Nothing goes to the internet.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const APP = path.join(__dirname, '..');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sfk-official-'));
+process.env.SFK_DATA = path.join(tmp, 'data');
+process.env.APPDATA = path.join(tmp, 'cfg');
+fs.mkdirSync(process.env.SFK_DATA, { recursive: true });
+
+let fails = 0, passes = 0;
+function ok(cond, name, detail) {
+  if (cond) passes++; else fails++;
+  console.log((cond ? '  ok   ' : '  FAIL ') + name + (cond || detail === undefined ? '' : ' — ' + detail));
+}
+const section = (t) => console.log('\n' + t);
+const now = new Date().toISOString();
+const gtin = (base) => { const d = String(base).padStart(12, '0').slice(0, 12); let t = 0; for (let i = 0; i < 12; i++) t += Number(d[11 - i]) * (i % 2 === 0 ? 3 : 1); return d + ((10 - (t % 10)) % 10); };
+const E1 = gtin('404687212345'), E2 = gtin('404687299999');
+const store = require(APP + '/lib/store');
+const W = (n, v) => { store.flushSoon(); fs.writeFileSync(path.join(process.env.SFK_DATA, n + '.json'), JSON.stringify(v)); store.forget(n); };
+
+const OS = require(APP + '/lib/officialsite');
+const B = require(APP + '/lib/brands');
+const cf = require(APP + '/lib/codefind');
+
+section('Η διεύθυνση: της μάρκας ή κατάστημα με το όνομά της;');
+{
+  const yes = [['MIL-TEC', 'mil-tec.de'], ['STURM MIL-TEC', 'www.mil-tec.de'], ['5.11', '511tactical.com'], ['HELIKON-TEX', 'helikon-tex.com'], ['FOX', 'foxoutdoor.com'], ['FENIX', 'fenixlighting.com'],
+    ['MECHANIX WEAR', 'mechanix.com'], ['NITECORE', 'flashlight.nitecore.com'], ['MORA', 'morakniv.se'], ['EARMOR', 'opsmen.com'], ['BRANDIT', 'brandit-wear.com'], ['CRKT', 'crkt.com'], ['TRU-SPEC', 'truspec.com']];
+  const no = [['MIL-TEC', 'miltec-shop.gr'], ['VICTORINOX', 'victorinox-shop.gr'], ['FOX', 'foxshop.gr'], ['GLOCK', 'glockstore.com'], ['NITECORE', 'nitecorestore.com'], ['CAT', 'catshop.gr'],
+    ['ESP', 'espresso.gr'], ['PENTAGON', 'pentagonshop.gr'], ['FENIX', 'fenix-store.com'], ['MIL-TEC', 'army-miltec.gr']];
+  const badYes = yes.filter(([b, h]) => !OS.looksOfficial(h, OS.keysOf(b)));
+  const badNo = no.filter(([b, h]) => OS.looksOfficial(h, OS.keysOf(b)));
+  ok(!badYes.length, 'the brand\'s own address is recognised (alone, with a company word, any of its spellings, its maker)', JSON.stringify(badYes));
+  ok(!badNo.length, 'a shop named after the brand («shop», «store», another word) is NOT the brand\'s site', JSON.stringify(badNo));
+}
+
+section('Ταξινόμηση στην έρευνα');
+{
+  ok(cf.classify('mil-tec.de', { brand: 'MIL-TEC', official: new Set(['mil-tec.de']) }) === 'official', 'the registry\'s site → «official»');
+  ok(cf.classify('mil-tec.de', { brand: 'STURM MIL-TEC' }) === 'maker' && cf.classify('miltec-shop.gr', { brand: 'MIL-TEC' }) === 'shop', 'an address that IS the brand → «likely» (maker), the brand + shop → shop (before: both «maker» / mil-tec.de missed)');
+  ok(cf.classify('glockstore.com', { brand: 'GLOCK' }) === 'shop' && cf.classify('victorinox-shop.gr', { brand: 'VICTORINOX' }) === 'shop', 'glockstore.com / victorinox-shop.gr are shops');
+  ok(cf.classify('opsmen.com', { brand: 'EARMOR', bkeys: ['earmor', 'opsmen'] }) === 'maker', 'the keys the server sends (the maker OPSMEN of EARMOR) are used on a computer without the registry');
+  ok(cf.CLASS_LABEL.official && /επίσημο/.test(cf.CLASS_LABEL.official) && /πιθανό/.test(cf.CLASS_LABEL.maker), 'the labels say official / likely');
+}
+
+section('Μητρώο: ελεγμένα sites, «Ναι» / «Όχι» του ανθρώπου, αναίρεση');
+{
+  ok(B.officialSites('MIL-TEC').includes('mil-tec.de') && B.officialSites('STURM MIL-TEC').includes('mil-tec.de') && B.officialSites('MORA').includes('morakniv.se') && B.officialSites('5.11').includes('511tactical.com'), 'the seed\'s sites (checked by hand 30/11) under every spelling of the brand');
+  ok(!B.officialSites('PENTAGON').length, 'a brand without a known site has none (nothing guessed)');
+  const rec = B.decide({ verdict: 'official', names: ['PENTAGON'], site: 'https://www.pentagon-tactical.com/el/' }, 'test');
+  ok(rec.site === 'pentagon-tactical.com' && B.officialSites('PENTAGON').includes('pentagon-tactical.com') && B.officialSites('PENTAGON TACTICAL').includes('pentagon-tactical.com'), 'a person\'s yes: the site (registrable domain) for the brand and its spellings');
+  ok(OS.isOfficial('shop.pentagon-tactical.com', 'PENTAGON') && !OS.isOfficial('pentagon-tactical.gr', 'PENTAGON'), 'the same site under any sub-address; another domain is not it');
+  B.decide({ verdict: 'undo', id: rec.id }, 'test');
+  ok(!B.officialSites('PENTAGON').length, 'undo takes it back');
+  B.decide({ verdict: 'official-no', names: ['MIL-TEC'], site: 'mil-tec.de' }, 'test');
+  ok(!B.officialSites('MIL-TEC').length, '«Δεν είναι επίσημο» removes even a seed site');
+  const no2 = B.decide({ verdict: 'official-no', names: ['MIL-TEC'], site: 'miltec.de' }, 'test');
+  ok(B.officialRejected().has('MILTEC|miltec.de'.replace('MILTEC', B.sq('MIL-TEC'))), 'a «no» is remembered (not proposed again)');
+  B.decide({ verdict: 'undo', id: no2.id }, 'test');
+  B.decide({ verdict: 'official', names: ['MIL-TEC'], site: 'mil-tec.de' }, 'test');
+  ok(B.officialSites('MIL-TEC').includes('mil-tec.de'), 'a later yes wins over the earlier no');
+  let threw = false; try { B.decide({ verdict: 'official', names: ['MIL-TEC'], site: 'not a site' }, 'test'); } catch (_) { threw = true; }
+  ok(threw, 'a yes without a real site is refused');
+}
+
+section('Έρευνα: ψάχνει πρώτα μέσα στο επίσημο site');
+{
+  const it = { name: 'ΣΑΚΙΔΙΟ MIL-TEC ASSAULT 36L OLIVE', brand: 'MIL-TEC', sku: '14002201', official: ['mil-tec.de'] };
+  const plan = cf.queriesOf(it, 12);
+  ok(plan.slice(0, 3).some((q) => /^site:mil-tec\.de /.test(q)), 'one «site:» search on the official site among the first', JSON.stringify(plan.slice(0, 4)));
+  ok(!cf.queriesOf(Object.assign({}, it, { official: undefined }), 12).some((q) => /site:/.test(q)), 'no official site known: the plan as before');
+  ok(!cf.queriesOf(Object.assign({}, it, { official: ['bad host; rm'] }), 12).some((q) => /site:/.test(q)), 'a malformed site is never searched');
+}
+
+section('Εμπιστοσύνη: σίγουρη πηγή, εκτός τιμής (κάρτα ιδιοκτήτη 10/12)');
+{
+  const ev = require(APP + '/lib/evidence');
+  const src = (host, ean, official) => ({ origin: 'web', host, site: require(APP + '/lib/util').shopOf(host), match: 'exact', ean, price: 50, ...(official ? { official: true } : {}) });
+  const one = ev.crossCheck('ean', '', [src('mil-tec.de', E1, true)]);
+  ok(one.level === 'strong' && one.official === 'mil-tec.de', 'the official site alone → «strong» (as two shops)', JSON.stringify(one));
+  const shop = ev.crossCheck('ean', '', [src('army.gr', E1)]);
+  ok(shop.level === 'single', 'one ordinary shop stays «single»');
+  const conflict = ev.crossCheck('ean', '', [src('mil-tec.de', E1, true), src('a.gr', E2), src('b.gr', E2)]);
+  ok(conflict.level === 'conflict', 'two shops against the official site: «conflict» — never silently the official');
+  const price = ev.crossCheck('price', 0, [src('mil-tec.de', '', true)]);
+  ok(price.level === 'single' && !price.official, 'the official site\'s price is never made «strong»');
+  W('settings', Object.assign({}, require(APP + '/lib/settings').all(), { webResearch: Object.assign({}, require(APP + '/lib/settings').all().webResearch, { officialTrust: 'shop' }) }));
+  ok(OS.trust() === 'shop' && ev.crossCheck('ean', '', [src('mil-tec.de', E1, true)]).level === 'single', 'setting «shop»: the official site is one shop (needs a second)');
+  require(APP + '/lib/settings').save({ webResearch: { officialTrust: 'nonsense' } });
+  ok(OS.trust() === 'sure', 'an unknown value of the setting = the owner\'s choice «sure»');
+  const F = require(APP + '/lib/fixes');
+  const c = F.finishForTest({ site: 'sf', pid: 9, field: 'gtin', to: E1, level: 'high', source: { kind: 'official', label: 'mil-tec.de (επίσημο site της μάρκας)', url: 'https://www.mil-tec.de/x' }, why: '' });
+  ok(c.level === 'high' && !/όχι «σίγουρο»/.test(c.why), 'a proposal from the official site alone stays «sure» (as the supplier\'s)', c.why);
+  const c2 = F.finishForTest({ site: 'sf', pid: 9, field: 'gtin', to: E1, level: 'high', source: { kind: 'web', label: 'army.gr (ίδιο προϊόν στο internet)', url: 'https://army.gr/x' }, why: '' });
+  ok(c2.level === 'medium', 'from one ordinary shop: not «sure» (as before)');
+}
+
+section('Τιμές: του επίσημου site δεν μετράει, του «πιθανού» μετά από έγκριση');
+{
+  W('catalog-sf', { syncedAt: now, source: 'api', products: [{ id: 1, type: 'simple', name: 'ΣΑΚΙΔΙΟ MIL-TEC ASSAULT 36L OLIVE', brand: 'MIL-TEC', sku: '14002201', price: 79.9, inStock: true, images: [], status: 'publish', attrs: [], cats: [], catNames: [], variations: [] }], categories: [] });
+  W('catalog-st', { syncedAt: now, source: 'api', products: [], categories: [] });
+  try { require(APP + '/lib/catalog').invalidate(); } catch (_) { /* older */ }
+  W('market', {});
+  const market = require(APP + '/lib/market');
+  market.mergeWeb({ 'sf:1': [
+    { host: 'www.mil-tec.de', url: 'https://www.mil-tec.de/1', name: 'MIL-TEC ASSAULT 36L OLIVE', price: 45, avail: 'in', how: 'code', cls: 'shop', at: now },
+    { host: 'miltec.com', url: 'https://miltec.com/1', name: 'MIL-TEC ASSAULT 36L OLIVE', price: 60, avail: 'in', how: 'code', cls: 'maker', at: now }] });
+  const r = market.results()['sf:1'];
+  const shops = r ? r.competitors.map((x) => x.shop) : [];
+  ok(r && !shops.some((s) => /mil-tec\.de/.test(s)), 'the official site\'s price is left out — even when a computer called it «shop» (decided on the server)', JSON.stringify(shops));
+  const likely = r && r.competitors.find((x) => /miltec\.com/.test(x.shop));
+  ok(likely && likely.flag === 'newshop' && r.stats.count === 0, 'a «likely» site of the brand: a shop like any other — its price counts only after a yes (before: at once)', JSON.stringify(likely && likely.flag));
+}
+
+section('Οθόνη Μάρκες: πιθανά επίσημα sites με «Ναι» / «Όχι»');
+{
+  W('web-codes', { products: { 'sf:1': { at: now, hits: [
+    { host: 'miltec.com', url: 'https://miltec.com/1', name: 'MIL-TEC ASSAULT 36L', how: 'code', at: now },
+    { host: 'miltec-shop.gr', url: 'https://miltec-shop.gr/1', name: 'MIL-TEC ASSAULT 36L', how: 'code', at: now }] } }, shops: {} });
+  const cands = OS.candidates();
+  ok(cands.some((c) => c.site === 'miltec.com' && c.brand === 'MIL-TEC' && c.exact === 1) && !cands.some((c) => c.site === 'miltec-shop.gr'), 'the site that IS the brand is proposed, the shop named after it is not', JSON.stringify(cands));
+  const secs = B.officialSections();
+  const sec = secs.find((s) => s.id === 'official');
+  const item = sec && sec.items.find((x) => /miltec\.com/.test(x.name));
+  ok(item && item.acts.some((a) => a.do === 'brand' && a.body.verdict === 'official' && a.body.site === 'miltec.com') && item.acts.some((a) => a.do === 'brand' && a.body.verdict === 'official-no') && item.acts.some((a) => a.do === 'link'), 'each with «Ναι», «Όχι, είναι κατάστημα» and «Άνοιξε το site»');
+  const known = secs.find((s) => s.id === 'officialKnown');
+  ok(known && known.items.some((x) => /mil-tec\.de/.test(x.name)) && known.items.every((x) => x.acts.some((a) => a.body && a.body.verdict === 'official-no')), 'the approved ones are listed, each can be taken back');
+  B.decide({ verdict: 'official-no', names: ['MIL-TEC'], site: 'miltec.com' }, 'test');
+  ok(!OS.candidates().some((c) => c.site === 'miltec.com'), 'after «Όχι» it is not proposed again');
+}
+
+console.log(`\n${passes} ok, ${fails} failed`);
+store.flushSoon && store.flushSoon();
+setTimeout(() => process.exit(fails ? 1 : 0), 50);

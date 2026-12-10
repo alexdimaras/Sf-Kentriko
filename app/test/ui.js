@@ -81,11 +81,11 @@ const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|κ�
       page.on('response', (r) => { if (r.status() >= 400 && !r.url().includes('/api/session')) errs.push(`HTTP ${r.status()} ${r.request().method()} ${r.url().replace(BASE, '')}`); });
       page.on('dialog', (d) => d.dismiss());
       await page.goto(BASE + '/');
-      await page.locator('input[type=password]').first().waitFor({ timeout: 15000 });
+      await page.locator('input[type=password]').first().waitFor({ timeout: 60000 });
       await page.locator('input[type=text]').first().fill('admin');
       await page.locator('input[type=password]').first().fill(PASS);
       await page.keyboard.press('Enter');
-      await page.locator('#nav a').first().waitFor({ timeout: 15000 });
+      await page.locator('#nav a').first().waitFor({ timeout: 60000 }); // (under the load of the whole npm test the first screen can take longer)
       for (const r of ROUTES) {
         errs = [];
         await page.goto(BASE + '/#/' + r);
@@ -114,11 +114,11 @@ const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|κ�
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'el-GR' });
       const page = await ctx.newPage();
       await page.goto(BASE + '/');
-      await page.locator('input[type=password]').first().waitFor({ timeout: 15000 });
+      await page.locator('input[type=password]').first().waitFor({ timeout: 60000 });
       await page.locator('input[type=text]').first().fill('admin');
       await page.locator('input[type=password]').first().fill(PASS);
       await page.keyboard.press('Enter');
-      await page.locator('#nav a').first().waitFor({ timeout: 15000 });
+      await page.locator('#nav a').first().waitFor({ timeout: 60000 }); // (under the load of the whole npm test the first screen can take longer)
       const pl = await page.evaluate(() => [App.fmt.pl(1, 'προϊόντα'), App.fmt.pl(2, 'προϊόντα'), App.fmt.pl('1.234', 'αλλαγές'), App.fmt.pl(1, 'λεπτά'), App.fmt.pl('1,5', 'ώρες'), App.fmt.pl(0, 'καταστήματα'), App.fmt.ago(new Date(Date.now() - 61000).toISOString())]);
       ok(JSON.stringify(pl) === JSON.stringify(['1 προϊόν', '2 προϊόντα', '1.234 αλλαγές', '1 λεπτό', '1,5 ώρες', '0 καταστήματα', 'πριν 1 λεπτό']), 'ενικός μόνο για το 1 (και «πριν 1 λεπτό»)', JSON.stringify(pl));
       // Διορθώσεις: the 15 sure changes of this world are all prices — never approved in bulk (fixes.ONE_BY_ONE)

@@ -874,7 +874,7 @@ const routes = {
   // the trust of the whole catalog and the person's grouped tasks
   'GET /api/brands/registry': () => require('./lib/brands').view(),
   'GET /api/brands/audit': () => { const a = require('./lib/brands').audit(); return { names: a.names, groups: a.groups.slice(0, 300), wrong: a.wrong.slice(0, 500), nWrong: a.wrong.length }; },
-  'POST /api/brands/decide': (b, _, ctx) => { const r = require('./lib/brands').decide(b || {}, ctx.user ? ctx.user.name : ''); require('./lib/fixes').invalidate(); return r; },
+  'POST /api/brands/decide': (b, _, ctx) => { const r = require('./lib/brands').decide(b || {}, ctx.user ? ctx.user.name : ''); require('./lib/fixes').invalidate(); if (r && r.site && /^official/.test(r.verdict || '')) { try { require('./lib/codefind').remergeSite(r.site); } catch (_) { /* at the next research */ } } return r; },
   'GET /api/product/evidence': (q) => require('./lib/evidence').forProduct(q.site, q.id),
   'GET /api/product/colours': (q) => require('./lib/families').colourMatrix(q.site, q.id),
   'GET /api/catalog/trust': () => { const d = store.read('catalog-trust', null); return d || { measured: false }; },
@@ -1183,7 +1183,18 @@ function cookieOf(req, name) {
   return '';
 }
 function isHttps(req) { return !!(req.socket && req.socket.encrypted) || (TRUST_PROXY && /^https$/i.test(String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim())); }
-function clientIp(req) { const f = TRUST_PROXY ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : ''; return f || (req.socket && req.socket.remoteAddress) || ''; }
+// (10/12, B117) Behind the Cloudflare Tunnel every request reaches us from the local cloudflared (127.0.0.1): one
+// stranger's wrong passwords locked the owner's phone out too. cloudflared sends the real visitor in CF-Connecting-IP
+// (Cloudflare overwrites any value the visitor sends), so it is believed ONLY from this computer itself. With
+// SFK_TRUST_PROXY the LAST X-Forwarded-For entry is used (the one our proxy added; the first can be made up).
+const LOOPBACK = /^(127\.|::1$|::ffff:127\.)/;
+function clientIp(req) {
+  const sock = (req.socket && req.socket.remoteAddress) || '';
+  if (TRUST_PROXY) { const f = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean).pop(); if (f) return f; }
+  const cf = String(req.headers['cf-connecting-ip'] || '').trim();
+  if (cf && LOOPBACK.test(sock) && /^[0-9a-fA-F:.]{2,45}$/.test(cf)) return cf;
+  return sock;
+}
 function sessionCookie(req, sid) {
   const secure = isHttps(req) || process.env.SFK_SECURE_COOKIE === '1';
   return `sfk_sid=${sid ? encodeURIComponent(sid) : ''}; Path=/; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}; Max-Age=${sid ? 30 * 86400 : 0}`;
@@ -2410,6 +2421,7 @@ function flushLocal() {
   try { require('./lib/bandwidth').flush(); } catch (_) { /* a counter only */ }
   try { require('./lib/photohash').flush(); } catch (_) { /* a cache only */ }
   try { store.flushSoon(); } catch (_) { /* written at the exit too */ }
+  try { coord.flush(); } catch (_) { /* (10/12) the file queue's last ≤300 ms of changes: a job finished just now is not done again */ }
 }
 const sleep = (ms) => new Promise((x) => setTimeout(x, ms));
 /**

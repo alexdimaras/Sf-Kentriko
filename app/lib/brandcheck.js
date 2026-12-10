@@ -37,7 +37,8 @@ function judge(name, hits) {
     if (!host || !/^https?:/i.test(h.url) || OWN.test(host)) continue;
     const text = sq(`${h.title || ''} ${h.snippet || ''}`);
     const named = N.length >= 2 && text.includes(N);
-    const inHost = S.length >= 3 && host.replace(/[.-]/g, '').includes(S);
+    // (10/12) the address IS the name (alone or with a company word) — «name + shop» (miltec-shop.gr) is a shop
+    const inHost = S.length >= 3 && require('./officialsite').looksOfficial(host, [S].concat(require('./officialsite').keysOf(name)));
     // its own site: the name in the address and in the page, not a marketplace / social site / price comparison
     if (inHost && named && !NEVER.test(host) && !MARKET.test(host) && !COMPARE.test(host)) {
       if (!official || host.split('.').length < hostOf(official.url).split('.').length) official = { host, url: (() => { try { return new URL(h.url).origin; } catch (_) { return h.url; } })(), title: U.collapse(h.title || '').slice(0, 140) };

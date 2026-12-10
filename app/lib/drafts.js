@@ -27,7 +27,22 @@ function translateColor(c) {
   const k = String(c || '').trim().toLowerCase();
   return EN_COLORS[k] || U.greekUpper(c);
 }
-function guessType(name, category) {
+/**
+ * (10/12, the owner's words decided 24/11 and 1/12 — ΔΙΑΚΡΙΤΙΚΟ, not ΣΗΜΑ · ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ, not ΔΙΟΠΤΡΑ) the kind of a new
+ * draft in the shop's own word: lib/knowledge.js (preferred / foreign / phrases, as the person may have flipped them).
+ */
+function shopWord(kind) {
+  if (!kind) return kind;
+  try {
+    const K = require('./knowledge'), t = K.terms(), k = K.phrase(kind);
+    const ph = t.phrases.get(k); if (ph) return ph.to;
+    const [w0, ...rest] = k.split(' ');
+    const r = t.preferred.get(w0) || t.foreign.get(K.word(w0));
+    return r ? [r.to].concat(rest).join(' ') : kind;
+  } catch (_) { return kind; }
+}
+function guessType(name, category) { return shopWord(guessType0(name, category)); }
+function guessType0(name, category) {
   const t = String(name || '') + ' ' + String(category || '');
   for (const [re, gr] of EN_TYPES) if (re.test(t)) return gr;
   // a trade name of one kind only: 12ΒΟΛΑ, 9ΒΟΛΟ, ΜΟΝΟΒΟΛΑ → ΦΥΣΙΓΓΙΑ (the word itself stays in the model)

@@ -10,7 +10,9 @@ const PRICE = /^[-+]?\d{1,3}([.\s]\d{3})*([.,]\d{1,2})?\s*€?$|^€?\s*\d+([.,]
 async function pages(buf) {
   const pdfParse = require('./need')('pdf-parse/lib/pdf-parse.js');
   const out = [];
-  await pdfParse(buf, {
+  // (10/12, R7) a plain Uint8Array copy, never the Buffer itself: on Node 22 the old pdf.js (1.10) of pdf-parse reads a
+  // Buffer wrongly («bad XRef entry» for EVERY PDF — Buffer.slice is a view, pdf.js expects a copy)
+  await pdfParse(new Uint8Array(buf), {
     max: 400,
     pagerender: async (page) => {
       const tc = await page.getTextContent({ normalizeWhitespace: true, disableCombineTextItems: false });

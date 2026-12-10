@@ -281,6 +281,24 @@ W('settings', { firstRunDone: true });
   ok(ck.titleFix(byName('ΣΗΜΑ ΡΑΦΤΟ ΠΥΡΟΣΒΕΣΤΙΚΗΣ 7'), ck.titleContext('sf')).fix.startsWith('ΕΜΒΛΗΜΑ'), '…and then proposed by itself for the other titles (for approval)');
   K.removeRule(ad.id, 'alex');
 
+  section('Έλεγχος 10/12: ό,τι αποφασίστηκε ισχύει παντού (νέα προϊόντα, αντιπρόσωποι, αντιστοίχιση)');
+  {
+    const D = require(path.join(APP, 'lib', 'drafts'));
+    ok(D.guessType('Vortex Crossfire II 3-9x40 Riflescope', '') === 'ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ', 'νέο προϊόν από σελίδα: scope → ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ, ποτέ ΔΙΟΠΤΡΑ (απόφαση 1/12)', D.guessType('Vortex Crossfire II 3-9x40 Riflescope', ''));
+    ok(D.guessType('Velcro Patch Greek Flag', '') === 'ΔΙΑΚΡΙΤΙΚΟ', 'νέο προϊόν από σελίδα: patch → ΔΙΑΚΡΙΤΙΚΟ, ποτέ ΣΗΜΑ (απόφαση 24/11)', D.guessType('Velcro Patch Greek Flag', ''));
+    ok(D.guessType('Nitecore P20 Flashlight', '') === 'ΦΑΚΟΣ', 'άλλα είδη όπως πριν');
+    const store = require(path.join(APP, 'lib', 'store'));
+    const prevSup = store.read('suppliers', []);
+    store.write('suppliers', [{ id: 'sa', name: 'Α', brands: ['MIL-TEC'] }, { id: 'sb', name: 'Β', brands: ['PENTAGON'] }]);
+    const S = require(path.join(APP, 'lib', 'suppliers')); S.resetIndex();
+    ok(['MILTEC', 'Mil Tec', 'MIL-TEC'].every((b) => (S.forProduct({ brand: b, name: 'x' }) || {}).id === 'sa'), 'αντιπρόσωπος από τη μάρκα όπως κι αν γράφεται: MILTEC = Mil Tec = MIL-TEC');
+    ok(!S.forProduct({ brand: 'HELIKON', name: 'x' }), 'άλλη μάρκα: κανένας αντιπρόσωπος');
+    store.write('suppliers', prevSup); S.resetIndex();
+    const mk = require(path.join(APP, 'lib', 'market'));
+    ok(mk.score({ name: 'ΣΚΟΠΕΥΤΙΚΟ HOLOSUN HS510C', brand: 'HOLOSUN', price: 300 }, { name: 'Holosun HS510C Red Dot', brand: 'Holosun', price: 310 }).match === 'exact', '«Holosun HS510C Red Dot» = «ΣΚΟΠΕΥΤΙΚΟ HOLOSUN HS510C» (RED DOT = το είδος)');
+    ok(mk.score({ name: 'ΣΚΟΠΕΥΤΙΚΟ HOLOSUN HS510C', brand: 'HOLOSUN', price: 300 }, { name: 'Holosun HE510C-GR Green Dot', brand: 'Holosun', price: 340 }).match !== 'exact', '…αλλά HE510C-GR δεν είναι το ίδιο');
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);

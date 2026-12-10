@@ -74,6 +74,9 @@
         const num = (v, min, max) => inp(v, { type: 'number', min, max });
         const mq = num(wr.maxQueries, 2, 30), mp = num(wr.maxPages, 5, 200), ph = num(wr.perHost, 1, 10), ms = num(wr.minShops, 1, 10), fq = num(wr.fullQueries, 2, 40), fp = num(wr.fullPages, 5, 300), mi = num(wr.minImages, 1, 8);
         const appr = h('input', { type: 'checkbox', checked: wr.approveNewShops !== false });
+        // (10/12) how much the brand's official site is trusted (Μάρκες → «Πιθανά επίσημα sites»)
+        const offT = h('select', null, h('option', { value: 'sure' }, 'Σίγουρη πηγή (όπως ο αντιπρόσωπος) — κωδικός, EAN, φωτογραφίες'), h('option', { value: 'shop' }, 'Σαν ένα ακόμη κατάστημα (θέλει και δεύτερο)'));
+        offT.value = wr.officialTrust === 'shop' ? 'shop' : 'sure';
         const apis = wr.apis || {};
         const onX = h('input', { type: 'checkbox', checked: !!apis.searxng }), onB = h('input', { type: 'checkbox', checked: !!apis.brave }), onG = h('input', { type: 'checkbox', checked: !!apis.google });
         const sx = inp('', { placeholder: 'π.χ. http://192.168.1.20:8080' }), bk = inp('', { placeholder: 'κλειδί (δεν εμφανίζεται ξανά)', type: 'password', autocomplete: 'off' }), gk = inp('', { placeholder: 'κλειδί (δεν εμφανίζεται ξανά)', type: 'password', autocomplete: 'off' }), gcx = inp('', { placeholder: 'cx' });
@@ -83,6 +86,7 @@
           h('p', { class: 'muted' }, 'Για κάθε προϊόν: πλάνο αναζητήσεων σε όλα τα καταστήματα του internet (όχι μόνο στους ανταγωνιστές). Η αυτόματη σταματά όταν ό,τι λείπει επιβεβαιωθεί από αρκετά καταστήματα· η «Πλήρης έρευνα Internet» τρέχει όλο το πλάνο. Τα όρια προστατεύουν τις μηχανές αναζήτησης και τα καταστήματα.'),
           h('div', { class: 'grid3' }, field('Αναζητήσεις ανά προϊόν', mq), field('Σελίδες ανά προϊόν (σύνολο)', mp), field('Σελίδες ανά site', ph), field('Καταστήματα για «αρκετά»', ms), field('Πλήρης: αναζητήσεις', fq), field('Πλήρης: σελίδες', fp), field('Λιγότερες φωτογραφίες από', mi, 'τότε ψάχνονται κι άλλες')),
           h('label', { class: 'check', style: { marginTop: '10px' } }, appr, 'Τιμή από νέο κατάστημα του internet μετράει μόνο αφού εγκρίνω το κατάστημα'),
+          h('div', { style: { marginTop: '10px' } }, field('Επίσημο site της μάρκας', offT, 'Μόνο τα sites που έχεις εγκρίνει (Μάρκες → «Πιθανά επίσημα sites»). Η τιμή του επίσημου site δεν μετράει ποτέ ως τιμή αγοράς.')),
           h('h3', { style: { marginTop: '14px' } }, 'Προαιρετικοί πάροχοι αναζήτησης'),
           h('p', { class: 'hint' }, 'Χωρίς αυτούς η έρευνα δουλεύει με DuckDuckGo / Bing / Yahoo. Τα αποτελέσματα της Google δεν διαβάζονται απευθείας (το απαγορεύουν οι όροι της)· για κάθε αναζήτηση υπάρχει σύνδεσμος «Google ↗» για έλεγχο με το μάτι.'),
           h('label', { class: 'check' }, onX, 'SearXNG (δωρεάν, δικός σας διακομιστής — και στο PC)'), field('Διεύθυνση SearXNG', sx),
@@ -90,7 +94,7 @@
           h('label', { class: 'check' }, onG, 'Google Programmable Search (100/μέρα δωρεάν, κλειδί + cx) — κλειστό για νέους πελάτες, η Google το καταργεί σταδιακά ως 1/1/2027: μόνο αν έχεις ήδη κλειδί, όχι ως βάση'), h('div', { class: 'grid3' }, field('Κλειδί Google', gk), field('cx', gcx)), keysNote));
         box.appendChild(saveBtn(() => {
           if (admin && (sx.value || bk.value || gk.value || gcx.value)) POST('/api/search-keys', { searxng: { url: sx.value }, brave: { key: bk.value }, google: { key: gk.value, cx: gcx.value } }).then(() => { bk.value = ''; gk.value = ''; }).catch(fail);
-          return { webResearch: { maxQueries: mq.value, maxPages: mp.value, perHost: ph.value, minShops: ms.value, fullQueries: fq.value, fullPages: fp.value, minImages: mi.value, approveNewShops: appr.checked, apis: { searxng: onX.checked, brave: onB.checked, google: onG.checked } } };
+          return { webResearch: { maxQueries: mq.value, maxPages: mp.value, perHost: ph.value, minShops: ms.value, fullQueries: fq.value, fullPages: fp.value, minImages: mi.value, approveNewShops: appr.checked, officialTrust: offT.value, apis: { searxng: onX.checked, brave: onB.checked, google: onG.checked } } };
         }));
       }
 
