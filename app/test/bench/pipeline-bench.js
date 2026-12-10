@@ -1,7 +1,7 @@
 'use strict';
 // SF Κέντρο — the whole research pipeline measured end to end, in a closed world (7/12, docs/BENCHMARK-RESEARCH.md).
 //
-//   node test/bench/pipeline-bench.js [--n 220] [--runs 2] [--db-rtt 50] [--profile boost] [--out <folder>]
+//   node test/bench/pipeline-bench.js [--n 220] [--runs 2] [--db-rtt 50] [--profile boost] [--out <folder>] [--split] [--searxng]
 //
 // What runs is the REAL program: server.js (queue, feeding, taking results in, saving, sync to PostgreSQL) and
 // worker.js (supervisor + runners, permits, the research codefind.lookUp) — exactly as on the shop's PC. Only the
@@ -130,6 +130,8 @@ function pageHtml(pg, port) {
 // (10/12, D-10d) --split: Bing and DuckDuckGo do not know the same pages (each ~70% of this world, as real engines
 //  differ) — asking one engine instead of two can then lose a shop: the accuracy measured says how much
 const SPLIT = argv.includes('--split');
+// (10/12, D-10d) --searxng: the PC's own SearXNG too (JSON, its own ~70% of the world with --split), set up as on the PC
+const SEARXNG = argv.includes('--searxng');
 const hashOf = (s) => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return h; };
 function rank(q, max, eng) {
   const qt = tokens(q.replace(/\bsite:\S+/g, ''));
@@ -147,6 +149,14 @@ function startWorld() {
       const host = String(req.headers.host || '').split(':')[0];
       const u = new URL(req.url, 'http://x');
       const eng = u.pathname.slice(1);
+      if (eng === 'searxng/search' && host === '127.0.0.1') {
+        C.engine.searxng = (C.engine.searxng || 0) + 1;
+        await sleep(400 + Math.random() * 600); // (it asks its own engines first)
+        const q = u.searchParams.get('q') || '';
+        const port = srv.address().port;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ results: rank(q, 10, 'searxng').map((pg) => ({ url: `http://${pg.host}:${port}${pg.path}`, title: pg.title.slice(0, 70), content: pg.title, engines: ['google'] })), unresponsive_engines: [] }));
+      }
       if (['bing', 'ddg', 'yahoo'].includes(eng) && host === '127.0.0.1') {
         C.engine[eng] = (C.engine[eng] || 0) + 1;
         await sleep(250 + Math.random() * 450);
@@ -228,11 +238,12 @@ async function oneRun(runNo) {
   const now = new Date().toISOString();
   W('catalog-sf', { syncedAt: now, source: 'api', products: world.ours.map((p) => ({ id: p.id, type: 'simple', parent: 0, name: p.name, varLabel: '', slug: 'p' + p.id, sku: p.sku, ean: p.ean, url: 'https://shop.example/p/' + p.id, price: p.price, regular: p.price, sale: 0, priceMax: 0, inStock: true, purchasable: true, cats: [11], catNames: [p.truth.kind[0]], tags: [], brand: p.brand, brandSource: 'brands', attrs: [], images: ['https://shop.example/i/' + p.id + '.jpg'], thumb: '', imageAlts: [], desc: '<p>Περιγραφή.</p>', short: '', variations: [], status: 'publish' })), categories: [{ id: 11, name: 'Είδη', slug: 'eidi', parent: 0, count: N, url: '' }], info: {}, lastFullAt: now, syncStartedAt: now, engine: 2, mode: 'full' });
   W('catalog-st', { syncedAt: now, source: 'api', products: [], categories: [], info: {}, lastFullAt: now, syncStartedAt: now, engine: 2, mode: 'full' });
-  W('settings', { firstRunDone: true });
+  W('settings', SEARXNG ? { firstRunDone: true, webResearch: { apis: { searxng: true, brave: false, google: false } } } : { firstRunDone: true });
   W('competitors', []); W('competitors-meta', { seed: 99 }); W('costs', {});
 
   const worldSrv = await startWorld();
   const wport = worldSrv.address().port;
+  if (SEARXNG) W('search-keys', { searxng: { url: `http://127.0.0.1:${wport}/searxng` } });
   const proxy = await startDbProxy(DB_RTT);
   { const db = require(path.join(APP, 'lib/db')); const pool = await db.connect(PG); await db.reset(pool); await pool.query('TRUNCATE documents'); await pool.end(); }
   const port = 21000 + Math.floor(Math.random() * 2000);

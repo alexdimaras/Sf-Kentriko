@@ -276,9 +276,10 @@ function apiEngines(cfg) {
   if (c.google && c.google.key && c.google.cx) out.push({ id: 'google', name: 'Google Programmable Search', api: true, perDay: Number(c.google.perDay) || 90, url: (q) => `${process.env.SFK_SEARCH_GOOGLE || 'https://www.googleapis.com/customsearch/v1'}?key=${encodeURIComponent(c.google.key)}&cx=${encodeURIComponent(c.google.cx)}&num=10&q=${encodeURIComponent(q)}`, parse: (j) => (j.items || []).map((r) => ({ url: r.link, title: r.title || '', snippet: r.snippet || '' })) });
   return out;
 }
-async function apiSearch(eng, q, state, maxWait, spare) {
+async function apiSearch(eng, q, state, maxWait, spare, given) {
   if (!underQuota(eng.id, eng.perDay, true)) { const e = new Error('όριο ημέρας του παρόχου'); e.quota = true; throw e; }
-  await paced(eng, state, maxWait, spare);
+  // (given: its turn was already taken as the anchor of this search)
+  if (!given) await paced(eng, state, maxWait, spare);
   // (10/12) counted once the turn is given: a search that went without this engine does not use up its daily limit
   underQuota(eng.id, eng.perDay);
   if (eng.own) {
@@ -409,7 +410,10 @@ async function searchWide0(q, state, o) {
   if (cands.length > 1 && process.env.SFK_ANCHOR_SPREAD !== '0') {
     for (const id of cands) {
       const eng = all.find((e) => e.id === id);
-      if (!eng || eng.api) continue;
+      // (10/12, D-10d) SearXNG of the PC too, as the list above always said: it was left out here, so every search
+      //  waited for Bing's turn and SearXNG only joined as an extra — now a search whose Bing turn is far takes
+      //  SearXNG's free turn instead (only while its answers bring results: healthy). A provider over its daily limit: no.
+      if (!eng || (eng.api && !underQuota(eng.id, eng.perDay, true))) continue;
       try { await paced(eng, state, ANCHOR_SOON_MS[id] || ANCHOR_SOON_MS.other); anchor = id; granted = id; break; } catch (e) { if (e && e.skipped) continue; if (e instanceof Blocked) continue; throw e; }
     }
   }
@@ -422,7 +426,7 @@ async function searchWide0(q, state, o) {
       let res;
       // (the anchor is waited for as before; Skroutz / BestPrice are asked only on the first, wide search)
       const extra = spare && maxWait != null && !eng.compare;
-      if (eng.api) res = await apiSearch(eng, q, state, maxWait, extra);
+      if (eng.api) res = await apiSearch(eng, q, state, maxWait, extra, eng.id === granted);
       else {
         if (eng.id !== granted) await paced(eng, state, maxWait, extra);
         const r = await http.get(eng.url(q), { retries: 0, timeout: 20000, signal: state.signal });

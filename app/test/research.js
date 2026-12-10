@@ -921,10 +921,10 @@ function page(o) {
   section('(10/12 «τα προϊόντα την ώρα είναι πολύ χαμηλά», D-10d) μία μηχανή ανά αναζήτηση μετά την πρώτη · έξτρα μόνο από ελεύθερη σειρά');
   {
     const PS = require(APP + '/lib/perfstats');
-    ok(PS.spareFree({}) && PS.spareFree({ bing: [], 'site:a.gr': [{}] }) && !PS.spareFree({ bing: [{}] }) && !PS.spareFree({ ddg: [], yahoo: [{}] }),
-      'ο επόπτης: έξτρα μηχανή μόνο όταν δεν περιμένει κανείς σε καμία μηχανή (οι σελίδες καταστημάτων δεν μετρούν)');
+    ok(PS.spareFree({}, 'bing') && PS.spareFree({ bing: [] }, 'bing') && !PS.spareFree({ bing: [{}] }, 'bing') && PS.spareFree({ bing: [{}, {}] }, 'searxng'),
+      'ο επόπτης: έξτρα μηχανή μόνο όταν δεν περιμένει άλλη αναζήτηση στη ΔΙΚΗ της σειρά (το SearXNG που δεν το περιμένει κανείς μπαίνει, όσο κι αν περιμένουν για το Bing)');
     const WK = fs.readFileSync(APP + '/worker.js', 'utf8');
-    ok(/m\.spare && lane !== QUICK_LANE && !spareFree\(pend\)\) \{ spareSkip\+\+; p\.send\(\{ t: 'permit', id: m\.id, ok: false, busy: true \}\)/.test(WK),
+    ok(/m\.spare && lane !== QUICK_LANE && !spareFree\(pend, m\.eng\)\) \{ spareSkip\+\+; p\.send\(\{ t: 'permit', id: m\.id, ok: false, busy: true \}\)/.test(WK),
       '…και την αρνείται ως «busy» (η αναζήτηση πάει χωρίς αυτήν, όχι σφάλμα)· το προϊόν που περιμένει άνθρωπος (γρήγορη λωρίδα) ποτέ');
     // the runner's side, as on the PC: a supervisor that gives every turn but no extra engine (a busy computer)
     const hitsBy = {};
@@ -954,6 +954,27 @@ function page(o) {
     ok(!err && asks[0] && asks[0].eng === 'ddg' && !asks[0].spare && st2.ddg === 'ok', 'οι επόμενες: πρώτα η μηχανή που δεν έχει δει ακόμα το προϊόν (εδώ DuckDuckGo), κανονικά στη σειρά της', JSON.stringify([err && err.message, asks, st2]));
     ok(!err && asks.filter((m) => m.eng !== 'ddg').every((m) => m.spare) && st2.bing === 'skipped' && st2.yahoo === 'skipped' && !hitsBy.bing && !hitsBy.yahoo && hitsBy.ddg === 1,
       'οι άλλες μόνο ως «έξτρα»: σε γεμάτο υπολογιστή δεν ρωτιούνται καθόλου (1 αίτημα αντί για 3) — χωρίς σφάλμα', JSON.stringify([asks, st2, hitsBy]));
+    // (10/12) SearXNG of the PC as the anchor of a search when Bing's turn is far: one turn, one request, no waiting
+    {
+      let sxHits = 0;
+      const sx = http.createServer((q, res) => { sxHits++; res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ results: [{ url: 'https://z.gr/p/2', title: 'Z2', engines: ['google'] }], unresponsive_engines: [] })); });
+      await new Promise((x) => sx.listen(0, '127.0.0.1', x));
+      const keep2 = { r: process.env.SFK_RUNNER, d: process.env.SFK_SEARCH_DDG, b: process.env.SFK_SEARCH_BING, y: process.env.SFK_SEARCH_YAHOO };
+      const keepSend2 = process.send;
+      Object.assign(process.env, { SFK_RUNNER: '1', SFK_SEARCH_DDG: 'http://127.0.0.1:9/ddg', SFK_SEARCH_BING: 'http://127.0.0.1:9/bing', SFK_SEARCH_YAHOO: 'http://127.0.0.1:9/yahoo' });
+      const asks2 = [];
+      // a busy computer: Bing / Yahoo / DuckDuckGo have long lines (anything «only if soon» is refused), SearXNG is free
+      process.send = (m) => { if (m && m.t === 'permit') { asks2.push(m); const far = m.eng !== 'searxng' && m.maxWait != null; setImmediate(() => process.emit('message', { t: 'permit', id: m.id, ok: !far, busy: far })); } return true; };
+      SF.resetEngineErrors();
+      let rx, err2 = null;
+      try { rx = await SF.searchWide('spare test sx', { blocked: new Set(), used: new Set(), noCache: true, apis: { searxng: { url: 'http://127.0.0.1:' + sx.address().port } } }, { spare: true, used: ['bing'] }); } catch (e) { err2 = e; }
+      process.send = keepSend2; if (!keepSend2) delete process.send;
+      for (const [k, v] of Object.entries({ SFK_RUNNER: keep2.r, SFK_SEARCH_DDG: keep2.d, SFK_SEARCH_BING: keep2.b, SFK_SEARCH_YAHOO: keep2.y })) { if (v == null) delete process.env[k]; else process.env[k] = v; }
+      sx.close();
+      const stx = rx ? Object.fromEntries((rx.engines || []).map((e) => [e.id, e.state])) : {};
+      ok(!err2 && stx.searxng === 'ok' && sxHits === 1 && asks2.filter((m) => m.eng === 'searxng').length === 1 && !asks2.some((m) => m.eng === 'bing' && m.maxWait == null) && rx.some((x) => x.url === 'https://z.gr/p/2'),
+        'Bing αργεί, το SearXNG του PC είναι ελεύθερο: η αναζήτηση γίνεται ΑΜΕΣΩΣ με το SearXNG (μία σειρά, ένα αίτημα), δεν περιμένει το Bing', JSON.stringify([err2 && err2.message, stx, sxHits, asks2]));
+    }
     // the research of a product: what it asks for, search by search
     const CF = require(APP + '/lib/codefind');
     const seen = [];

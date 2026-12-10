@@ -564,9 +564,9 @@ async function supervise() {
         // «only if my turn comes soon» (29/11): a search does not wait 90″ in the line of a slow engine — it goes without it
         if (m.maxWait != null && lane !== QUICK_LANE && Math.max(Date.now(), (lastBy[m.eng] || 0) + gap) - Date.now() > Number(m.maxWait)) { p.send({ t: 'permit', id: m.id, ok: false, busy: true }); return; }
         // (10/12 «τα προϊόντα την ώρα είναι πολύ χαμηλά») an EXTRA engine for a search that has its own already: only a
-        //  turn nobody else waits for — while any runner waits in the line of any engine, that turn serves its search
-        //  (each request of an engine = one more product, not the same product a second time). The pace stays the same.
-        if (m.spare && lane !== QUICK_LANE && !spareFree(pend)) { spareSkip++; p.send({ t: 'permit', id: m.id, ok: false, busy: true }); return; }
+        //  turn nobody else waits for — while another search waits in the line of this engine, its turn serves that
+        //  search (each request of an engine = one more product, not the same product a second time). The pace stays.
+        if (m.spare && lane !== QUICK_LANE && !spareFree(pend, m.eng)) { spareSkip++; p.send({ t: 'permit', id: m.id, ok: false, busy: true }); return; }
         if (m.spare) spareGiven++;
         grant(p, m.id, m.eng, gap + Math.random() * gap * 0.3, lane === QUICK_LANE);
       }
