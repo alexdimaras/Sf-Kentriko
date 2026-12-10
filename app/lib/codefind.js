@@ -162,9 +162,15 @@ function knownPages(key) {
   const e = require('./market').results()[key];
   return e ? (e.competitors || []).filter((c) => c.url && !c.web && !c.manual && ['exact', 'family', 'similar'].includes(c.match)).slice(0, 10).map((c) => ({ url: c.url, shop: c.shop, match: c.match })) : [];
 }
+// (10/12) the brand's official sites (registry) and the spellings its own address may have: sent with the product, so a
+// computer without the registry knows them too (what is TRUSTED is decided again on the server: lib/officialsite.js)
+function officialOf(brand) {
+  if (!brand) return {};
+  try { const OS = require('./officialsite'); const off = OS.sitesOf(brand); return Object.assign({ bkeys: OS.keysOf(brand) }, off.length ? { official: off } : {}); } catch (_) { return {}; }
+}
 function itemOf(site, p, prev, needs) {
   const k = site + ':' + p.id;
-  return { k, name: p.name, brand: p.brand || '', cat: (p.catNames || [])[0] || '', sku: p.sku || '', ean: p.ean || '', price: p.price || 0, inStock: p.inStock !== false, needs, round: (prev && prev.rounds) || 0, known: knownPages(k), shops: shopsFor(p.brand || guessBrand(p.name)), aiQueries: (prev && prev.aiq && days(prev.aiq.at) < 60 ? prev.aiq.list : []) || [] };
+  return { k, name: p.name, brand: p.brand || '', cat: (p.catNames || [])[0] || '', sku: p.sku || '', ean: p.ean || '', price: p.price || 0, inStock: p.inStock !== false, needs, round: (prev && prev.rounds) || 0, known: knownPages(k), shops: shopsFor(p.brand || guessBrand(p.name)), ...officialOf(p.brand || guessBrand(p.name)), aiQueries: (prev && prev.aiq && days(prev.aiq.at) < 60 ? prev.aiq.list : []) || [] };
 }
 // (29/11, έρευνα v2 «στάδιο 2») The shops that showed the SAME products of a brand, proven by EAN or code, again and
 // again (≥3 products): asked directly through their own search before any search engine (lib/shopsearch.js). Never a
@@ -465,6 +471,9 @@ function planOf(it, max) {
   // a code that already writes the brand (Mora-14690 of MORAKNIV): searched alone — «MORAKNIV Mora-14690» finds less
   const skuHasBrand = sku && [brand, ...brandAlts(brand)].some((b) => { const k = U.foldKey(b).replace(/[^A-Z0-9]/g, ''); return k.length >= 3 && U.normSku(sku).startsWith(k); });
   if (sku) add(first, `${filed && !skuHasBrand ? brand : ''} ${sku}`.trim(), 'code');
+  // (10/12) the brand's official site (registry): its page of our model gives the maker's code, EAN and photos
+  const offSite = Array.isArray(it.official) && it.official.length ? String(it.official[0]) : '';
+  if (offSite && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(offSite) && (model || mpn || sku)) add(first, `site:${offSite} ${mpn || model || sku}`.trim(), 'official');
   if (ean) add(first, ean, 'ean');
   if (brand && model && colours.length) add(first, `"${brand} ${model}" ${colours.join(' ')}`, 'exact');
   add(first, withBrand, 'title');
@@ -644,11 +653,16 @@ function classify(host, ctx) {
   if (sfind.COMPARE.test(host)) return 'compare';
   if (sfind.MARKETPLACE.test(host)) return 'marketplace';
   if (sfind.NEVER.test(host)) return 'irrelevant';
-  const b = U.slugify(c.brand || '').replace(/-/g, '');
-  if (b.length >= 3 && host.replace(/[.-]/g, '').includes(b)) return 'maker';
+  // (10/12 «να καταλαβαίνει το site επίσημο κατασκευαστή») the registry's official site of the brand first; then an
+  // address that IS the brand (alone or with a company word: 511TACTICAL, FOXOUTDOOR) = «likely», for a person's yes; the
+  // brand with a shop word (MILTEC-SHOP, GLOCKSTORE) is a shop. Before: any address CONTAINING the brand was «maker».
+  if (c.official && c.official.has(U.siteOf(host))) return 'official';
+  const OS = require('./officialsite');
+  const keys = c.bkeys && c.bkeys.length ? c.bkeys : OS.keysOf(c.brand || '');
+  if (OS.looksOfficial(host, keys)) return 'maker';
   return 'shop';
 }
-const CLASS_LABEL = { compare: 'σύγκριση τιμών (Skroutz / BestPrice)', own: 'δικό μας', competitor: 'γνωστός ανταγωνιστής', supplier: 'αντιπρόσωπος / προμηθευτής', maker: 'επίσημος κατασκευαστής', marketplace: 'marketplace', irrelevant: 'άσχετη πηγή', shop: 'νέο πιθανό κατάστημα' };
+const CLASS_LABEL = { compare: 'σύγκριση τιμών (Skroutz / BestPrice)', own: 'δικό μας', competitor: 'γνωστός ανταγωνιστής', supplier: 'αντιπρόσωπος / προμηθευτής', official: 'επίσημο site της μάρκας', maker: 'πιθανό site της μάρκας (θέλει έγκριση)', marketplace: 'marketplace', irrelevant: 'άσχετη πηγή', shop: 'νέο πιθανό κατάστημα' };
 
 /** The brand written in a title of ours when the product has none filed: its first Latin word(s) (MIL-TEC of «ΣΑΚΙΔΙΟ MIL-TEC …»). */
 // (10/12 audit, owner's #130 «η κατανόηση να βελτιώνει την έρευνα»: «ΦΑΚΟΣ P20 NITECORE» was searched with the brand
@@ -864,7 +878,7 @@ async function lookUp(it, io) {
   const ourColours = market.coloursOf(it.name);
   const ourEan = gtin(it.ean);
   const our = { name: it.name, brand: it.brand, sku: it.sku || '', mpn: U.junkSku(it.mpn) ? '' : it.mpn || '', price: it.price, ean: it.ean || '' }; // (8/12 the maker's part number too: the same as «Γιατί;»)
-  const ctx = { own: io.own, compHosts: io.compHosts, supplierHosts: io.supplierHosts, brand: it.brand || guessBrand(it.name) };
+  const ctx = { own: io.own, compHosts: io.compHosts, supplierHosts: io.supplierHosts, brand: it.brand || guessBrand(it.name), official: new Set((Array.isArray(it.official) ? it.official : []).map((x) => U.siteOf(String(x)))), bkeys: Array.isArray(it.bkeys) ? it.bkeys.map(String) : null };
   const domains = new Map(); // host → class
   const reason = (k) => { sum.reasons[k] = (sum.reasons[k] || 0) + 1; };
   // «what it does right now» (asked 29/11): every search, every page opened and what it said, every question to the AI —
@@ -878,7 +892,8 @@ async function lookUp(it, io) {
   // the shops that showed this brand's products before, asked through their own search (no search engine)
   // (30/11: 3 shops of the brand was the cloud's economy; on the PC up to L.shopsPerBrand — the best first: it.shops is
   //  ordered by how often each shop had the brand's products)
-  const shopHosts = typeof io.shopSearch === 'function' ? (it.shops || []).filter((h) => typeof h === 'string' && h && !(io.own && io.own.has(h))).slice(0, Math.max(3, Number(L.shopsPerBrand) || 3)) : [];
+  // (10/12) the brand's official site is asked through its own search first (Woo / Shopify; others answer «none» at once)
+  const shopHosts = typeof io.shopSearch === 'function' ? [...new Set((Array.isArray(it.official) ? it.official.slice(0, 1).map(String) : []).concat(it.shops || []))].filter((h) => typeof h === 'string' && h && !(io.own && io.own.has(h))).slice(0, Math.max(3, Number(L.shopsPerBrand) || 3)) : [];
   const shopQ = shopHosts.length ? shopQueryOf(it, plan) : '';
   const steps = (known.length ? [{ q: '(κατάλογοι ανταγωνιστών)', why: 'catalog', known }] : [])
     .concat(shopQ ? [{ q: shopQ, why: 'shops', shops: shopHosts, loose: shopLooseOf(it, shopQ) }] : []).concat(plan);
@@ -989,7 +1004,7 @@ async function lookUp(it, io) {
       // (1/12: 60% of the pages opened were not a product, or blocked) a site LEARNED from earlier researches to give no
       // product pages, or to block every reading (Cloudflare / 403), is not opened again for a while — the maker, a
       // supplier and a known competitor are always opened
-      if (io.learnedSkip && io.learnedSkip.has(host) && !['maker', 'supplier', 'competitor'].includes(cls)) { tried.add(nu); sum.learnedSkip = (sum.learnedSkip || 0) + 1; rec.open = 'το site δεν δίνει σελίδες προϊόντων / μπλοκάρει (μάθηση)'; continue; }
+      if (io.learnedSkip && io.learnedSkip.has(host) && !['official', 'maker', 'supplier', 'competitor'].includes(cls)) { tried.add(nu); sum.learnedSkip = (sum.learnedSkip || 0) + 1; rec.open = 'το site δεν δίνει σελίδες προϊόντων / μπλοκάρει (μάθηση)'; continue; }
       // a site that did not answer twice a little while ago (this computer): not tried again for half an hour
       if (io.skipHost && io.skipHost(host)) { tried.add(nu); rec.open = 'το site δεν απαντούσε πριν από λίγο'; continue; }
       // a price comparison: only its page of ONE product, one per product (its lists and categories are not read)
@@ -998,7 +1013,7 @@ async function lookUp(it, io) {
       // (the catalogs' pages were matched already; anything else: does its title speak of our product at all?)
       // (the maker's own site, a supplier, a known competitor: always opened — the maker's page of our model often names
       //  it otherwise, «US Assault Pack SM», and has our code only on its variants: CI 29/11, test/variants.js)
-      if (r.engine !== 'catalog' && L.gate !== false && !['maker', 'supplier', 'competitor'].includes(cls)) { const w = worthOpening(rel, r); if (!w.ok) { sum.notOpened = (sum.notOpened || 0) + 1; rec.open = 'δεν άνοιξε: ' + w.why; continue; } }
+      if (r.engine !== 'catalog' && L.gate !== false && !['official', 'maker', 'supplier', 'competitor'].includes(cls)) { const w = worthOpening(rel, r); if (!w.ok) { sum.notOpened = (sum.notOpened || 0) + 1; rec.open = 'δεν άνοιξε: ' + w.why; continue; } }
       // over this search's limit: NOT marked as tried — the next search that brings it may open it (it used to be lost)
       if (pages.length >= L.pagesPerQuery || sum.opened + pages.length >= maxPages) { rec.open = 'όριο σελίδων'; continue; }
       tried.add(nu);
@@ -1018,7 +1033,7 @@ async function lookUp(it, io) {
       // (another product by what its page says: its shop's extra data is not asked for — one request less per such page)
       // (7/12) the maker's part number goes as a code of the MODEL (mpn), never as the shop's code (sku): «04.1000.0479»
       // used to be «another code» next to ours; the description and the variants of the page go to the matching too
-      const codeFrom = domains.get(pg0.host) === 'maker' ? 'maker' : 'shop:' + pg0.host;
+      const codeFrom = ['official', 'maker'].includes(domains.get(pg0.host)) ? 'maker' : 'shop:' + pg0.host;
       const candOf = (x, more) => Object.assign({ name: x.name || '', sku: x.sku || (!x.mpn ? x.code || '' : ''), mpn: x.mpn || '', brand: x.brand || '', desc: x.descText || '', variants: x.variants || [], codeFrom }, more || {});
       const worth = (x) => !!x && (!!(ourEan && gtin(x.ean) === ourEan) || sameCodeOf(it, x) || market.score(our, candOf(x, { ean: x.ean || '' })).match !== 'none');
       try { pg = await io.page(pg0.url, { worth }); read++; sum.read++; sfind.count('page'); } catch (e) { sum.errors++; reason('error'); note(pg0, 'error', e.message || e, { code: String((e && (e.status || (e.cause && e.cause.code) || e.code)) || '').slice(0, 20) }); return; } // (1/12 audit: WHY a page failed — status / network code — so the failures can be told apart)
@@ -1478,6 +1493,16 @@ function qualityOf(e) {
   return out;
 }
 
+/** (10/12) A site became / stopped being a brand's official site: the prices of the products found there are merged
+ *  again at once (an official site's price never counts — it leaves the market price now, not at the next research). */
+function remergeSite(site) {
+  const s0 = U.siteOf(site);
+  if (!s0) return 0;
+  const d = data();
+  const byKey = {};
+  for (const [k, e] of Object.entries(d.products)) if ((e.hits || []).some((x) => x && x.host && U.siteOf(x.host) === s0)) byKey[k] = e.hits;
+  try { return require('./market').mergeWeb(byKey); } catch (_) { return 0; }
+}
 /** A person's word about a site of the internet: approved (its prices count), rejected, or nothing. */
 function decideShop(host, answer) {
   const h = String(host || '').toLowerCase().replace(/^www\./, '');
@@ -1501,7 +1526,7 @@ function suggestedShops(min) {
   const market = require('./market');
   const have = new Set(market.competitors().map((c) => hostOf(c.url)));
   const dec = shopDecisions();
-  return Object.values(data().shops).filter((s) => !have.has(s.host) && !dec.rejected.includes(s.host) && ['shop', 'maker', 'supplier', undefined].includes(s.kind) && (s.products.length >= (min || 3) || (s.seen || 0) >= 10 && s.products.length >= 1))
+  return Object.values(data().shops).filter((s) => !have.has(s.host) && !dec.rejected.includes(s.host) && ['shop', 'maker', 'supplier', undefined].includes(s.kind) && s.kind !== 'official' && (s.products.length >= (min || 3) || (s.seen || 0) >= 10 && s.products.length >= 1))
     .sort((a, b) => b.products.length - a.products.length || (b.seen || 0) - (a.seen || 0)).slice(0, 30)
     .map((s) => ({ host: s.host, url: s.url, count: s.products.length, seen: s.seen || 0, kind: s.kind || 'shop', label: CLASS_LABEL[s.kind || 'shop'], at: s.at, approved: dec.approved.includes(s.host) }));
 }
@@ -1643,4 +1668,4 @@ function understanding(o) {
   undMemo = { at: Date.now(), v: out };
   return out;
 }
-module.exports = { sameCodeOf, understanding, pullable, pullAt, workPool, dryFactor, shopSet, listingUrl, learnHosts, hostAdvice, HOSTS_KEY, backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };
+module.exports = { remergeSite, guessBrand, officialOf, sameCodeOf, understanding, pullable, pullAt, workPool, dryFactor, shopSet, listingUrl, learnHosts, hostAdvice, HOSTS_KEY, backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };

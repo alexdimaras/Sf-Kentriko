@@ -211,7 +211,7 @@ function cleanResearch(r) {
   const url = (v) => (/^https?:\/\//.test(String(v || '')) ? String(v).slice(0, 500) : '');
   const num = (v) => (Number(v) > 0 ? U.r2(Number(v)) : 0);
   const avail = (v) => (['in', 'out'].includes(v) ? v : 'unknown');
-  const CLS = ['competitor', 'supplier', 'maker', 'marketplace', 'irrelevant', 'shop', 'own', 'compare'];
+  const CLS = ['competitor', 'supplier', 'official', 'maker', 'marketplace', 'irrelevant', 'shop', 'own', 'compare'];
   const cls = (v) => (CLS.includes(v) ? v : '');
   const at = (v) => (/^\d{4}-\d\d-\d\dT/.test(String(v || '')) ? str(v, 30) : U.nowIso());
   const out = { rv: require('./codefind').RESEARCH_VERSION, read: Number(r.read) || 0, hits: r.hits.slice(0, 20).filter((h) => h && typeof h === 'object').map((h) => ({

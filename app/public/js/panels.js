@@ -117,7 +117,7 @@
             x.examples.length ? h('div', { class: 'faint' }, prodLinks(x.examples)) : null,
             App.acts.bar((x.acts || []).concat(extra), ctx));
         };
-        box.appendChild(h('details', { class: 'pn-sec', open: ['unknown', 'wrong', 'maker', 'notBrand'].includes(sec.id) }, h('summary', null, h('b', null, `${sec.label} (${fmt.num(sec.n)})`), h('span', { class: 'faint' }, ' — ' + sec.why)),
+        box.appendChild(h('details', { class: 'pn-sec', open: ['official', 'unknown', 'wrong', 'maker', 'notBrand'].includes(sec.id) }, h('summary', null, h('b', null, `${sec.label} (${fmt.num(sec.n)})`), h('span', { class: 'faint' }, ' — ' + sec.why)),
           h('p', { class: 'faint' }, 'Τι κάνεις: ' + sec.action), shortList(sec.items, item, 10), sec.n > sec.items.length ? h('p', { class: 'faint' }, `Φαίνονται ${fmt.num(sec.items.length)} από ${fmt.num(sec.n)}.`) : null));
       }
       if (!any) box.appendChild(empty('Κανένα εύρημα μαρκών για απόφαση.'));

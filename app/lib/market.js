@@ -1381,8 +1381,12 @@ function mergeWeb(byKey) {
     // (only prices in euro; a page that showed another currency gave none) · in stock only when the page said so
     // (unknown stays unknown) · the date is the day the PAGE was read, not the day of this merge
     // (a price comparison's «from» price is not a shop's offer: shown with its source, never counted — 29/11)
-    const offers = (hits || []).filter((h) => Number(h.price) > 0 && h.host && h.cls !== 'compare' && !compHosts.has(h.host) && !rejected.has(h.host) && (!h.currency || h.currency === 'EUR')).map((h) => Object.assign({
-      pendingShop: needOk && !approved.has(h.host) && h.cls !== 'supplier' && h.cls !== 'maker',
+    // (10/12) the brand's OFFICIAL site (registry, decided here — never by a computer's word) sells at its list price,
+    // often abroad: never a market price. A site that only LOOKS like the brand's (cls «maker») is a shop like any other:
+    // its price counts after a person's yes for it (before 10/12 it counted at once — and miltec-shop.gr was «maker»).
+    const OS = require('./officialsite');
+    const offers = (hits || []).filter((h) => Number(h.price) > 0 && h.host && h.cls !== 'compare' && h.cls !== 'official' && !OS.isOfficial(h.host, p.brand) && !compHosts.has(h.host) && !rejected.has(h.host) && (!h.currency || h.currency === 'EUR')).map((h) => Object.assign({
+      pendingShop: needOk && !approved.has(h.host) && h.cls !== 'supplier',
     }, webOffer(h, at)));
     const prev = all[key] || null;
     if (!offers.length && !(prev && prev.competitors.some((c) => c.web))) continue;

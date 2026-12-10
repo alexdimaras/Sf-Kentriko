@@ -56,6 +56,9 @@ const DEFAULTS = {
     fullQueries: 20, fullPages: 120,
     minImages: 3,            // fewer photos than this: photos are looked for
     approveNewShops: true,   // a price from a shop that is not a competitor counts only after a yes for that shop
+    // (10/12) the brand's official site (registry): 'sure' = its code / EAN / photos of the SAME product are sure alone, as
+    // the supplier's · 'shop' = one more independent shop. Its price never counts as a market price.
+    officialTrust: 'sure',
     apis: { searxng: false, brave: false, google: false }, // optional search APIs (keys kept apart, encrypted)
   },
   firstRunDone: false,
@@ -104,7 +107,7 @@ function save(patch) {
   wr.perHost = Math.round(clampNum(wr.perHost, 1, 10, 4)); wr.maxPages = Math.round(clampNum(wr.maxPages, 5, 200, 60));
   wr.minQueries = Math.round(clampNum(wr.minQueries, 1, wr.maxQueries, 4)); wr.minShops = Math.round(clampNum(wr.minShops, 1, 10, 4));
   wr.fullQueries = Math.round(clampNum(wr.fullQueries, wr.maxQueries, 40, 20)); wr.fullPages = Math.round(clampNum(wr.fullPages, wr.maxPages, 300, 120));
-  wr.minImages = Math.round(clampNum(wr.minImages, 1, 8, 3)); wr.approveNewShops = wr.approveNewShops !== false;
+  wr.minImages = Math.round(clampNum(wr.minImages, 1, 8, 3)); wr.approveNewShops = wr.approveNewShops !== false; wr.officialTrust = wr.officialTrust === 'shop' ? 'shop' : 'sure';
   if (!['90', '99', '00', 'none'].includes(String(next.rounding))) next.rounding = '90';
   if (!['median_minus', 'median', 'min', 'min_minus'].includes(next.strategy)) next.strategy = 'median_minus';
   store.write('settings', next);

@@ -42,21 +42,21 @@ const SEED = [
   { canon: 'SORDIN', maker: 'WIKMANSHYTTAN SAFETY', names: [['MSA SORDIN', 'alias'], ['MSA', 'distributor']], conf: 0.9,
     sources: ['https://www.ishn.com/articles/108945-msa-completes-divestiture-of-sordin-ab-of-sweden', 'https://www.biospace.com/b-msa-b-completes-acquisition-of-b-sordin-ab-b-of-sweden'],
     note: 'Η MSA είχε τη Sordin 2004–2020 και μετά έμεινε διανομέας· η μάρκα των ωτοασπίδων είναι SORDIN.' },
-  { canon: 'H&N', full: 'Haendler & Natermann', names: [['H&N SPORT', 'alias'], ['HAENDLER & NATERMANN', 'alias'], ['HAENDLER NATERMANN', 'alias'], ['H&N EXCITE', 'line'], ['H&N BARACUDA', 'line'], ['H&N BARRACUDA', 'line']], conf: 0.97, distinct: ['HECKLER & KOCH'],
+  { canon: 'H&N', site: 'hn-sport.de', full: 'Haendler & Natermann', names: [['H&N SPORT', 'alias'], ['HAENDLER & NATERMANN', 'alias'], ['HAENDLER NATERMANN', 'alias'], ['H&N EXCITE', 'line'], ['H&N BARACUDA', 'line'], ['H&N BARRACUDA', 'line']], conf: 0.97, distinct: ['HECKLER & KOCH'],
     sources: ['https://hn-sport.de/en/about-hn', 'https://militaria.pl/en/brands/haendler-natermann'] },
-  { canon: 'MIL-TEC', maker: 'STURM', names: [['MILTEC', 'alias'], ['MIL TEC', 'alias'], ['STURM MIL-TEC', 'alias'], ['STURM', 'manufacturer'], ['STURM HANDELS', 'manufacturer']], conf: 0.99, sources: ['https://www.mil-tec.de/'] },
-  { canon: 'MORAKNIV', names: [['MORA', 'alias'], ['MORA OF SWEDEN', 'alias']], conf: 0.97, sources: ['https://morakniv.se/'] },
-  { canon: '5.11 TACTICAL', names: [['5.11', 'alias'], ['511 TACTICAL', 'alias'], ['FIVE ELEVEN', 'alias']], conf: 0.99, sources: ['https://www.511tactical.com/'] },
-  { canon: 'HELIKON-TEX', names: [['HELIKON', 'alias'], ['HELIKON TEX', 'alias']], conf: 0.99, sources: ['https://www.helikon-tex.com/'] },
-  { canon: 'MECHANIX WEAR', names: [['MECHANIX', 'alias']], conf: 0.99, sources: ['https://www.mechanix.com/'] },
-  { canon: 'NITECORE', names: [['NITECORE USA', 'distributor'], ['NITE CORE', 'alias']], conf: 0.97, sources: ['https://flashlight.nitecore.com/'] },
-  { canon: 'CONDOR', names: [['CONDOR OUTDOOR', 'alias']], conf: 0.95, sources: ['https://www.condoroutdoor.com/'] },
+  { canon: 'MIL-TEC', site: 'mil-tec.de', maker: 'STURM', names: [['MILTEC', 'alias'], ['MIL TEC', 'alias'], ['STURM MIL-TEC', 'alias'], ['STURM', 'manufacturer'], ['STURM HANDELS', 'manufacturer']], conf: 0.99, sources: ['https://www.mil-tec.de/'] },
+  { canon: 'MORAKNIV', site: 'morakniv.se', names: [['MORA', 'alias'], ['MORA OF SWEDEN', 'alias']], conf: 0.97, sources: ['https://morakniv.se/'] },
+  { canon: '5.11 TACTICAL', site: '511tactical.com', names: [['5.11', 'alias'], ['511 TACTICAL', 'alias'], ['FIVE ELEVEN', 'alias']], conf: 0.99, sources: ['https://www.511tactical.com/'] },
+  { canon: 'HELIKON-TEX', site: 'helikon-tex.com', names: [['HELIKON', 'alias'], ['HELIKON TEX', 'alias']], conf: 0.99, sources: ['https://www.helikon-tex.com/'] },
+  { canon: 'MECHANIX WEAR', site: 'mechanix.com', names: [['MECHANIX', 'alias']], conf: 0.99, sources: ['https://www.mechanix.com/'] },
+  { canon: 'NITECORE', site: 'nitecore.com', names: [['NITECORE USA', 'distributor'], ['NITE CORE', 'alias']], conf: 0.97, sources: ['https://flashlight.nitecore.com/'] },
+  { canon: 'CONDOR', site: 'condoroutdoor.com', names: [['CONDOR OUTDOOR', 'alias']], conf: 0.95, sources: ['https://www.condoroutdoor.com/'] },
   // (2/12) a brand of many of our products (K-codes): known by name only — the relation to any other brand is NOT assumed
   { canon: 'PENTAGON', names: [['PENTAGON TACTICAL', 'alias']], conf: 0.85, sources: [], note: 'Μάρκα πολλών προϊόντων των δύο καταλόγων (κωδικοί K/D). Καμία σχέση με CONDOR ή άλλη μάρκα.' },
-  { canon: 'HECKLER & KOCH', names: [['H&K', 'abbr'], ['HK', 'abbr']], conf: 0.97, sources: ['https://www.heckler-koch.com/'] },
-  { canon: 'TASMANIAN TIGER', names: [['TT', 'abbr']], conf: 0.9, sources: ['https://www.tasmaniantiger.info/'] },
-  { canon: 'SMITH & WESSON', names: [['S&W', 'abbr']], conf: 0.97, sources: ['https://www.smith-wesson.com/'] },
-  { canon: 'CZ', names: [['CESKA ZBROJOVKA', 'alias'], ['CZ USA', 'distributor']], conf: 0.97, sources: ['https://www.czub.cz/'] },
+  { canon: 'HECKLER & KOCH', site: 'heckler-koch.com', names: [['H&K', 'abbr'], ['HK', 'abbr']], conf: 0.97, sources: ['https://www.heckler-koch.com/'] },
+  { canon: 'TASMANIAN TIGER', site: 'tasmaniantiger.info', names: [['TT', 'abbr']], conf: 0.9, sources: ['https://www.tasmaniantiger.info/'] },
+  { canon: 'SMITH & WESSON', site: 'smith-wesson.com', names: [['S&W', 'abbr']], conf: 0.97, sources: ['https://www.smith-wesson.com/'] },
+  { canon: 'CZ', site: 'czub.cz', names: [['CESKA ZBROJOVKA', 'alias'], ['CZ USA', 'distributor']], conf: 0.97, sources: ['https://www.czub.cz/'] },
   // (30/11 D-30n, real catalog: FALCON was filed on FALX OPTICS binoculars, GLOCK on CZ pistols — different brands)
   { canon: 'FALX OPTICS', names: [['FALX', 'alias']], conf: 0.8, distinct: ['FALCON'], sources: [] },
 ];
@@ -75,6 +75,8 @@ function index() {
   const sig = useSeed + ':' + d.learned.length + ':' + (d.learned[d.learned.length - 1] || {}).at;
   if (memo && memo.sig === sig) return memo.v;
   const byKey = new Map(), distinct = new Set(), entries = new Map();
+  // (10/12) the official sites a person approved / refused for a brand (by its key): brandKey → Set(site)
+  const official = new Map(), officialNo = new Set();
   const pair = (a, b) => [sq(a), sq(b)].sort().join('|');
   const entryOf = (canon) => { const k = sq(canon); if (!entries.has(k)) entries.set(k, { canon, key: k, names: [], sources: [], conf: 0.9, distinct: [], origin: 'learned' }); return entries.get(k); };
   for (const e of useSeed ? SEED : []) {
@@ -85,11 +87,18 @@ function index() {
   for (const r of d.learned) {
     if (r.undone) continue;
     if (r.verdict === 'distinct') { distinct.add(pair(r.a, r.b)); continue; }
+    if (r.verdict === 'official' || r.verdict === 'official-no') {
+      const bk = sq((r.names || [])[0] || ''), site = U.siteOf(r.site || '');
+      if (!bk || !site) continue;
+      if (r.verdict === 'official') { if (!official.has(bk)) official.set(bk, new Set()); official.get(bk).add(site); officialNo.delete(bk + '|' + site); }
+      else { officialNo.add(bk + '|' + site); if (official.has(bk)) official.get(bk).delete(site); }
+      continue;
+    }
     if (r.verdict === 'same') {
       const e = entryOf(r.canon);
       for (const n of r.names || []) if (sq(n) !== e.key && !e.names.some((m) => sq(m.name) === sq(n))) e.names.push({ name: n, rel: r.rel || 'alias', by: r.by || 'owner', at: r.at });
       if (r.source) e.sources.push(r.source);
-      if (r.site && !e.site) e.site = r.site;
+      if (r.site && !e.site) e.site = U.siteOf(String(r.site).replace(/^https?:\/\//i, '').split('/')[0]);
     }
   }
   for (const e of entries.values()) {
@@ -101,7 +110,7 @@ function index() {
       byKey.set(k, { canon: e.canon, rel: n.rel, entry: e, conf: n.by === 'seed' ? e.conf : 0.97, by: n.by });
     }
   }
-  memo = { sig, v: { byKey, distinct, entries } };
+  memo = { sig, v: { byKey, distinct, entries, official, officialNo } };
   return memo.v;
 }
 
@@ -135,6 +144,29 @@ function alts(name) {
   const seen = new Set([sq(name)]);
   return out.filter((x) => { const k = sq(x); if (seen.has(k)) return false; seen.add(k); return true; });
 }
+
+/**
+ * (10/12 «να καταλαβαίνει το site επίσημο κατασκευαστή») The official sites of a brand (registrable domains: mil-tec.de):
+ * the registry's own (seed, checked by hand) and the ones a person approved — for the brand, for any of its spellings and
+ * for its maker (STURM → MIL-TEC's). A site a person refused never counts. lib/officialsite.js decides what they are trusted for.
+ */
+function officialSites(name) {
+  const ix = index();
+  const r = resolve(name);
+  const keys = new Set([sq(name)]);
+  const out = new Set();
+  if (r) {
+    keys.add(sq(r.canon));
+    for (const n of r.entry.names || []) keys.add(sq(n.name));
+    for (const s of [].concat(r.entry.site || [], r.entry.sites || [])) { const x = U.siteOf(s); if (x) out.add(x); }
+  }
+  for (const k of keys) for (const s of ix.official.get(k) || []) out.add(s);
+  const canonK = sq(r ? r.canon : name);
+  for (const s of [...out]) if ([...keys].some((k) => ix.officialNo.has(k + '|' + s)) || ix.officialNo.has(canonK + '|' + s)) out.delete(s);
+  return [...out];
+}
+/** The (brandKey|site) a person said are NOT the brand's official site (not proposed again). */
+function officialRejected() { return new Set(index().officialNo); }
 
 // ---------- candidates (similar spelling ≠ proof) ----------
 function lev(a, b) {
@@ -364,8 +396,9 @@ function wrongBrands(L, lead) {
 function decide(o, by) {
   const ks = (o.names || []).map(sq).filter(Boolean);
   // (9/12) one name alone: «δεν ισχύει», or a NEW brand the internet check verified (known: its official site as the source)
-  if (ks.length < (o.verdict === 'ignore' || (o.verdict === 'same' && o.known) ? 1 : 2) && o.verdict !== 'undo') throw new Error(o.verdict === 'ignore' || o.known ? 'Ποιο όνομα;' : 'Χρειάζονται δύο ονομασίες.');
-  if (!['same', 'distinct', 'undo', 'ignore'].includes(o.verdict)) throw new Error('Άγνωστη απόφαση.');
+  if (ks.length < (o.verdict === 'ignore' || o.verdict === 'official' || o.verdict === 'official-no' || (o.verdict === 'same' && o.known) ? 1 : 2) && o.verdict !== 'undo') throw new Error(o.verdict === 'ignore' || o.known ? 'Ποιο όνομα;' : 'Χρειάζονται δύο ονομασίες.');
+  if (!['same', 'distinct', 'undo', 'ignore', 'official', 'official-no'].includes(o.verdict)) throw new Error('Άγνωστη απόφαση.');
+  if ((o.verdict === 'official' || o.verdict === 'official-no') && !U.siteOf(String(o.site || '').replace(/^https?:\/\//i, '').split('/')[0]).includes('.')) throw new Error('Ποιο site;');
   let res = null;
   store.update(KEY, {}, (d) => {
     d.learned = Array.isArray(d.learned) ? d.learned : []; d.history = Array.isArray(d.history) ? d.history : [];
@@ -379,6 +412,8 @@ function decide(o, by) {
     const rec = { id: 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: U.nowIso(), by: by || '', verdict: o.verdict, group: groupKey(ks), names: o.names.map((n) => U.collapse(n).toUpperCase()) };
     if (o.verdict === 'same') { rec.canon = U.collapse(o.canon || o.names[0]).toUpperCase(); rec.rel = o.rel && REL[o.rel] ? o.rel : 'alias'; if (o.source) rec.source = String(o.source).slice(0, 300); if (o.known) { rec.known = true; if (o.site) rec.site = String(o.site).slice(0, 200); } }
     // (8/12) «δεν ισχύει» for a finding of the discovery (a word that is not a brand, a model that is not that brand's)
+    // (10/12) «this is / is not the official site of the brand»: one brand, one site (undoable like every decision)
+    else if (o.verdict === 'official' || o.verdict === 'official-no') { const site = U.siteOf(String(o.site).replace(/^https?:\/\//i, '').split('/')[0]); rec.site = site; rec.canon = canon(o.names[0]).toUpperCase(); rec.names = [rec.canon]; rec.group = 'official:' + sq(rec.canon) + ':' + site; }
     else if (o.verdict === 'ignore') { rec.sec = Object.prototype.hasOwnProperty.call(DISC, o.sec) ? o.sec : 'unknown'; rec.group = 'ignore:' + rec.sec + ':' + groupKey(ks); }
     else { rec.a = o.names[0]; rec.b = o.names[1]; }
     d.learned.push(rec);
@@ -675,7 +710,37 @@ function discoverView() {
     }
     return Object.assign({}, sec, { items });
   });
+  // (10/12 «να καταλαβαίνει το site επίσημο κατασκευαστή») the sites that LOOK like a brand's own (the research met them,
+  // or «Έλεγξε τη μάρκα» found them): a person says yes / no; and the approved ones, to take one back
+  try { sections.unshift(...officialSections()); } catch (e) { console.error('official sites:', e.message); }
   return Object.assign({}, r, { sections });
 }
+function officialSections() {
+  const OS = require('./officialsite');
+  const num = (n) => (n === 1 ? '1 προϊόν' : n + ' προϊόντα');
+  const items = OS.candidates().map((c) => {
+    const proof = [];
+    if (c.products) proof.push(`η έρευνα βρήκε εκεί ${num(c.products)} της ${c.brand}${c.exact ? ` (${c.exact} με ίδιο κωδικό / EAN)` : ''}`);
+    if (c.check) proof.push(`«Έλεγξε τη μάρκα»: ${c.check === 'verified' ? 'δικό της site + ≥2 καταστήματα' : 'δικό της site'}`);
+    proof.push(`η διεύθυνση ${c.site} είναι το όνομα της μάρκας (όχι «shop» / «store»)`);
+    proof.push('άνοιξέ το: επίσημο = χωρίς καλάθι άλλων μαρκών, «About us» της εταιρείας');
+    return { name: `${c.brand} → ${c.site}`, names: [c.brand], status: c.exact >= 2 || c.check === 'verified' ? 'candidate' : 'provisional', statusLabel: c.exact >= 2 || c.check === 'verified' ? 'Υποψήφιο' : 'Προσωρινό (μία ένδειξη)',
+      n: c.products, proof, examples: c.examples, acts: [
+        { do: 'brand', body: { verdict: 'official', names: [c.brand], site: c.site }, label: `Ναι, επίσημο site της ${c.brand}`, primary: true, done: `Καταγράφηκε: ${c.site} = επίσημο site της ${c.brand}. Η έρευνα το ψάχνει πρώτο και το εμπιστεύεται.` },
+        { do: 'link', url: c.url, label: 'Άνοιξε το site', ghost: true },
+        { do: 'brand', body: { verdict: 'official-no', names: [c.brand], site: c.site }, label: 'Όχι, είναι κατάστημα', ghost: true, done: 'Δεν θα ξαναπροταθεί.' }] };
+  });
+  const out = [{ id: 'official', label: 'Πιθανά επίσημα sites μαρκών', why: 'Sites που η διεύθυνσή τους είναι το όνομα μιας μάρκας μας (μόνο ή με λέξη εταιρείας, π.χ. 511tactical.com) και τα βρήκε η έρευνα ή ο «Έλεγχος μάρκας». Μέχρι να πεις «Ναι» μετρούν σαν ένα κατάστημα.', action: 'Άνοιξε το site: αν είναι της ίδιας της εταιρείας, «Ναι». Τότε η έρευνα το ψάχνει πρώτο και κωδικός / EAN / φωτογραφίες του ίδιου προϊόντος από εκεί είναι σίγουρα (Ρυθμίσεις → Έρευνα internet). Η τιμή του δεν μετρά ποτέ.', n: items.length, products: items.reduce((a, x) => a + (x.n || 0), 0), items: items.slice(0, 150) }];
+  // the approved ones (seed and a person's), to take one back
+  const known = [];
+  const ix = index();
+  for (const e of ix.entries.values()) for (const site of officialSites(e.canon)) known.push({ brand: e.canon, site, seed: [].concat(e.site || [], e.sites || []).map((x) => U.siteOf(x)).includes(site) });
+  const seen = new Set(known.map((k) => sq(k.brand) + '|' + k.site));
+  for (const [bk, set] of ix.official) for (const site of set) if (!seen.has(bk + '|' + site)) { const d = data().learned.filter((r) => r.verdict === 'official' && !r.undone && sq((r.names || [])[0]) === bk).slice(-1)[0]; known.push({ brand: d ? d.names[0] : bk, site, seed: false }); }
+  if (known.length) out.push({ id: 'officialKnown', label: 'Επίσημα sites μαρκών (εγκεκριμένα)', why: 'Η έρευνα τα ψάχνει πρώτα και τα εμπιστεύεται για κωδικό / EAN / φωτογραφίες του ίδιου προϊόντος. Η τιμή τους δεν μετρά.', action: 'Αν κάποιο είναι λάθος: «Δεν είναι επίσημο».', n: known.length, products: 0,
+    items: known.sort((a, b) => a.brand.localeCompare(b.brand)).map((k) => ({ name: `${k.brand} → ${k.site}`, names: [k.brand], status: 'candidate', statusLabel: k.seed ? 'Ελεγμένο (μητρώο)' : 'Εγκρίθηκε από σένα', n: 0, proof: [k.seed ? 'ελέγχθηκε με το χέρι (μητρώο μαρκών 30/11)' : 'το ενέκρινες'], examples: [],
+      acts: [{ do: 'link', url: 'https://' + k.site + '/', label: 'Άνοιξε το site', ghost: true }, { do: 'brand', body: { verdict: 'official-no', names: [k.brand], site: k.site }, label: 'Δεν είναι επίσημο', ghost: true, done: 'Αφαιρέθηκε από τα επίσημα sites.' }] })) });
+  return out;
+}
 
-module.exports = { discoverView, inTitle, setSeed, HOUSE, resolve, coreKey, same, distinct, canon, alts, lookAlike, audit, decide, view, reset, sq, REL, SEED, KEY, wrongBrands, MATERIALS, discover, DISC };
+module.exports = { officialSections, officialSites, officialRejected, discoverView, inTitle, setSeed, HOUSE, resolve, coreKey, same, distinct, canon, alts, lookAlike, audit, decide, view, reset, sq, REL, SEED, KEY, wrongBrands, MATERIALS, discover, DISC };

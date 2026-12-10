@@ -874,7 +874,7 @@ const routes = {
   // the trust of the whole catalog and the person's grouped tasks
   'GET /api/brands/registry': () => require('./lib/brands').view(),
   'GET /api/brands/audit': () => { const a = require('./lib/brands').audit(); return { names: a.names, groups: a.groups.slice(0, 300), wrong: a.wrong.slice(0, 500), nWrong: a.wrong.length }; },
-  'POST /api/brands/decide': (b, _, ctx) => { const r = require('./lib/brands').decide(b || {}, ctx.user ? ctx.user.name : ''); require('./lib/fixes').invalidate(); return r; },
+  'POST /api/brands/decide': (b, _, ctx) => { const r = require('./lib/brands').decide(b || {}, ctx.user ? ctx.user.name : ''); require('./lib/fixes').invalidate(); if (r && r.site && /^official/.test(r.verdict || '')) { try { require('./lib/codefind').remergeSite(r.site); } catch (_) { /* at the next research */ } } return r; },
   'GET /api/product/evidence': (q) => require('./lib/evidence').forProduct(q.site, q.id),
   'GET /api/product/colours': (q) => require('./lib/families').colourMatrix(q.site, q.id),
   'GET /api/catalog/trust': () => { const d = store.read('catalog-trust', null); return d || { measured: false }; },

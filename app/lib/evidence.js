@@ -40,13 +40,19 @@ function sourcesOf(site, p, ctx) {
       sku: o.sku || '', mpn: o.mpn || '', ean: gtin(o.ean), colour: colours(o.name).join(' '), price: Number(o.price) || 0, avail: o.avail || (o.inStock === false ? 'out' : o.inStock ? 'in' : 'unknown'),
       images: o.img ? 1 : 0, img: o.img || '', at: o.at || (mk && mk.at) || null, match: o.confirmed ? 'exact' : o.match || 'none', how: o.confirmed ? 'person' : o.how || (o.manual ? 'manual' : ''), why: o.confirmed ? ['το επιβεβαίωσες εσύ'] : why, agg: aggregator(h) });
   }
+  // (10/12) the brand's OFFICIAL site (registry): marked on every source of it
+  const OS = require('./officialsite');
+  const brand0 = p.brand || (() => { try { return require('./codefind').guessBrand(p.name); } catch (_) { return ''; } })();
+  const offSites = brand0 ? OS.sitesOf(brand0) : [];
+  const isOff = (h) => !!h && offSites.includes(U.siteOf(h));
+  for (const o of out) if (isOff(o.host)) o.official = true;
   const web = c.web ? c.web[key] || null : null;
   const wr = web || (() => { try { return require('./codefind').hitsFor ? { hits: require('./codefind').hitsFor(key), family: [] } : null; } catch (_) { return null; } })();
   for (const hh of (wr && wr.hits) || []) {
     if (out.some((x) => x.url && x.url === hh.url)) continue;
     out.push({ origin: 'web', shop: hh.host, host: hh.host, site: U.shopOf(hh.host), url: hh.url, title: hh.name || '', brand: hh.brand || '', maker: '', sku: hh.sku || '', mpn: hh.mpn || '', ean: gtin(hh.ean), colour: colours(hh.name).join(' '),
       price: Number(hh.price) || 0, avail: hh.avail || 'unknown', images: (hh.images || []).length || (hh.img ? 1 : 0), img: hh.img || '', at: hh.at || null, match: hh.match === 'code' ? 'similar' : 'exact' /* (1/12 audit: «same code, titles differ» is no exact witness) */, how: hh.how || hh.match || '',
-      why: [hh.how === 'ean' ? 'ίδιο EAN' : hh.how === 'code' || hh.match === 'code' ? 'ίδιος κωδικός' : hh.how === 'words' ? 'ίδια μάρκα, μοντέλο, χρώμα' : String(hh.how || '')].filter(Boolean), cls: hh.cls || '', agg: aggregator(hh.host) || (hh.cls === 'compare' || hh.cls === 'marketplace' ? hh.cls : '') });
+      why: [hh.how === 'ean' ? 'ίδιο EAN' : hh.how === 'code' || hh.match === 'code' ? 'ίδιος κωδικός' : hh.how === 'words' ? 'ίδια μάρκα, μοντέλο, χρώμα' : String(hh.how || '')].filter(Boolean), cls: hh.cls || '', agg: aggregator(hh.host) || (hh.cls === 'compare' || hh.cls === 'marketplace' ? hh.cls : ''), ...(isOff(hh.host) ? { official: true } : {}) });
   }
   for (const f of (wr && wr.family) || []) {
     if (out.some((x) => x.url && x.url === f.url)) continue;
@@ -74,15 +80,19 @@ function crossCheck0(field, ours, sources) {
     if (!v) continue;
     const e = by.get(v) || by.set(v, { shown: raw, sites: new Set(), hosts: [] }).get(v);
     if (!e.sites.has(s.site)) { e.sites.add(s.site); e.hosts.push(s.host); }
+    if (s.official && field !== 'price') e.official = s.host;
   }
   const ranked = [...by.entries()].sort((a, b) => b[1].sites.size - a[1].sites.size);
   const top = ranked[0];
   const o = norm(ours);
   const res = { field, ours: ours || '', value: top ? top[1].shown : '', agree: top ? top[1].hosts : [], disagree: ranked.slice(1).map(([, e]) => ({ value: e.shown, hosts: e.hosts })), oursAgrees: top ? !!o && o === top[0] : null };
   // (prices differ by nature: only «documented» or not — the price decision is the market's own rules)
-  if (field !== 'price' && ranked.length > 1 && ranked[1][1].sites.size >= 1 && (top[1].sites.size < 2 * ranked[1][1].sites.size)) res.level = 'conflict';
+  // (10/12) the brand's official site saying another value than the shops: a conflict for a person, never a vote lost
+  if (field !== 'price' && ranked.length > 1 && ranked[1][1].sites.size >= 1 && ((top[1].sites.size < 2 * ranked[1][1].sites.size) || ranked.slice(1).some(([, e]) => e.official))) res.level = 'conflict';
   else if (!top) res.level = o ? 'site' : 'none';
   else res.level = top[1].sites.size >= 4 ? 'extensive' : top[1].sites.size >= 2 ? 'strong' : 'single';
+  // (10/12, owner's card) the brand's official site alone is as sure as two shops — unless Ρυθμίσεις say «shop»
+  if (top && top[1].official) { res.official = top[1].official; if (res.level === 'single' && require('./officialsite').trust() === 'sure') res.level = 'strong'; }
   res.levelLabel = LEVEL[res.level];
   return res;
 }
@@ -134,7 +144,7 @@ function solutionsOf(site, p, checks, srcs) {
     if (c.level === 'conflict') { out.push({ field: f, edit: FIELD_OF[f], label: LABEL_OF[f], from: c.ours, to: '', kind: 'conflict', hosts: [], why: 'Οι πηγές διαφωνούν: ' + [{ value: c.value, hosts: c.agree }].concat(c.disagree).map((d) => `${d.value} (${d.hosts.join(', ')})`).join(' · ') }); continue; }
     const sure = c.level === 'strong' || c.level === 'extensive';
     out.push({ field: f, edit: FIELD_OF[f], label: LABEL_OF[f], from: c.ours, to: c.value, kind: sure ? 'sure' : 'single', hosts: c.agree,
-      why: sure ? `Το ίδιο ${LABEL_OF[f]} σε ${c.agree.length} ανεξάρτητα καταστήματα: ${c.agree.join(', ')}.` : `Μόνο ένα κατάστημα (${c.agree.join(', ')}): αβέβαιο — χρησιμοποίησέ το μόνο αν το επιβεβαιώσεις (κατασκευαστής / προμηθευτής / συσκευασία).` });
+      why: sure && c.official && c.agree.length < 2 ? `Το ${LABEL_OF[f]} από το επίσημο site της μάρκας (${c.official}).` : sure ? `Το ίδιο ${LABEL_OF[f]} σε ${c.agree.length} ανεξάρτητα καταστήματα: ${c.agree.join(', ')}.` : `Μόνο ένα κατάστημα (${c.agree.join(', ')}): αβέβαιο — χρησιμοποίησέ το μόνο αν το επιβεβαιώσεις (κατασκευαστής / προμηθευτής / συσκευασία).` });
   }
   // photos / price / the rest: the ready proposals of Διορθώσεις for this product
   for (const fx of mine) {

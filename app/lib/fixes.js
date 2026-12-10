@@ -409,7 +409,13 @@ function webHits(C, site, p) {
   // a page a person said is NOT the same product (Τιμές «Όχι ίδιο», or the check of Ακρίβεια): nothing is taken from it
   if (!C.mdec) C.mdec = store.read('market-decisions', null) || {};
   const no = new Set([].concat(((C.mdec[site + ':' + p.id] || {}).no) || []));
-  return no.size ? e.hits.filter((h) => !no.has(h.url)) : e.hits;
+  const hits = no.size ? e.hits.filter((h) => !no.has(h.url)) : e.hits;
+  // (10/12) a page of the brand's OFFICIAL site (registry — decided here, never by the computer's «cls»): marked
+  const brand = p.brand || require('./codefind').guessBrand(p.name);
+  if (!brand) return hits;
+  const OS = require('./officialsite');
+  if (!OS.sitesOf(brand).length) return hits;
+  return hits.map((h) => (h && h.host && OS.isOfficial(h.host, brand) ? Object.assign({}, h, { official: true }) : h));
 }
 /**
  * A product code as shops write it, cleaned: the first word of «8020860 Katadyn BeFree…»; never an EAN, a long
@@ -547,7 +553,9 @@ function originOf(c) {
  * and its page found on the internet are ONE witness. Key: the site of its address without the ending (allaboutarmy.gr →
  * allaboutarmy), or its shop name; our own site / the supplier / a rule / a person count by themselves.
  */
-const STRONG_KIND = new Set(['twin', 'supplier', 'rule', 'manual', 'mirror']);
+const STRONG_KIND0 = new Set(['twin', 'supplier', 'rule', 'manual', 'mirror']);
+// (10/12, owner's card) the brand's official site (registry) is as sure as the supplier — unless Ρυθμίσεις say «shop»
+const STRONG_KIND = { has: (k) => STRONG_KIND0.has(k) || (k === 'official' && require('./officialsite').trust() === 'sure') };
 function srcKey(x) {
   if (!x) return '';
   if (STRONG_KIND.has(x.kind)) return x.kind + ':' + String(x.label || '');
@@ -1076,7 +1084,7 @@ function proposalsFor0(site, p, C) {
           // name says our colour): an older result without that knowledge gives none (it is researched again)
           if (!hh.imgHow || hh.imgHow === 'none' || hh.match === 'code') continue;
           if (trustOf(hh.url || 'https://' + hh.host) === 'unreliable') continue;
-          const w = { shop: hh.host, url: hh.url, name: hh.name, web: true, exact: hh.how === 'code' || hh.how === 'ean', proof: hh.how === 'ean' ? 'ίδιο EAN, internet' : hh.how === 'code' ? 'ίδιος κωδικός, internet' : 'ίδιο προϊόν, internet' };
+          const w = { shop: hh.host, url: hh.url, name: hh.name, web: true, official: !!hh.official, exact: hh.how === 'code' || hh.how === 'ean', proof: (hh.how === 'ean' ? 'ίδιο EAN' : hh.how === 'code' ? 'ίδιος κωδικός' : 'ίδιο προϊόν') + (hh.official ? ', επίσημο site της μάρκας' : ', internet') };
           const safe = safeWitness(p, w);
           if (!safe) continue;
           for (const u0 of (hh.images || []).slice(0, 4)) {
@@ -1098,17 +1106,18 @@ function proposalsFor0(site, p, C) {
         // «limited» for photos is never enough alone. Else no photo at all (better none than a wrong one)
         if (best && best.shops.length < 2) {
           const w0 = best.shops[0];
-          const strong = !best.weak && !!w0.exact && (best.tied || !w0.web) && trustOf(w0.url) !== 'limited';
+          const strong = !best.weak && !!w0.exact && (best.tied || !w0.web || w0.official) && trustOf(w0.url) !== 'limited';
           if (!strong) best = null;
         }
         if (best) {
           // the best photo, and the other views of the same product (as surely sourced as the best one)
           cand = [best.u].concat([...byKey.values()].filter((e) => e !== best && e.shops.length >= Math.min(2, best.shops.length) && !(e.weak && !best.weak)).sort((a1, b1) => b1.shops.length - a1.shops.length).map((e) => e.u)).slice(0, 5);
           const w0 = best.shops[0];
-          imgSource = { kind: w0.web ? 'web' : 'competitor', label: `Φωτογραφία του ίδιου προϊόντος στο ${w0.shop} (${w0.proof})`, url: w0.url };
-          imgLevel = best.shops.length >= 2 && !best.weak ? 'high' : 'medium';
-          for (const w of best.shops.slice(1)) imgAlso.push({ kind: w.web ? 'web' : 'competitor', label: `ίδια φωτογραφία στο ${w.shop}`, url: w.url });
-          imgWhy = (best.shops.length >= 2 ? ` Η ίδια φωτογραφία (ίδιο αρχείο) σε ${best.shops.length} καταστήματα: είναι του κατασκευαστή.` : ' Είναι φωτογραφία άλλου καταστήματος: δες ότι είναι του κατασκευαστή (χωρίς λογότυπο καταστήματος) πριν την έγκριση.') + ((p.images || []).length ? ' Προστίθεται δίπλα στην υπάρχουσα: δες ότι δεν είναι η ίδια λήψη.' : '');
+          const offSure = best.shops.some((w) => w.official && w.exact) && !best.weak && STRONG_KIND.has('official');
+          imgSource = { kind: w0.official ? 'official' : w0.web ? 'web' : 'competitor', label: `Φωτογραφία του ίδιου προϊόντος στο ${w0.shop} (${w0.proof})`, url: w0.url };
+          imgLevel = (best.shops.length >= 2 && !best.weak) || offSure ? 'high' : 'medium';
+          for (const w of best.shops.slice(1)) imgAlso.push({ kind: w.official ? 'official' : w.web ? 'web' : 'competitor', label: `ίδια φωτογραφία στο ${w.shop}`, url: w.url });
+          imgWhy = (offSure ? ` Φωτογραφία από το επίσημο site της μάρκας (${best.shops.find((w) => w.official).shop}).` : best.shops.length >= 2 ? ` Η ίδια φωτογραφία (ίδιο αρχείο) σε ${best.shops.length} καταστήματα: είναι του κατασκευαστή.` : ' Είναι φωτογραφία άλλου καταστήματος: δες ότι είναι του κατασκευαστή (χωρίς λογότυπο καταστήματος) πριν την έγκριση.') + ((p.images || []).length ? ' Προστίθεται δίπλα στην υπάρχουσα: δες ότι δεν είναι η ίδια λήψη.' : '');
         }
       }
       // every candidate looked at on its own (lib/photocheck.js): another colour / edition, an accessory, the box, a size
@@ -1144,7 +1153,7 @@ function proposalsFor0(site, p, C) {
       const vote = (raw, src, weight) => { const b = brandName(raw, C.brands); if (!b) return; const e = votes.get(b.key) || { name: b.name, known: b.known, n: 0, srcs: [] }; e.n += weight; e.srcs.push(src); votes.set(b.key, e); };
       if (found && found.data && found.data.brand) vote(found.data.brand, found.src, found.src.level === 'high' ? 2 : 1);
       for (const w of wit) if (w.brand && !w.byWords) vote(w.brand, { kind: 'competitor', label: `${w.shop} (${w.proof})`, url: w.url }, 1);
-      for (const hh of webHits(C, site, p)) if (hh.brand && hh.how === 'code') vote(hh.brand, { kind: 'web', label: `${hh.host} (ίδιος κωδικός, internet)`, url: hh.url }, 1);
+      for (const hh of webHits(C, site, p)) if (hh.brand && (hh.how === 'code' || (hh.official && hh.how === 'ean'))) vote(hh.brand, hh.official ? { kind: 'official', label: `${hh.host} (επίσημο site της μάρκας)`, url: hh.url } : { kind: 'web', label: `${hh.host} (ίδιος κωδικός, internet)`, url: hh.url }, hh.official && STRONG_KIND.has('official') ? 2 : 1);
       const ranked = [...votes.values()].sort((a1, b1) => b1.n - a1.n);
       const top = ranked[0];
       // two sources that disagree (and neither is clearly ahead): nothing is proposed — a wrong brand is worse than none
@@ -1152,7 +1161,7 @@ function proposalsFor0(site, p, C) {
         // a shop with WooCommerce «Brands»: the importer takes a «Brands» column (WooCommerce documentation, checked 24/11
         // — it used to have none); a shop with a «Κατασκευαστής» attribute: only where it does not touch other attributes
         const exportable = !attrBrands || (p.type === 'simple' && !(p.attrs || []).length);
-        const sure = top.n >= 2 && (top.known || top.srcs.some((x) => x.kind === 'supplier'));
+        const sure = top.n >= 2 && (top.known || top.srcs.some((x) => x.kind === 'supplier' || STRONG_KIND.has(x.kind)));
         add(Object.assign({}, base, { field: 'brand', from: '', to: top.name, why: 'Χωρίς μάρκα: η μάρκα μπαίνει στα φίλτρα, στο Google και συνδέει το προϊόν με τον αντιπρόσωπο.' + (top.srcs.length > 1 ? ` Συμφωνούν ${top.srcs.length} πηγές.` : '') + (top.known ? '' : ' (Νέα μάρκα για το κατάστημα: έλεγξε τη γραφή.)') + (exportable ? (attrBrands ? '' : ' (Μπαίνει στο αρχείο στη στήλη «Brands» του WooCommerce.)') : ' (Δεν μπαίνει στο αρχείο: το προϊόν έχει ήδη ιδιότητες/μεγέθη — βάλ’ τη από τη μαζική επεξεργασία.)'), source: top.srcs[0], sources: top.srcs.slice(1), level: sure ? 'high' : 'medium', exportable }));
       }
     }
@@ -1174,7 +1183,8 @@ function proposalsFor0(site, p, C) {
       for (const w of wit) { if (!w.code || !safeWitness(p, w)) continue; addCode(w.code, { kind: 'competitor', label: `${w.shop} (${w.proof})`, url: w.url }, w.byWords || !w.exact); }
       // …and the shops of the internet that show the same product (searched for the products without a code)
       // (the maker's code of their page when it gives one; a shop's own code alone is weaker: it may be theirs only)
-      for (const h of webHits(C, site, p)) { const raw = h.mpn || h.code; if (!raw || !sameColours(p.name, h.name) || h.match === 'code') continue; addCode(raw, { kind: 'web', label: `${h.host} (ίδιο προϊόν στο internet${h.mpn ? ', κωδικός κατασκευαστή' : ''})`, url: h.url }, true); }
+      // (10/12) the brand's OFFICIAL site: its code of the SAME product (by EAN / code, our colour) is the maker's own
+      for (const h of webHits(C, site, p)) { const raw = h.mpn || h.code; if (!raw || !sameColours(p.name, h.name) || h.match === 'code') continue; const off = h.official && ['ean', 'code'].includes(h.how); addCode(raw, off ? { kind: 'official', label: `${h.host} (επίσημο site της μάρκας, κωδικός κατασκευαστή)`, url: h.url } : { kind: 'web', label: `${h.host} (ίδιο προϊόν στο internet${h.mpn ? ', κωδικός κατασκευαστή' : ''})`, url: h.url }, !(off && STRONG_KIND.has('official'))); }
       const ranked = [...cv.values()].sort((a1, b1) => b1.srcs.length - a1.srcs.length);
       const top = ranked[0];
       // two different codes with the same support: nothing (a wrong code is worse than none)
@@ -1190,9 +1200,9 @@ function proposalsFor0(site, p, C) {
         const inTitle = U.collapse(p.name).split(' ').filter((w) => /\d/.test(w) && /[A-Z]/i.test(w) && mk.codeBase(w) && U.normSku(w) !== U.normSku(p.sku)).slice(0, 2);
         add(Object.assign({}, base, { field: 'sku', from: p.sku, to: 'ο πραγματικός κωδικός (χειροκίνητα)', exportable: false, why: `Ο κωδικός «${p.sku}» είναι ο κωδικός άλλου προϊόντος (${copy.sku} — ${copy.name}) με «-${String(p.sku).split('-').pop()}»: το προϊόν αντιγράφηκε από εκείνο και κράτησε τον κωδικό του. Δεν μπαίνει ούτε στα μεγέθη/χρώματα.` + (inTitle.length ? ` Ο τίτλος γράφει «${inTitle.join(' ')}»: αν είναι ο κωδικός του κατασκευαστή, γράψ' τον στο προϊόν (και βγάλ' τον από τον τίτλο).` : '') + (srcTxt || ' Δεν βρέθηκε ακόμα πηγή (αντιπρόσωπος ή ≥2 καταστήματα) για τον σωστό.'), source: { kind: 'site', label: 'Από τα δεδομένα του site (αντιγραμμένος κωδικός)' }, level: 'medium' }));
       };
-      if (top && junk && top.srcs.filter((x) => x.kind !== 'twin').length < 2 && !top.srcs.some((x) => x.kind === 'twin' || x.kind === 'supplier')) { if (copy) warnCopy(top); /* else: an uncertain finding, shown in the product's quality report */ }
+      if (top && junk && top.srcs.filter((x) => x.kind !== 'twin').length < 2 && !top.srcs.some((x) => x.kind === 'twin' || x.kind === 'supplier' || (x.kind === 'official' && STRONG_KIND.has('official')))) { if (copy) warnCopy(top); /* else: an uncertain finding, shown in the product's quality report */ }
       else if (top && !(ranked[1] && ranked[1].srcs.length >= top.srcs.length) && !C.skus[site].has(U.normSku(top.code))) {
-        const fromUs = top.srcs.some((x) => x.kind === 'twin' || x.kind === 'supplier');
+        const fromUs = top.srcs.some((x) => x.kind === 'twin' || x.kind === 'supplier' || (x.kind === 'official' && STRONG_KIND.has('official')));
         // sure: our own other site, a sure supplier source, or two shops that give the same code on their own
         let sure = top.srcs.some((x) => x.kind === 'twin') || (fromUs && !top.weak) || top.srcs.length >= 2;
         // the title names another code of the same shape (… MK II 7664 / code 7265): one of the two is wrong
@@ -1200,6 +1210,8 @@ function proposalsFor0(site, p, C) {
         const cb = mk.codeBase(top.code);
         const clash = cb && U.collapse(p.name).split(' ').map((x) => mk.codeBase(x)).find((x) => x && x.shape === cb.shape && x.base !== cb.base && !(x.run && cb.run && x.run === cb.run));
         if (clash) sure = false;
+        // (10/12) the brand's official site gives another code: never «sure» against it
+        if (ranked.slice(1).some((e) => e.srcs.some((x) => x.kind === 'official'))) sure = false;
         const ev = p.type === 'variable' ? variationCodes(C, site, p, top.code) : [];
         const vars = p.type === 'variable' ? ev.concat(unifyCodes(C, site, p, top.code, ev)) : [];
         added = true;
@@ -1226,10 +1238,10 @@ function proposalsFor0(site, p, C) {
       for (const w of wit) { const safe = !w.byWords && safeWitness(p, w); if (!safe) continue; const g = validGtin(w.ean); if (!g) continue; if (!gv.has(g)) gv.set(g, []); if (!gv.get(g).some((x) => x.label.startsWith(w.shop))) { gv.get(g).push({ kind: 'competitor', label: `${w.shop} (${w.proof})`, url: w.url }); if (safe === 'maybe') weak = true; } }
       // (1/12 audit) from the internet only a page of the SAME variant gives an EAN: never «same code, titles differ», never a
       // price comparison / marketplace, and a page matched by words only (our title naming no colour) is a weak witness
-      for (const h of webHits(C, site, p)) { const g = validGtin(h.ean); if (!g || h.match === 'code' || h.cls === 'compare' || h.cls === 'marketplace' || !sameColours(p.name, h.name)) continue; if (!['ean', 'code'].includes(h.how) && !require('./market').coloursOf(p.name).size && require('./market').coloursOf(h.name).size) weak = true; /* (the shop names a colour, ours none: maybe another variant's EAN — rule 6) */ if (!gv.has(g)) gv.set(g, []); if (!gv.get(g).some((x) => x.label.startsWith(h.host))) gv.get(g).push({ kind: 'web', label: `${h.host} (ίδιο προϊόν στο internet)`, url: h.url }); }
+      for (const h of webHits(C, site, p)) { const g = validGtin(h.ean); if (!g || h.match === 'code' || h.cls === 'compare' || h.cls === 'marketplace' || !sameColours(p.name, h.name)) continue; if (!['ean', 'code'].includes(h.how) && !require('./market').coloursOf(p.name).size && require('./market').coloursOf(h.name).size) weak = true; /* (the shop names a colour, ours none: maybe another variant's EAN — rule 6) */ if (!gv.has(g)) gv.set(g, []); if (!gv.get(g).some((x) => x.label.startsWith(h.host))) gv.get(g).push(h.official && ['ean', 'code'].includes(h.how) ? { kind: 'official', label: `${h.host} (επίσημο site της μάρκας)`, url: h.url } : { kind: 'web', label: `${h.host} (ίδιο προϊόν στο internet)`, url: h.url }); }
       if (gv.size === 1) {
         const [g, srcs] = [...gv][0];
-        const sure = srcs.some((x) => x.kind === 'supplier') || (srcs.length >= 2 && !weak);
+        const sure = srcs.some((x) => x.kind === 'supplier') || (srcs.some((x) => x.kind === 'official' && STRONG_KIND.has('official')) && !weak) || (srcs.length >= 2 && !weak);
         add(Object.assign({}, base, { field: 'gtin', proof: eanProof(srcs, weak), gs1: gs1Of(g), from: '', to: g, why: 'Το EAN βοηθά το Google Shopping να δείξει το προϊόν (σωστό ψηφίο ελέγχου).' + (srcs.length > 1 ? ` Το ίδιο EAN σε ${srcs.length} πηγές.` : sure ? '' : ' Μία μόνο πηγή: κατάστημα με το ίδιο προϊόν.') + (weak ? ' Ο τίτλος μας δεν λέει χρώμα: αν το προϊόν έχει πολλά χρώματα, κάθε χρώμα έχει δικό του EAN — έλεγξέ το.' : ''), source: srcs[0], sources: srcs.slice(1), level: sure ? 'high' : 'medium' }));
       }
     }
