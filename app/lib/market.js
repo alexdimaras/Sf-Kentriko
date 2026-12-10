@@ -1130,6 +1130,8 @@ function variantEval(c) {
   return null;
 }
 function doubtOf(url) { try { return require('./accuracy').doubtShops().get(U.hostOf(url)) || ''; } catch (_) { return ''; } }
+function officialOf(host) { try { return require('./officialsite').officialBrandOf(host); } catch (_) { return ''; } }
+function ownSites() { try { const s = settings.all(); return new Set(['sf', 'st'].map((x) => U.siteOf(U.hostOf((s.sites && s.sites[x] && s.sites[x].url) || ''))).filter(Boolean)); } catch (_) { return new Set(); } }
 const MANUAL_DAYS = 14; // a competitor's price written by hand counts this long, unless «no end» was chosen
 function stats(list, ctx) {
   ctx = ctx || {};
@@ -1139,6 +1141,14 @@ function stats(list, ctx) {
   for (const c of list) {
     c.used = false; c.note = ''; c.flag = '';
     if (c.ignored) { c.flag = 'ignored'; continue; }
+    // (10/12) the brand's OFFICIAL site sells at its list price (often abroad, another VAT): shown, never a market price
+    // (D-10e) — whatever brand field our product has; and our own two sites are never «the market»
+    if (!c.manual && c.url) {
+      const host = U.hostOf(c.url);
+      const ob = officialOf(host);
+      if (ob) { c.flag = 'official'; c.note = `επίσημο site της ${ob}: τιμή καταλόγου, δεν μετράει ποτέ στην τιμή αγοράς`; continue; }
+      if (ownSites().has(U.siteOf(host))) { c.flag = 'own'; c.note = 'δικό μας site: δεν είναι ανταγωνιστής'; continue; }
+    }
     // another colour / size of the same model: its price is that variant's (counted only after a person's yes)
     if (c.web && c.pendingShop && !c.confirmed) { c.flag = 'newshop'; c.note = 'νέο κατάστημα του internet: μετράει όταν εγκρίνεις το κατάστημα'; continue; }
     if (c.match === 'family') { c.flag = 'family'; c.vEval = variantEval(c); c.note = c.vEval ? `άλλο χρώμα του ίδιου μοντέλου — ${c.vEval.why}` : (c.note || 'άλλη παραλλαγή του ίδιου μοντέλου: η τιμή της δεν μετράει'); continue; }
@@ -1185,6 +1195,22 @@ function stats(list, ctx) {
       c.used = true; c.flag = 'variant'; c.note = `άλλο χρώμα του ίδιου μοντέλου, μετράει ως ένδειξη (${c.vEval.why})`;
     }
   }
+  // (10/12) ONE shop is ONE witness (D-30y, B124): a shop read from its catalog and found again on the internet under
+  // another address (allaboutarmy.gr / allaboutarmy.com), or added twice, counts once — in the median, the cheapest,
+  // the «N shops are cheaper» and the rank. Kept: our own colour over another colour, its catalog over a web page,
+  // the newest reading, then the lower price. A web page of a shop that IS a competitor needs no approval as «new».
+  const keyed = new Map();
+  for (const c of list) if (c.used || c.flag === 'newshop') { const k = shopKey(c); if (!keyed.has(k)) keyed.set(k, []); keyed.get(k).push(c); }
+  const rankOf = (c) => [c.flag === 'used' ? 0 : c.flag === 'variant' ? 1 : 2, c.web ? 1 : 0, -(new Date(c.seenAt || c.at || 0).getTime() || 0), c.price];
+  const better = (a, b) => { const x = rankOf(a), y = rankOf(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i]; return false; };
+  for (const group of keyed.values()) {
+    if (group.length < 2) continue;
+    const counted = group.filter((c) => c.used);
+    if (!counted.length) continue; // only new shops of the internet: each waits for its yes
+    let keep = counted[0];
+    for (const c of counted) if (better(c, keep)) keep = c;
+    for (const c of group) if (c !== keep) { c.used = false; c.flag = 'dup'; c.note = `ίδιο κατάστημα με το ${keep.shop}${keep.web ? '' : ' (κατάλογος)'}: μετράει μία φορά`; }
+  }
   const suspect = (c, why) => { c.used = false; c.flag = 'suspect'; c.note = why; };
   // against what we know: our cost and the supplier's retail price
   for (const c of list) {
@@ -1222,6 +1248,8 @@ function stats(list, ctx) {
     family: list.filter((c) => c.flag === 'family').length,
     variants: list.filter((c) => c.flag === 'variant').length,
     newShops: list.filter((c) => c.flag === 'newshop').length,
+    official: list.filter((c) => c.flag === 'official').length,
+    dups: list.filter((c) => c.flag === 'dup').length,
     outOfStock: list.filter((c) => c.flag === 'out').length,
     unknownStock: list.filter((c) => c.flag === 'unknown').length,
     suspect: list.filter((c) => c.flag === 'suspect').length,
@@ -1251,6 +1279,20 @@ function suggest(st, floor) {
   let raised = false;
   if (floor && price < floor) { price = floor; raised = true; }
   return { price, floor: floor || 0, raised };
+}
+
+/** (10/12) How the suggested price came out, in words: «μέση 114,00 € − 3% = 110,58 € → 110,90 € (κατάληξη)». */
+function howOf(st, sug, floor, loss) {
+  if (!sug) return '';
+  if (loss) return `κατώτατο όριο: κόστος + περιθώριο + ΦΠΑ = ${money(floor)}`;
+  const s = settings.all();
+  const pct = Math.max(0, Number(s.percent) || 0);
+  const ref = { min: ['φθηνότερο', st.min, 0], min_minus: ['φθηνότερο', st.min, pct], median: ['μέση', st.median, 0] }[s.strategy] || ['μέση', st.median, pct];
+  const t = U.r2(ref[1] * (1 - ref[2] / 100));
+  let out = `${ref[0]} ${money(ref[1])}` + (ref[2] ? ` − ${ref[2]}% = ${money(t)}` : '');
+  if (floor && sug <= floor + 0.0001 && t < floor) return out + ` → κατώτατο όριο κόστους ${money(floor)}`;
+  if (Math.abs(sug - t) >= 0.01) out += ` → ${money(sug)} (κατάληξη τιμής)`;
+  return out;
 }
 
 const ACTIONS = { lower: 'Μείωσε', raise: 'Μπορείς να ανεβάσεις', hold: 'Σωστή τιμή', watch: 'Μόνο ενημέρωση', nodata: 'Χωρίς στοιχεία' };
@@ -1289,10 +1331,15 @@ function decision(ours, st, list, floor, costVat) {
     else if (st.unknownStock) reason = `Βρέθηκε σε ${st.unknownStock} ${st.unknownStock === 1 ? 'κατάστημα' : 'καταστήματα'} χωρίς επιβεβαιωμένη διαθεσιμότητα: δεν μετράει για αλλαγή τιμής.`;
     else if (sus.length) reason = 'Οι μόνες τιμές που βρέθηκαν είναι ύποπτες.' + susText;
     else if (st.newShops) reason = `Βρέθηκε σε ${st.newShops} ${st.newShops === 1 ? 'νέο κατάστημα' : 'νέα καταστήματα'} του internet: μετράει μόλις εγκρίνεις το κατάστημα.`;
-    else if (st.family) reason = `Βρέθηκε το ίδιο μοντέλο σε άλλο χρώμα/παραλλαγή (${st.family}): η τιμή του μετράει ως ένδειξη μόνο με αξιολόγηση (★★ ίδια τιμή σε όλα τα χρώματα στο κατάστημα, ή ★ «Άλλο χρώμα / μέγεθος» από σένα) και με διαθεσιμότητα.`;
+    else if (st.family) reason = (s.variantPrices || 'full') === 'full'
+      ? `Βρέθηκε μόνο άλλη παραλλαγή του ίδιου μοντέλου (${st.family}) με πολύ διαφορετική τιμή ή που δεν μετράει: δεν φτάνει για απόφαση.`
+      : `Βρέθηκε το ίδιο μοντέλο σε άλλο χρώμα/παραλλαγή (${st.family}): η τιμή του μετράει ως ένδειξη μόνο με αξιολόγηση (★★ ίδια τιμή σε όλα τα χρώματα στο κατάστημα, ή ★ «Άλλο χρώμα / μέγεθος» από σένα) και με διαθεσιμότητα.`;
     else if (st.similar) reason = 'Υπάρχουν μόνο παρόμοια προϊόντα: επιβεβαίωσε αν είναι ίδια.';
+    else if (st.official) reason = 'Βρέθηκε μόνο στο επίσημο site της μάρκας: η τιμή καταλόγου του δεν μετράει ποτέ ως τιμή αγοράς.';
     return Object.assign({ action: 'nodata', reason }, none);
   }
+  // the market said by one shop is a hint only (decision 23/11): said, so that «Σωστή τιμή» is never read as proof
+  const thin = st.shops < minShops ? ` Βάση: μόνο ${st.shops === 1 ? '1 κατάστημα' : st.shops + ' καταστήματα'} — ένδειξη, όχι απόδειξη.` : '';
   const cheaper = used.filter((c) => c.price < ours * 0.98);
   const dearer = used.filter((c) => c.price > ours * 1.02);
   const band = `μέση αγοράς ${money(st.median)}, από ${money(st.min)} έως ${money(st.max)}`;
@@ -1303,16 +1350,16 @@ function decision(ours, st, list, floor, costVat) {
       return Object.assign({ action: 'watch', reason: `${who} Για αλλαγή τιμής χρειάζονται τουλάχιστον ${minShops}: ίσως έχει παλιό απόθεμα, προσφορά ή λάθος.${susText}` }, none);
     }
     const sug = suggest(st, floor);
-    if (!(sug.price < ours * 0.99)) return Object.assign({ action: 'hold', reason: `${nShops(cheaper)} καταστήματα είναι φθηνότερα (${band}), αλλά είσαι ήδη στο κατώτατο όριο κόστους.${susText}` }, none);
+    if (!(sug.price < ours * 0.99)) return Object.assign({ action: 'hold', reason: sug.raised ? `${nShops(cheaper)} καταστήματα είναι φθηνότερα (${band}), αλλά είσαι ήδη στο κατώτατο όριο κόστους.${susText}` : `${nShops(cheaper)} καταστήματα είναι φθηνότερα (${band}), αλλά η τιμή-στόχος (${money(sug.price)}) διαφέρει λιγότερο από 1%: δεν αξίζει αλλαγή.${susText}` }, none);
     return { action: 'lower', suggested: sug.price, raised: sug.raised, reason: `${nShops(cheaper)} καταστήματα είναι φθηνότερα από εσένα (${band}).${sug.raised ? ' Η πρόταση σταματάει στο κατώτατο όριο κόστους.' : ''}${susText}` };
   }
   if (ours < st.median * 0.85) {
-    if (nShops(dearer) < minShops) return Object.assign({ action: 'watch', reason: `Είσαι πολύ φθηνότερος από ${dearer.length > 1 ? dearer.length + ' καταστήματα' : 'το ' + (dearer[0] || used[0]).shop + ' (' + money((dearer[0] || used[0]).price) + ')'}, αλλά για αύξηση χρειάζονται τουλάχιστον ${minShops}.${susText}` }, none);
+    if (nShops(dearer) < minShops) return Object.assign({ action: 'watch', reason: `Είσαι πολύ φθηνότερος από ${nShops(dearer) > 1 ? nShops(dearer) + ' καταστήματα' : 'το ' + (dearer[0] || used[0]).shop + ' (' + money((dearer[0] || used[0]).price) + ')'}, αλλά για αύξηση χρειάζονται τουλάχιστον ${minShops}.${susText}` }, none);
     const sug = suggest(st, floor);
-    if (!(sug.price > ours * 1.01)) return Object.assign({ action: 'hold', reason: `Η τιμή σου είναι μέσα στην αγορά (${band}).` }, none);
+    if (!(sug.price > ours * 1.01)) return Object.assign({ action: 'hold', reason: `Η τιμή σου είναι μέσα στην αγορά (${band}).${susText}` }, none);
     return { action: 'raise', suggested: sug.price, raised: sug.raised, reason: `${nShops(dearer)} καταστήματα το πουλάνε ακριβότερα (${band}): χάνεις κέρδος χωρίς λόγο.${susText}` };
   }
-  return Object.assign({ action: 'hold', reason: `Η τιμή σου είναι μέσα στην αγορά (${band}).${susText}` }, none);
+  return Object.assign({ action: 'hold', reason: `Η τιμή σου είναι μέσα στην αγορά (${band}).${thin}${susText}` }, none);
 }
 
 /** Old name, kept for callers that only need the label of the result. */
@@ -1327,11 +1374,14 @@ function compute(site, p, entry) {
   // a big drop (over 20%) with fewer than 3 shops is shown as "check before changing" and needs a yes on export
   const bigDrop = !!(d.suggested && p.price && d.suggested < p.price * 0.8);
   const used = entry.competitors.filter((c) => c.used);
+  // (10/12) the rank among SHOPS (each counted once, as in the median), not among pages
+  const cheaperShops = nShops(used.filter((c) => c.price < p.price - 0.009));
   return Object.assign(entry, {
     stats: st, suggested: d.suggested, floor: ci.floor, raised: d.raised, cost: ci.cost, rrp: ci.rrp, ourPrice: p.price,
-    action: d.action, verdict: d.action, reason: d.reason, loss: !!d.loss, bigDrop, careful: bigDrop && st.count < 3,
+    action: d.action, verdict: d.action, reason: d.reason, loss: !!d.loss, bigDrop, careful: bigDrop && (st.shops || st.count) < 3,
+    how: howOf(st, d.suggested, ci.floor, d.loss),
     // where we stand: 1 = the cheapest, among the shops that count and us
-    rank: st.count ? used.filter((c) => c.price < p.price - 0.009).length + 1 : 0, of: st.count ? st.count + 1 : 0,
+    rank: st.count ? cheaperShops + 1 : 0, of: st.count ? (st.shops || st.count) + 1 : 0,
     vsMedian: st.median && p.price ? U.r2((p.price - st.median) / st.median) : null,
   });
 }
@@ -1761,7 +1811,7 @@ function addManual(site, id, input) {
 }
 
 /** Recalculate suggestions after settings or our prices change. */
-const LOGIC_VERSION = 7; // 7: the same model in another colour counts for the price (unless far from it; unknown stock is no reason) // 6: a competitor's price written by hand counts 14 days (or with no end) // 5: a new shop of the internet counts after a yes for it // // bump when the rules of stats()/suggest()/decision() change // 4: unknown stock never counts
+const LOGIC_VERSION = 8; // 8: (10/12) one shop counts once (two addresses, catalog + internet), a brand's official site / our own sites never count, rank in shops // 7: the same model in another colour counts for the price (unless far from it; unknown stock is no reason) // 6: a competitor's price written by hand counts 14 days (or with no end) // 5: a new shop of the internet counts after a yes for it // // bump when the rules of stats()/suggest()/decision() change // 4: unknown stock never counts
 /** A price written by hand whose time has come (it still counts in the saved results) → those results are worked out again. */
 function manualExpired() {
   const now = Date.now();
@@ -1818,10 +1868,14 @@ function overview(site, q) {
     // never found at any shop: shown too («Χωρίς στοιχεία»), with where the search on the internet stands
     if (!e) e = { at: null, stats: { count: 0 }, competitors: [], action: 'nodata', reason: 'Δεν βρέθηκε ακόμα σε κανένα κατάστημα (ούτε στους ανταγωνιστές, ούτε στο internet).' };
     const st = e.stats || { count: 0 };
+    // (10/12) a product of the ads site that is also on SpecialForces shows SpecialForces' research: its decision and
+    // new price were worked out for SpecialForces' price, so that is «our price» on the row (this site's own, when it
+    // differs, is said beside it) — before, the row put this site's price next to the other's decision
+    const ours = master && e.ourPrice > 0 ? e.ourPrice : p.price;
     rows.push({
-      id: p.id, name: p.name, brand: p.brand, sku: p.sku, img: p.thumb || p.images[0] || '', url: p.url, ourPrice: p.price, at: e.at, stats: st, suggested: e.suggested,
+      id: p.id, name: p.name, brand: p.brand, sku: p.sku, img: p.thumb || p.images[0] || '', url: p.url, ourPrice: ours, sitePrice: master && Math.abs((p.price || 0) - ours) >= 0.01 ? p.price : 0, at: e.at, stats: st, suggested: e.suggested, how: e.how || '',
       floor: e.floor, raised: e.raised, cost: e.cost || 0, rrp: e.rrp || 0, verdict: verdict(e), action: verdict(e), reason: e.reason || '', rank: e.rank || 0, of: e.of || 0, vsMedian: e.vsMedian == null ? null : e.vsMedian,
-      competitors: e.competitors, diff: e.suggested && p.price ? U.r2(e.suggested - p.price) : 0, type: p.type, master,
+      competitors: e.competitors, diff: e.suggested && ours ? U.r2(e.suggested - ours) : 0, type: p.type, master,
       prevStats: e.prevStats || null, bigDrop: !!e.bigDrop, careful: !!e.careful, stage: flow.stageOf(site, p.id),
       key: (master ? 'sf:' + L.stToSf.get(p.id) : site + ':' + p.id),
     });
@@ -1836,6 +1890,13 @@ function overview(site, q) {
   }
   const counts = { lower: 0, raise: 0, hold: 0, watch: 0, nodata: 0, similar: 0, suspect: 0, all: rows.length, products: cat.products.filter((p) => p.type !== 'variation').length, notReady: rows.filter((r) => r.stage && r.stage < 4).length };
   for (const r of rows) { counts[r.action] = (counts[r.action] || 0) + 1; if (r.stats.similar) counts.similar++; if (r.stats.suspect) counts.suspect++; }
+  // (10/12) what the suggestions mean in money, per piece sold (the products that can change here, not SpecialForces')
+  const sum = (a) => { const xs = rows.filter((r) => r.action === a && r.suggested && !r.master && r.ourPrice); return { n: xs.length, eur: U.r2(xs.reduce((t, r) => t + r.diff, 0)), pct: xs.length ? U.r2(xs.reduce((t, r) => t + r.diff / r.ourPrice, 0) / xs.length) : 0 }; };
+  counts.money = { lower: sum('lower'), raise: sum('raise') };
+  // how sure the market is: products whose price stands on ≥ minShops shops (each counted once)
+  const need = Math.max(2, Math.round(Number(settings.all().minShops) || 2));
+  counts.solid = rows.filter((r) => (r.stats.shops || 0) >= need).length;
+  counts.thin = rows.filter((r) => r.stats.count && (r.stats.shops || 0) < need).length;
   counts.searching = rows.filter((r) => r.action === 'nodata' && r.web.state !== 'notfound').length;
   counts.notfound = rows.filter((r) => r.action === 'nodata' && r.web.state === 'notfound').length;
   const order = { lower: 0, raise: 1, watch: 2, hold: 3, nodata: 4 };

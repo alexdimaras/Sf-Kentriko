@@ -165,6 +165,21 @@ function officialSites(name) {
   for (const s of [...out]) if ([...keys].some((k) => ix.officialNo.has(k + '|' + s)) || ix.officialNo.has(canonK + '|' + s)) out.delete(s);
   return [...out];
 }
+/**
+ * (10/12 market) Every official site of every brand of the registry → site → brand name. A brand's own site sells at its
+ * list price: never a market price, whatever brand the product has (an empty brand field, another spelling).
+ */
+const offMapMemo = new WeakMap();
+function officialSiteMap() {
+  const ix = index();
+  let m = offMapMemo.get(ix);
+  if (m) return m;
+  m = new Map();
+  for (const e of ix.entries.values()) for (const site of officialSites(e.canon)) if (!m.has(site)) m.set(site, e.canon);
+  for (const [bk, set] of ix.official) for (const site of set) if (!m.has(site) && officialSites(bk).includes(site)) m.set(site, bk);
+  offMapMemo.set(ix, m);
+  return m;
+}
 /** The (brandKey|site) a person said are NOT the brand's official site (not proposed again). */
 function officialRejected() { return new Set(index().officialNo); }
 
@@ -743,4 +758,4 @@ function officialSections() {
   return out;
 }
 
-module.exports = { officialSections, officialSites, officialRejected, discoverView, inTitle, setSeed, HOUSE, resolve, coreKey, same, distinct, canon, alts, lookAlike, audit, decide, view, reset, sq, REL, SEED, KEY, wrongBrands, MATERIALS, discover, DISC };
+module.exports = { officialSections, officialSites, officialSiteMap, officialRejected, discoverView, inTitle, setSeed, HOUSE, resolve, coreKey, same, distinct, canon, alts, lookAlike, audit, decide, view, reset, sq, REL, SEED, KEY, wrongBrands, MATERIALS, discover, DISC };

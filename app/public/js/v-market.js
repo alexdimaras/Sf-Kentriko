@@ -9,7 +9,7 @@
     hold: ['Σωστή τιμή', 'Μέσα στην αγορά.'],
     nodata: ['Χωρίς στοιχεία', 'Δεν βρέθηκε το ίδιο προϊόν διαθέσιμο αλλού.'],
   };
-  const FLAG = { variant: ['άλλο χρώμα: μετράει στην τιμή', 'ok'], doubt: ['θέλει το «ναι» σου (κατάστημα με λάθη)', 'warn'], used: ['μετράει', 'ok'], suspect: ['ύποπτη τιμή', 'crit'], out: ['εξαντλημένο', ''], unknown: ['άγνωστη διαθεσιμότητα', ''], stale: ['παλιά τιμή', ''], high: ['πολύ ακριβό', ''], foreign: ['εξωτερικό', ''], similar: ['παρόμοιο;', 'warn'], family: ['άλλη παραλλαγή', 'warn'], newshop: ['νέο κατάστημα', 'warn'], ignored: ['δεν μετράει', ''] };
+  const FLAG = { variant: ['άλλο χρώμα: μετράει στην τιμή', 'ok'], doubt: ['θέλει το «ναι» σου (κατάστημα με λάθη)', 'warn'], used: ['μετράει', 'ok'], suspect: ['ύποπτη τιμή', 'crit'], out: ['εξαντλημένο', ''], unknown: ['άγνωστη διαθεσιμότητα', ''], stale: ['παλιά τιμή', ''], high: ['πολύ ακριβό', ''], foreign: ['εξωτερικό', ''], similar: ['παρόμοιο;', 'warn'], family: ['άλλη παραλλαγή', 'warn'], newshop: ['νέο κατάστημα', 'warn'], ignored: ['το απέρριψες', ''], official: ['επίσημο site μάρκας', ''], own: ['δικό μας site', ''], dup: ['ίδιο κατάστημα, ήδη μετρήθηκε', ''] };
   const flagOf = (c) => c.flag || (c.ignored ? 'ignored' : c.match === 'exact' ? (c.used === false ? 'out' : 'used') : c.match === 'family' ? 'family' : 'similar');
   const pct = (v) => (v > 0 ? '+' : '') + Math.round(v * 100) + '%';
   /**
@@ -46,7 +46,9 @@
   /** Price ladder: every shop as a dot on one line, our price as the marker. Hollow red = suspect, grey = out of stock. */
   function ladder(m, ours, opts) {
     opts = opts || {};
-    const offers = (m.competitors || []).filter((c) => !c.ignored && c.match === 'exact' && c.price > 0);
+    // (10/12) every offer that counts — our colour AND another colour of the same model that counts (D-2e) — and the
+    // same product that does not (hollow); never an official site, our own, a page counted already, a similar one
+    const offers = (m.competitors || []).filter((c) => !c.ignored && c.price > 0 && (c.used || (c.match === 'exact' && !['official', 'own', 'dup', 'newshop', 'doubt'].includes(flagOf(c)))));
     if (!offers.length) return h('span', { class: 'faint' }, '—');
     const vals = offers.map((c) => c.price).concat(ours ? [ours] : []);
     const lo = Math.min(...vals) * 0.96, hi = Math.max(...vals) * 1.04;
@@ -85,16 +87,66 @@
     return POST('/api/market/decide', { site: ctx.site, id: ctx.id, url, answer }).then(() => { toast(answer === 'yes' ? 'Μετράει πλέον στην τιμή (το θυμάμαι και για τις επόμενες έρευνες).' : answer === 'no' ? 'Δεν μετράει (το θυμάμαι).' : 'Επαναφορά.'); if (ctx.refresh) ctx.refresh(); }).catch(fail);
   }
 
+  // (10/12) how much the market price can be trusted: independent shops that count (each once)
+  const CONF = { high: ['υψηλή', 'ok', '3 ή περισσότερα ανεξάρτητα καταστήματα: σίγουρη εικόνα της αγοράς'], medium: ['μέτρια', 'warn', '2 ανεξάρτητα καταστήματα: αρκεί για αλλαγή τιμής, όχι για μεγάλη πτώση'], low: ['ένδειξη', '', 'Ένα κατάστημα: μόνο ένδειξη, ποτέ αλλαγή τιμής'] };
+  const basisText = (st) => `${fmt.pl(st.shops || st.count, 'καταστήματα')} · ${(CONF[st.confidence || 'low'] || CONF.low)[0]}`;
+  const FLAG_ORDER = { similar: 0, doubt: 1, newshop: 2, family: 3, suspect: 4, high: 5, unknown: 6, out: 7, stale: 8, dup: 9, official: 10, foreign: 11, own: 12, ignored: 13 };
+  // one shop under two addresses is one (the same rule as the server's shopKey: the name without its ending)
+  const shopName = (c) => { let x = ''; try { x = new URL(c.url).hostname.replace(/^www\./, ''); } catch (_) { x = c.shop || ''; } return x.split('.')[0].replace(/[^a-z0-9α-ω]/gi, '').toLowerCase() || String(c.shop || ''); };
+  const nShopsOf = (list) => new Set(list.map(shopName)).size;
+
+  function usRow(m, ours, ctx) {
+    return h('tr', { class: 'me' }, h('td', null, h('b', null, 'ΕΜΕΙΣ · ' + siteName(ctx && ctx.site ? ctx.site : 'sf'))),
+      h('td', { class: 'num' }, h('b', null, fmt.money(ours))), h('td', null, ''), h('td', null, m.cost ? h('span', { class: 'faint' }, 'κόστος ' + fmt.money(m.cost) + ' + ΦΠΑ') : ''),
+      h('td', null, m.floor ? h('span', { class: 'faint', title: 'Κόστος + ελάχιστο περιθώριο + ΦΠΑ' }, 'όριο ' + fmt.money(m.floor)) : ''), h('td', null, m.rrp ? h('span', { class: 'faint' }, 'λιανική αντιπρ. ' + fmt.money(m.rrp)) : ''));
+  }
+  function shopRow(c, ours, ctx) {
+    const f = flagOf(c);
+    const vs = ours ? (c.price - ours) / ours : 0;
+    const until = () => new Date(c.expires || (new Date(c.at || 0).getTime() + 14 * 864e5)).toLocaleDateString('el-GR');
+    return h('tr', { class: c.used ? '' : 'unused' },
+      h('td', null, h('div', { class: 'row tight', style: { flexWrap: 'nowrap', minWidth: 0 } }, c.img ? thumb(c.img, 'sm') : null,
+        h('div', { style: { minWidth: 0 } }, h('b', null, c.shop), c.web ? h('span', { class: 'pill', style: { marginLeft: '6px' }, title: 'Βρέθηκε από την έρευνα στο internet (όχι από τον κατάλογό τους)' }, 'internet') : null,
+          c.manual ? h('span', { class: 'pill' + (c.flag === 'stale' ? ' warn' : ''), style: { marginLeft: '6px' }, title: c.expires === null ? 'Χωρίς λήξη' : 'Μετράει έως ' + until() }, c.flag === 'stale' ? 'χειροκίνητα · έληξε' : c.expires === null ? 'χειροκίνητα · χωρίς λήξη' : 'χειροκίνητα · ως ' + until()) : null,
+          h('div', { class: 'faint ell', title: c.name }, c.name), c.why && (f === 'similar' || f === 'family') ? h('div', { class: 'hint', style: { margin: 0 } }, c.why) : null,
+          // (their product in several colours: which of them was counted — ours, by EAN or by colour)
+          c.variant ? h('div', { class: 'hint', style: { margin: 0 }, title: 'Η τιμή και η διαθεσιμότητα είναι αυτής της παραλλαγής τους' }, 'Παραλλαγή: ' + c.variant + (c.variantBy === 'ean' ? ' (ίδιο EAN)' : ' (ίδιο χρώμα)')) : null,
+          // (the history of this offer: only changes are kept — lowest / highest of 30 days, a «discount» never asked before)
+          c.hist && c.hist.points > 1 ? h('div', { class: 'hint', style: { margin: 0 }, title: 'Από τις αλλαγές που είδε το πρόγραμμα' }, `30 ημ.: ${fmt.money(c.hist.min30)} – ${fmt.money(c.hist.max30)}` + (c.hist.low30 ? ' · χαμηλότερη 30 ημερών' : '')) : null,
+          c.hist && c.hist.artificial ? h('div', { class: 'hint warn', style: { margin: 0 } }, 'Πιθανή τεχνητή έκπτωση: η «αρχική» τιμή δεν ζητήθηκε τις τελευταίες 30 μέρες') : null,
+          // why the program says it is the same product (code, EAN, brand, model words, photo)
+          c.confirmed ? h('div', { class: 'ev' }, 'ίδιο: το επιβεβαίωσες εσύ') : (c.ev && c.ev.length && f !== 'similar' ? h('div', { class: 'ev', title: 'Με τι αναγνωρίστηκε ως το ίδιο προϊόν' }, c.ev.join(' · ')) : null)))),
+      h('td', { class: 'num' }, h('b', null, fmt.money(c.price)), c.prevPrice ? h('div', { class: 'hint', style: { margin: 0 } }, 'πριν ' + fmt.money(c.prevPrice)) : null),
+      h('td', { class: 'num' }, ours ? h('span', { class: 'price-diff ' + (vs < -0.005 ? 'down' : vs > 0.005 ? 'up' : '') }, pct(vs)) : ''),
+      h('td', null, c.inStock === false ? h('span', { class: 'faint' }, 'εξαντλημένο') : c.inStock === true || c.manual ? 'διαθέσιμο' : h('span', { class: 'faint' }, 'άγνωστο')),
+      // (10/12) said once: the reason in words when there is one, else the short label — never both
+      h('td', null, f === 'used' ? null : c.note ? h('div', { class: 'why-txt ' + (FLAG[f] || FLAG.ignored)[1] }, c.note) : h('span', { class: 'pill ' + (FLAG[f] || FLAG.ignored)[1] }, (FLAG[f] || FLAG.ignored)[0]),
+        ['used', 'variant', 'similar', 'doubt', 'family', 'newshop'].includes(f) ? confPill(c) : null),
+      h('td', null, h('div', { class: 'row tight mk-acts' }, c.url ? h('button', { class: 'x', title: 'Άνοιγμα της σελίδας τους', 'aria-label': 'Άνοιγμα της σελίδας του ' + c.shop, onclick: () => App.openUrl(c.url) }, icon('ext')) : null,
+        // (2/12) «Γιατί το αναγνώρισα»: μάρκα, μοντέλο, κωδικός, EAN, είδος, χρώμα, μέγεθος, ποσότητα — ένα-ένα
+        ctx && ctx.id && c.url && !c.manual && App.explainMatch ? h('button', { class: 'btn sm ghost', title: 'Γιατί το αναγνώρισα (ή όχι): κάθε στοιχείο χωριστά', onclick: () => App.explainMatch(ctx.site + ':' + ctx.id, c.url) }, 'Γιατί;') : null,
+        // (10/12) «Ίδιο» only where the question is open: a similar one, or a shop with mistakes — never on an official
+        // site, our own, the same shop twice or an offer that already counts
+        ctx && !c.manual && !c.ignored && (f === 'similar' || f === 'doubt' || f === 'family') ? h('button', { class: 'btn sm', title: 'Είναι το ίδιο προϊόν: να μετράει στην τιμή', onclick: () => decide(ctx, c.url, 'yes') }, icon('check'), 'Ίδιο') : null,
+        ctx && f === 'newshop' ? h('button', { class: 'btn sm', title: 'Είναι πραγματικό κατάστημα: οι τιμές του να μετράνε (για όλα τα προϊόντα)', onclick: () => App.POST('/api/codes/shop', { host: c.shop, answer: 'approve' }).then(() => ctx.refresh && ctx.refresh()).catch(App.fail) }, icon('check'), 'Έγκριση καταστήματος') : null,
+        ctx && !c.ignored && !['official', 'own'].includes(f) ? h('button', { class: 'btn sm ghost', title: 'Δεν είναι το ίδιο προϊόν / να μη μετράει', onclick: () => decide(ctx, c.url, 'no') }, icon('x'), 'Όχι') : null,
+        ctx && (c.ignored || c.confirmed) ? h('button', { class: 'btn sm ghost', title: 'Να το κρίνει ξανά το πρόγραμμα', onclick: () => decide(ctx, c.url, '') }, 'Επαναφορά') : null)));
+  }
+
   /** Market box for one product (also used in the product drawer): decision, numbers, ladder, and every shop next to us. */
   App.marketSummary = function (m, ours, ctx) {
     const st = m.stats || { count: 0 };
     const action = m.action || m.verdict || 'nodata';
     const box = h('div', { class: 'stack s' });
     if (m.master) box.appendChild(h('div', { class: 'note' }, 'Το προϊόν υπάρχει και στο ' + siteName('sf') + ': ισχύει η έρευνα και η τιμή του ' + siteName('sf') + '.'));
+    const conf = st.count ? CONF[st.confidence || 'low'] : null;
     box.appendChild(h('div', { class: 'decision ' + action },
       h('div', { class: 'row tight' }, actPill(action), m.suggested ? h('b', { class: 'newprice' }, 'Νέα τιμή ' + fmt.money(m.suggested), h('span', { class: 'price-diff ' + (m.suggested < ours ? 'down' : 'up') }, ' (' + (m.suggested > ours ? '+' : '') + fmt.money(m.suggested - ours) + ')')) : null,
+        conf ? h('span', { class: 'pill basis ' + conf[1], title: conf[2] }, basisText(st)) : null,
         m.careful ? h('span', { class: 'pill crit', title: 'Μεγάλη πτώση με λίγα καταστήματα' }, 'έλεγξε πριν αλλάξεις') : null),
       h('p', null, m.reason || (ACT[action] || ACT.nodata)[1]),
+      // (10/12) how the new price came out: the reference, the strategy, the ending, the cost floor — in one line
+      m.suggested && m.how ? h('div', { class: 'mk-how' }, h('span', null, 'Πώς βγήκε'), m.how) : null,
       m.at ? h('div', { class: 'hint' }, 'Έρευνα ' + fmt.dateTime(m.at)) : null));
     if (st.count || (m.competitors || []).length) {
       box.appendChild(h('div', { class: 'mk-nums' },
@@ -104,47 +156,34 @@
         h('div', null, h('span', null, 'Ακριβότερο'), h('b', null, st.count ? fmt.money(st.max) : '—'), st.maxShop ? h('small', null, st.maxShop) : null),
         h('div', null, h('span', null, 'Θέση μας'), h('b', null, m.rank ? m.rank + 'ος' : '—'), m.of ? h('small', null, 'από ' + m.of + ' (1 = φθηνότερος)') : null)));
       box.appendChild(ladder(m, ours, { big: true }));
-      box.appendChild(h('div', { class: 'legend' }, h('span', null, h('i', { class: 'dot used' }), 'μετράει'), h('span', null, h('i', { class: 'dot suspect' }), 'ύποπτη τιμή (δεν μετράει)'), h('span', null, h('i', { class: 'dot out' }), 'εξαντλημένο / παλιό'), h('span', null, h('i', { class: 'usk' }), 'εμείς')));
+      box.appendChild(h('div', { class: 'legend' }, h('span', null, h('i', { class: 'dot used' }), 'μετράει'), h('span', null, h('i', { class: 'dot variant' }), 'άλλο χρώμα, μετράει'), h('span', null, h('i', { class: 'dot suspect' }), 'ύποπτη τιμή'), h('span', null, h('i', { class: 'dot out' }), 'δεν μετράει'), h('span', null, h('i', { class: 'usk' }), 'εμείς')));
     }
-    // every shop and us in one list, cheapest first
+    // (10/12) two lists: what the decision stands on (with us among them, cheapest first) and, apart, what is shown but
+    // does not count — each with its reason. Before, one long list mixed them and only a faint grey told them apart.
     const rows = (m.competitors || []).filter((c) => !c.ignored || ctx).slice();
     if (rows.length) {
-      const all = rows.map((c) => ({ c })).concat(ours ? [{ us: true, price: ours }] : []);
-      all.sort((a, b) => (a.us ? a.price : a.c.price) - (b.us ? b.price : b.c.price) || (a.us ? -1 : 1));
+      const counted = rows.filter((c) => c.used);
+      const other = rows.filter((c) => !c.used).sort((a, b) => (FLAG_ORDER[flagOf(a)] ?? 9) - (FLAG_ORDER[flagOf(b)] ?? 9) || a.price - b.price);
+      const head = (col) => h('thead', null, h('tr', null, h('th', null, 'Κατάστημα'), h('th', { class: 'num' }, 'Τιμή'), h('th', { class: 'num' }, 'vs εμάς'), h('th', null, 'Απόθεμα'), h('th', null, col), h('th', null, '')));
       const tb = h('tbody');
-      for (const r of all) {
-        if (r.us) {
-          tb.appendChild(h('tr', { class: 'me' }, h('td', null, h('b', null, 'ΕΜΕΙΣ · ' + siteName(ctx && ctx.site ? ctx.site : 'sf'))),
-            h('td', { class: 'num' }, h('b', null, fmt.money(ours))), h('td', null, ''), h('td', null, m.cost ? h('span', { class: 'faint' }, 'κόστος ' + fmt.money(m.cost) + ' + ΦΠΑ') : ''),
-            h('td', null, m.floor ? h('span', { class: 'faint', title: 'Κόστος + ελάχιστο περιθώριο + ΦΠΑ' }, 'όριο ' + fmt.money(m.floor)) : ''), h('td', null, m.rrp ? h('span', { class: 'faint' }, 'λιανική αντιπρ. ' + fmt.money(m.rrp)) : '')));
-          continue;
-        }
-        const c = r.c, f = flagOf(c);
-        const vs = ours ? (c.price - ours) / ours : 0;
-        tb.appendChild(h('tr', { class: c.used ? '' : 'unused' },
-          h('td', null, h('div', { class: 'row tight', style: { flexWrap: 'nowrap', minWidth: 0 } }, c.img ? thumb(c.img, 'sm') : null,
-            h('div', { style: { minWidth: 0 } }, h('b', null, c.shop), c.manual ? h('span', { class: 'pill' + (c.flag === 'stale' ? ' warn' : ''), style: { marginLeft: '6px' }, title: c.expires === null ? 'Χωρίς λήξη' : 'Μετράει έως ' + new Date(c.expires || (new Date(c.at || 0).getTime() + 14 * 864e5)).toLocaleDateString('el-GR') }, c.flag === 'stale' ? 'χειροκίνητα · έληξε' : c.expires === null ? 'χειροκίνητα · χωρίς λήξη' : 'χειροκίνητα · ως ' + new Date(c.expires || (new Date(c.at || 0).getTime() + 14 * 864e5)).toLocaleDateString('el-GR')) : null,
-              h('div', { class: 'faint ell', title: c.name }, c.name), c.why && (f === 'similar' || f === 'family') ? h('div', { class: 'hint', style: { margin: 0 } }, c.why) : null,
-              // (their product in several colours: which of them was counted — ours, by EAN or by colour)
-              c.variant ? h('div', { class: 'hint', style: { margin: 0 }, title: 'Η τιμή και η διαθεσιμότητα είναι αυτής της παραλλαγής τους' }, 'Παραλλαγή: ' + c.variant + (c.variantBy === 'ean' ? ' (ίδιο EAN)' : ' (ίδιο χρώμα)')) : null,
-              // (the history of this offer: only changes are kept — lowest / highest of 30 days, a «discount» never asked before)
-              c.hist && c.hist.points > 1 ? h('div', { class: 'hint', style: { margin: 0 }, title: 'Από τις αλλαγές που είδε το πρόγραμμα' }, `30 ημ.: ${fmt.money(c.hist.min30)} – ${fmt.money(c.hist.max30)}` + (c.hist.low30 ? ' · χαμηλότερη 30 ημερών' : '')) : null,
-              c.hist && c.hist.artificial ? h('div', { class: 'hint warn', style: { margin: 0 } }, 'Πιθανή τεχνητή έκπτωση: η «αρχική» τιμή δεν ζητήθηκε τις τελευταίες 30 μέρες') : null,
-              // why the program says it is the same product (code, EAN, brand, model words, photo)
-              c.confirmed ? h('div', { class: 'ev' }, 'ίδιο: το επιβεβαίωσες εσύ') : (c.ev && c.ev.length && f !== 'similar' ? h('div', { class: 'ev', title: 'Με τι αναγνωρίστηκε ως το ίδιο προϊόν' }, c.ev.join(' · ')) : null)))),
-          h('td', { class: 'num' }, h('b', null, fmt.money(c.price)), c.prevPrice ? h('div', { class: 'hint', style: { margin: 0 } }, 'πριν ' + fmt.money(c.prevPrice)) : null),
-          h('td', { class: 'num' }, ours ? h('span', { class: 'price-diff ' + (vs < -0.005 ? 'down' : vs > 0.005 ? 'up' : '') }, pct(vs)) : ''),
-          h('td', null, c.inStock === false ? h('span', { class: 'faint' }, 'εξαντλημένο') : c.inStock === true || c.manual ? 'διαθέσιμο' : h('span', { class: 'faint' }, 'άγνωστο')),
-          h('td', null, h('span', { class: 'pill ' + FLAG[f][1] }, FLAG[f][0]), confPill(c), c.note && f !== 'used' ? h('div', { class: 'hint', style: { margin: '2px 0 0' } }, c.note) : null),
-          h('td', null, h('div', { class: 'row tight', style: { flexWrap: 'nowrap', justifyContent: 'flex-end' } }, c.url ? h('button', { class: 'x', title: 'Άνοιγμα της σελίδας τους', onclick: () => App.openUrl(c.url) }, icon('ext')) : null,
-            // (2/12) «Γιατί το αναγνώρισα»: μάρκα, μοντέλο, κωδικός, EAN, είδος, χρώμα, μέγεθος, ποσότητα — ένα-ένα
-            ctx && ctx.id && c.url && !c.manual && App.explainMatch ? h('button', { class: 'btn sm ghost', title: 'Γιατί το αναγνώρισα (ή όχι): κάθε στοιχείο χωριστά', onclick: () => App.explainMatch(ctx.site + ':' + ctx.id, c.url) }, 'Γιατί;') : null,
-            ctx && !c.manual && c.match !== 'exact' && !c.ignored ? h('button', { class: 'btn sm', title: 'Είναι το ίδιο προϊόν: να μετράει στην τιμή', onclick: () => decide(ctx, c.url, 'yes') }, icon('check'), 'Ίδιο') : null,
-            ctx && c.flag === 'newshop' ? h('button', { class: 'btn sm', title: 'Είναι πραγματικό κατάστημα: οι τιμές του να μετράνε (για όλα τα προϊόντα)', onclick: () => App.POST('/api/codes/shop', { host: c.shop, answer: 'approve' }).then(() => ctx.refresh && ctx.refresh()).catch(App.fail) }, icon('check'), 'Έγκριση καταστήματος') : null,
-            ctx && !c.ignored ? h('button', { class: 'btn sm ghost', title: 'Δεν είναι το ίδιο προϊόν / να μη μετράει', onclick: () => decide(ctx, c.url, 'no') }, icon('x'), 'Όχι') : null,
-            ctx && (c.ignored || c.confirmed) ? h('button', { class: 'btn sm ghost', title: 'Να το κρίνει ξανά το πρόγραμμα', onclick: () => decide(ctx, c.url, '') }, 'Επαναφορά') : null))));
+      const all = counted.map((c) => ({ c })).concat(ours ? [{ us: true, price: ours }] : []);
+      all.sort((a, b) => (a.us ? a.price : a.c.price) - (b.us ? b.price : b.c.price) || (a.us ? -1 : 1));
+      for (const r of all) tb.appendChild(r.us ? usRow(m, ours, ctx) : shopRow(r.c, ours, ctx));
+      box.appendChild(h('div', { class: 'mk-sect' }, h('h4', null, counted.length ? `Μετράνε στην τιμή · ${fmt.pl(nShopsOf(counted), 'καταστήματα')}` : 'Κανένα κατάστημα δεν μετράει ακόμα'),
+        counted.length ? h('span', { class: 'faint' }, 'ίδιο προϊόν, διαθέσιμο, πρόσφατη τιμή · κάθε κατάστημα μία φορά') : null));
+      if (counted.length) box.appendChild(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl cmp-tbl' }, head('Σιγουριά «ίδιο»'), tb)));
+      if (other.length) {
+        const tb2 = h('tbody');
+        for (const c of other) tb2.appendChild(shopRow(c, ours, ctx));
+        // why they are left out, counted by reason («3 άγνωστη διαθεσιμότητα · 1 επίσημο site»)
+        const why = {};
+        for (const c of other) { const f = flagOf(c); why[f] = (why[f] || 0) + 1; }
+        const sumWhy = Object.entries(why).map(([f, n]) => `${n} ${(FLAG[f] || FLAG.ignored)[0]}`).join(' · ');
+        const open = !counted.length || other.some((c) => ['similar', 'doubt', 'newshop'].includes(flagOf(c)));
+        box.appendChild(h('details', { class: 'mk-other', open: open || null },
+          h('summary', null, h('b', null, `Δεν μετράνε · ${other.length}`), h('span', { class: 'faint' }, ' — ' + sumWhy)),
+          h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl cmp-tbl unused-tbl' }, head('Γιατί δεν μετράει'), tb2))));
       }
-      box.appendChild(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl cmp-tbl' }, h('thead', null, h('tr', null, h('th', null, 'Κατάστημα'), h('th', { class: 'num' }, 'Τιμή'), h('th', { class: 'num' }, 'vs εμάς'), h('th', null, 'Απόθεμα'), h('th', null, 'Μετράει;'), h('th', null, ''))), tb)));
     } else if (!st.count) box.appendChild(h('p', { class: 'muted' }, 'Πρόσθεσε τιμή με το χέρι αν την ξέρεις.'));
     return box;
   };
@@ -226,7 +265,20 @@
     const bulk = h('div', { class: 'bulkbar hidden' });
     const search = h('input', { type: 'search', placeholder: 'Αναζήτηση: όνομα, κωδικός, μάρκα', value: q, oninput: debounce((e) => { q = e.target.value; page = 1; load(); }, 300) });
     const minShops = App.state.settings.minShops || 2;
+    const sumBox = h('div', { class: 'mk-sum' });
+    // (10/12) the whole page in one line: what the suggestions mean in money and how much of it stands on enough shops
+    const drawSum = () => {
+      clear(sumBox);
+      const mo = c0.money || {}, lo = mo.lower || {}, ra = mo.raise || {};
+      const part = (x, cls, word) => (x.n ? h('span', { title: 'Το σύνολο είναι η διαφορά αν πουληθεί ένα τεμάχιο από το καθένα' }, h('b', null, fmt.pl(fmt.num(x.n), word)), ' · κατά μέσο όρο ', h('b', { class: cls }, `${x.pct > 0 ? '+' : '−'}${String(Math.abs(Math.round(x.pct * 1000) / 10)).replace('.', ',')}%`), h('span', { class: 'faint' }, ` · σύνολο ${x.eur > 0 ? '+' : ''}${fmt.money(x.eur)}`)) : null);
+      const items = [part(lo, 'down', 'μειώσεις'), part(ra, 'up', 'αυξήσεις')].filter(Boolean);
+      if (!items.length) items.push(h('span', null, 'Καμία αλλαγή τιμής δεν προτείνεται τώρα.'));
+      items.push(h('span', { class: 'sep' }));
+      items.push(h('span', { title: `Η τιμή αγοράς στηρίζεται σε τουλάχιστον ${minShops} ανεξάρτητα καταστήματα (κάθε κατάστημα μία φορά, ακόμα κι αν έχει δύο διευθύνσεις)` }, h('b', null, fmt.num(c0.solid || 0)), ` με σίγουρη αγορά (≥${minShops} καταστήματα)`, c0.thin ? h('span', { class: 'faint' }, ` · ${fmt.num(c0.thin)} μόνο με ένδειξη (1 κατάστημα)`) : null));
+      for (const x of items) sumBox.appendChild(x);
+    };
     const drawF = () => {
+      drawSum();
       clear(tiles);
       for (const k of ['lower', 'raise', 'watch', 'hold', 'nodata']) {
         tiles.appendChild(h('button', { type: 'button', class: 'kpi ' + k + (c0[k] ? '' : ' zero'), 'aria-pressed': String(action === k), title: ACT[k][1], onclick: () => { action = action === k ? 'all' : k; page = 1; selected.clear(); drawF(); load(); } },
@@ -305,10 +357,10 @@
         } },
           h('td', { class: 'w-check' }, h('input', { type: 'checkbox', disabled: !r.suggested || r.master, title: r.master ? 'Η τιμή αλλάζει από το ' + siteName('sf') : !r.suggested ? 'Δεν προτείνεται αλλαγή τιμής' : '', checked: selected.has(r.id), onclick: (e) => e.stopPropagation(), onchange: (e) => { if (e.target.checked) selected.add(r.id); else selected.delete(r.id); renderBulk(); } })),
           h('td', { style: { width: '52px' } }, thumb(r.img)),
-          h('td', { class: 'title' }, App.productName(r.master ? 'sf' : site, r.master && r.key ? Number(String(r.key).split(':')[1]) : r.id, r.name), r.stage && r.stage < 4 ? h('a', { class: 'pill not-ready', href: '#/flow?stage=' + r.stage, title: 'Πρώτα να ολοκληρωθεί αυτό το βήμα· μετά αποφασίζεται η τιμή', onclick: (e) => e.stopPropagation() }, 'Πρώτα: ' + STEP[r.stage]) : null, h('div', { class: 'faint meta' }, [r.brand, r.sku].filter(Boolean).join(' · '), r.rank ? ` · ${r.rank}ος φθηνότερος από ${r.of}` : '', ` · ${fmt.plural(st.count || 0, 'κατάστημα μετράει', 'καταστήματα μετράνε')}`, st.suspect ? ` · ${st.suspect} ύποπτη τιμή` : '', st.similar ? ` · ${st.similar} παρόμοια` : '', r.master ? ' · τιμή από ' + siteName('sf') : '')),
-          h('td', { class: 'num ours' }, h('b', null, fmt.money(r.ourPrice)), r.vsMedian != null && st.count ? h('div', { class: 'price-diff ' + (r.vsMedian > 0.05 ? 'up' : r.vsMedian < -0.05 ? 'down' : ''), title: 'Σε σχέση με τη μέση τιμή αγοράς ' + fmt.money(st.median) }, pct(r.vsMedian) + ' vs μέση') : null),
+          h('td', { class: 'title' }, App.productName(r.master ? 'sf' : site, r.master && r.key ? Number(String(r.key).split(':')[1]) : r.id, r.name), r.stage && r.stage < 4 ? h('a', { class: 'pill not-ready', href: '#/flow?stage=' + r.stage, title: 'Πρώτα να ολοκληρωθεί αυτό το βήμα· μετά αποφασίζεται η τιμή', onclick: (e) => e.stopPropagation() }, 'Πρώτα: ' + STEP[r.stage]) : null, h('div', { class: 'faint meta' }, [r.brand, r.sku].filter(Boolean).join(' · '), r.rank ? ` · ${r.rank}ος φθηνότερος από ${r.of}` : '', /* (10/12) how many shops count: the pill beside the decision says it */ st.suspect ? ` · ${st.suspect} ύποπτη τιμή` : '', st.similar ? ` · ${st.similar} παρόμοια` : '', r.master ? ' · τιμή από ' + siteName('sf') : '')),
+          h('td', { class: 'num ours' }, h('b', null, fmt.money(r.ourPrice)), r.sitePrice ? h('div', { class: 'site-price', title: `Η έρευνα και η απόφαση είναι του ${siteName('sf')} (με την τιμή του)· στο ${siteName('st')} η τιμή είναι ${fmt.money(r.sitePrice)}` }, `στο ${App.SITE_SHORT.st}: ${fmt.money(r.sitePrice)}`) : null, r.vsMedian != null && st.count ? h('div', { class: 'price-diff ' + (r.vsMedian > 0.05 ? 'up' : r.vsMedian < -0.05 ? 'down' : ''), title: 'Σε σχέση με τη μέση τιμή αγοράς ' + fmt.money(st.median) }, pct(r.vsMedian) + ' vs μέση') : null),
           h('td', { class: 'ladder-cell' }, ladder(r, r.ourPrice), st.count ? h('div', { class: 'ladder-cap' }, h('span', null, fmt.money(st.min), st.minShop ? ' · ' + st.minShop : ''), h('span', null, st.maxShop ? st.maxShop + ' · ' : '', fmt.money(st.max))) : null),
-          h('td', { class: 'decide' }, actPill(r.action), r.action === 'nodata' ? null : h('div', { class: 'reason', title: r.reason }, r.reason), /* (10/12) «Χωρίς στοιχεία» + the internet pill already say it */ r.action === 'nodata' ? webPill(r.web) : null),
+          h('td', { class: 'decide' }, actPill(r.action), st.count ? h('span', { class: 'pill basis ' + (CONF[st.confidence || 'low'] || CONF.low)[1], title: (CONF[st.confidence || 'low'] || CONF.low)[2] }, basisText(st)) : null, r.action === 'nodata' ? null : h('div', { class: 'reason', title: r.reason }, r.reason), /* (10/12) «Χωρίς στοιχεία» + the internet pill already say it */ r.action === 'nodata' ? webPill(r.web) : null),
           h('td', { class: 'num' }, r.suggested ? h('b', { class: 'newprice' }, fmt.money(r.suggested)) : h('span', { class: 'faint' }, '—'),
             r.diff ? h('div', { class: 'price-diff ' + (r.diff < 0 ? 'down' : 'up') }, (r.diff > 0 ? '+' : '') + fmt.money(r.diff)) : null,
             r.raised ? h('div', { class: 'hint' }, 'όριο κόστους') : null,
@@ -318,10 +370,10 @@
       box.appendChild(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl mk-tbl' }, h('thead', null, h('tr', null, h('th', { class: 'w-check' }, allBox), h('th', null, ''), h('th', null, 'Προϊόν'), h('th', { class: 'num' }, 'Η τιμή μας'), h('th', null, 'Εμείς και οι ανταγωνιστές'), h('th', null, 'Απόφαση'), h('th', { class: 'num' }, 'Νέα τιμή'))), tb)));
       const pages = Math.ceil(ov.total / 100);
       if (pages > 1) box.appendChild(h('div', { class: 'pager' }, btn('‹', { cls: 'sm', disabled: page <= 1 }, () => { page--; load(); }), h('span', null, `Σελίδα ${page} από ${pages} · ${fmt.pl(fmt.num(ov.total), 'προϊόντα')}`), btn('›', { cls: 'sm', disabled: page >= pages }, () => { page++; load(); })));
-      box.appendChild(h('p', { class: 'hint' }, `Πάτα μια γραμμή για όλα τα καταστήματα δίπλα στη δική μας τιμή. Μετράνε μόνο τα «Ίδια» προϊόντα που είναι διαθέσιμα. Δεν μετράνε: εξαντλημένα, παλιές τιμές και ύποπτες τιμές (κάτω από το κόστος μας ή ${App.state.settings.suspectPct || 30}%+ κάτω από τους άλλους — π.χ. παλιό απόθεμα ή λάθος). Αλλαγή τιμής προτείνεται μόνο όταν συμφωνούν τουλάχιστον ${fmt.pl(minShops, 'καταστήματα')}.`));
+      box.appendChild(h('p', { class: 'hint' }, `Πάτα μια γραμμή για όλα τα καταστήματα δίπλα στη δική μας τιμή. Μετράνε μόνο τα «Ίδια» προϊόντα που είναι διαθέσιμα (και το ίδιο μοντέλο σε άλλο χρώμα με κοντινή τιμή), κάθε κατάστημα μία φορά ακόμα κι αν έχει δύο διευθύνσεις. Δεν μετράνε ποτέ: το επίσημο site της μάρκας (τιμή καταλόγου), τα δικά μας sites, τα εξαντλημένα, παλιές τιμές και ύποπτες τιμές (κάτω από το κόστος μας ή ${App.state.settings.suspectPct || 30}%+ κάτω από τους άλλους — π.χ. παλιό απόθεμα ή λάθος). Αλλαγή τιμής προτείνεται μόνο όταν συμφωνούν τουλάχιστον ${fmt.pl(minShops, 'καταστήματα')}.`));
       renderBulk();
     };
-    main.appendChild(tiles); main.appendChild(fbar); main.appendChild(box); main.appendChild(bulk);
+    main.appendChild(sumBox); main.appendChild(tiles); main.appendChild(fbar); main.appendChild(box); main.appendChild(bulk);
     drawF(); load();
   }
 
@@ -329,7 +381,7 @@
   async function renderConfirm(main, site) {
     const ov = await GET('/api/market', { site, similar: '1', per: 300 });
     const items = [];
-    for (const r of ov.rows) for (const c of r.competitors) if ((c.match === 'similar' || c.match === 'family') && !c.ignored && !c.manual) items.push({ r, c });
+    for (const r of ov.rows) for (const c of r.competitors) if (['similar', 'doubt'].includes(flagOf(c)) && !c.ignored && !c.manual) items.push({ r, c }); // (10/12) the same as the count on the tab: «same product?» questions only — another colour is not asked (it is never «the same»)
     if (!items.length) { main.appendChild(h('div', { class: 'panel empty' }, h('h3', null, 'Τίποτα για επιβεβαίωση'), h('p', null, 'Όλα τα ταιριάσματα είναι σίγουρα ή έχουν ήδη κριθεί.'))); return; }
     main.appendChild(h('p', { class: 'muted' }, `${fmt.plural(ov.total, 'προϊόν σας έχει', 'προϊόντα σας έχουν')} παρόμοια στους ανταγωνιστές, όχι σίγουρα ίδια (έκδοση, χρώμα, μέγεθος). Ό,τι απαντήσεις το θυμάται για πάντα και ξαναυπολογίζει την τιμή. Πλήκτρα: Ν = ίδιο, Ο = όχι.${ov.total > 300 ? ' Εμφανίζονται τα πρώτα· όταν τελειώσουν, ανανέωσε τη σελίδα.' : ''}`));
     const list = h('div', { class: 'stack s' });

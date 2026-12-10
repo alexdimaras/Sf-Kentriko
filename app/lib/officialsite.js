@@ -79,6 +79,11 @@ function isOfficial(host, brand) {
   const s = U.siteOf(host);
   return sitesOf(brand).includes(s);
 }
+/** (10/12 market) The brand whose official site this host is, for ANY brand of the registry → its name, or ''. */
+function officialBrandOf(host) {
+  if (!host) return '';
+  try { return require('./brands').officialSiteMap().get(U.siteOf(host)) || ''; } catch (_) { return ''; }
+}
 /** What an official site is trusted for: 'sure' | 'shop' (Ρυθμίσεις). */
 function trust() {
   try { const t = (require('./settings').all().webResearch || {}).officialTrust; return t === 'shop' ? 'shop' : 'sure'; } catch (_) { return 'sure'; }
@@ -131,4 +136,4 @@ function candidates(o) {
   return [...byKey.values()].sort((a, b) => b.exact - a.exact || b.products - a.products).slice(0, opt.limit || 100);
 }
 
-module.exports = { looksOfficial, keysOf, labelOf, corpTail, sitesOf, isOfficial, trust, candidates, CORP };
+module.exports = { looksOfficial, keysOf, labelOf, corpTail, sitesOf, isOfficial, officialBrandOf, trust, candidates, CORP };

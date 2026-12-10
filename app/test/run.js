@@ -110,6 +110,24 @@ function supplierSite() {
   ok(d.action === 'nodata' && /Κανείς/.test(d.reason), 'out of stock elsewhere → no reason to lower');
   d = decide(70, [off('a', 65), off('b', 66)], { cost: 60 });
   ok(d.action === 'raise' && d.loss && d.suggested === 93.9, 'selling under cost → raise to the floor, whatever the others do', d.action + ' ' + d.suggested);
+  // (10/12, «φτιάξε καλά τη λογική για την αγορά») one shop = one witness everywhere, the official site never counts
+  d = decide(100, [off('allaboutarmy.gr', 80), off('allaboutarmy.com', 60, { web: true }), off('b', 82), off('c', 120)]);
+  ok(d.st.count === 3 && d.st.shops === 3 && d.st.min === 80 && d.st.median === 82, '(10/12) a shop found twice (its catalog + its other domain on the internet) is counted ONCE in the median and the cheapest: its catalog is kept', JSON.stringify([d.st.count, d.st.min, d.st.median]));
+  d = decide(100, [off('shop-a.gr', 80), off('shop-a.com', 79, { web: true, pendingShop: true }), off('b', 82)]);
+  const dupNew = d.st && [d.st.newShops, d.st.dups].join('/');
+  ok(dupNew === '0/1' && d.action === 'lower', '(10/12) a web page of a shop that is already a competitor is not a «new shop» waiting for approval: the same shop, counted once', dupNew + ' ' + d.action);
+  const milOff = [off('mil-tec.de', 40), off('a', 90), off('b', 92)];
+  d = decide(100, milOff);
+  ok(milOff[0].flag === 'official' && d.st.count === 2 && d.st.min === 90, '(10/12, D-10e) the brand\'s official site (registry: mil-tec.de) never counts — even when our product has no brand field', milOff[0].flag + ' ' + d.st.min);
+  d = decide(100, [off('www.mil-tec.de', 40)]);
+  ok(d.action === 'nodata' && /επίσημο site/.test(d.reason), '(10/12) only the official site found → «Χωρίς στοιχεία», said why', d.reason);
+  d = decide(100, [off('a', 98)]);
+  ok(d.action === 'hold' && /ένδειξη/.test(d.reason), '(10/12) «Σωστή τιμή» from ONE shop says it is a hint, not proof', d.reason);
+  {
+    const ent = market.compute('sf', { id: 9, price: 100 }, { at: now, competitors: [off('a', 80), off('a.com', 70, { web: true }), off('b', 82), off('c', 84)] });
+    ok(ent.rank === 1 + 3 && ent.of === 4 && ent.stats.shops === 3, '(10/12) rank «Nος από M» is among shops, each once (before: 5 of 5 with the same shop twice)', ent.rank + '/' + ent.of);
+    ok(ent.action === 'lower' && /^μέση 82,00 € − 3% = 79,54 € → 79,90 €/.test(ent.how), '(10/12) how the new price came out is said: reference, strategy, ending', ent.how);
+  }
   store.write('costs', { 'sf:101': { cost: 40, source: 'manual', at: now } });
 
   section('Λεξικό ορθογραφίας');
