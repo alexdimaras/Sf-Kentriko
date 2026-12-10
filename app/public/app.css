@@ -1680,3 +1680,105 @@ h3.crit { color: var(--signal); }
 }
 .fx-sheet .fc-sec { border-bottom: 1px solid var(--line-2); }
 @media (prefers-reduced-motion: reduce) { .fx-tile, .fx-step { transition: none; } .fx-tile:hover { transform: none; } }
+
+/* =====================================================================================================================
+   UI 2.0 (10/12) «πολύ πιο εξελιγμένο»: ένα λεπτό στρώμα πάνω στο ίδιο σύστημα (ίδια χρώματα, ίδια γραμματοσειρά, ίδιες
+   οθόνες). Βάθος με χρωματισμένες σκιές αντί για σκέτες γραμμές, ήπια κίνηση μόνο ως ανάδραση (hover / πάτημα / άνοιγμα),
+   σταθερή κλίμακα γωνιών (6 / 10 / 16), μενού σε μία γραμμή, τίποτα που να σκεπάζει άλλο. Χωρίς κίνηση όταν το ζητά το σύστημα.
+   ===================================================================================================================== */
+:root {
+  --e1: 0 1px 0 rgba(28,34,29,.04), 0 1px 2px rgba(28,34,29,.05);
+  --e2: 0 1px 0 rgba(28,34,29,.04), 0 6px 18px -10px rgba(28,34,29,.28);
+  --e3: 0 2px 0 rgba(28,34,29,.04), 0 18px 40px -18px rgba(28,34,29,.38);
+  --hi: inset 0 1px 0 rgba(255,255,255,.55);
+  --ease: cubic-bezier(.16, 1, .3, 1);
+  --side: 252px;
+}
+:root[data-theme="dark"] { --e1: 0 1px 0 rgba(0,0,0,.25); --e2: 0 8px 22px -12px rgba(0,0,0,.7); --e3: 0 22px 48px -20px rgba(0,0,0,.8); --hi: inset 0 1px 0 rgba(255,255,255,.04); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --e1: 0 1px 0 rgba(0,0,0,.25); --e2: 0 8px 22px -12px rgba(0,0,0,.7); --e3: 0 22px 48px -20px rgba(0,0,0,.8); --hi: inset 0 1px 0 rgba(255,255,255,.04); } }
+
+body { text-rendering: optimizeLegibility; }
+::selection { background: color-mix(in srgb, var(--coyote) 30%, transparent); }
+
+/* type: one scale — page 28, section 17, card 15, body 14, meta 12.5 */
+.page-head h1 { font-size: 28px; letter-spacing: -.022em; line-height: 1.12; }
+.page-head p { line-height: 1.55; }
+.section-title h2, .panel h2 { letter-spacing: -.012em; }
+
+/* surfaces: quiet elevation instead of a hard line */
+.panel, .task, .check-row, .ledger, .tbl-wrap, .reads .read, .history details, .draft-row, .url-bar, .compare > div, .fx-tile, .fx-step, .sev-strip button {
+  box-shadow: var(--e1), var(--hi);
+}
+.panel { border-color: color-mix(in srgb, var(--line-2) 80%, transparent); }
+.ledger b, .sev-strip b, .check-row .count, .fx-tile-n, .fx-step-n { letter-spacing: -.025em; }
+.ledger div { transition: background-color .15s ease; }
+
+/* clickable cards answer the pointer (lift a pixel, deeper shadow) */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .check-row, .task, .fx-step, .sev-strip button, .draft-row { transition: transform .18s var(--ease), box-shadow .18s var(--ease), border-color .15s ease, background-color .15s ease; }
+  .check-row:hover, .fx-step:hover, .sev-strip button:hover { transform: translateY(-1px); box-shadow: var(--e2), var(--hi); }
+}
+
+/* buttons: a press you can feel, a primary with a little light on top */
+.btn { transition: background-color .14s ease, border-color .14s ease, box-shadow .18s var(--ease), transform .08s ease; }
+.btn:not(:disabled):active { transform: translateY(1px) scale(.985); }
+.btn.primary { box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 1px 2px rgba(80,50,15,.25); }
+.btn.primary:not(:disabled):hover { filter: none; background: color-mix(in srgb, var(--coyote) 90%, #fff); }
+.btn:focus-visible, .x:focus-visible, .nav-item:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .btn:not(:disabled):active { transform: none; } }
+
+/* inputs: softer edge, clear focus */
+input[type=text], input[type=url], input[type=number], input[type=email], input[type=tel], input[type=search], input[type=password], input:not([type]), select, textarea { transition: border-color .14s ease, box-shadow .18s var(--ease); box-shadow: inset 0 1px 1px rgba(28,34,29,.04); }
+input::placeholder, textarea::placeholder { color: var(--ink-3); opacity: 1; }
+
+/* tabs: the line under the chosen one slides in, hover says «you can press» */
+.tabs button { border-radius: 8px 8px 0 0; transition: color .14s ease, background-color .14s ease, border-color .2s var(--ease); }
+.tabs button:hover { color: var(--ink); background: color-mix(in srgb, var(--surface-2) 70%, transparent); }
+.seg button { transition: background-color .14s ease, color .14s ease, box-shadow .18s var(--ease); }
+
+/* tables: calmer header, a row you hover is clearly the row */
+.tbl th { font-size: 12px; letter-spacing: .01em; }
+.tbl tbody tr td { transition: background-color .12s ease; }
+
+/* sidebar: every item on one line (the full name stays in the tooltip), the chosen one with a warm edge */
+.nav-item { min-height: 38px; transition: background-color .14s ease, color .14s ease; }
+.nav-item > span:not(.badge) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-item[aria-current="page"] { background: linear-gradient(90deg, rgba(227,192,143,.2), rgba(227,192,143,.08)); }
+.syncbox .site { align-items: baseline; }
+.syncbox .site b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.syncbox .site > span { flex: none; white-space: nowrap; }
+
+/* the bar on top and the save sign never cover each other (computer: room on the right for the sign and the dot) */
+@media (min-width: 901px) {
+  .pulse-in { padding-right: 196px; }
+  .savepill { right: 30px; top: 8px; }
+  .savepill.ok .sp-btn, .savepill.wait .sp-btn { display: none; } /* (the whole sign is the button; the word comes back when saving failed) */
+  .savepill.ok, .savepill.wait { padding-right: 14px; }
+  .conndot { top: 18px; right: 10px; }
+}
+.savepill { box-shadow: var(--e2); transition: box-shadow .2s var(--ease); }
+.savepill:hover { box-shadow: var(--e3); }
+
+/* dialogs: they rise, the page behind softens */
+.drawer-scrim, .modal-scrim { backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+.modal-panel { box-shadow: var(--e3); border: 1px solid var(--line-2); }
+@media (prefers-reduced-motion: no-preference) {
+  .modal[aria-hidden="false"] .modal-panel { animation: dlgin .22s var(--ease); }
+  .drawer-panel { animation: slidein .26s var(--ease); }
+}
+@keyframes dlgin { from { transform: translateY(10px) scale(.985); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-transparency: reduce) { .drawer-scrim, .modal-scrim, .pulse { backdrop-filter: none; -webkit-backdrop-filter: none; } }
+
+/* toasts: same depth system */
+.toast { box-shadow: var(--e3); }
+
+/* «Από παντού»: the name of each place may take two lines instead of being cut */
+.fx-tile-l { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+/* section heads wrap on narrow screens (Αντιπρόσωποι: the button went out of the screen) */
+.section-title { flex-wrap: wrap; row-gap: 8px; }
+.section-title > * { min-width: 0; }
+@media (max-width: 600px) {
+  .section-title .btn { white-space: normal; height: auto; min-height: 34px; padding-top: 6px; padding-bottom: 6px; }
+  .page-head h1 { font-size: 24px; }
+}

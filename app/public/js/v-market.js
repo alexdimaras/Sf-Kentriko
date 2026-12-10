@@ -51,7 +51,7 @@
     const vals = offers.map((c) => c.price).concat(ours ? [ours] : []);
     const lo = Math.min(...vals) * 0.96, hi = Math.max(...vals) * 1.04;
     const pos = (v) => ((v - lo) / (hi - lo || 1)) * 100;
-    const box = h('div', { class: 'ladder' + (opts.big ? ' big' : ''), role: 'img', 'aria-label': `Η τιμή μας ${fmt.money(ours)} ανάμεσα σε ${offers.length} καταστήματα` });
+    const box = h('div', { class: 'ladder' + (opts.big ? ' big' : ''), role: 'img', 'aria-label': `Η τιμή μας ${fmt.money(ours)} ανάμεσα σε ${fmt.pl(offers.length, 'καταστήματα')}` });
     box.appendChild(h('div', { class: 'rail' }));
     const st = m.stats || {};
     if (st.count) box.appendChild(h('div', { class: 'band', style: { left: pos(st.min) + '%', width: Math.max(0.5, pos(st.max) - pos(st.min)) + '%' }, title: `Αγορά (όσα μετράνε): ${fmt.money(st.min)} – ${fmt.money(st.max)} · μέση ${fmt.money(st.median)}` }));
@@ -165,7 +165,7 @@
       // (1/12) the day's research is done: the button went on with the catalogs read in part
       if (job && job.continued) { toast(job.queued ? `Η έρευνα τιμών έγινε σήμερα· συνεχίζουν οι κατάλογοι: ${job.shops.join(', ')} (μένουν ${fmt.num(job.left)} σελίδες).` : 'Η έρευνα τιμών έγινε σήμερα. ' + (job.why || '')); return; }
       toast(targets && targets.length ? 'Η έρευνα ξεκίνησε.' : 'Η έρευνα για όλα τα προϊόντα ξεκίνησε: πρώτα ενημερώνονται οι κατάλογοι των ανταγωνιστών, μετά η σύγκριση. Μπορείς να συνεχίσεις τη δουλειά σου.');
-      watchJob(job, { done: (r) => { if (r) toast(`Έρευνα τιμών: ${fmt.num(r.withData)} από ${fmt.num(r.done)} προϊόντα έχουν σίγουρη τιμή αγοράς · ${fmt.num(r.similar)} θέλουν επιβεβαίωση · ${fmt.num(r.changes)} αλλαγές τιμών.`, { ms: 9000 }); if (App.parseHash().view === 'market') App.route(); App.refreshBadges(); } });
+      watchJob(job, { done: (r) => { if (r) toast(`Έρευνα τιμών: ${fmt.num(r.withData)} από ${fmt.pl(fmt.num(r.done), 'προϊόντα')} έχουν σίγουρη τιμή αγοράς · ${fmt.num(r.similar)} θέλουν επιβεβαίωση · ${fmt.pl(fmt.num(r.changes), 'αλλαγές')} τιμών.`, { ms: 9000 }); if (App.parseHash().view === 'market') App.route(); App.refreshBadges(); } });
     }).catch(fail);
   }
 
@@ -177,11 +177,11 @@
       const head = await GET('/api/market', { site, per: 1 });
       const meta = head.meta || {};
       const sub = meta.lastRun
-        ? `Τελευταία έρευνα ${fmt.dateTime(meta.lastRun)}: ${fmt.num(meta.compared)} προϊόντα σε ${meta.competitors} καταστήματα, σε ${meta.seconds} δευτ. ${s.marketAuto ? 'Τρέχει αυτόματα κάθε μέρα με το πρώτο άνοιγμα του προγράμματος.' : 'Η αυτόματη ημερήσια έρευνα είναι κλειστή (Ρυθμίσεις).'}`
+        ? `Τελευταία έρευνα ${fmt.dateTime(meta.lastRun)}: ${fmt.pl(fmt.num(meta.compared), 'προϊόντα')} σε ${fmt.pl(meta.competitors, 'καταστήματα')}, σε ${meta.seconds} δευτ. ${s.marketAuto ? 'Τρέχει αυτόματα κάθε μέρα με το πρώτο άνοιγμα του προγράμματος.' : 'Η αυτόματη ημερήσια έρευνα είναι κλειστή (Ρυθμίσεις).'}`
         : 'Το πρόγραμμα κατεβάζει όλο τον κατάλογο κάθε ανταγωνιστή και συγκρίνει όλα τα προϊόντα σας: ίδια μάρκα, ίδιο μοντέλο, ίδια έκδοση.';
       // a whole run that was stopped (by a person, or by a restart of the machine) goes on from where it was: say how far it is
       const pr = meta.progress;
-      const half = pr && !pr.complete && pr.of ? h('div', { class: 'note', style: { marginBottom: '12px' } }, h('b', null, `Η έρευνα είναι στη μέση: ${pr.done} από ${pr.of} καταστήματα έχουν συγκριθεί και φυλαχτεί. `), pr.stopped ? 'Τη σταμάτησες εσύ· ' : '', 'Με «Έρευνα τώρα» συνεχίζει από εκεί που έμεινε (τίποτα δεν ξαναγίνεται).') : null;
+      const half = pr && !pr.complete && pr.of ? h('div', { class: 'note', style: { marginBottom: '12px' } }, h('b', null, `Η έρευνα είναι στη μέση: ${pr.done} από ${fmt.pl(pr.of, 'καταστήματα')} έχουν συγκριθεί και φυλαχτεί. `), pr.stopped ? 'Τη σταμάτησες εσύ· ' : '', 'Με «Έρευνα τώρα» συνεχίζει από εκεί που έμεινε (τίποτα δεν ξαναγίνεται).') : null;
       main.appendChild(pageHead('Τιμές αγοράς', sub, [
         App.reportButtons('market', { site }, 'Λήψη'),
         App.pulse.busyButton(btn('Έρευνα τώρα', { cls: 'primary', icon: 'market' }, () => { startRun(); App.pulse.now(); }), 'market'),
@@ -279,7 +279,7 @@
             btn(webF === 'notfound' ? 'Ψάξε ξανά στο internet' : 'Ψάξε στο internet τώρα', { cls: 'sm primary', icon: 'search', title: 'Τα πρώτα 400 της λίστας: στους υπολογιστές που βοηθούν (πρώτα στη σειρά), αλλιώς λίγα εδώ' }, async () => {
               try {
                 const r = await POST('/api/codes/find', { keys: await allKeys() });
-                if (r && r.queued != null) toast(`${fmt.num(r.queued)} προϊόντα μπήκαν πρώτα στη σειρά των υπολογιστών (${fmt.num(r.computers)}). Η πρόοδος φαίνεται στις Ρυθμίσεις → Υπολογιστές.`, { ms: 9000 });
+                if (r && r.queued != null) toast(`${fmt.pl(fmt.num(r.queued), 'προϊόντα')} μπήκαν πρώτα στη σειρά των υπολογιστών (${fmt.num(r.computers)}). Η πρόοδος φαίνεται στις Ρυθμίσεις → Υπολογιστές.`, { ms: 9000 });
                 else if (r && r.id) watchJob(r, { done: () => load() });
                 load();
               } catch (e) { fail(e); }
@@ -317,8 +317,8 @@
       }
       box.appendChild(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl mk-tbl' }, h('thead', null, h('tr', null, h('th', { class: 'w-check' }, allBox), h('th', null, ''), h('th', null, 'Προϊόν'), h('th', { class: 'num' }, 'Η τιμή μας'), h('th', null, 'Εμείς και οι ανταγωνιστές'), h('th', null, 'Απόφαση'), h('th', { class: 'num' }, 'Νέα τιμή'))), tb)));
       const pages = Math.ceil(ov.total / 100);
-      if (pages > 1) box.appendChild(h('div', { class: 'pager' }, btn('‹', { cls: 'sm', disabled: page <= 1 }, () => { page--; load(); }), h('span', null, `Σελίδα ${page} από ${pages} · ${fmt.num(ov.total)} προϊόντα`), btn('›', { cls: 'sm', disabled: page >= pages }, () => { page++; load(); })));
-      box.appendChild(h('p', { class: 'hint' }, `Πάτα μια γραμμή για όλα τα καταστήματα δίπλα στη δική μας τιμή. Μετράνε μόνο τα «Ίδια» προϊόντα που είναι διαθέσιμα. Δεν μετράνε: εξαντλημένα, παλιές τιμές και ύποπτες τιμές (κάτω από το κόστος μας ή ${App.state.settings.suspectPct || 30}%+ κάτω από τους άλλους — π.χ. παλιό απόθεμα ή λάθος). Αλλαγή τιμής προτείνεται μόνο όταν συμφωνούν τουλάχιστον ${minShops} καταστήματα.`));
+      if (pages > 1) box.appendChild(h('div', { class: 'pager' }, btn('‹', { cls: 'sm', disabled: page <= 1 }, () => { page--; load(); }), h('span', null, `Σελίδα ${page} από ${pages} · ${fmt.pl(fmt.num(ov.total), 'προϊόντα')}`), btn('›', { cls: 'sm', disabled: page >= pages }, () => { page++; load(); })));
+      box.appendChild(h('p', { class: 'hint' }, `Πάτα μια γραμμή για όλα τα καταστήματα δίπλα στη δική μας τιμή. Μετράνε μόνο τα «Ίδια» προϊόντα που είναι διαθέσιμα. Δεν μετράνε: εξαντλημένα, παλιές τιμές και ύποπτες τιμές (κάτω από το κόστος μας ή ${App.state.settings.suspectPct || 30}%+ κάτω από τους άλλους — π.χ. παλιό απόθεμα ή λάθος). Αλλαγή τιμής προτείνεται μόνο όταν συμφωνούν τουλάχιστον ${fmt.pl(minShops, 'καταστήματα')}.`));
       renderBulk();
     };
     main.appendChild(tiles); main.appendChild(fbar); main.appendChild(box); main.appendChild(bulk);
@@ -400,7 +400,7 @@
     // shops found on the internet selling several of our products (from the search for codes): more competition
     const cs = await GET('/api/codes').catch(() => null);
     if (cs) main.appendChild(h('div', { class: 'panel', style: { marginBottom: '14px' } }, h('h2', null, 'Καταστήματα που βρέθηκαν στο internet'),
-      h('p', { class: 'muted' }, `Η αναζήτηση κωδικών στο internet έχει δει ${fmt.num(cs.looked)} προϊόντα (μένουν ${fmt.num(cs.waiting)}). Όσα καταστήματα πουλάνε τουλάχιστον 3 ίδια προϊόντα με εσάς προτείνονται εδώ: με «Προσθήκη» μπαίνουν στην έρευνα τιμών.`),
+      h('p', { class: 'muted' }, `Η αναζήτηση κωδικών στο internet έχει δει ${fmt.pl(fmt.num(cs.looked), 'προϊόντα')} (μένουν ${fmt.num(cs.waiting)}). Όσα καταστήματα πουλάνε τουλάχιστον 3 ίδια προϊόντα με εσάς προτείνονται εδώ: με «Προσθήκη» μπαίνουν στην έρευνα τιμών.`),
       cs.sites ? h('p', { class: 'faint' }, `Sites που συνάντησε η έρευνα: ${fmt.num(cs.sites)}.` + (cs.failed ? ` Έρευνες που απέτυχαν και θα ξαναγίνουν: ${fmt.num(cs.failed)}.` : '')) : null,
       cs.shops.length ? bulkBar(cs.shops) : null,
       cs.shops.length ? h('div', { class: 'stack s' }, cs.shops.map((x) => h('div', { class: 'row', style: { justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' } },

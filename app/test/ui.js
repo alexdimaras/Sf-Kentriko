@@ -1,0 +1,158 @@
+'use strict';
+// SF Κέντρο — κάθε οθόνη σε πραγματικό browser (10/12, «UI με μηδενικά σφάλματα και λογικά αποτελέσματα παντού»).
+// Ο πραγματικός server με έναν μικρό κατάλογο (πραγματικά προϊόντα από το test/fixtures) και κάθε οθόνη του μενού,
+// σε υπολογιστή και κινητό, φωτεινό και σκοτεινό θέμα: κανένα σφάλμα JavaScript, κανένα σφάλμα στην κονσόλα, κανένα
+// αίτημα που αποτυγχάνει, καμία οθόνη που βγαίνει έξω από το πλάτος, κανένα «NaN / undefined / [object Object]» στο κείμενο,
+// σωστός ενικός («1 προϊόν», «πριν 1 λεπτό») και τα σημεία που έλεγαν άλλα από αυτά που έκαναν.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const { spawn } = require('child_process');
+
+const APP = path.join(__dirname, '..');
+let fails = 0, passes = 0;
+function ok(cond, name, detail) { if (cond) passes++; else fails++; console.log((cond ? '  ok   ' : '  FAIL ') + name + (cond || detail === undefined ? '' : ' — ' + detail)); }
+const section = (t) => console.log('\n' + t);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const freePort = () => new Promise((r) => { const s = http.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
+const PASS = 'Test-pass-123456';
+
+// a small world: the real products of the fixture on SpecialForces, 15 of them on the second site with other prices,
+// two competitors and one supplier (nothing leaves this computer: every address is .example)
+function seed(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  const catalog = require(path.join(APP, 'lib/catalog.js'));
+  const now = new Date().toISOString();
+  const W = (n, v) => fs.writeFileSync(path.join(dir, n + '.json'), JSON.stringify(v));
+  const real = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'sf-miltec-products.json'), 'utf8')).map((p) => catalog.fromStoreApi(p));
+  const cats = new Map();
+  for (const p of real) (p.cats || []).forEach((id, i) => cats.set(id, { id, name: (p.catNames || [])[i] || 'Κατηγορία ' + id, slug: 'c' + id, parent: 0, count: 1, url: '' }));
+  const st = real.slice(0, 15).map((p) => { const v = Math.round((p.regular || 30) * 1.07 * 100) / 100; return Object.assign({}, p, { id: p.id + 900000, regular: v, price: v }); });
+  const cat = (products) => ({ syncedAt: now, source: 'api', products, categories: [...cats.values()], info: { seo: 'yoast' }, lastFullAt: now, syncStartedAt: now, engine: 2, mode: 'full', withVariations: true });
+  W('catalog-sf', cat(real)); W('catalog-st', cat(st));
+  W('competitors', [{ id: 'cA', name: 'shop-a', url: 'https://shop-a.example', kind: 'woo', enabled: true }, { id: 'cB', name: 'shop-b', url: 'https://shop-b.example', kind: 'woo', enabled: true }]);
+  const comp = (id, f) => W('comp-' + id, { kind: 'woo', at: now, products: real.slice(0, 20).map((p, i) => ({ id: i, s: p.sku || '', u: `https://${id}.example/p/${i}`, pm: 0, r: 0, st: true, i: '', c: 'EUR', n: p.name, b: p.brand || 'MIL-TEC', p: Math.round((p.regular || 30) * f * 100) / 100 })) });
+  comp('cA', 0.95); comp('cB', 1.04);
+  W('competitors-meta', { seed: 99 });
+  W('suppliers', [{ id: 's1', name: 'Tactical Imports ΑΕ', brands: ['MIL-TEC'], keywords: [], priceMode: 'retail', markup: 80, discount: 35, active: true, catalogMode: 'none', autoRefresh: false, createdAt: now }]);
+  W('settings', { firstRunDone: true });
+  return real.length;
+}
+function startServer(dataDir, port) {
+  const env = Object.assign({}, process.env, { SFK_DATA: dataDir, APPDATA: dataDir + '-cfg', SFK_MODE: 'server', SFK_PORT: String(port), SFK_NO_AUTOSYNC: '1', SFK_NO_OPEN: '1', SFK_ADMIN_USER: 'admin', SFK_ADMIN_PASSWORD: PASS, SFK_PHOTO_HASH: '0', SFK_TUNNEL: '0' });
+  delete env.SFK_LOCAL;
+  const c = spawn(process.execPath, [path.join(APP, 'server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  c.out = ''; c.stdout.on('data', (d) => { c.out += d; }); c.stderr.on('data', (d) => { c.out += d; });
+  return c;
+}
+async function waitReady(port, ms) { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { const r = await fetch(`http://127.0.0.1:${port}/readyz`); if (r.status === 200) return true; } catch (_) { /* not yet */ } await sleep(250); } return false; }
+
+const ROUTES = ['today', 'work', 'flow', 'fixes', 'products', 'sites', 'checks', 'health', 'new', 'market', 'learn', 'suppliers', 'ai', 'extai', 'settings', 'settings?tab=workers'];
+const BAD_TEXT = /NaN|undefined|\[object Object\]|Invalid Date|Infinity/;
+// a plural noun right after the number 1 (the words fmt.pl knows)
+const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|καταστήματα|πηγές|φορές|μάρκες|κατηγορίες|υπολογιστές|προτάσεις|διορθώσεις|ευρήματα|παραλλαγές|ώρες|μέρες)(?![Ͱ-Ͽ])/;
+
+(async () => {
+  let chromium = null;
+  try { ({ chromium } = require('playwright')); } catch (_) { /* below */ }
+  if (!chromium) {
+    console.log('\n  ΠΑΡΑΛΕΙΦΘΗΚΕ: δεν υπάρχει Playwright εδώ (npm i --no-save playwright && npx playwright install chromium).');
+    if (process.env.SFK_REQUIRE_BROWSER === '1') { fails++; console.log('  FAIL ζητήθηκε browser (SFK_REQUIRE_BROWSER=1)'); }
+    console.log(`\n${passes} ok, ${fails} failed`);
+    process.exit(fails ? 1 : 0);
+  }
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sfk-ui-'));
+  const n = seed(path.join(tmp, 'data'));
+  const port = await freePort();
+  const srv = startServer(path.join(tmp, 'data'), port);
+  const BASE = `http://127.0.0.1:${port}`;
+  ok(await waitReady(port, 60000), `ο server ξεκίνησε με ${n} προϊόντα`, srv.out.slice(-400));
+  const browser = await chromium.launch();
+  try {
+    const VIEWS = [{ name: 'υπολογιστής', viewport: { width: 1440, height: 900 } }, { name: 'κινητό', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }];
+    for (const v of VIEWS) for (const scheme of ['light', 'dark']) {
+      section(`Όλες οι οθόνες · ${v.name} · ${scheme === 'light' ? 'φωτεινό' : 'σκοτεινό'} θέμα`);
+      const ctx = await browser.newContext({ viewport: v.viewport, isMobile: !!v.isMobile, hasTouch: !!v.hasTouch, colorScheme: scheme, locale: 'el-GR' });
+      const page = await ctx.newPage();
+      let errs = [];
+      page.on('console', (m) => { if (m.type() === 'error') errs.push('κονσόλα: ' + m.text().slice(0, 200)); });
+      page.on('pageerror', (e) => errs.push('JS: ' + String(e.message).slice(0, 200)));
+      page.on('response', (r) => { if (r.status() >= 400 && !r.url().includes('/api/session')) errs.push(`HTTP ${r.status()} ${r.request().method()} ${r.url().replace(BASE, '')}`); });
+      page.on('dialog', (d) => d.dismiss());
+      await page.goto(BASE + '/');
+      await page.locator('input[type=password]').first().waitFor({ timeout: 15000 });
+      await page.locator('input[type=text]').first().fill('admin');
+      await page.locator('input[type=password]').first().fill(PASS);
+      await page.keyboard.press('Enter');
+      await page.locator('#nav a').first().waitFor({ timeout: 15000 });
+      for (const r of ROUTES) {
+        errs = [];
+        await page.goto(BASE + '/#/' + r);
+        await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+        await page.waitForTimeout(500);
+        const info = await page.evaluate(() => {
+          const W = document.documentElement.clientWidth;
+          const main = document.querySelector('main');
+          return { W, docW: document.documentElement.scrollWidth, text: main ? main.innerText : '', side: (document.querySelector('#syncbox') || {}).innerText || '', crit: [...document.querySelectorAll('main > .note.crit')].map((x) => x.innerText.slice(0, 160)) };
+        });
+        const bad = (info.text.match(new RegExp('.{0,40}(' + BAD_TEXT.source + ').{0,40}')) || [''])[0];
+        const one = ((info.text + '\n' + info.side).match(new RegExp('.{0,30}' + ONE_PLURAL.source + '.{0,20}')) || [''])[0];
+        const problems = [...new Set(errs)];
+        if (info.docW > info.W + 1) problems.push(`βγαίνει έξω από την οθόνη: ${info.docW}px > ${info.W}px`);
+        if (bad) problems.push('κείμενο: …' + bad.replace(/\n/g, ' ') + '…');
+        if (one) problems.push('πληθυντικός με το 1: …' + one.replace(/\n/g, ' ') + '…');
+        if (info.crit.length) problems.push('σφάλμα οθόνης: ' + info.crit.join(' | '));
+        if (!info.text.trim()) problems.push('άδεια οθόνη');
+        ok(!problems.length, `#/${r}`, problems.join(' · '));
+      }
+      await ctx.close();
+    }
+
+    section('Λόγια που λένε ό,τι κάνουν');
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'el-GR' });
+      const page = await ctx.newPage();
+      await page.goto(BASE + '/');
+      await page.locator('input[type=password]').first().waitFor({ timeout: 15000 });
+      await page.locator('input[type=text]').first().fill('admin');
+      await page.locator('input[type=password]').first().fill(PASS);
+      await page.keyboard.press('Enter');
+      await page.locator('#nav a').first().waitFor({ timeout: 15000 });
+      const pl = await page.evaluate(() => [App.fmt.pl(1, 'προϊόντα'), App.fmt.pl(2, 'προϊόντα'), App.fmt.pl('1.234', 'αλλαγές'), App.fmt.pl(1, 'λεπτά'), App.fmt.pl('1,5', 'ώρες'), App.fmt.pl(0, 'καταστήματα'), App.fmt.ago(new Date(Date.now() - 61000).toISOString())]);
+      ok(JSON.stringify(pl) === JSON.stringify(['1 προϊόν', '2 προϊόντα', '1.234 αλλαγές', '1 λεπτό', '1,5 ώρες', '0 καταστήματα', 'πριν 1 λεπτό']), 'ενικός μόνο για το 1 (και «πριν 1 λεπτό»)', JSON.stringify(pl));
+      // Διορθώσεις: the 15 sure changes of this world are all prices — never approved in bulk (fixes.ONE_BY_ONE)
+      await page.goto(BASE + '/#/fixes');
+      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+      await page.waitForTimeout(800);
+      const fx = await page.evaluate(() => ({ bulk: !![...document.querySelectorAll('main button')].find((b) => /Έγκριση όλων των σίγουρων/.test(b.textContent)), text: document.querySelector('main').innerText }));
+      ok(!fx.bulk && /εγκρίνονται μόνο ένας-ένας/.test(fx.text), 'σίγουρες που είναι μόνο τιμές: κανένα κουμπί «Έγκριση όλων των σίγουρων» (θα ενέκρινε 0), λέει ότι πάνε ένα-ένα');
+      // Σύστημα: the total counts the lines that need attention, «not checked yet» apart
+      await page.goto(BASE + '/#/settings?tab=workers');
+      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+      await page.waitForTimeout(1200);
+      const sys = await page.evaluate(() => {
+        const all = document.querySelector('.sys-all');
+        if (!all) return null;
+        const list = all.parentElement;
+        const said = (all.innerText.match(/(\d+) γραμμ/) || [])[1];
+        const look = [...list.children].filter((li) => li !== all && /\b(warn|crit|bad)\b/.test(li.className) && !/unknown/.test(li.className)).length;
+        return { said: said == null ? 0 : Number(said), look, text: all.innerText };
+      });
+      ok(sys && (sys.said === 0 || sys.said <= sys.look + 1) && !/(\d+) γραμμές θέλουν προσοχή/.test(sys.text) === !sys.said, 'Σύστημα: «Συνολικά» μετρά μόνο τις γραμμές που θέλουν προσοχή', sys && JSON.stringify(sys));
+      // the save sign and the bar on top never cover each other on a computer
+      const cover = await page.evaluate(() => {
+        const s = document.querySelector('.savepill'); const p = document.querySelector('.pulse-in'); if (!s || !p) return null;
+        const sb = s.getBoundingClientRect();
+        return [...p.querySelectorAll('button, .pl')].filter((e) => { const b = e.getBoundingClientRect(); return b.width && b.right > sb.left && b.left < sb.right && b.bottom > sb.top && b.top < sb.bottom; }).length;
+      });
+      ok(cover === 0 || cover === null, 'η ένδειξη αποθήκευσης δεν σκεπάζει τη γραμμή «Παύση» / PC / AI', String(cover));
+      await ctx.close();
+    }
+  } finally {
+    await browser.close();
+    srv.kill();
+  }
+  console.log(`\n${passes} ok, ${fails} failed`);
+  process.exit(fails ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

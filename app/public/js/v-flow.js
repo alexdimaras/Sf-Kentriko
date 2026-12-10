@@ -47,7 +47,7 @@
             h('span', { class: 'fs-n' }, s.n === 5 ? '✓' : String(s.n)),
             h('b', null, fmt.num(n)),
             h('span', { class: 'fs-t' }, s.title),
-            s.n < 5 && n ? h('small', null, [s.approve ? `${s.approve} για έγκριση` : '', s.manual ? `${s.manual} με το χέρι` : ''].filter(Boolean).join(' · ')) : (s.n === v.next ? null : s.n === 5 ? h('small', null, `${fmt.num(v.total.sf + v.total.st)} προϊόντα όλα`) : h('small', null, 'τίποτα'))));
+            s.n < 5 && n ? h('small', null, [s.approve ? `${s.approve} για έγκριση` : '', s.manual ? `${s.manual} με το χέρι` : ''].filter(Boolean).join(' · ')) : (s.n === v.next ? null : s.n === 5 ? h('small', null, `${fmt.pl(fmt.num(v.total.sf + v.total.st), 'προϊόντα')} όλα`) : h('small', null, 'τίποτα'))));
         }
         clear(note);
         note.appendChild(h('div', null, h('b', null, `Βήμα ${stage === 5 ? '✓' : stage}: ${v.stages[stage - 1].title}. `), STEP_NOTE[stage]));

@@ -12,6 +12,8 @@
 // same approvals — nothing reaches a site without the file or the person's paste). Each part on its own: one that
 // fails says so, the others show. Kept 60″ (the brands' walk of the catalog takes ~1–2″ the first time).
 
+// (10/12) a count with the right Greek form: «1 μάρκα», «2 μάρκες»
+const cnt = (n, one, many) => `${(Number(n) || 0).toLocaleString('el-GR')} ${Number(n) === 1 ? one : many}`;
 const AREAS = { products: 'Προϊόντα', catalog: 'Κατάλογος', research: 'Έρευνα', ai: 'AI' };
 
 function parts() {
@@ -28,7 +30,7 @@ function parts() {
       else if (c.status === 'approved') { if (c.review || c.weakProof || c.aiDoubt) look++; else if (c.exportable !== false) file++; }
     }
     return { n, products: prods.size, high, file, look,
-      sub: `${prods.size.toLocaleString('el-GR')} προϊόντα · ${high.toLocaleString('el-GR')} σίγουρες${look ? ` · ${look.toLocaleString('el-GR')} θέλουν ματιά` : ''}${file ? ` · ${file.toLocaleString('el-GR')} εγκρίθηκαν, περιμένουν το αρχείο` : ''}`,
+      sub: `${cnt(prods.size, 'προϊόν', 'προϊόντα')} · ${cnt(high, 'σίγουρη', 'σίγουρες')}${look ? ` · ${cnt(look, 'θέλει', 'θέλουν')} ματιά` : ''}${file ? ` · ${cnt(file, 'εγκρίθηκε, περιμένει', 'εγκρίθηκαν, περιμένουν')} το αρχείο` : ''}`,
       how: 'Τίτλοι, περιγραφές, φωτογραφίες, μάρκες, κατηγορίες, κωδικοί, EAN, τιμές — έγκριση εδώ, στο site με το αρχείο.' };
   });
   add('brands', 'catalog', 'Μάρκες για απόφαση', () => {
@@ -36,11 +38,11 @@ function parts() {
     const live = (x) => x.status === 'candidate' && (x.acts || []).length;
     const n = d.sections.reduce((a, s) => a + (['compat', 'titleOnly'].includes(s.id) ? 0 : s.items.filter(live).length), 0);
     const unk = ((d.sections.find((s) => s.id === 'unknown') || {}).items || []).filter(live).length;
-    return { n, panel: 'brands', sub: unk ? `${unk} άγνωστες μάρκες · λάθος μάρκες, κατασκευαστές, γραφές` : 'λάθος μάρκες, κατασκευαστές, άλλες γραφές', how: 'Νέα μάρκα μόνο με ≥2 ανεξάρτητα προϊόντα· «Έλεγξε τη μάρκα» ψάχνει το δικό της site και καταστήματα.' };
+    return { n, panel: 'brands', sub: unk ? `${cnt(unk, 'άγνωστη μάρκα', 'άγνωστες μάρκες')} · λάθος μάρκες, κατασκευαστές, γραφές` : 'λάθος μάρκες, κατασκευαστές, άλλες γραφές', how: 'Νέα μάρκα μόνο με ≥2 ανεξάρτητα προϊόντα· «Έλεγξε τη μάρκα» ψάχνει το δικό της site και καταστήματα.' };
   });
   add('cat-merge', 'catalog', 'Ίδιες ή παρόμοιες κατηγορίες', () => {
     const s = require('./catmerge').summary('sf');
-    return { n: s.todo, panel: 'merge', sub: `${s.sure} σίγουρες · ${s.products} προϊόντα για μετακίνηση${s.waiting ? ` · ${s.waiting} εγκρίθηκαν` : ''}`, how: 'Μόνο από τα δικά σας: ίδιο όνομα στο ίδιο σημείο. Μετακίνηση = έγκριση κατηγορίας στο αρχείο.' };
+    return { n: s.todo, panel: 'merge', sub: `${cnt(s.sure, 'σίγουρη', 'σίγουρες')} · ${cnt(s.products, 'προϊόν', 'προϊόντα')} για μετακίνηση${s.waiting ? ` · ${cnt(s.waiting, 'εγκρίθηκε', 'εγκρίθηκαν')}` : ''}`, how: 'Μόνο από τα δικά σας: ίδιο όνομα στο ίδιο σημείο. Μετακίνηση = έγκριση κατηγορίας στο αρχείο.' };
   });
   add('cat-new', 'catalog', 'Νέες υποκατηγορίες', () => {
     const H = require('./cataloghealth').view();
@@ -50,13 +52,13 @@ function parts() {
   });
   add('cat-desc', 'catalog', 'Περιγραφές κατηγοριών', () => {
     const s = require('./catdesc').summary('sf');
-    return { n: (s.todo || 0) + (s.approved || 0), panel: 'desc', sub: [s.todo ? `${s.todo.toLocaleString('el-GR')} χωρίς περιγραφή` : '', s.approved ? `${s.approved} εγκρίθηκαν — μένει η επικόλληση` : ''].filter(Boolean).join(' · ') || 'όλες έχουν περιγραφή', how: 'Κείμενα μόνο από ό,τι έχετε ήδη γράψει· έγκριση → αντιγραφή → επικόλληση στο WooCommerce.' };
+    return { n: (s.todo || 0) + (s.approved || 0), panel: 'desc', sub: [s.todo ? `${s.todo.toLocaleString('el-GR')} χωρίς περιγραφή` : '', s.approved ? `${cnt(s.approved, 'εγκρίθηκε', 'εγκρίθηκαν')} — μένει η επικόλληση` : ''].filter(Boolean).join(' · ') || 'όλες έχουν περιγραφή', how: 'Κείμενα μόνο από ό,τι έχετε ήδη γράψει· έγκριση → αντιγραφή → επικόλληση στο WooCommerce.' };
   });
   add('families', 'research', 'Ίδιο μοντέλο σε χρώματα', () => {
     const F = require('./families');
     let n = 0, maybe = 0;
     for (const site of ['sf', 'st']) for (const f of F.list(site)) { if (f.status !== 'pending') continue; if (f.proof === 'confirmed') n++; else maybe++; }
-    return { n, maybe, panel: 'families', sub: `επιβεβαιωμένες από 2 καταστήματα${maybe ? ` · ${maybe.toLocaleString('el-GR')} πιθανές (περιμένουν απόδειξη)` : ''}`, how: 'Ξεχωριστά προϊόντα του ίδιου μοντέλου → ένα προϊόν με επιλογή χρώματος (αρχεία μετατροπής).' };
+    return { n, maybe, panel: 'families', sub: `επιβεβαιωμένες από 2 καταστήματα${maybe ? ` · ${cnt(maybe, 'πιθανή (περιμένει', 'πιθανές (περιμένουν')} απόδειξη)` : ''}`, how: 'Ξεχωριστά προϊόντα του ίδιου μοντέλου → ένα προϊόν με επιλογή χρώματος (αρχεία μετατροπής).' };
   });
   add('shops', 'research', 'Νέα καταστήματα από το internet', () => {
     const list = require('./codefind').suggestedShops(3).filter((x) => !x.approved && x.kind === 'shop');
@@ -65,13 +67,13 @@ function parts() {
   add('suppliers', 'research', 'Αντιπρόσωποι που βρέθηκαν', () => {
     const v = require('./supplierfind').view();
     const n = v.rows.filter((r) => r.status === 'found').length;
-    return { n, panel: 'suppliers', sub: `${(v.counts.unsupplied || 0).toLocaleString('el-GR')} μάρκες χωρίς αντιπρόσωπο`, how: 'Σελίδες αντιπροσώπων για μάρκες χωρίς τιμοκατάλογο: «Έγκριση» = γίνεται αντιπρόσωπος της μάρκας.' };
+    return { n, panel: 'suppliers', sub: `${cnt(v.counts.unsupplied || 0, 'μάρκα', 'μάρκες')} χωρίς αντιπρόσωπο`, how: 'Σελίδες αντιπροσώπων για μάρκες χωρίς τιμοκατάλογο: «Έγκριση» = γίνεται αντιπρόσωπος της μάρκας.' };
   });
   add('health', 'catalog', 'Ευρήματα ελέγχου καταλόγου', () => {
     const H = require('./cataloghealth').view();
     if (!H.measured) return { n: 0, overlap: true, panel: 'health', sub: 'δεν έχει μετρηθεί ακόμα', how: 'Η μέτρηση γίνεται μόνη της μία φορά τη μέρα, ή με «Μέτρηση τώρα».' };
     const pr = H.priority || [];
-    return { n: pr.reduce((a, x) => a + (x.n || 0), 0), overlap: true, kinds: pr.length, panel: 'health', sub: `${pr.length} είδη ευρημάτων με σειρά προτεραιότητας — πολλά έχουν ήδη πρόταση στις «Αλλαγές προϊόντων»`, how: 'Χωρίς μάρκα, λάθος κατηγορία, διπλά… — κάθε λίστα με Ναι / Όχι ανά προϊόν.' };
+    return { n: pr.reduce((a, x) => a + (x.n || 0), 0), overlap: true, kinds: pr.length, panel: 'health', sub: `${cnt(pr.length, 'είδος', 'είδη')} ευρημάτων με σειρά προτεραιότητας — πολλά έχουν ήδη πρόταση στις «Αλλαγές προϊόντων»`, how: 'Χωρίς μάρκα, λάθος κατηγορία, διπλά… — κάθε λίστα με Ναι / Όχι ανά προϊόν.' };
   });
   add('ai-hard', 'ai', 'Δύσκολες περιπτώσεις για AI', () => {
     const c = require('./aiescalate').list({}).counts || {};

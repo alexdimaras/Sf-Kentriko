@@ -52,7 +52,7 @@
     const overrides = {};
     const body = h('div');
     const countLbl = h('b');
-    const updateCount = () => { countLbl.textContent = c.fix ? `${fmt.num(selected.size)} από ${fmt.num(c.items.length)} επιλεγμένα` : `${fmt.num(c.items.length)} προϊόντα`; };
+    const updateCount = () => { countLbl.textContent = c.fix ? `${fmt.num(selected.size)} από ${fmt.num(c.items.length)} επιλεγμένα` : `${fmt.pl(fmt.num(c.items.length), 'προϊόντα')}`; };
     const reload = () => GET('/api/checks', { force: '1', limit: 1 }).then(() => { App.refreshBadges(); openCheck(id); });
     body.appendChild(dlgHead(c.title, c.help, drawer));
     const actions = h('div', { class: 'row', style: { marginBottom: '12px' } }, sitePill(c.site), countLbl, h('span', { class: 'grow' }),

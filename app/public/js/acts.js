@@ -106,7 +106,7 @@
       try {
         const r = await POST('/api/fixes/manual-many', { field: a.field, value: value(), items: keep.map((x) => ({ site: x.site, id: x.id })), via: a.via || '' });
         modal.close();
-        done(ctx, `Εγκρίθηκε σε ${fmt.num(r.count)} προϊόντα${r.skipped ? ` (${fmt.num(r.skipped)} έμειναν: τα είχαν ήδη / δεν ταίριαζαν)` : ''} — περιμένουν στις Διορθώσεις το αρχείο για το site.`,
+        done(ctx, `Εγκρίθηκε σε ${fmt.pl(fmt.num(r.count), 'προϊόντα')}${r.skipped ? ` (${fmt.num(r.skipped)} έμειναν: τα είχαν ήδη / δεν ταίριαζαν)` : ''} — περιμένουν στις Διορθώσεις το αρχείο για το site.`,
           { ms: 9000, action: { label: 'Διορθώσεις', fn: () => App.go('fixes', { tab: 'approved', field: a.field }) } });
       } catch (e) { lock(go, false); fail(e); }
     });
@@ -154,7 +154,7 @@
 
   function research(keys, label, ctx) {
     return POST('/api/codes/find', keys ? { keys } : { site: ctx.site, id: ctx.id, mode: 'full' })
-      .then((job) => { toast(keys ? `Η έρευνα ξεκίνησε για ${fmt.num(keys.length)} προϊόντα: ό,τι βρεθεί έρχεται στις Διορθώσεις για έγκριση.` : 'Η έρευνα ξεκίνησε: ό,τι βρεθεί έρχεται εδώ για έγκριση.'); watchJob(job, { done: () => done(ctx, (label || 'Έρευνα') + ': τελείωσε.') }); })
+      .then((job) => { toast(keys ? `Η έρευνα ξεκίνησε για ${fmt.pl(fmt.num(keys.length), 'προϊόντα')}: ό,τι βρεθεί έρχεται στις Διορθώσεις για έγκριση.` : 'Η έρευνα ξεκίνησε: ό,τι βρεθεί έρχεται εδώ για έγκριση.'); watchJob(job, { done: () => done(ctx, (label || 'Έρευνα') + ': τελείωσε.') }); })
       .catch(fail);
   }
 

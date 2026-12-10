@@ -51,7 +51,7 @@
       p.appendChild(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['Ρόλος', 'Μοντέλο', 'Ερωτήσεις', 'Μέσος χρόνος', 'Αποτυχίες'].map((x) => h('th', null, x)))),
         h('tbody', null, v.usage.map((u) => h('tr', null, h('td', null, (v.roles[u.role] || {}).label || u.role), h('td', null, u.model || '—'), h('td', null, fmt.num(u.calls)), h('td', null, (u.avgMs / 1000).toFixed(1).replace('.', ',') + '″'), h('td', { class: u.failed ? 'crit' : '' }, fmt.num(u.failed))))))));
     }
-    for (const c of v.computers || []) p.appendChild(h('div', { class: 'faint', style: { marginTop: '6px', fontSize: '12.5px' } }, `Υπολογιστής: φορτωμένο ${c.model || '—'} · ${fmt.num(c.given)} ερωτήσεις έρευνας · ${fmt.num(c.swaps)} αλλαγές μοντέλου` + (c.waiting ? ` · ${c.waiting} περιμένουν` : '') + (c.aiAllowed ? '' : ' · τώρα σε αναμονή (δουλεύεις στο PC)')));
+    for (const c of v.computers || []) p.appendChild(h('div', { class: 'faint', style: { marginTop: '6px', fontSize: '12.5px' } }, `Υπολογιστής: φορτωμένο ${c.model || '—'} · ${fmt.num(c.given)} ερωτήσεις έρευνας · ${fmt.pl(fmt.num(c.swaps), 'αλλαγές')} μοντέλου` + (c.waiting ? ` · ${c.waiting} περιμένουν` : '') + (c.aiAllowed ? '' : ' · τώρα σε αναμονή (δουλεύεις στο PC)')));
   }
 
   async function hardPanel(box, o) {

@@ -61,7 +61,7 @@
             h('div', { style: { minWidth: 0, flex: 1 } }, h('b', null, r.label), h('div', { class: 'faint', style: { fontSize: '13px' } }, sys ? (r.n ? `${fmt.num(r.n)} προβλήματα που θέλουν αλλαγή λογικής — όχι δεδομένα` : 'Κανένα μετρήσιμο πρόβλημα λογικής τώρα') : (r.n ? `${fmt.num(r.n)} για αποστολή` : 'Τίποτα για αποστολή')),
               // (2/12 «δεν λιγοστεύουν — θέλω να είναι αληθινά») where everything that was sent is now (14 days)
               !sys && r.tried && (r.tried.accepted || r.tried.skipped || r.tried.rejected) ? h('div', { style: { fontSize: '12.5px', marginTop: '2px' } },
-                r.tried.accepted ? h('a', { href: '#/fixes', class: 'pill sm ok' }, `${fmt.num(r.tried.accepted)} προτάσεις → Διορθώσεις`) : null, ' ',
+                r.tried.accepted ? h('a', { href: '#/fixes', class: 'pill sm ok' }, `${fmt.pl(fmt.num(r.tried.accepted), 'προτάσεις')} → Διορθώσεις`) : null, ' ',
                 r.tried.skipped ? h('span', { class: 'pill sm' }, `${fmt.num(r.tried.skipped)} «δεν ήξερε»`) : null, ' ',
                 r.tried.rejected ? h('span', { class: 'pill sm crit' }, `${fmt.num(r.tried.rejected)} απορρίφθηκαν από τους κανόνες`) : null) : null),
             sys ? btn('Prompt επισκευής', { cls: 'sm' + (r.n ? ' primary' : ''), icon: KIND_ICON[r.id] }, () => makePack(r.id, {}))
@@ -91,7 +91,7 @@
         const box = h('div', { class: 'panel stack s' },
           h('div', { class: 'row', style: { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' } },
             h('h2', { style: { margin: 0 } }, sys ? 'Prompt επισκευής' : parts.length > 1 ? `Όλα σε ${parts.length} μέρη` : `Πακέτο ${parts[0].id}`),
-            h('span', { class: 'faint' }, sys ? `${pk.n} προβλήματα · ${fmt.num(pk.chars)} χαρακτήρες` : `${fmt.num(pk.n)} προϊόντα${pk.left ? ` · μένουν ${fmt.num(pk.left)} για επόμενη σειρά` : ''}`)),
+            h('span', { class: 'faint' }, sys ? `${pk.n} προβλήματα · ${fmt.num(pk.chars)} χαρακτήρες` : `${fmt.pl(fmt.num(pk.n), 'προϊόντα')}${pk.left ? ` · μένουν ${fmt.num(pk.left)} για επόμενη σειρά` : ''}`)),
           sys ? h('p', { class: 'faint', style: { margin: 0 } }, 'Αυτό ΔΕΝ είναι για απάντηση εδώ: δώσ\' το σε AI που γράφει κώδικα (π.χ. Claude Code σε νέα συνεδρία του repository). Περιέχει τα προβλήματα με τα αποδεικτικά, τους κανόνες του καταστήματος και τι πρέπει να παραδώσει. Χωρίς κωδικούς ή μυστικά.')
             : h('p', { class: 'faint', style: { margin: 0 } }, parts.length > 1 ? 'Κάθε μέρος σε ΝΕΑ συνομιλία (ή στην ίδια, ένα-ένα). Τις απαντήσεις τις επικολλάς όλες μαζί στο κουτί «Απαντήσεις» πάνω.' : 'Η απάντηση πάει στο κουτί «Απαντήσεις» πάνω.'),
           h('div', { class: 'row tight', style: { flexWrap: 'wrap', gap: '6px' } }, ...AIS.map(([n, u]) => btn('Άνοιγμα ' + n, { cls: 'ghost sm', icon: 'ext' }, () => App.openUrl(u)))));

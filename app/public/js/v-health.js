@@ -65,7 +65,7 @@
           if (!T || !T.measured) { wrap.appendChild(h('div', { class: 'pn-empty' }, 'Μετριέται με τη «Νέα μέτρηση».')); return; }
           const L = { brand: 'Μάρκα (χωρίς αντίφαση)', cats: 'Με κατηγορία', sku: 'Κωδικός διασταυρωμένος (≥2 πηγές)', ean: 'EAN διασταυρωμένο (≥2 πηγές)', photos: '≥3 φωτογραφίες', price: 'Τιμή από ≥2 καταστήματα', documented: 'Πλήρως τεκμηριωμένα' };
           const SL = { documented: 'Τεκμηριωμένα', nothing_new: 'Χωρίς νέα ευρήματα', incomplete: 'Ελλιπή (συνεχίζει)', limited: 'Περιορισμένη κάλυψη', contradictory: 'Αντιφατικά', needs_human: 'Θέλουν άνθρωπο', never: 'Δεν ερευνήθηκαν' };
-          for (const [site, x] of Object.entries(T.sites)) wrap.appendChild(h('div', { class: 'panel' }, h('h3', { class: 'hl-area' }, sitePill(site), ` ${fmt.num(x.total)} προϊόντα · ερευνημένα ${fmt.num(x.researched)}`),
+          for (const [site, x] of Object.entries(T.sites)) wrap.appendChild(h('div', { class: 'panel' }, h('h3', { class: 'hl-area' }, sitePill(site), ` ${fmt.pl(fmt.num(x.total), 'προϊόντα')} · ερευνημένα ${fmt.num(x.researched)}`),
             h('div', { class: 'hl-grid' }, Object.entries(x.pct).map(([k, v2]) => h('div', { class: 'hl-tile' + (v2 >= 80 ? '' : ' zero') }, h('span', { class: 'hl-n' }, String(v2).replace('.', ',') + '%'), h('span', { class: 'hl-l' }, L[k] || k)))),
             h('p', { class: 'faint' }, 'Κατάσταση έρευνας: ' + Object.entries(x.states).map(([k, n]) => `${SL[k] || k} ${fmt.num(n)}`).join(' · '))));
           wrap.appendChild(h('div', { class: 'panel' }, h('h3', { class: 'hl-area' }, `Τι μένει για άνθρωπο (${fmt.num(T.inbox.length)} εργασίες, ομαδοποιημένες)`),
@@ -109,7 +109,7 @@
         if (v.measured) {
           hero.appendChild(h('div', { class: 'panel hl-hero' },
             App.levelsBar(v.levels, v.levelsBefore) || h('p', { class: 'faint' }, 'Η μπάρα κατανόησης φαίνεται από την επόμενη μέτρηση.'),
-            h('div', { class: 'faint hl-when' }, `Μέτρηση ${when(v.at)} · ${fmt.num(v.total)} προϊόντα` + (v.prevAt ? ` · σύγκριση με ${when(v.prevAt)}` : ' · πρώτη μέτρηση') + ' · γίνεται και μόνη της κάθε μέρα' + (Object.values(v.read || {}).some((x) => !x) ? ' · ⚠ ένα site δεν έχει διαβαστεί' : ''))));
+            h('div', { class: 'faint hl-when' }, `Μέτρηση ${when(v.at)} · ${fmt.pl(fmt.num(v.total), 'προϊόντα')}` + (v.prevAt ? ` · σύγκριση με ${when(v.prevAt)}` : ' · πρώτη μέτρηση') + ' · γίνεται και μόνη της κάθε μέρα' + (Object.values(v.read || {}).some((x) => !x) ? ' · ⚠ ένα site δεν έχει διαβαστεί' : ''))));
         }
         drawTabs();
         show();

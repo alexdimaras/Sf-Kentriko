@@ -50,7 +50,7 @@
         (d.engineVsFinal || []).length && raw ? h('div', null, `Οι κανόνες έλεγαν «${L[raw.match] || raw.match}»· την τελική απόφαση την έδωσε: ${f.sourceLabel || f.source}.`) : null,
         d.finalBy ? h('div', { class: 'faint' }, (d.finalBy.confirmed ? '✓ ' : '? ') + d.finalBy.text) : null,
         f.selected ? h('div', { class: 'faint' }, `Παραλλαγή που επιλέχθηκε: ${[f.selected.colour, f.selected.size].filter(Boolean).join(' ') || '—'}${f.selected.sku ? ' · κωδικός ' + f.selected.sku : ''}${f.selected.ean ? ' · EAN ' + f.selected.ean : ''}`)
-          : f.candidates ? h('div', { class: 'faint' }, `Ο κωδικός / το EAN μας σε ${f.candidates} παραλλαγές τους — καμία δεν επιλέχθηκε αυθαίρετα.`) : null));
+          : f.candidates ? h('div', { class: 'faint' }, `Ο κωδικός / το EAN μας σε ${fmt.pl(f.candidates, 'παραλλαγές')} τους — καμία δεν επιλέχθηκε αυθαίρετα.`) : null));
     }
     body.appendChild(h('p', { class: 'faint', style: { fontSize: '12.5px' } }, d.research ? `Η απόφαση πάνω είναι της έρευνας internet· οι γραμμές την εξηγούν με τους κανόνες ταυτότητας (έκδοση ${d.matchVersion}). Κανένα ποσοστό χωρίς λόγο.` : `Η απόφαση είναι των κανόνων ταυτότητας (έκδοση ${d.matchVersion})· κανένα ποσοστό χωρίς λόγο.`));
   }
@@ -84,7 +84,7 @@
           h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['Ιδιότητα', 'Προϊόντα', 'Για παραλλαγές', 'Όροι', 'Χρήση', 'Συχνότεροι'].map((x) => h('th', null, x)))),
             h('tbody', null, v.attributes.map((a) => h('tr', null, h('td', null, a.name), h('td', null, fmt.num(a.products)), h('td', null, fmt.num(a.variation)), h('td', null, fmt.num(a.terms)), h('td', null, a.use || '—'), h('td', { class: 'faint', style: { fontSize: '12.5px' } }, a.top.slice(0, 6).map((x) => x.t).join(', ')))))))));
       } else if (tab === 'history') {
-        box.appendChild(h('div', { class: 'panel' }, h('h2', { style: { margin: '0 0 6px' } }, 'Τι έμαθε και πότε'), !v.history.length ? h('p', { class: 'faint' }, 'Καμία ανάλυση ακόμα.') : h('ul', { class: 'hl-list' }, v.history.map((x) => h('li', null, h('b', null, fmt.dateTime(x.at)), ` — ${fmt.num(x.totals.products)} προϊόντα, ${fmt.num(x.totals.categories)} κατηγορίες, ${fmt.num(x.totals.brands)} μάρκες`,
+        box.appendChild(h('div', { class: 'panel' }, h('h2', { style: { margin: '0 0 6px' } }, 'Τι έμαθε και πότε'), !v.history.length ? h('p', { class: 'faint' }, 'Καμία ανάλυση ακόμα.') : h('ul', { class: 'hl-list' }, v.history.map((x) => h('li', null, h('b', null, fmt.dateTime(x.at)), ` — ${fmt.pl(fmt.num(x.totals.products), 'προϊόντα')}, ${fmt.pl(fmt.num(x.totals.categories), 'κατηγορίες')}, ${fmt.pl(fmt.num(x.totals.brands), 'μάρκες')}`,
           x.diff ? h('div', { class: 'faint', style: { fontSize: '12.5px' } }, [x.diff.products ? `προϊόντα ${x.diff.products > 0 ? '+' : ''}${x.diff.products}` : '', x.diff.newCategories.length ? 'νέες κατηγορίες: ' + x.diff.newCategories.slice(0, 5).join(', ') : '', x.diff.goneCategories.length ? 'έφυγαν: ' + x.diff.goneCategories.slice(0, 5).join(', ') : '', x.diff.newBrands.length ? 'νέες μάρκες: ' + x.diff.newBrands.slice(0, 5).join(', ') : '', x.diff.newAttributes.length ? 'νέες ιδιότητες: ' + x.diff.newAttributes.slice(0, 5).join(', ') : ''].filter(Boolean).join(' · ') || 'καμία αλλαγή στη δομή') : h('div', { class: 'faint' }, 'πρώτη ανάλυση'))))));
       } else if (tab === 'tree') {
         const tree = await GET('/api/sites/tree', { site });
@@ -117,7 +117,7 @@
         box.appendChild(h('div', { class: 'panel' }, h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['Μάρκα', 'Προϊόντα', 'Γραφές', 'Μητρώο', 'Κατηγορίες', 'Αντιφάσεις'].map((x) => h('th', null, x)))),
           h('tbody', null, list.slice(0, 200).map((b) => h('tr', null, h('td', null, h('b', null, b.canon), b.house ? h('span', { class: 'faint' }, ' (όνομα καταστήματος)') : null), h('td', null, fmt.num(b.n)),
             h('td', { class: 'faint', style: { fontSize: '12.5px' } }, b.names.slice(0, 4).map((x) => `${x.name} (${x.n})`).join(', ')),
-            h('td', { style: { fontSize: '12.5px' } }, b.registry ? `${REL[b.registry.rel] || b.registry.rel}${b.registry.maker ? ' · κατασκευαστής ' + b.registry.maker : ''}${(b.registry.sources || []).length ? ' · ' + b.registry.sources.length + ' πηγές' : ' · χωρίς πηγή'}` : h('span', { class: 'faint' }, 'όχι στο μητρώο')),
+            h('td', { style: { fontSize: '12.5px' } }, b.registry ? `${REL[b.registry.rel] || b.registry.rel}${b.registry.maker ? ' · κατασκευαστής ' + b.registry.maker : ''}${(b.registry.sources || []).length ? ' · ' + fmt.pl(b.registry.sources.length, 'πηγές') : ' · χωρίς πηγή'}` : h('span', { class: 'faint' }, 'όχι στο μητρώο')),
             h('td', { class: 'faint', style: { fontSize: '12.5px' } }, [...new Set(b.cats.map((x) => x.name))].join(', ')), h('td', null, b.conflicts ? h('span', { class: 'pill sm crit' }, String(b.conflicts)) : '0'))))))));
       } else if (tab === 'product') {
         const inp = h('input', { type: 'search', placeholder: 'Τίτλος ή κωδικός προϊόντος', style: { width: '100%' } });

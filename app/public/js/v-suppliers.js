@@ -57,7 +57,7 @@
     const filter = p.f || 'found';
     const runBtn = (label, body, cls) => btn(label, { cls: cls || 'sm', icon: 'search' }, () => POST('/api/supplierfind/run', body || {}).then((job) => {
       toast('Η αναζήτηση ξεκίνησε· συνεχίζει στο παρασκήνιο, μπορείς να δουλεύεις κανονικά.');
-      watchJob(job, { done: (r) => { toast(r ? `Αναζήτηση αντιπροσώπων: ${r.searched} μάρκες, βρέθηκαν προτάσεις για ${r.found}.${r.blocked ? ' ' + r.blocked.msg : ''}` : 'Ολοκληρώθηκε.', { ms: 9000 }); if (App.parseHash().view === 'suppliers') App.route(); } });
+      watchJob(job, { done: (r) => { toast(r ? `Αναζήτηση αντιπροσώπων: ${fmt.pl(r.searched, 'μάρκες')}, βρέθηκαν προτάσεις για ${r.found}.${r.blocked ? ' ' + r.blocked.msg : ''}` : 'Ολοκληρώθηκε.', { ms: 9000 }); if (App.parseHash().view === 'suppliers') App.route(); } });
     }).catch(fail));
     main.appendChild(h('div', { class: 'panel' },
       h('div', { class: 'row', style: { justifyContent: 'space-between', alignItems: 'flex-start' } },
@@ -88,7 +88,7 @@
   }
   function reasonText(b) {
     const s = b.stats || {};
-    return b.reason === 'opportunity' ? `Δεν το έχουμε· το πουλάνε ${s.shopCount} ανταγωνιστές (${fmt.num(s.compProducts)} προϊόντα${s.shops ? ': ' + s.shops.slice(0, 4).join(', ') : ''})` : `Πουλάμε ${fmt.num(s.ourProducts)} προϊόντα χωρίς αντιπρόσωπο`;
+    return b.reason === 'opportunity' ? `Δεν το έχουμε· το πουλάνε ${s.shopCount} ανταγωνιστές (${fmt.pl(fmt.num(s.compProducts), 'προϊόντα')}${s.shops ? ': ' + s.shops.slice(0, 4).join(', ') : ''})` : `Πουλάμε ${fmt.pl(fmt.num(s.ourProducts), 'προϊόντα')} χωρίς αντιπρόσωπο`;
   }
   function brandCard(b) {
     const cands = (b.candidates || []).filter((c) => b.status === 'approved' ? c.host === (b.approved || {}).host : true);
@@ -237,7 +237,7 @@
         r.brands.other.length ? h('div', { style: { marginTop: '10px' } }, h('div', { class: 'faint', style: { marginBottom: '4px' } }, 'Μάρκες που φέρνει αλλά δεν έχετε (ευκαιρίες για νέα προϊόντα):'), h('div', { class: 'brand-chips' }, r.brands.other.slice(0, 40).map((b) => h('span', null, b.name)))) : null,
         feedSel ? h('label', { class: 'field', style: { marginTop: '14px' } }, 'Βρέθηκε αρχείο προϊόντων (feed)', feedSel) : null,
         b2bSel ? h('label', { class: 'field', style: { marginTop: '10px' } }, 'Σελίδα B2B / σύνδεσης', b2bSel) : null,
-        catOk ? h('label', { class: 'check', style: { marginTop: '10px' } }, useCat, `Ο κατάλογός τους διαβάζεται αυτόματα (${r.platform.kind === 'woo' ? 'WooCommerce' : 'Shopify'}${r.platform.products ? ', ' + fmt.num(r.platform.products) + ' προϊόντα' : ''}): να γίνει ο αυτόματος τιμοκατάλογος`) : null,
+        catOk ? h('label', { class: 'check', style: { marginTop: '10px' } }, useCat, `Ο κατάλογός τους διαβάζεται αυτόματα (${r.platform.kind === 'woo' ? 'WooCommerce' : 'Shopify'}${r.platform.products ? ', ' + fmt.pl(fmt.num(r.platform.products), 'προϊόντα') : ''}): να γίνει ο αυτόματος τιμοκατάλογος`) : null,
         r.notes.length ? h('div', { class: 'note', style: { marginTop: '12px' } }, r.notes.join(' ')) : null,
         h('div', { class: 'dlg-foot' }, btn('Άκυρο', () => modal.close()), btn('Συμπλήρωση', { cls: 'primary', icon: 'check' }, () => {
           for (const x of rows) if (x.cb.checked) f[x.k].value = x.valIn.value;
@@ -276,7 +276,7 @@
       } catch (e) { content.appendChild(h('div', { class: 'note crit' }, e.message)); }
     };
     drawer.open(h('div', null,
-      h('div', { class: 'dlg-head' }, h('div', null, h('h2', null, s.name), h('p', { class: 'muted', style: { margin: '4px 0 0' } }, [(s.brands || []).join(', '), s.leadDays ? `παράδοση ${s.leadDays} μέρες` : ''].filter(Boolean).join(' — '))),
+      h('div', { class: 'dlg-head' }, h('div', null, h('h2', null, s.name), h('p', { class: 'muted', style: { margin: '4px 0 0' } }, [(s.brands || []).join(', '), s.leadDays ? `παράδοση ${fmt.pl(s.leadDays, 'μέρες')}` : ''].filter(Boolean).join(' — '))),
         h('div', { class: 'row tight' }, btn('Επεξεργασία', { cls: 'sm', icon: 'edit' }, () => editSupplier(s, () => { drawer.close(); App.route(); })), h('button', { class: 'x', 'aria-label': 'Κλείσιμο', onclick: () => drawer.close() }, icon('x')))),
       tabBar, content), { wide: true, onClose: () => { if (App.parseHash().params.id) App.go('suppliers'); } });
     draw(tab);
@@ -342,9 +342,9 @@
     if (autoSrc || s.feedUrl) {
       const label = s.catalogMode === 'b2b' ? 'B2B (' + (s.b2bUrl || s.website) + ')' : s.catalogMode === 'public' ? 'κατάλογος του ' + s.website : 'feed ' + s.feedUrl;
       box.appendChild(h('div', { class: 'panel', style: { marginBottom: '12px' } }, h('div', { class: 'row' },
-        h('div', { class: 'grow' }, h('b', null, 'Αυτόματη πηγή: '), label, h('div', { class: 'hint' }, s.autoRefresh !== false ? 'Ενημερώνεται κάθε μέρα με το άνοιγμα του προγράμματος.' : 'Η ημερήσια ενημέρωση είναι κλειστή.', s.lastUpdate ? ` Τελευταία: ${fmt.dateTime(s.lastUpdate.at)}${s.lastUpdate.items != null ? ' · ' + fmt.num(s.lastUpdate.items) + ' κωδικοί · ' + fmt.num(s.lastUpdate.changed || 0) + ' αλλαγές τιμής' : ''}` : '')),
+        h('div', { class: 'grow' }, h('b', null, 'Αυτόματη πηγή: '), label, h('div', { class: 'hint' }, s.autoRefresh !== false ? 'Ενημερώνεται κάθε μέρα με το άνοιγμα του προγράμματος.' : 'Η ημερήσια ενημέρωση είναι κλειστή.', s.lastUpdate ? ` Τελευταία: ${fmt.dateTime(s.lastUpdate.at)}${s.lastUpdate.items != null ? ' · ' + fmt.pl(fmt.num(s.lastUpdate.items), 'κωδικοί') + ' · ' + fmt.pl(fmt.num(s.lastUpdate.changed || 0), 'αλλαγές') + ' τιμής' : ''}` : '')),
         s.catalogMode === 'b2b' ? btn('Δοκιμή σύνδεσης B2B', { cls: 'sm' }, () => POST('/api/suppliers/b2b-test', { id: s.id }).then(() => toast('Η σύνδεση στο B2B πέτυχε.')).catch(fail)) : null,
-        btn('Ενημέρωση τώρα', { cls: 'primary sm', icon: 'sync' }, () => POST(autoSrc ? '/api/suppliers/refresh' : '/api/pricelist/refresh', autoSrc ? { id: s.id } : { supplierId: s.id }).then((job) => App.watchJob(job, { done: (r) => { if (r) toast(`Ενημερώθηκε: ${fmt.num(r.items)} κωδικοί, ${fmt.num(r.changed)} αλλαγές τιμής.`); openSupplier(s.id, 'pricelist'); } })).catch(fail)))));
+        btn('Ενημέρωση τώρα', { cls: 'primary sm', icon: 'sync' }, () => POST(autoSrc ? '/api/suppliers/refresh' : '/api/pricelist/refresh', autoSrc ? { id: s.id } : { supplierId: s.id }).then((job) => App.watchJob(job, { done: (r) => { if (r) toast(`Ενημερώθηκε: ${fmt.pl(fmt.num(r.items), 'κωδικοί')}, ${fmt.pl(fmt.num(r.changed), 'αλλαγές')} τιμής.`); openSupplier(s.id, 'pricelist'); } })).catch(fail)))));
     }
     if (info) {
       // what changed with the last file (a new file is a new version: nothing that is missing from it is deleted)
@@ -366,10 +366,10 @@
           c.price ? h('details', null, h('summary', null, 'Αλλαγές τιμής'), exList(ex.price, (x) => fmt.money(x.from) + ' → ' + fmt.money(x.to))) : null,
           c.stock ? h('details', null, h('summary', null, 'Αλλαγές διαθεσιμότητας'), exList(ex.stock, (x) => (IN[x.from] || x.from) + ' → ' + (IN[x.to] || x.to))) : null,
           c.gone ? h('details', null, h('summary', null, 'Δεν εμφανίζονται πια'), exList(ex.gone)) : null,
-          vs.length > 1 ? h('details', null, h('summary', null, `Προηγούμενες εκδόσεις (${vs.length - 1})`), h('ul', { class: 'todo-list', style: { fontSize: '13px' } }, vs.slice(1).map((x) => h('li', null, `Έκδοση ${x.v} · ${fmt.dateTime(x.at)} · ${fmt.num(x.counts.after)} κωδικοί · +${fmt.num(x.counts.added)} νέα · ${fmt.num(x.counts.price)} τιμές · ${fmt.num(x.counts.stock)} διαθεσιμότητα · ${fmt.num(x.counts.gone)} δεν εμφανίζονται`)))) : null,
+          vs.length > 1 ? h('details', null, h('summary', null, `Προηγούμενες εκδόσεις (${vs.length - 1})`), h('ul', { class: 'todo-list', style: { fontSize: '13px' } }, vs.slice(1).map((x) => h('li', null, `Έκδοση ${x.v} · ${fmt.dateTime(x.at)} · ${fmt.pl(fmt.num(x.counts.after), 'κωδικοί')} · +${fmt.num(x.counts.added)} νέα · ${fmt.num(x.counts.price)} τιμές · ${fmt.num(x.counts.stock)} διαθεσιμότητα · ${fmt.num(x.counts.gone)} δεν εμφανίζονται`)))) : null,
           h('p', { class: 'hint', style: { margin: '6px 0 0' } }, 'Μια νέα τιμή αγοράς δεν αλλάζει ποτέ μόνη της τη λιανική: γίνεται πρόταση στις Τιμές, για έγκριση.')));
       }
-      box.appendChild(h('div', { class: 'note ok', style: { marginBottom: '12px' } }, `Τελευταίος τιμοκατάλογος: ${info.fileName || ''} · ${fmt.num(info.items)} κωδικοί · ${fmt.dateTime(info.importedAt)} · ${info.priceKind === 'cost' ? 'τιμές κόστους' : 'λιανικές'}${info.vatIncluded ? ' με ΦΠΑ' : ' χωρίς ΦΠΑ'}`));
+      box.appendChild(h('div', { class: 'note ok', style: { marginBottom: '12px' } }, `Τελευταίος τιμοκατάλογος: ${info.fileName || ''} · ${fmt.pl(fmt.num(info.items), 'κωδικοί')} · ${fmt.dateTime(info.importedAt)} · ${info.priceKind === 'cost' ? 'τιμές κόστους' : 'λιανικές'}${info.vatIncluded ? ' με ΦΠΑ' : ' χωρίς ΦΠΑ'}`));
       const cmpBox = h('div');
       box.appendChild(cmpBox);
       await drawCompare(cmpBox, s, 'sf');
@@ -398,7 +398,7 @@
         const m = {}; for (const [k, sel] of Object.entries(sels)) if (sel.value) m[k] = sel.value;
         try {
           const r = await POST('/api/pricelist/import', { supplierId: s.id, mapping: m, priceKind: kind.split('-')[0], vatIncluded: kind.endsWith('-vat'), url });
-          toast(r.diff && r.version > 1 ? `Έκδοση ${r.version}: ${fmt.num(r.items)} κωδικοί · +${fmt.num(r.diff.added)} νέα · ${fmt.num(r.diff.price)} αλλαγές τιμής · ${fmt.num(r.diff.stock)} διαθεσιμότητα · ${fmt.num(r.diff.gone)} δεν εμφανίζονται (κρατιούνται).` : `Φορτώθηκαν ${fmt.num(r.items)} κωδικοί${r.changed ? `, ${r.changed} με αλλαγή τιμής από την προηγούμενη φορά` : ''}.`);
+          toast(r.diff && r.version > 1 ? `Έκδοση ${r.version}: ${fmt.pl(fmt.num(r.items), 'κωδικοί')} · +${fmt.num(r.diff.added)} νέα · ${fmt.pl(fmt.num(r.diff.price), 'αλλαγές')} τιμής · ${fmt.num(r.diff.stock)} διαθεσιμότητα · ${fmt.num(r.diff.gone)} δεν εμφανίζονται (κρατιούνται).` : `Φορτώθηκαν ${fmt.pl(fmt.num(r.items), 'κωδικοί')}${r.changed ? `, ${r.changed} με αλλαγή τιμής από την προηγούμενη φορά` : ''}.`);
           // (29/11 master §9) what the import found worth a look: a VAT setting that looks wrong, the same line twice
           if (r.vatCheck && r.vatCheck.warn) toast('Έλεγχος ΦΠΑ: ' + r.vatCheck.warn + ' Έλεγξε τη ρύθμιση και φόρτωσε ξανά.', { err: true, ms: 15000 });
           if (r.dupRows) toast(`${fmt.plural(r.dupRows, 'γραμμή υπήρχε', 'γραμμές υπήρχαν')} δύο φορές (ίδιος κωδικός, χρώμα, μέγεθος)` + (r.conflicts ? ` · ${r.conflicts} με διαφορετική τιμή: κρατήθηκε η πρώτη` : '') + '.', { ms: 10000 });
@@ -425,7 +425,7 @@
       bulk.appendChild(h('b', null, fmt.plural(keys.length, 'επιλεγμένο', 'επιλεγμένα')));
       if (rows.some((r) => r.match)) bulk.appendChild(btn('Αρχείο νέων τιμών για ' + siteName(site), { cls: 'primary', icon: 'download' }, () => POST('/api/pricelist/export', { supplierId: s.id, site, keys }).then((r) => fileReady(Object.assign({ site }, r))).catch(fail)));
       if (rows.some((r) => !r.match)) bulk.appendChild(btn('Καταχώρηση ως νέα προϊόντα', { icon: 'new', title: 'Με επίσημη περιγραφή και φωτογραφίες από τη σελίδα τους, όπου υπάρχει' }, () => POST('/api/pricelist/drafts', { supplierId: s.id, keys: rows.filter((r) => !r.match).map((r) => r.key) }).then((r) => {
-        const done = (x) => { toast(`Δημιουργήθηκαν ${x.created} προϊόντα προς έλεγχο.` + (x.errors && x.errors.length ? ` ${x.errors.length} σελίδες δεν άνοιξαν (έγιναν από τη λίστα).` : ''), { action: { label: 'Άνοιγμα', fn: () => { drawer.close(); App.go('new'); } } }); App.refreshBadges(); };
+        const done = (x) => { toast(`Δημιουργήθηκαν ${fmt.pl(x.created, 'προϊόντα')} προς έλεγχο.` + (x.errors && x.errors.length ? ` ${x.errors.length} σελίδες δεν άνοιξαν (έγιναν από τη λίστα).` : ''), { action: { label: 'Άνοιγμα', fn: () => { drawer.close(); App.go('new'); } } }); App.refreshBadges(); };
         if (r.id) { toast('Διαβάζω τις σελίδες των προϊόντων στο site τους…'); App.watchJob(r, { done }); } else done(r);
       }).catch(fail)));
     };
@@ -454,7 +454,7 @@
     };
     box.appendChild(h('div', { class: 'toolbar' }, App.seg([['sf', siteName('sf')], ['st', siteName('st')]], site, (v) => { clear(box); drawCompare(box, s, v); }), h('span', { class: 'grow' }),
 
-      cmp.priceKind === 'cost' || s.discount ? btn('Αποθήκευση κόστους', { title: 'Χρησιμοποιείται ως κατώτατο όριο στις προτεινόμενες τιμές αγοράς' }, () => POST('/api/pricelist/costs', { supplierId: s.id, site }).then((r) => toast(`Αποθηκεύτηκε κόστος για ${r.count} προϊόντα.`)).catch(fail)) : null,
+      cmp.priceKind === 'cost' || s.discount ? btn('Αποθήκευση κόστους', { title: 'Χρησιμοποιείται ως κατώτατο όριο στις προτεινόμενες τιμές αγοράς' }, () => POST('/api/pricelist/costs', { supplierId: s.id, site }).then((r) => toast(`Αποθηκεύτηκε κόστος για ${fmt.pl(r.count, 'προϊόντα')}.`)).catch(fail)) : null,
       App.reportButtons('pricelist', { supplierId: s.id, site }, 'Λίστα')));
     box.appendChild(fbar);
     box.appendChild(tableBox);

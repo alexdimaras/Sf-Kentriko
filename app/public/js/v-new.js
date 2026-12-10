@@ -22,7 +22,7 @@
         }
         go1.disabled = false; go1.textContent = 'Ανάγνωση';
         urls.value = '';
-        if (ok) { toast(`Δημιουργήθηκαν ${ok} προϊόντα προς έλεγχο.`); await App.refreshBadges(); App.route(); if (ok === 1 && last) openEditor(last.id); }
+        if (ok) { toast(`Δημιουργήθηκαν ${fmt.pl(ok, 'προϊόντα')} προς έλεγχο.`); await App.refreshBadges(); App.route(); if (ok === 1 && last) openEditor(last.id); }
       });
       main.appendChild(h('div', { class: 'url-bar' }, urls, supSel, go1));
       main.appendChild(h('div', { class: 'row', style: { marginTop: '-8px', marginBottom: '18px' } },
@@ -66,7 +66,7 @@
               errs ? h('span', { class: 'pill crit' }, fmt.plural(errs, 'λάθος', 'λάθη')) : null,
               warns ? h('span', { class: 'pill warn' }, fmt.plural(warns, 'παρατήρηση', 'παρατηρήσεις')) : null,
               !errs && !warns ? h('span', { class: 'pill st' }, 'Έτοιμο') : null,
-              d.variations ? h('span', { class: 'pill' }, d.variations + ' παραλλαγές') : null,
+              d.variations ? h('span', { class: 'pill' }, fmt.pl(d.variations, 'παραλλαγές')) : null,
               d.regulated === 'critical' ? h('span', { class: 'pill crit' }, 'Μόνο ' + siteName('sf')) : App.adPill(d.ads, d.adsWhy),
               supName(d.supplierId) ? h('span', { class: 'faint' }, supName(d.supplierId)) : null,
               d.exported && d.exported.sf ? h('span', { class: 'pill sf' }, '✓ ' + siteName('sf')) : null,
@@ -228,13 +228,13 @@
       const m = d.market;
       if (m && m.stats) {
         mkBox.appendChild(App.marketSummary(m, d.price));
-        if (m.suggested > 0) mkBox.appendChild(h('div', { class: 'row', style: { marginTop: '8px' } }, btn('Χρήση ' + fmt.money(m.suggested), { cls: 'sm primary' }, () => { priceIn.value = money2(m.suggested); save({ price: m.suggested, priceNote: `Από έρευνα αγοράς (${m.stats.count} καταστήματα, ${fmt.dateTime(m.at)})` }); })));
+        if (m.suggested > 0) mkBox.appendChild(h('div', { class: 'row', style: { marginTop: '8px' } }, btn('Χρήση ' + fmt.money(m.suggested), { cls: 'sm primary' }, () => { priceIn.value = money2(m.suggested); save({ price: m.suggested, priceNote: `Από έρευνα αγοράς (${fmt.pl(m.stats.count, 'καταστήματα')}, ${fmt.dateTime(m.at)})` }); })));
       }
     };
     const mkBtn = btn('Έρευνα τιμής στην αγορά', { cls: 'sm', icon: 'market' }, () => {
       mkBtn.disabled = true;
       POST('/api/draft/market', { id: d.id }).then((job) => watchJob(job, {
-        done: (r) => { d.market = r; drawMarket(); toast(r.stats.count ? `Βρέθηκε σε ${r.stats.count} καταστήματα.` : 'Δεν βρέθηκε το ίδιο προϊόν σε άλλα καταστήματα.'); },
+        done: (r) => { d.market = r; drawMarket(); toast(r.stats.count ? `Βρέθηκε σε ${fmt.pl(r.stats.count, 'καταστήματα')}.` : 'Δεν βρέθηκε το ίδιο προϊόν σε άλλα καταστήματα.'); },
         always: () => { mkBtn.disabled = false; },
       })).catch((e) => { fail(e); mkBtn.disabled = false; });
     });

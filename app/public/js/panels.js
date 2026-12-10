@@ -43,7 +43,7 @@
         return h('div', { class: 'pn-card' + (g.sure ? ' sure' : '') },
           h('div', { class: 'pn-head' }, h('b', null, [g.keep].concat(g.others).map((m) => `«${m.label || m.name}»`).join(' + ')),
             h('span', { class: 'pill sm ' + (g.sure ? 'ok' : 'warn') }, g.sure ? 'Σίγουρα ίδια' : g.kind === 'parent' ? 'Ίδιο όνομα με τη γονική' : 'Πιθανώς ίδια'), h('span', { class: 'pill sm ' + st[1] }, st[0])),
-          h('div', { class: 'pn-meta' }, 'Στην «', g.parent, '» · ', [g.keep].concat(g.others).map((m) => `${m.label || m.name}: ${fmt.num(m.n)} προϊόντα${m.desc ? ' (με περιγραφή)' : ''}`).join(' · ')),
+          h('div', { class: 'pn-meta' }, 'Στην «', g.parent, '» · ', [g.keep].concat(g.others).map((m) => `${m.label || m.name}: ${fmt.pl(fmt.num(m.n), 'προϊόντα')}${m.desc ? ' (με περιγραφή)' : ''}`).join(' · ')),
           h('div', { class: 'faint' }, g.why.join(' · ')),
           App.acts.bar(acts, ctx));
       };
@@ -72,7 +72,7 @@
         return h('div', { class: 'pn-card' + (x.state === 'approved' ? ' sure' : '') },
           h('div', { class: 'pn-head' }, h('b', null, x.path), x.isNew ? h('span', { class: 'pill sm' }, 'νέα κατηγορία') : null,
             h('span', { class: 'pill sm ' + (x.state === 'approved' ? 'ok' : x.thin ? '' : 'warn') }, x.state === 'approved' ? `εγκρίθηκε${x.by ? ' (' + x.by + ')' : ''} — μένει η επικόλληση` : x.thin ? 'λίγα στοιχεία: γράψε κάτι δικό σου' : 'έτοιμο κείμενο'),
-            h('span', { class: 'faint' }, `${fmt.num(x.n)} προϊόντα`)),
+            h('span', { class: 'faint' }, `${fmt.pl(fmt.num(x.n), 'προϊόντα')}`)),
           frame,
           x.sources.length ? h('div', { class: 'faint pn-src' }, 'Πηγές: ', x.sources.map((s) => `${s.what} ← ${s.from}`).join(' · ')) : null,
           App.acts.bar(x.acts, ctx));
@@ -109,7 +109,7 @@
           if (sec.id === 'maker' && x.from && x.to) extra.push({ do: 'brand', body: { verdict: 'same', names: [x.to, x.from], canon: x.to, rel: x.rel === 'manufacturer' ? 'manufacturer' : 'distributor' }, label: `${x.from} = κατασκευαστής / διανομέας της ${x.to}` });
           const ck = x.check;
           return h('div', { class: 'pn-card' },
-            h('div', { class: 'pn-head' }, h('b', null, x.name), h('span', { class: 'pill sm ' + (STC[x.status] || '') }, x.statusLabel), x.n ? h('span', { class: 'faint' }, `${fmt.num(x.n)} προϊόντα`) : null,
+            h('div', { class: 'pn-head' }, h('b', null, x.name), h('span', { class: 'pill sm ' + (STC[x.status] || '') }, x.statusLabel), x.n ? h('span', { class: 'faint' }, `${fmt.pl(fmt.num(x.n), 'προϊόντα')}`) : null,
               x.done ? h('span', { class: 'pill sm ok' }, `${fmt.num(x.done)} εγκρίθηκαν ήδη`) : null,
               ck ? h('span', { class: 'pill sm ' + (VERDICT[ck.verdict] || ''), title: (ck.why || []).join(' · ') }, '🌐 ' + ck.label) : null),
             h('div', { class: 'faint' }, x.proof.join(' · ')),
@@ -139,9 +139,9 @@
         let r;
         try { r = await GET('/api/categories/new', { site }); } catch (e) { part.firstChild.lastChild.replaceWith(h('span', { class: 'faint' }, e.message)); continue; }
         const real = r.items.filter((x) => !(x.certainty && x.certainty.provisional)), prov = r.items.length - real.length;
-        part.firstChild.lastChild.replaceWith(h('span', { class: 'faint' }, `${fmt.num(real.length)} προτάσεις · ${fmt.num(prov)} προσωρινές ιδέες`));
+        part.firstChild.lastChild.replaceWith(h('span', { class: 'faint' }, `${fmt.pl(fmt.num(real.length), 'προτάσεις')} · ${fmt.num(prov)} προσωρινές ιδέες`));
         const row = (x) => h('div', { class: 'pn-card' },
-          h('div', { class: 'pn-head' }, h('b', null, x.path), h('span', { class: 'pill sm ' + (x.certainty && x.certainty.provisional ? '' : 'warn') }, x.certainty ? x.certainty.label : ''), h('span', { class: 'faint' }, `${fmt.num(x.n)} προϊόντα · ${x.type === 'brand' ? 'μάρκα' : x.type === 'facet' ? 'διάσταση' : 'είδος'}`),
+          h('div', { class: 'pn-head' }, h('b', null, x.path), h('span', { class: 'pill sm ' + (x.certainty && x.certainty.provisional ? '' : 'warn') }, x.certainty ? x.certainty.label : ''), h('span', { class: 'faint' }, `${fmt.pl(fmt.num(x.n), 'προϊόντα')} · ${x.type === 'brand' ? 'μάρκα' : x.type === 'facet' ? 'διάσταση' : 'είδος'}`),
             x.done ? h('span', { class: 'pill sm ok' }, `${fmt.num(x.done)} εγκρίθηκαν ήδη`) : null),
           h('div', { class: 'faint' }, x.why),
           (x.candidates || []).length ? h('div', { class: 'faint' }, 'Υποψήφια από αλλού: ' + x.candidates.slice(0, 5).map((q) => q.name).join(' · ')) : null,
@@ -166,7 +166,7 @@
       try { r = await GET('/api/catalog-health/items', { id, acts: '1' }); } catch (e) { clear(body).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
       clear(body);
       body.appendChild(h('div', { class: 'row tight', style: { justifyContent: 'space-between', flexWrap: 'wrap' } },
-        h('span', { class: 'faint' }, `${fmt.num(r.n)} προϊόντα${r.items.length < r.n ? ` · φαίνονται τα πρώτα ${fmt.num(r.items.length)}` : ''} · με έτοιμη πρόταση: ${fmt.num(r.ready || 0)}`),
+        h('span', { class: 'faint' }, `${fmt.pl(fmt.num(r.n), 'προϊόντα')}${r.items.length < r.n ? ` · φαίνονται τα πρώτα ${fmt.num(r.items.length)}` : ''} · με έτοιμη πρόταση: ${fmt.num(r.ready || 0)}`),
         r.field ? btn('Όλες στις Διορθώσεις', { cls: 'sm ghost', icon: 'arrow' }, () => { modal.close(); App.go('fixes', { field: r.field }); }) : null));
       if (!r.items.length) { body.appendChild(empty('Κανένα.')); return; }
       const row = (x) => {
@@ -258,7 +258,7 @@
         }).catch(fail);
         el.append(
           h('div', { class: 'pn-head' }, h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(x.url); } }, h('b', null, x.host)), h('span', { class: 'pill sm warn' }, `${fmt.num(x.count)} ίδια προϊόντα`)),
-          h('div', { class: 'faint' }, `Το συνάντησε η έρευνα ${fmt.num(x.seen || x.count)} φορές${x.at ? ' · τελευταία ' + fmt.ago(x.at) : ''}`),
+          h('div', { class: 'faint' }, `Το συνάντησε η έρευνα ${fmt.pl(fmt.num(x.seen || x.count), 'φορές')}${x.at ? ' · τελευταία ' + fmt.ago(x.at) : ''}`),
           h('div', { class: 'row tight' },
             btn('Έγκριση τιμών', { cls: 'sm primary', icon: 'check', title: 'Πραγματικό κατάστημα: οι τιμές του (για ίδια προϊόντα, διαθέσιμα) να μετράνε' }, () => answer('approve')),
             btn('Και στους ανταγωνιστές', { cls: 'sm', icon: 'new', title: 'Να διαβάζεται όλος ο κατάλογός του (WooCommerce / Shopify / χάρτης site)' }, () => POST('/api/competitors', { url: x.url, name: x.host.replace(/\.(gr|com|eu)$/, '') }).then(() => toast(`${x.host}: μπήκε στους ανταγωνιστές — γίνεται έλεγχος ανάγνωσης.`)).catch(fail)),

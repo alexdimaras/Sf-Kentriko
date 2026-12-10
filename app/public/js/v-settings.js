@@ -30,7 +30,7 @@
             h('div', { class: 'grid2' }, field('Όνομα', f[site].name), field('Διεύθυνση', f[site].url)),
             h('div', { class: 'row', style: { marginTop: '10px' } }, btn('Δοκιμή σύνδεσης', { cls: 'sm' }, async () => {
               res.textContent = 'Δοκιμή…';
-              try { await POST('/api/settings', { sites: { [site]: { name: f[site].name.value, url: f[site].url.value } } }); const r = await POST('/api/probe', { site }); res.textContent = `Εντάξει — ${fmt.num(r.total)} προϊόντα διαθέσιμα για ανάγνωση.`; res.style.color = 'var(--ok)'; } catch (e) { res.textContent = e.message; res.style.color = 'var(--signal)'; }
+              try { await POST('/api/settings', { sites: { [site]: { name: f[site].name.value, url: f[site].url.value } } }); const r = await POST('/api/probe', { site }); res.textContent = `Εντάξει — ${fmt.pl(fmt.num(r.total), 'προϊόντα')} διαθέσιμα για ανάγνωση.`; res.style.color = 'var(--ok)'; } catch (e) { res.textContent = e.message; res.style.color = 'var(--signal)'; }
             }), res)));
         }
         const master = select([['sf', siteName('sf')], ['st', siteName('st')]], s.master, null);
@@ -299,6 +299,9 @@
           };
           setTimeout(poll, 2500);
         };
+        // (10/12) the total counts only the lines that need attention; «not checked yet» is said apart (it was counted as one more line)
+        const attentionText = (bad, unknown) => (bad ? `${bad === 1 ? '1 γραμμή θέλει' : bad + ' γραμμές θέλουν'} προσοχή (εδώ από κάτω)` : 'τίποτα δεν θέλει προσοχή')
+          + (unknown ? ` · ${unknown === 1 ? '1 έλεγχος' : unknown + ' έλεγχοι'} χωρίς στοιχεία ακόμα.` : '.');
         const drawSys = (r) => {
           if (r) lastSys = r;
           if (!lastSys) return;
@@ -312,7 +315,7 @@
           // (1/12 «πιο μαζεμένα») every «unknown» (not checked yet / no search today…) in ONE line, opened on a click
           const notYet = look.filter((x) => x.level === 'unknown');
           const shown = look.length - notYet.length + (notYet.length ? 1 : 0);
-          sysList.appendChild(h('li', { class: 'sys-all ' + all[2] }, h('span', { class: 'pill ' + all[1] }, all[0]), ' ', h('b', null, 'Συνολικά: '), lastSys.level === 'ok' && !shown ? 'όλα ελεγμένα και εντάξει.' : lastSys.level === 'unknown' && shown <= 1 ? 'κάποια δεν έχουν ελεγχθεί πρόσφατα — πάτα «Έλεγχος όλων».' : `${shown === 1 ? '1 γραμμή θέλει' : shown + ' γραμμές θέλουν'} προσοχή (εδώ από κάτω).`));
+          sysList.appendChild(h('li', { class: 'sys-all ' + all[2] }, h('span', { class: 'pill ' + all[1] }, all[0]), ' ', h('b', null, 'Συνολικά: '), lastSys.level === 'ok' && !shown ? 'όλα ελεγμένα και εντάξει.' : lastSys.level === 'unknown' && shown <= 1 ? 'κάποια δεν έχουν ελεγχθεί πρόσφατα — πάτα «Έλεγχος όλων».' : attentionText(look.length - notYet.length, notYet.length)));
           for (const x of pin) sysList.appendChild(line(x));
           for (const x of look) if (!notYet.includes(x)) sysList.appendChild(line(x));
           if (notYet.length) sysList.appendChild(h('li', null, h('details', null, h('summary', null, h('span', { class: 'pill' }, 'ΑΓΝΩΣΤΟ ' + notYet.length), ' ', h('b', null, 'Χωρίς στοιχεία ακόμα: '), h('span', { class: 'faint' }, notYet.map((x) => x.label).join(' · '))), h('ul', { class: 'todo-list' }, notYet.map((x) => line(x))))));
@@ -325,7 +328,7 @@
         const installer = () => POST('/api/workers/installer').then((r) => {
           const a = h('a', { href: URL.createObjectURL(new Blob([r.text], { type: 'application/octet-stream' })), download: r.name });
           document.body.appendChild(a); a.click(); a.remove();
-          toast(`Κατέβηκε το «${r.name}». Στο PC: διπλό κλικ → κάνει τα πάντα μόνο του (ισχύει ${r.hours} ώρες, μία φορά).`);
+          toast(`Κατέβηκε το «${r.name}». Στο PC: διπλό κλικ → κάνει τα πάντα μόνο του (ισχύει ${fmt.pl(r.hours, 'ώρες')}, μία φορά).`);
         }).catch(fail);
         sys.appendChild(h('div', { class: 'sys-head' }, h('h2', { style: { margin: 0 } }, 'Κατάσταση συστήματος'),
           h('div', { class: 'sys-actions' },
@@ -343,7 +346,7 @@
         const hist = App.workerHist || (App.workerHist = new Map()); // id → last CPU readings (for the line)
         const nz = (v) => fmt.num(Number(v) || 0);
         const sec = (v) => (Number(v) >= 90 ? String(Math.round(Number(v) / 6) / 10).replace('.', ',') + '′' : String(Math.round(Number(v) || 0)) + '″');
-        const hours = (x) => (x == null ? '—' : x < 1 ? `${Math.max(1, Math.round(x * 60))} λεπτά` : Number(x) === 1 ? '1 ώρα' : `${String(x).replace('.', ',')} ώρες`);
+        const hours = (x) => (x == null ? '—' : x < 1 ? `${fmt.pl(Math.max(1, Math.round(x * 60)), 'λεπτά')}` : Number(x) === 1 ? '1 ώρα' : `${fmt.pl(String(x).replace('.', ','), 'ώρες')}`);
         const pcHead = h('div', { class: 'row', style: { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px', margin: '4px 2px 0' } }, h('h2', { style: { margin: 0 } }, 'Υπολογιστές'), h('span', { class: 'faint lv-at' }, 'φόρτωση…'));
         const pcs = h('div', { class: 'stack lv' });
         const queueBox = h('div');
@@ -355,7 +358,7 @@
         const drawLeft = () => {
           const rs = (lastW && lastW.research) || null, lf = lastLeft;
           clear(leftBox).appendChild(h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap', alignItems: 'center' } }, h('h2', { style: { margin: 0 } }, 'Τι μένει'), btn('Κέντρο εργασιών: όλα με κουμπιά', { cls: 'sm primary', icon: 'arrow' }, () => App.go('work'))));
-          leftBox.appendChild(App.summaryRow({ title: 'Έρευνα internet', pill: rs ? nz(rs.waiting) + ' προϊόντα' : '…', pillCls: rs && !rs.waiting ? 'ok' : '',
+          leftBox.appendChild(App.summaryRow({ title: 'Έρευνα internet', pill: rs ? fmt.pl(nz(rs.waiting), 'προϊόντα') : '…', pillCls: rs && !rs.waiting ? 'ok' : '',
             text: rs ? (rs.waiting ? `${nz(rs.perHour)} / ώρα · ${rs.hoursLeft != null ? 'τελειώνουν σε ~' + hours(rs.hoursLeft) : rs.perHour ? '' : 'σε αναμονή υπολογιστή'} · βρέθηκαν σε άλλα καταστήματα ${nz(rs.found)}` : `Όλα ερευνημένα · επόμενες 24 ώρες ${nz(rs.soon24h)} επανέλεγχοι`) : '',
             sub: 'Κωδικοί, EAN, φωτογραφίες, μάρκα από καταστήματα με το ίδιο προϊόν', wide: true, build: () => researchBox }));
           const ai = lf && lf.ai;
@@ -367,7 +370,7 @@
               L.aiBlock(a), btn('Όλη η σελίδα AI', { cls: 'sm', icon: 'arrow' }, () => { App.modal.close(); App.go('ai'); }))) }));
           const ct = lf && lf.catalogs;
           if (ct && !ct.error && ct.of) leftBox.appendChild(App.summaryRow({ title: 'Κατάλογοι ανταγωνιστών', pill: `${ct.whole}/${ct.of} ολόκληροι`, pillCls: ct.whole === ct.of ? 'ok' : '',
-            text: ct.pagesLeft ? `μένουν ${nz(ct.pagesLeft)} σελίδες σε ${ct.partial.length} καταστήματα · ο υπολογιστής τα διαβάζει σταδιακά (έως 2.500 / κατάστημα κάθε φορά)` : 'Όλοι διαβασμένοι',
+            text: ct.pagesLeft ? `μένουν ${nz(ct.pagesLeft)} σελίδες σε ${fmt.pl(ct.partial.length, 'καταστήματα')} · ο υπολογιστής τα διαβάζει σταδιακά (έως 2.500 / κατάστημα κάθε φορά)` : 'Όλοι διαβασμένοι',
             build: ct.partial.length ? () => h('ul', { class: 'hl-list' }, ct.partial.map((x) => h('li', null, h('b', null, x.name), ` — μένουν ${nz(x.left)} από ${nz(x.wanted)} σελίδες`))) : null }));
         };
         const loadLeft = () => GET('/api/system/left').then((r) => { lastLeft = r; drawLeft(); }).catch(() => {});
@@ -399,7 +402,7 @@
             be.length ? h('div', { style: { marginTop: '10px' } }, h('div', { class: 'faint' }, `Αναζητήσεις / ώρα: ${nz(rs.searchesPerHour)} — ανά μηχανή:`),
               h('div', { class: 'eng-share' }, be.map(([k, v]) => h('span', { style: { flex: String(v) }, title: `${ENG[k] || k}: ${nz(v)} / ώρα` }, `${ENG[k] || k} ${Math.round((100 * v) / beTotal)}%`)))) : null,
             rs.gpu ? h('p', { class: 'faint', style: { margin: '8px 0 0' } }, `GPU ${rs.gpu.name}: ${nz(rs.gpu.util)}% · VRAM ${String(Math.round(rs.gpu.vramUsedMB / 102.4) / 10).replace('.', ',')}/${String(Math.round(rs.gpu.vramTotalMB / 102.4) / 10).replace('.', ',')} GB · ${nz(rs.gpu.tempC)}°C (η GPU δουλεύει μόνο για το AI· η έρευνα περιμένει τις μηχανές αναζήτησης, όχι τον επεξεργαστή)`) : null,
-            ef && ef.n ? h('details', { class: 'lv-more', style: { marginTop: '8px' } }, h('summary', null, `Αποδοτικότητα (24 ώρες, ${nz(ef.n)} προϊόντα): ${String(ef.searchesPerProduct).replace('.', ',')} αναζητήσεις/προϊόν · ${ef.foundPct}% βρήκαν το ίδιο προϊόν`),
+            ef && ef.n ? h('details', { class: 'lv-more', style: { marginTop: '8px' } }, h('summary', null, `Αποδοτικότητα (24 ώρες, ${fmt.pl(nz(ef.n), 'προϊόντα')}): ${String(ef.searchesPerProduct).replace('.', ',')} αναζητήσεις/προϊόν · ${ef.foundPct}% βρήκαν το ίδιο προϊόν`),
               h('ul', { class: 'hl-list' },
                 h('li', null, `Σελίδες ανά προϊόν: ${String(ef.pagesPerProduct).replace('.', ',')} — ${ef.pageHitPct}% από αυτές ήταν το ίδιο προϊόν`),
                 // (3/12) where the time of one product goes
@@ -476,7 +479,7 @@
           h('details', null, h('summary', null, 'Με το χέρι (φάκελος zip και κωδικός)'), addBox,
             h('div', { class: 'row' }, btn('Νέος κωδικός', { cls: 'primary', icon: 'new' }, () => POST('/api/workers/pair').then((r) => {
               clear(pairBox);
-              pairBox.appendChild(h('div', { class: 'pair-code' }, h('div', { class: 'faint' }, 'Διεύθυνση'), h('b', { class: 'mono' }, location.origin), h('div', { class: 'faint' }, `Κωδικός (ισχύει ${nz(r && r.minutes)} λεπτά)`), h('b', { class: 'mono big' }, (r && r.code) || '—')));
+              pairBox.appendChild(h('div', { class: 'pair-code' }, h('div', { class: 'faint' }, 'Διεύθυνση'), h('b', { class: 'mono' }, location.origin), h('div', { class: 'faint' }, `Κωδικός (ισχύει ${fmt.pl(nz(r && r.minutes), 'λεπτά')})`), h('b', { class: 'mono big' }, (r && r.code) || '—')));
             }).catch(fail))), pairBox))));
         const storeLine = h('p', { class: 'faint', style: { margin: 0 } });
         box.appendChild(storeLine);
@@ -615,7 +618,7 @@
             ok(true, 'Κωδικοί διαχειριστή (admin) των sites: δεν ζητούνται και δεν αποθηκεύονται πουθενά.'),
             sec.b2b.total ? ok(sec.b2b.sealed === sec.b2b.total, `Κωδικοί B2B προμηθευτών: ${sec.b2b.total}, κρυπτογραφημένοι από τα Windows${sec.b2b.sealed ? ` και με το PIN (${sec.b2b.sealed}/${sec.b2b.total})` : ' — χωρίς PIN, ένα αντίγραφο του φακέλου στον ίδιο υπολογιστή μπορεί να τους ανοίξει'}.`) : ok(true, 'Κωδικοί B2B προμηθευτών: κανένας αποθηκευμένος.'),
             ok(true, 'Οι κωδικοί δεν εμφανίζονται ποτέ στην οθόνη, στα αρχεία καταγραφής ή στα Excel· στέλνονται μόνο με https.'),
-            sec.failsSinceUnlock ? h('li', { class: 'warn' }, icon('alert'), ` Λάθος PIN: ${sec.failsSinceUnlock} φορές από το τελευταίο ξεκλείδωμα (τελευταία ${fmt.dateTime(sec.lastFailAt)}).`) : null)));
+            sec.failsSinceUnlock ? h('li', { class: 'warn' }, icon('alert'), ` Λάθος PIN: ${fmt.pl(sec.failsSinceUnlock, 'φορές')} από το τελευταίο ξεκλείδωμα (τελευταία ${fmt.dateTime(sec.lastFailAt)}).`) : null)));
         const setP = async () => {
           if (p1.value !== p2.value) return toast('Τα δύο νέα PIN δεν είναι ίδια.', { err: true });
           try { App.lockInfo = await POST('/api/security/pin', { pin: p1.value, current: cur.value }); cur.value = p1.value = p2.value = ''; toast('Το PIN αποθηκεύτηκε. Οι κωδικοί B2B ξανακρυπτογραφήθηκαν με αυτό.'); await App.refreshState(); App.route(); } catch (e) { fail(e); }

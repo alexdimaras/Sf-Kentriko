@@ -193,14 +193,14 @@
 
       const find = () => POST('/api/fixes/find', {}).then((job) => {
         toast('Ψάχνω στους τιμοκαταλόγους και στις σελίδες των αντιπροσώπων. Μπορείς να συνεχίσεις τη δουλειά σου.');
-        watchJob(job, { done: (r) => { if (r) toast(`Βρέθηκαν πηγές για ${fmt.num(r.found)} από ${fmt.num(r.needs)} προϊόντα (${fmt.num(r.pages)} σελίδες αντιπροσώπων).`, { ms: 9000 }); App.refreshBadges(); if (App.parseHash().view === 'fixes') load(); } });
+        watchJob(job, { done: (r) => { if (r) toast(`Βρέθηκαν πηγές για ${fmt.num(r.found)} από ${fmt.pl(fmt.num(r.needs), 'προϊόντα')} (${fmt.num(r.pages)} σελίδες αντιπροσώπων).`, { ms: 9000 }); App.refreshBadges(); if (App.parseHash().view === 'fixes') load(); } });
       }).catch(fail);
       // (29/11 master §10) what the last check kept out of the file, and why — inside the «file ready» box
       const gateNode = (g) => {
         if (!g || !(g.blocked.length || g.held.length || g.notes.length)) return null;
         const row = (x) => h('li', null, h('b', null, x.name), ` · ${x.label}: `, x.why);
         const part = (title, list, cls, open) => (list.length ? h('details', { class: 'gate-part ' + cls, open: open ? '' : null }, h('summary', null, `${title} (${list.length})`), h('ul', { class: 'gate-list' }, list.slice(0, 60).map(row))) : null);
-        return h('div', { class: 'note warn', style: { marginTop: '10px' } }, h('b', null, 'Τελικός έλεγχος: '), `${g.ok} αλλαγές χωρίς παρατήρηση.`,
+        return h('div', { class: 'note warn', style: { marginTop: '10px' } }, h('b', null, 'Τελικός έλεγχος: '), `${fmt.pl(g.ok, 'αλλαγές')} χωρίς παρατήρηση.`,
           part('Δεν μπήκαν — πρέπει να διορθωθούν', g.blocked, 'crit', true), part('Δεν μπήκαν — θέλουν πρώτα τη ματιά σου', g.held, 'warn', true), part('Μπήκαν, με παρατηρήσεις', g.notes, '', false),
           g.blocked.length || g.held.length ? h('div', { class: 'faint' }, 'Όσα δεν μπήκαν μένουν στα «Εγκρίθηκαν»: διόρθωσέ τα («Αλλαγή») ή αναίρεσέ τα, και φτιάξε ξανά το αρχείο.') : null);
       };
@@ -414,7 +414,7 @@
           panels));
         for (const x of v.quality) {
           panels.appendChild(h('div', { class: 'panel fx-q' },
-            h('div', { class: 'fx-q-head' }, sitePill(x.site), h('span', { class: 'faint' }, `Ποιότητα καταλόγου · ${fmt.num(x.products)} προϊόντα`)),
+            h('div', { class: 'fx-q-head' }, sitePill(x.site), h('span', { class: 'faint' }, `Ποιότητα καταλόγου · ${fmt.pl(fmt.num(x.products), 'προϊόντα')}`)),
             h('div', { class: 'fx-q-score' }, h('b', { class: 'now' }, x.score), h('span', { class: 'faint' }, '/100'), x.after > x.score ? [icon('arrow'), h('b', { class: 'after', title: 'Αν εγκριθούν οι διορθώσεις που περιμένουν' }, x.after), h('span', { class: 'faint' }, 'μετά τις διορθώσεις')] : null),
             h('div', { class: 'fx-q-parts' }, x.parts.map((pt) => h('div', { class: 'fx-q-part', title: `${pt.label}: ${pt.pct}% των προϊόντων (βάρος ${pt.weight})` }, h('span', null, pt.label), h('div', { class: 'bar' }, h('i', { style: { width: pt.pct + '%' }, class: pt.pct >= 85 ? 'ok' : pt.pct >= 60 ? 'mid' : 'low' })), h('b', null, pt.pct + '%'))))));
         }
@@ -521,7 +521,7 @@
           h('span', { class: 'fx-step-i' }, x.n ? String(i + 1) : '✓'), h('span', { class: 'fx-step-t' }, h('b', null, x.label), h('span', { class: 'fx-step-n' }, x.n ? fmt.num(x.n) : 'τίποτα'), h('span', { class: 'fx-step-how' }, x.how)))))));
       };
       // the phone: the filters in a sheet (the same rows; a choice closes it)
-      const sheet = (v) => modal.open(h('div', { class: 'fx-sheet' }, dlgHead('Φίλτρα', `${fmt.num(v.total)} προϊόντα · ${fmt.num(v.changes || 0)} αλλαγές`), facetsNode(v, () => modal.close()), h('div', { class: 'dlg-foot' }, btn('Κλείσιμο', { cls: 'primary' }, () => modal.close()))));
+      const sheet = (v) => modal.open(h('div', { class: 'fx-sheet' }, dlgHead('Φίλτρα', `${fmt.pl(fmt.num(v.total), 'προϊόντα')} · ${fmt.pl(fmt.num(v.changes || 0), 'αλλαγές')}`), facetsNode(v, () => modal.close()), h('div', { class: 'dlg-foot' }, btn('Κλείσιμο', { cls: 'primary' }, () => modal.close()))));
       const activeN = () => [group || field, cert, flag || state || notApplied, origin, brand, cat, level].filter(Boolean).length;
 
       // ---------- «Από παντού»: every place of the program that waits for a yes (lib/inbox.js), opened HERE ----------
@@ -615,13 +615,18 @@
         if ((status === 'approved' || status === 'exported') && (v.counts.review || state === 'review')) act.appendChild(h('div', { class: 'note warn fx-contra-note' }, h('b', null, `${fmt.plural(v.counts.review || 0, 'τιμή σου έχει', 'τιμές σου έχουν')} νεότερο, διαφορετικό εύρημα. `), 'Η δική σου τιμή μένει· δες το και διάλεξε. ',
           h('button', { type: 'button', class: 'chip' + (state === 'review' ? ' on' : ''), onclick: () => { state = state === 'review' ? '' : 'review'; page = 1; load(); } }, state === 'review' ? '✕ όλες' : 'Δείξε μόνο αυτές')));
         if ((status === 'approved' || status === 'exported') && v.total) act.appendChild(h('div', { class: 'row tight fx-recheck' },
-          btn(`Έλεγχος ξανά όλων όσων φαίνονται (${fmt.num(v.total)} προϊόντα)`, { cls: 'sm', icon: 'sync', title: 'Νέα έρευνα μόνο για τα πεδία που επιβεβαιώνει το internet (κωδικός, EAN, φωτογραφίες, μάρκα, τιμή)· όσα ερευνήθηκαν ήδη μετά την έγκριση με τα σημερινά κριτήρια παραλείπονται' }, () => recheck({ site, group, field }, false)),
+          btn(`Έλεγχος ξανά όλων όσων φαίνονται (${fmt.pl(fmt.num(v.total), 'προϊόντα')})`, { cls: 'sm', icon: 'sync', title: 'Νέα έρευνα μόνο για τα πεδία που επιβεβαιώνει το internet (κωδικός, EAN, φωτογραφίες, μάρκα, τιμή)· όσα ερευνήθηκαν ήδη μετά την έγκριση με τα σημερινά κριτήρια παραλείπονται' }, () => recheck({ site, group, field }, false)),
           btn('Πλήρης έλεγχος', { cls: 'sm ghost', title: 'Ξανά όλα, ακόμα κι όσα ερευνήθηκαν πρόσφατα' }, () => recheck({ site, group, field }, true))));
         // what these tabs mean, said plainly: «approved» is NOT on the site yet (it waits for the file)
         if (status === 'approved' && v.counts.status.approved) act.appendChild(h('div', { class: 'note' }, h('b', null, 'Εγκρίθηκαν = περιμένουν το αρχείο: ΔΕΝ είναι ακόμα στο site. '), 'Μπαίνουν στο site όταν κατεβάσεις το αρχείο (κουμπί «Αρχείο») και το ανεβάσεις στο WooCommerce. Ό,τι δεν θέλεις πια: «Αναίρεση» (πίσω στις «Περιμένουν»).'));
         if (status === 'exported') act.appendChild(h('div', { class: 'note' }, 'Στο αρχείο = μπήκαν σε αρχείο. Αν μετά την εισαγωγή το site δεν άλλαξε, γυρίζουν μόνες τους στις «Περιμένουν» με σήμα «δεν μπήκε στο site».'));
         if (status === 'pending' && v.counts.notApplied && !notApplied) act.appendChild(h('div', { class: 'note warn' }, `${fmt.plural(v.counts.notApplied, 'αλλαγή', 'αλλαγές')} μπήκαν σε αρχείο για το site, αλλά το site δεν άλλαξε μετά: το αρχείο δεν ανέβηκε στο WooCommerce (ή δεν πέρασε). Ξαναμπαίνουν εδώ — έγκριση και νέο αρχείο, μετά WooCommerce → Εισαγωγή με «Ενημέρωση υπαρχόντων».`));
-        if (status === 'pending' && v.counts.high) act.appendChild(h('div', { class: 'fx-sure' }, icon('check'), h('div', null, h('b', null, `${fmt.plural(v.counts.high, 'σίγουρη διόρθωση', 'σίγουρες διορθώσεις')}${group ? ' (' + v.groups[group] + ')' : ''}`), h('div', { class: 'hint', style: { margin: 0 } }, 'Από κανόνες (κενά, κεφαλαία, τόνοι, γράμματα, τιμές, διαφημίσεις) ή από σίγουρη πηγή (ίδιο EAN / κωδικός στον αντιπρόσωπο, το άλλο μας site). Κωδικοί και τιμές δεν εγκρίνονται μαζικά: πάντα ένας-ένας. Τα σίγουρα EAN εγκρίνονται από το «Έγκριση ανά είδος».')),
+        // (10/12) the button approves only what may go in bulk (never codes / EAN / prices, fixes.ONE_BY_ONE): it was offered for
+        // «15 σίγουρες» that were all prices and then approved 0. The count is the plan's «sure» step (whole list, no filter).
+        const bulkSure = ((v.plan || []).find((x) => x.id === 'sure') || {}).n;
+        const sureN = bulkSure == null ? v.counts.high : site || group ? Math.min(v.counts.high, bulkSure) : bulkSure;
+        if (status === 'pending' && v.counts.high && !sureN) act.appendChild(h('div', { class: 'note' }, `${fmt.plural(v.counts.high, 'σίγουρη διόρθωση είναι', 'σίγουρες διορθώσεις είναι')} κωδικοί, EAN ή τιμές: εγκρίνονται μόνο ένας-ένας, από την κάρτα του καθενός.`));
+        if (status === 'pending' && v.counts.high && sureN) act.appendChild(h('div', { class: 'fx-sure' }, icon('check'), h('div', null, h('b', null, `${(site || group) && sureN < v.counts.high ? 'Έως ' : ''}${fmt.plural(sureN, 'σίγουρη διόρθωση', 'σίγουρες διορθώσεις')}${group ? ' (' + v.groups[group] + ')' : ''}`), h('div', { class: 'hint', style: { margin: 0 } }, 'Από κανόνες (κενά, κεφαλαία, τόνοι, γράμματα, τιμές, διαφημίσεις) ή από σίγουρη πηγή (ίδιο EAN / κωδικός στον αντιπρόσωπο, το άλλο μας site). Κωδικοί και τιμές δεν εγκρίνονται μαζικά: πάντα ένας-ένας. Τα σίγουρα EAN εγκρίνονται από το «Έγκριση ανά είδος».')),
           btn('Έγκριση όλων των σίγουρων', { cls: 'primary', icon: 'check' }, () => POST('/api/fixes/approve-sure', { site, group }).then((r) => { toast(`Εγκρίθηκαν ${fmt.num(r.count)}. Φτιάξε το αρχείο από πάνω δεξιά.`); App.refreshBadges(); load(); }).catch(fail))));
         if (!v.cards.length) {
           clear(list).appendChild(h('div', { class: 'panel empty' }, h('h3', null, status === 'pending' ? 'Τίποτα δεν περιμένει' : 'Κανένα εδώ'),
@@ -642,7 +647,7 @@
         clear(pager);
         const pages = Math.ceil(v.total / 30);
         const top = () => layout.scrollIntoView({ block: 'start' });
-        if (pages > 1) pager.appendChild(h('div', { class: 'pager' }, btn('‹', { cls: 'sm', disabled: page <= 1 }, () => { page--; load(); top(); }), h('span', null, `Σελίδα ${page} από ${pages} · ${fmt.num(v.total)} προϊόντα`), btn('›', { cls: 'sm', disabled: page >= pages }, () => { page++; load(); top(); })));
+        if (pages > 1) pager.appendChild(h('div', { class: 'pager' }, btn('‹', { cls: 'sm', disabled: page <= 1 }, () => { page--; load(); top(); }), h('span', null, `Σελίδα ${page} από ${pages} · ${fmt.pl(fmt.num(v.total), 'προϊόντα')}`), btn('›', { cls: 'sm', disabled: page >= pages }, () => { page++; load(); top(); })));
       };
 
       const card = (cd, v) => {

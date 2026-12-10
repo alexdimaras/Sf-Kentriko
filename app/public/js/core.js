@@ -87,6 +87,8 @@ function btn(label, opts, onClick) {
 }
 
 // ---------- format ----------
+// singular of the words counted on the screens (10/12: «πριν 1 λεπτά», «1 προϊόντα» → «1 λεπτό», «1 προϊόν»)
+const PL_ONE = { 'προϊόντα': 'προϊόν', 'αλλαγές': 'αλλαγή', 'λεπτά': 'λεπτό', 'καταστήματα': 'κατάστημα', 'πηγές': 'πηγή', 'φορές': 'φορά', 'μάρκες': 'μάρκα', 'κατηγορίες': 'κατηγορία', 'υπολογιστές': 'υπολογιστής', 'προτάσεις': 'πρόταση', 'διορθώσεις': 'διόρθωση', 'ευρήματα': 'εύρημα', 'παραλλαγές': 'παραλλαγή', 'ώρες': 'ώρα', 'μέρες': 'μέρα', 'κωδικοί': 'κωδικός' };
 const fmt = {
   money(n) { n = Number(n) || 0; return n.toLocaleString('el-GR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €'; },
   num(n) { return (Number(n) || 0).toLocaleString('el-GR'); },
@@ -96,13 +98,18 @@ const fmt = {
     if (!iso) return 'ποτέ';
     const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
     if (m < 1) return 'μόλις τώρα';
-    if (m < 60) return `πριν ${m} λεπτά`;
+    if (m < 60) return `πριν ${fmt.pl(m, 'λεπτά')}`;
     const hrs = Math.round(m / 60);
     if (hrs < 24) return `πριν ${hrs} ${hrs === 1 ? 'ώρα' : 'ώρες'}`;
     const d = Math.round(hrs / 24);
     return `πριν ${d} ${d === 1 ? 'μέρα' : 'μέρες'}`;
   },
   plural(n, one, many) { return `${fmt.num(n)} ${n === 1 ? one : many}`; },
+  /** A count with the right Greek form: «1 προϊόν», «2 προϊόντα». `v` may be already formatted («1.234»). */
+  pl(v, many) {
+    const n = typeof v === 'number' ? v : Number(String(v).replace(/\./g, '').replace(',', '.'));
+    return `${v} ${n === 1 ? (PL_ONE[many] || many) : many}`;
+  },
 };
 const SITE_SHORT = { sf: 'SF', st: 'ΣΤ' };
 function siteName(site) { return (App.state && App.state.settings.sites[site].name) || site; }
@@ -826,7 +833,7 @@ function watchJob(job, handlers) {
 /** A few words about what a finished job brought (the research on the internet, a shop of the price research). */
 function resultNote(r) {
   if (!r || typeof r !== 'object') return '';
-  if (r.products != null && r.withCode != null) return ` ${fmt.num(r.products)} προϊόντα, το ίδιο προϊόν βρέθηκε σε άλλα καταστήματα για ${fmt.num(r.withCode)}.`;
+  if (r.products != null && r.withCode != null) return ` ${fmt.pl(fmt.num(r.products), 'προϊόντα')}, το ίδιο προϊόν βρέθηκε σε άλλα καταστήματα για ${fmt.num(r.withCode)}.`;
   if (r.offers != null) return ` ${fmt.num(r.offers)} τιμές.`;
   return '';
 }
@@ -898,7 +905,7 @@ function startSync(sites, full) {
       done: (res) => {
         const errs = Object.entries(res || {}).filter(([, v]) => v && v.error);
         const ok = Object.entries(res || {}).filter(([, v]) => v && !v.error);
-        if (ok.length) toast('Διαβάστηκαν: ' + ok.map(([s, v]) => `${siteName(s)} ${fmt.num(v.count)} προϊόντα`).join(', '));
+        if (ok.length) toast('Διαβάστηκαν: ' + ok.map(([s, v]) => `${siteName(s)} ${fmt.pl(fmt.num(v.count), 'προϊόντα')}`).join(', '));
         for (const [s, v] of errs) toast(`${siteName(s)}: ${v.error}`, { err: true, action: { label: 'Εισαγωγή CSV', fn: () => App.csvImport(s) } });
         refreshState().then(() => App.route());
       },
@@ -947,7 +954,7 @@ function renderNav(active) {
       const it = NAV.find((x) => x[0] === id);
       if (!it) continue;
       const b = App.badges[id];
-      nav.appendChild(h('a', { class: 'nav-item', href: '#/' + id, 'aria-current': id === here ? 'page' : null }, icon(it[2]), h('span', null, it[1]), b ? h('span', { class: 'badge ' + (b.cls || '') }, b.n) : null));
+      nav.appendChild(h('a', { class: 'nav-item', href: '#/' + id, 'aria-current': id === here ? 'page' : null }, icon(it[2]), h('span', { title: it[1] }, it[1]), b ? h('span', { class: 'badge ' + (b.cls || '') }, b.n) : null));
     }
   }
   const tb = $('#tabbar');
@@ -989,7 +996,7 @@ function readInfo(site) {
   const s = (App.state && App.state.summary && App.state.summary[site]) || {};
   const r = s.read;
   const counts = s.syncedAt ? `${fmt.plural(s.products || 0, 'προϊόν', 'προϊόντα')}${s.variations ? ' · ' + fmt.plural(s.variations, 'παραλλαγή', 'παραλλαγές') : ''}` : '';
-  const dur = (sec) => (sec >= 90 ? `${Math.round(sec / 60)} λεπτά` : sec ? `${sec} δευτ.` : '');
+  const dur = (sec) => (sec >= 90 ? `${fmt.pl(Math.round(sec / 60), 'λεπτά')}` : sec ? `${sec} δευτ.` : '');
   const kept = s.syncedAt ? ` Ισχύουν τα στοιχεία της ${fmt.dateTime(s.syncedAt)} (${counts}).` : ' Δεν υπάρχουν ακόμα στοιχεία.';
   if (r && r.state === 'running') return { state: 'running', title: 'Διαβάζεται τώρα', text: (r.full ? 'Πλήρης ανάγνωση' : 'Ανάγνωση αλλαγών') + ` — ξεκίνησε ${fmt.ago(r.startedAt)}.` + (s.syncedAt ? kept : ''), counts };
   if (r && r.state === 'failed') return { state: 'failed', title: 'Η ανάγνωση απέτυχε', text: `${fmt.ago(r.endedAt)}: ${r.error || 'άγνωστο σφάλμα'}` + kept, counts };

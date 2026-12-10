@@ -53,7 +53,7 @@
         bulk.appendChild(h('b', null, fmt.plural(selected.size, 'επιλεγμένο', 'επιλεγμένα')));
         bulk.appendChild(btn('Έρευνα τιμών αγοράς', { icon: 'market' }, () => {
           POST('/api/market/run', { targets: [...selected].map((id) => ({ site: q.site, id })) }).then((job) => {
-            toast('Ξεκίνησε η έρευνα τιμών για ' + selected.size + ' προϊόντα.');
+            toast('Ξεκίνησε η έρευνα τιμών για ' + fmt.pl(selected.size, 'προϊόντα') + '.');
             watchJob(job, { done: (r) => r && toast(`Έρευνα τιμών: σίγουρη τιμή αγοράς για ${r.withData} από ${r.done}.`, { action: { label: 'Δες τα', fn: () => go('market', { site: q.site }) } }) });
           }).catch(fail);
         }));
@@ -83,7 +83,7 @@
           const tr = h('tr', { class: 'click' + (selected.has(r.id) ? ' sel' : ''), onclick: () => openProduct(q.site, r.id) },
             h('td', { class: 'w-check' }, cb),
             h('td', { style: { width: '52px' } }, thumb(r.img)),
-            h('td', { class: 'title' }, r.name, ' ', App.backendBtn(q.site, r.id), h('div', { class: 'faint', style: { fontSize: '12.5px', fontWeight: 400 } }, [r.cats.slice(0, 2).join(', '), r.variations ? `${r.variations} παραλλαγές` : ''].filter(Boolean).join(' — '))),
+            h('td', { class: 'title' }, r.name, ' ', App.backendBtn(q.site, r.id), h('div', { class: 'faint', style: { fontSize: '12.5px', fontWeight: 400 } }, [r.cats.slice(0, 2).join(', '), r.variations ? `${fmt.pl(r.variations, 'παραλλαγές')}` : ''].filter(Boolean).join(' — '))),
             h('td', { class: 'mono' }, r.sku || h('span', { class: 'faint' }, '—')),
             h('td', null, r.brand || h('span', { class: 'faint' }, '—')),
             h('td', { class: 'num' }, r.sale ? h('span', null, h('s', { class: 'faint' }, fmt.money(r.regular)), ' ', h('b', null, fmt.money(r.sale))) : fmt.money(r.price), r.priceMax > r.price ? h('div', { class: 'faint' }, 'έως ' + fmt.money(r.priceMax)) : null),
@@ -97,7 +97,7 @@
           tbody)));
         const pages = Math.ceil(data.total / data.per);
         tableBox.appendChild(h('div', { class: 'pager' },
-          h('span', null, `${fmt.num(data.total)} προϊόντα · σελίδα ${data.page} από ${pages}`),
+          h('span', null, `${fmt.pl(fmt.num(data.total), 'προϊόντα')} · σελίδα ${data.page} από ${pages}`),
           h('div', { class: 'row tight' },
             select([['25', '25 ανά σελίδα'], ['50', '50 ανά σελίδα'], ['100', '100 ανά σελίδα'], ['250', '250 ανά σελίδα']], String(data.per), (v) => reload({ per: v })),
             btn('Προηγούμενη', { cls: 'sm', disabled: data.page <= 1 }, () => { q.page = data.page - 1; load(); }),
@@ -666,7 +666,7 @@
           out.appendChild(h('div', { class: 'note ok', style: { marginTop: '12px' } }, `${fmt.num(det.rows)} γραμμές. Αναγνωρίστηκαν: ${found.length} στήλες και ${det.mapping.attrs.length} ιδιότητες.`));
           out.appendChild(h('div', { class: 'dlg-foot' }, btn('Εισαγωγή στο ' + siteName(chosenSite), { cls: 'primary' }, async (e) => {
             e.target.disabled = true;
-            try { const r = await POST('/api/csv/import', { site: chosenSite, base64: b64 }); modal.close(); toast(`Φορτώθηκαν ${fmt.num(r.count)} προϊόντα και ${fmt.num(r.variations)} παραλλαγές στο ${siteName(chosenSite)}.`); await App.refreshState(); App.route(); } catch (err) { fail(err); e.target.disabled = false; }
+            try { const r = await POST('/api/csv/import', { site: chosenSite, base64: b64 }); modal.close(); toast(`Φορτώθηκαν ${fmt.pl(fmt.num(r.count), 'προϊόντα')} και ${fmt.pl(fmt.num(r.variations), 'παραλλαγές')} στο ${siteName(chosenSite)}.`); await App.refreshState(); App.route(); } catch (err) { fail(err); e.target.disabled = false; }
           })));
         } catch (e) { clear(out).appendChild(h('div', { class: 'note crit' }, e.message)); }
       }), out);
