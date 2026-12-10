@@ -991,54 +991,62 @@ function go(view, params) {
   if (location.hash === target) App.route(); else location.hash = target;
 }
 // phone: the four screens used most, at the bottom; everything else in the menu sheet (the sidebar)
-const TABS = ['today', 'work', 'fixes', 'flow'];
-const SHORT = { today: 'Σήμερα', work: 'Εργασίες', flow: 'Ροή', fixes: 'Διορθώσεις', market: 'Τιμές', products: 'Προϊόντα' };
-// the menu in four parts, by the kind of work (audit 23/11, phase 4) — every screen is still there
-// (10/12 «τα απαραίτητα») the everyday screens in front; the specialist ones under «Περισσότερα» (opened on a click, or by
-// itself when one of them is the screen in view) — no screen was removed
-const GROUPS = [
-  ['', ['today', 'work', 'flow', 'fixes', 'products', 'new', 'market', 'suppliers']],
-  ['Περισσότερα', ['checks', 'health', 'sites', 'learn', 'ai', 'extai'], true],
-  ['Σύστημα', ['system', 'settings']],
+const TABS = ['today', 'work', 'fixes', 'products'];
+const SHORT = { today: 'Σήμερα', work: 'Εργασίες', fixes: 'Διορθώσεις', products: 'Προϊόντα' };
+// (10/12 «αφαίρεσε ό,τι δεν χρειάζεται, συγχώνευσε όπου χρειάζεται») the menu = 8 places of work. Screens that answer the
+// same question live in ONE place, as tabs on top of it (HUBS): Εργασίες = τι τρέχει + ροή · Κατάλογος = έλεγχοι + υγεία ·
+// Προϊόντα = όλα + νέα · Τιμές αγοράς = τιμές + καταστήματα · AI = βοηθός + εξωτερικό + ακρίβεια. Every address still works.
+const HUBS = [
+  { id: 'today', label: 'Σήμερα', icon: 'today', views: [['today', 'Σήμερα']] },
+  { id: 'work', label: 'Εργασίες', icon: 'sync', views: [['work', 'Τι τρέχει'], ['flow', 'Ροή εργασίας']] },
+  { id: 'fixes', label: 'Διορθώσεις', icon: 'fixes', views: [['fixes', 'Διορθώσεις']] },
+  { id: 'products', label: 'Προϊόντα', icon: 'products', views: [['products', 'Όλα τα προϊόντα'], ['new', 'Νέα προϊόντα']] },
+  { id: 'catalog', label: 'Κατάλογος', icon: 'checks', views: [['checks', 'Έλεγχοι'], ['health', 'Υγεία καταλόγου']] },
+  { id: 'market', label: 'Τιμές αγοράς', icon: 'market', views: [['market', 'Τιμές'], ['sites', 'Καταστήματα']] },
+  { id: 'suppliers', label: 'Αντιπρόσωποι', icon: 'suppliers', views: [['suppliers', 'Αντιπρόσωποι']] },
+  { id: 'ai', label: 'AI', icon: 'bolt', views: [['ai', 'Βοηθός & τι κάνει'], ['learn', 'Ακρίβεια'], ['extai', 'Εξωτερικό AI']] },
 ];
-let navMore = null;
-try { navMore = localStorage.getItem('sfk:navmore') === '1'; } catch (_) { navMore = false; }
+const hubOf = (view) => HUBS.find((x) => x.views.some(([v]) => v === view));
+/** The badge of a place: the most urgent of its screens, numbers added up. */
+function hubBadge(hub) {
+  const bs = hub.views.map(([v]) => App.badges[v]).filter(Boolean);
+  if (!bs.length) return null;
+  return { n: bs.reduce((a, b) => a + (Number(b.n) || 0), 0), cls: (bs.find((b) => b.cls === 'crit') || bs.find((b) => b.cls) || {}).cls || '' };
+}
+/** The tabs of a place, on top of each of its screens. */
+function hubBar(view) {
+  const hub = hubOf(view);
+  if (!hub || hub.views.length < 2) return null;
+  return h('nav', { class: 'hubbar', 'aria-label': hub.label }, hub.views.map(([v, label]) => {
+    const b = App.badges[v];
+    return h('a', { href: '#/' + v, class: 'hub-tab', 'aria-current': v === view ? 'page' : null }, label, b ? h('span', { class: 'badge ' + (b.cls || '') }, b.n) : null);
+  }));
+}
 function renderNav(active) {
   const nav = clear($('#nav'));
   const { params } = parseHash();
   // «Σύστημα» is the computers / AI / health / events page of the settings (server, administrator)
   const sysOn = MODE === 'server' && App.me && App.me.role === 'admin';
-  const here = active === 'settings' && params.tab === 'workers' ? 'system' : active;
-  for (const [title, ids, fold] of GROUPS) {
-    const items = ids.filter((id) => id !== 'system' || sysOn);
-    if (!items.length) continue;
-    let open = true;
-    if (fold) {
-      const here0 = items.includes(here);
-      open = navMore || here0;
-      const hidden = items.map((id) => App.badges[id]).filter(Boolean);
-      nav.appendChild(h('button', { type: 'button', class: 'nav-group nav-more', 'aria-expanded': String(open), disabled: here0 ? true : null, onclick: () => { navMore = !open; try { localStorage.setItem('sfk:navmore', navMore ? '1' : '0'); } catch (_) { /* no storage */ } renderNav(parseHash().view); } },
-        h('span', null, title), !open && hidden.length ? h('span', { class: 'badge dot ' + (hidden.some((b) => b.cls === 'crit') ? 'crit' : '') }) : null, icon('chev', 'nav-chev')));
-    } else if (title) nav.appendChild(h('div', { class: 'nav-group' }, title));
-    if (!open) continue;
-    for (const id of items) {
-      if (id === 'system') { nav.appendChild(h('a', { class: 'nav-item', href: '#/settings?tab=workers', 'aria-current': here === 'system' ? 'page' : null }, icon('shield'), h('span', null, 'Υπολογιστές, AI, υγεία'))); continue; }
-      const it = NAV.find((x) => x[0] === id);
-      if (!it) continue;
-      const b = App.badges[id];
-      nav.appendChild(h('a', { class: 'nav-item', href: '#/' + id, 'aria-current': id === here ? 'page' : null }, icon(it[2]), h('span', { title: it[1] }, it[1]), b ? h('span', { class: 'badge ' + (b.cls || '') }, b.n) : null));
-    }
+  const sys = active === 'settings' && params.tab === 'workers';
+  const hereHub = hubOf(active);
+  for (const hub of HUBS) {
+    const b = hubBadge(hub);
+    nav.appendChild(h('a', { class: 'nav-item', href: '#/' + hub.views[0][0], 'aria-current': hereHub === hub ? 'page' : null }, icon(hub.icon), h('span', { title: hub.label }, hub.label), b ? h('span', { class: 'badge ' + (b.cls || '') }, b.n) : null));
   }
+  nav.appendChild(h('div', { class: 'nav-group' }, 'Σύστημα'));
+  if (sysOn) nav.appendChild(h('a', { class: 'nav-item', href: '#/settings?tab=workers', 'aria-current': sys ? 'page' : null }, icon('shield'), h('span', null, 'Υπολογιστές & υγεία')));
+  nav.appendChild(h('a', { class: 'nav-item', href: '#/settings', 'aria-current': active === 'settings' && !sys ? 'page' : null }, icon('settings'), h('span', null, 'Ρυθμίσεις')));
   const tb = $('#tabbar');
   if (tb) {
     clear(tb);
     for (const id of TABS) {
-      const item = NAV.find((x) => x[0] === id);
-      const b = App.badges[id];
-      tb.appendChild(h('a', { href: '#/' + id, 'aria-current': id === active ? 'page' : null }, h('span', { class: 'ic' }, icon(item[2]), b ? h('span', { class: 'badge ' + (b.cls || '') }, b.n) : null), h('span', null, SHORT[id])));
+      const hub = HUBS.find((x) => x.id === id);
+      const b = hubBadge(hub);
+      tb.appendChild(h('a', { href: '#/' + hub.views[0][0], 'aria-current': hereHub === hub ? 'page' : null }, h('span', { class: 'ic' }, icon(hub.icon), b ? h('span', { class: 'badge ' + (b.cls || '') }, b.n) : null), h('span', null, SHORT[id])));
     }
-    const other = NAV.filter(([id]) => !TABS.includes(id)).some(([id]) => id === active);
-    const moreBadge = NAV.filter(([id]) => !TABS.includes(id)).map(([id]) => App.badges[id]).find(Boolean);
+    const rest = HUBS.filter((x) => !TABS.includes(x.id));
+    const other = rest.includes(hereHub) || active === 'settings';
+    const moreBadge = rest.map(hubBadge).find(Boolean);
     tb.appendChild(h('button', { type: 'button', 'aria-current': other ? 'page' : null, 'aria-label': 'Όλο το μενού', onclick: () => menu.toggle() }, h('span', { class: 'ic' }, icon('menu'), moreBadge ? h('span', { class: 'badge dot ' + (moreBadge.cls || '') }) : null), h('span', null, 'Μενού')));
   }
   const mb = $('#mbar');
@@ -1161,6 +1169,8 @@ App.route = async function (opts) {
   // while the screen opens, what was kept is shown at once and asked again behind it
   kept.opening = token;
   setTimeout(() => { if (kept.opening === token) kept.opening = 0; }, 400);
+  document.body.dataset.view = view;
+  const hb = hubBar(view); if (hb) main.appendChild(hb); // the tabs of the place (Εργασίες, Κατάλογος, …) on top
   $('#main').replaceWith(main);
   // another screen starts from its top (the same screen with other filters stays where it is)
   if (!quiet && kept.view !== view) window.scrollTo(0, 0);
