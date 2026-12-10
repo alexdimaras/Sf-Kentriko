@@ -168,7 +168,7 @@
    */
   App.nowBoard = function (box, opts) {
     const o = opts || {};
-    let timer = null, stopped = false, last = null;
+    let timer = null, stopped = false, last = null, lastKey = '';
     const root = h('section', { class: 'nb' + (o.compact ? ' compact' : ''), 'aria-label': 'Τώρα, ζωντανά' });
     box.appendChild(root);
     const draw = () => {
@@ -185,7 +185,9 @@
       clearTimeout(timer);
       if (stopped || !root.isConnected && last) return;
       if (!document.hidden) {
-        try { const d = await GET('/api/now'); d._got = Date.now(); last = d; draw(); } catch (e) { if (!last) { clear(root); root.appendChild(h('div', { class: 'note crit' }, e.message)); } }
+        // (10/12 «όταν διαβάζεις κάτι να χάνεσαι») the same answer: nothing drawn again; a new one: drawn with the reader's
+        //  place kept (the cards above the line being read may grow or shrink)
+        try { const d = await GET('/api/now'); const k = JSON.stringify(d); d._got = Date.now(); const same = k === lastKey; lastKey = k; last = d; if (!same) { if (root.isConnected && App.keepPlace) await App.keepPlace(draw); else draw(); } } catch (e) { if (!last) { clear(root); root.appendChild(h('div', { class: 'note crit' }, e.message)); } }
       }
       if (!stopped && (root.isConnected || !last)) timer = setTimeout(tick, 4000);
     };

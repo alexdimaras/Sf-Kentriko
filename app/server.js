@@ -1194,7 +1194,9 @@ function sessionOf(req, touch) { return SERVER ? users.session(cookieOf(req, 'sf
 const streams = new Set(); // { res, client }
 let pendingKeys = new Map(); // store key -> Set of tabs that caused it ('' = the program itself)
 let flushTimer = null;
-const QUIET_KEYS = /^(sessions|security|accents|types|market-meta|competitors-meta|catalog-meta|derived-checks|derived-fixes|derived-words|derived-meta)$|^comp-/;
+// (10/12 «περιττές επαναφορτώσεις») also the research's own bookkeeping, written every few seconds while it runs and shown
+//  by no screen (each screen that shows it asks by itself): every open screen used to ask again every ~3″ because of it
+const QUIET_KEYS = /^(sessions|security|accents|types|market-meta|competitors-meta|catalog-meta|derived-checks|derived-fixes|derived-words|derived-meta|engine-stats|research-hosts|price-history|ai-shift)$|^comp-|^web-trace-/;
 store.onWrite((name) => {
   if (QUIET_KEYS.test(name) || !streams.size) return;
   const by = (reqCtx.getStore() || {}).client || '';

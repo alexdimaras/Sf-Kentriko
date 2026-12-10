@@ -118,6 +118,58 @@ function sitePill(site) { return h('span', { class: 'pill ' + site, title: siteN
 // ---------- activity (for the automatic lock) ----------
 let lastInput = Date.now();
 for (const ev of ['mousedown', 'keydown', 'wheel', 'touchstart']) document.addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true, capture: true });
+// (10/12 «όταν διαβάζεις κάτι να χάνεσαι») reading = scrolling the page: a screen that is being read is not drawn again
+//  under the eyes; a small bar offers the fresh one (see live.busy)
+let lastScroll = 0;
+window.addEventListener('scroll', () => { lastScroll = Date.now(); }, { passive: true });
+
+/**
+ * Draw something again WITHOUT losing the reader's place (10/12): the line the eyes are on stays where it is on the
+ * screen, and what was open (<details>, «Γιατί;») stays open — the new screen is matched to the old one by its words.
+ * `fn` draws (sync or async). Never fails because of this: at worst the scroll is as before.
+ */
+async function keepPlace(fn, root) {
+  const box = root || document.getElementById('main') || document.body;
+  const sig = (el) => el.tagName + '|' + String(el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const y0 = window.scrollY;
+  let anchor = null, top = 0, nth = 0;
+  try {
+    // the first block that starts on the screen (below a sticky header), else the one the top of the screen cuts
+    const cands = box.querySelectorAll('h1,h2,h3,h4,p,li,tr,summary,.card,[data-k],.fx-card,.pick-row,label,b');
+    const head = 70;
+    for (const el of cands) {
+      const r = el.getBoundingClientRect();
+      if (!r.height || r.bottom < head) continue;
+      if (String(el.textContent || '').trim().length < 3) continue;
+      anchor = sig(el); top = r.top;
+      // (the same words more than once on the screen: the same one of them)
+      for (const o of box.querySelectorAll(el.tagName)) { if (o === el) break; if (sig(o) === anchor) nth++; }
+      break;
+    }
+  } catch (_) { anchor = null; }
+  const open = new Set();
+  try {
+    box.querySelectorAll('details[open] > summary').forEach((x) => open.add(sig(x)));
+    box.querySelectorAll('.u-why:not([hidden])').forEach((x) => open.add('WHY|' + sig(x)));
+  } catch (_) { /* nothing kept open */ }
+  await fn();
+  // (App.route puts a NEW <main> in place of the old one: look in the one on the screen now)
+  const now = root && root.isConnected ? root : document.getElementById('main') || document.body;
+  try {
+    if (open.size) {
+      now.querySelectorAll('details > summary').forEach((x) => { if (open.has(sig(x)) && x.parentNode && !x.parentNode.open) x.parentNode.open = true; });
+      now.querySelectorAll('.u-why[hidden]').forEach((x) => { if (open.has('WHY|' + sig(x))) x.hidden = false; });
+    }
+    if (anchor && y0 > 0) {
+      const tag = anchor.split('|')[0];
+      let found = null;
+      let k = 0;
+      for (const el of now.querySelectorAll(tag)) if (sig(el) === anchor) { found = el; if (k++ >= nth) break; }
+      if (found) window.scrollBy(0, found.getBoundingClientRect().top - top);
+      else window.scrollTo(0, y0);
+    } else if (y0 > 0) window.scrollTo(0, y0);
+  } catch (_) { try { window.scrollTo(0, y0); } catch (__) { /* nothing */ } }
+}
 
 // ---------- API ----------
 // The program in the cloud sleeps when nobody uses it (free plan) and needs some seconds to wake up; a request may
@@ -256,8 +308,7 @@ const kept = {
     this.timer = setTimeout(() => {
       const working = live.busy() || (opening && lastInput > this.routeAt + 120);
       if (working) { live.showBar(); return; } // never under the fingers: a small bar offers the fresh screen
-      const y = window.scrollY;
-      App.route({ quiet: true }).then(() => window.scrollTo(0, y));
+      keepPlace(() => App.route({ quiet: true }));
     }, 80);
   },
   /** Something changed elsewhere (another PC, a job): ask again what the open screen shows. */
@@ -377,6 +428,9 @@ async function logout() {
 const VIEW_KEYS = {
   // (2/12 «μου κλείνει τη σελίδα») screens where a person types / pastes: never redrawn by a change elsewhere
   extai: /^$/, sites: /^site-profile-/,
+  // (10/12) screens that refresh themselves (own timer) or show only their own data: they used to fall back to «today»
+  //  = any change at all, and asked everything again every few seconds while research ran
+  work: /^$/, ai: /^$/, health: /^(catalog-health$|catalog-trust$)/, learn: /^(match-checks$|accuracy)/,
   today: /./, products: /^(catalog-|links$|costs$|market$)/, checks: /^(catalog-|ignored$|links$|settings$)/, new: /^(drafts$|catalog-)/,
   suppliers: /^(suppliers$|orders$|pricelist-|supplier-)/, market: /^(market$|market-decisions$|competitors$|costs$|catalog-)/, settings: /^(settings$|users$)/, fixes: /^(fixes$|catalog-|enrich-cache$|pricelist-|links$|ignored$)/, flow: /^(fixes$|catalog-|market$|links$|ignored$|enrich-cache$)/,
 };
@@ -412,13 +466,20 @@ const live = {
   },
   busy() {
     const a = document.activeElement;
-    return drawer.isOpen() || modal.isOpen() || lockShown || (a && a.matches && a.matches('input, textarea, select, [contenteditable]')) || Date.now() - lastInput < 2500 || !!document.querySelector('.bulkbar:not(.hidden)');
+    return drawer.isOpen() || modal.isOpen() || lockShown || (a && a.matches && a.matches('input, textarea, select, [contenteditable]')) || Date.now() - lastInput < 2500 || !!document.querySelector('.bulkbar:not(.hidden)')
+      // (10/12) someone is reading: scrolled in the last 20″, or reading further down the page
+      || Date.now() - lastScroll < 20000 || window.scrollY > 300;
   },
   apply() {
     const keys = [...this.pendingKeys];
     if (!keys.length) return;
     const view = parseHash().view;
     const re = keys.includes('*') ? /./ : VIEW_KEYS[view] || VIEW_KEYS.today;
+    // (10/12) the menu's numbers at most every 15″ (they were asked again every ~2″ while research ran), the open
+    //  screen at most every 10″ — what changes in between is taken by the next one, never lost
+    const now = Date.now(), wait = Math.max((this.badgesAt || 0) + 15000, (this.checkAt || 0) + 10000) - now;
+    if (!keys.includes('*') && wait > 0) { clearTimeout(this.timer); this.timer = setTimeout(() => this.apply(), wait); return; }
+    this.badgesAt = this.checkAt = now;
     refreshBadges();
     if (keys.some((k) => /^(settings|catalog-|sync-status)/.test(k))) refreshState().catch(() => {});
     if (!keys.some((k) => re.test(k))) { this.pendingKeys.clear(); return; }
@@ -428,7 +489,7 @@ const live = {
   showBar() {
     if (this.bar) return;
     this.bar = h('div', { class: 'livebar', role: 'status' }, icon('sync'), h('span', null, 'Υπάρχουν νέα στοιχεία (από άλλον υπολογιστή ή αυτόματη εργασία).'),
-      h('button', { type: 'button', class: 'btn sm', onclick: () => { this.pendingKeys.clear(); this.hideBar(); const y = window.scrollY; App.route({ quiet: true }).then(() => window.scrollTo(0, y)); } }, 'Ανανέωση'));
+      h('button', { type: 'button', class: 'btn sm', onclick: () => { this.pendingKeys.clear(); this.hideBar(); keepPlace(() => App.route({ quiet: true })); } }, 'Ανανέωση'));
     document.body.appendChild(this.bar);
   },
   hideBar() { if (this.bar) { this.bar.remove(); this.bar = null; } },
@@ -1140,6 +1201,6 @@ function newVersion(v) {
   } else reload();
 }
 
-Object.assign(App, { summaryRow, startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
+Object.assign(App, { keepPlace, summaryRow, startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
 // a tab seen again after it was hidden: what changed meanwhile, once
 document.addEventListener('visibilitychange', () => { if (!document.hidden && App.stale) { App.stale = false; refreshState().catch(() => {}); } });
