@@ -119,23 +119,37 @@ async function claim(workerId, max, types, o) {
   await touchWorker(w, {});
   const only = Array.isArray(types) && types.length ? new Set(types.map(String)) : null;
   const quick = only && [...only].every((t) => QUICK.has(t));
-  const room = quick ? 1 : Math.max(0, Math.min(Number(max) || 1, (Number(w.caps.slots) || 1) - (await backend.byWorker(w.id)).filter((x) => !QUICK.has(x.type)).length));
+  const mine = quick ? [] : await backend.byWorker(w.id);
+  const room = quick ? 1 : Math.max(0, Math.min(Number(max) || 1, (Number(w.caps.slots) || 1) - mine.filter((x) => !QUICK.has(x.type)).length));
   if (!room) return [];
+  // (10/12 «η έρευνα τιμών κρατά πολλές θέσεις… δεν μπορεί παράλληλα;») the catalogs of the competitors (one job per shop,
+  //  most of the time waiting politely between two pages) took every runner of the computer at once, and the internet
+  //  research waited behind them. While internet research waits in line, a computer reads at most a third of its places
+  //  of catalogs (at least 2) — the rest goes on with the products; with nothing else waiting, the catalogs take them all.
+  const shopCap = Math.max(2, Math.ceil((Number(w.caps.slots) || 1) / 3));
+  let shopsNow = mine.filter((x) => x.type === 'market.shop').length;
+  let otherWaits = false;
+  if (!quick && (!only || only.has('market.shop')) && shopsNow + room > shopCap) {
+    otherWaits = (await backend.live()).some((x) => x.status === 'queued' && x.type !== 'market.shop' && !QUICK.has(x.type) && (!x.notBefore || x.notBefore <= now()) && (!only || only.has(x.type)) && fits(w, x));
+  }
+  const shopOk = () => !otherWaits || shopsNow < shopCap;
+  const noShops = !shopOk();
   const out = [];
   // the backend hands a job to one worker only, even when two ask at the same moment (PostgreSQL: an update that
   // succeeds only while the job is still queued — compare-and-set, lib/db.js takeNext)
   // (7/12) the kinds this computer could take at all (its types, its memory, the cloud's limits): the database reads only
   //  those — fits() still decides each job (a job may ask for more, e.g. a model of the AI)
-  const kinds = [...handlers.keys()].filter((t) => (!only || only.has(t)) && fits(w, { type: t, payload: {} }));
+  const kinds = [...handlers.keys()].filter((t) => (!only || only.has(t)) && !(noShops && t === 'market.shop') && fits(w, { type: t, payload: {} }));
   if (!kinds.length) return [];
   for (let i = 0; i < room; i++) {
-    const j = await backend.takeNext((x) => fits(w, x) && (!only || only.has(x.type)) && (!personOnly || x.by === 'person') && (!x.notBefore || x.notBefore <= now()), (x) => {
+    const j = await backend.takeNext((x) => fits(w, x) && (!only || only.has(x.type)) && (x.type !== 'market.shop' || shopOk()) && (!personOnly || x.by === 'person') && (!x.notBefore || x.notBefore <= now()), (x) => {
       // (7/12) the time it waited in line, from its creation (or from the moment it was allowed again) — counted once per try
       perf().jobTimes(x.type, now() - Math.max(Date.parse(x.createdAt) || now(), Number(x.notBefore) || 0), null);
       x.status = 'assigned'; x.workerId = w.id; x.workerName = w.name; x.attempts++; x.leaseUntil = now() + LEASE_MS;
       x.startedAt = iso(); x.firstStartedAt = x.firstStartedAt || x.startedAt; x.beatAt = now(); x.restartGrace = 0; x.progress = { done: 0, total: 0, msg: 'Ξεκινάει στο ' + w.name };
-    }, { types: kinds });
+    }, { types: shopOk() ? kinds : kinds.filter((t) => t !== 'market.shop') });
     if (!j) break;
+    if (j.type === 'market.shop') shopsNow++;
     const h = handler(j.type);
     out.push({ id: j.id, type: j.type, attempt: j.attempts, payload: h.prepare ? await h.prepare(j.payload, j) : j.payload, leaseMs: LEASE_MS });
   }
