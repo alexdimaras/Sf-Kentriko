@@ -36,6 +36,8 @@ const waiters = new Set();
 function ready(type, wid) { for (const w of [...waiters]) if ((!wid || w.wid === wid) && (!type || !w.only || w.only.has(type))) w.wake(); }
 /** Every computer waiting on the line asks again now (the pause ended / the program closes / a test). */
 function kick() { ready(''); }
+/** (10/12) what the file queue still holds in memory, to the disk now (the program closes) — PostgreSQL: nothing to do. */
+function flush() { try { if (backend && backend.flush) backend.flush(); } catch (_) { /* written at the next change */ } }
 const now = () => Date.now();
 const iso = (ms) => new Date(ms == null ? now() : ms).toISOString();
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -708,4 +710,4 @@ async function stats() {
   return { queued: l.filter((j) => j.status === 'queued').length, running: l.filter((j) => j.status !== 'queued').length, workers: ws.length, online: ws.filter((w) => w.online).length };
 }
 
-module.exports = { waitClaim, kick, ready, waiting, types, takeOutWaiting, someoneNow, leftMs, handOver, HANDOVER_MIN_LEFT_MS, snapshot, _setStartedAt: (t) => { startedAt = t; }, heldBy, release, setAliveCheck, healthOf, someoneFor, setActiveCheck, recoverCloud, takePartial, setMode, setPerf, setWhen, cloudRamMB, liveOf, rawJob, use, register, handler, enqueue, claim, heartbeat, complete, fail, cancel, sweep, newPairing, pair, workerByToken, hello, revoke, cloudTick, job, live, recent, workersView, stats, onChange, LEASE_MS, OFFLINE_MS, sha };
+module.exports = { flush, waitClaim, kick, ready, waiting, types, takeOutWaiting, someoneNow, leftMs, handOver, HANDOVER_MIN_LEFT_MS, snapshot, _setStartedAt: (t) => { startedAt = t; }, heldBy, release, setAliveCheck, healthOf, someoneFor, setActiveCheck, recoverCloud, takePartial, setMode, setPerf, setWhen, cloudRamMB, liveOf, rawJob, use, register, handler, enqueue, claim, heartbeat, complete, fail, cancel, sweep, newPairing, pair, workerByToken, hello, revoke, cloudTick, job, live, recent, workersView, stats, onChange, LEASE_MS, OFFLINE_MS, sha };

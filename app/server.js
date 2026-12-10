@@ -2419,6 +2419,7 @@ function flushLocal() {
   try { require('./lib/bandwidth').flush(); } catch (_) { /* a counter only */ }
   try { require('./lib/photohash').flush(); } catch (_) { /* a cache only */ }
   try { store.flushSoon(); } catch (_) { /* written at the exit too */ }
+  try { coord.flush(); } catch (_) { /* (10/12) the file queue's last ≤300 ms of changes: a job finished just now is not done again */ }
 }
 const sleep = (ms) => new Promise((x) => setTimeout(x, ms));
 /**
