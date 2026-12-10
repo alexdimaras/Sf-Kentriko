@@ -316,6 +316,9 @@ async function oneRun(runNo) {
     foundShops += got.size;
     if (got.size) found++;
   }
+  // (10/12) why each research stopped, and how many searches it made (the work per product: docs/BENCHMARK-RESEARCH.md §15)
+  const stops = {}; let searchesAll = 0;
+  for (const [, e] of entries) { stops[e.stop || '-'] = (stops[e.stop || '-'] || 0) + 1; searchesAll += Number(e.queries) || 0; }
   const productsDone = entries.length;
   const engineReq = Object.values(C.engine).reduce((a, x) => a + x, 0);
   const avg = (list, k) => { const v = list.map((x) => x[k]).filter((x) => x && x.cpuPct != null); return v.length ? { cpuAvg: Math.round(v.reduce((a, x) => a + x.cpuPct, 0) / v.length), cpuP95: pct(v.map((x) => x.cpuPct), 95), rssAvgMB: Math.round(v.reduce((a, x) => a + x.rssMB, 0) / v.length), rssMaxMB: Math.max(...v.map((x) => x.rssMB)), procs: Math.max(...v.map((x) => x.procs)) } : null; };
@@ -328,6 +331,7 @@ async function oneRun(runNo) {
     steadyPerHour: (() => { const a = series.find((x) => x.done >= N * 0.1), b = series.find((x) => x.done >= N * 0.9); return a && b && b.t > a.t ? Math.round(((b.done - a.done) * 3600000) / (b.t - a.t)) : null; })(),
     perProductS: { p50: pct(T('total'), 50), p90: pct(T('total'), 90), p99: pct(T('total'), 99), search: pct(T('search'), 50), shops: pct(T('shops'), 50), pages: pct(T('pages'), 50), ai: pct(T('ai'), 50) },
     requests: { engines: C.engine, enginePerProduct: +(engineReq / Math.max(1, productsDone)).toFixed(1), shopPages: C.shop, shopPagesPerProduct: +(C.shop / Math.max(1, productsDone)).toFixed(1), shop404: C.shop404, shopMB: Math.round(C.shopBytes / 1048576) },
+    research: { stops, searchesPerProduct: entries.length ? +(searchesAll / entries.length).toFixed(2) : null },
     accuracy: { hits, right, trapWrongColour: trap, otherWrong: other, precision: hits ? +(right / hits).toFixed(3) : null, recallShops: truthShops ? +(foundShops / truthShops).toFixed(3) : null, productsWithSame: found, productsSellable: world.ours.filter((p) => p.shops.length).length },
     queue: perf.server.queue, waits: w0.wait || null,
     resources: { server: avg(series, 'server'), worker: avg(series, 'worker'), serverPeakHeapMB: perf.mem && perf.mem.heapMB },

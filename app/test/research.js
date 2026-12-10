@@ -965,6 +965,16 @@ function page(o) {
     seen.length = 0;
     await CF.lookUp(Object.assign({}, it, { k: 'sf:9902', mode: 'full' }), io);
     ok(seen.length >= 2 && seen.every((o) => o.spare === false), 'προϊόν που ζήτησε άνθρωπος («Ψάξε τώρα», full): κάθε αναζήτηση σε όλες τις μηχανές, όπως πριν', JSON.stringify(seen.map((o) => o.spare)));
+    // the same proof sooner: all that was missing confirmed by ≥2 shops and 3 independent shops found → no 4th search
+    const PG = (h) => ({ name: 'Zetamark Orion 30L Backpack Black', brand: 'Zetamark', sku: 'ZM-ORION-30', price: 50, currency: 'EUR', availability: 'in', images: ['https://' + h + '/1.jpg'], isProduct: true });
+    const ioE = (hosts) => { const n = { q: 0 }; return { n, own: new Set(), compHosts: new Set(), supplierHosts: new Set(), act: () => {}, search: async () => { n.q++; const r = hosts.map((h) => ({ url: 'https://' + h + '/p/orion', title: 'Zetamark Orion 30L Black' })); r.engines = [{ id: 'bing', state: 'ok', n: r.length }]; return r; }, page: async (url) => Object.assign({ url }, PG(new URL(url).hostname)) }; };
+    const i3 = ioE(['alpha-shop.gr', 'beta-shop.gr', 'gamma-shop.gr']), i2 = ioE(['alpha-shop.gr', 'beta-shop.gr']);
+    const e3 = await CF.lookUp(Object.assign({}, it, { k: 'sf:9903', needs: ['price'] }), i3);
+    const e2 = await CF.lookUp(Object.assign({}, it, { k: 'sf:9904', needs: ['price'] }), i2);
+    ok(e3.stop === 'enough' && i3.n.q === 1 && e3.hits.length === 3, 'τιμή από 3 ανεξάρτητα καταστήματα στην 1η αναζήτηση: σταματά εκεί (πριν: 4 αναζητήσεις για την ίδια απόδειξη)', JSON.stringify([e3.stop, i3.n.q, e3.hits.length]));
+    ok(i2.n.q >= 4 && e2.stop !== 'enough', 'με 2 καταστήματα μόνο: ο πήχης δεν χαμηλώνει — συνεχίζει όπως πριν (≥4 αναζητήσεις)', JSON.stringify([e2.stop, i2.n.q]));
+    const e3f = await CF.lookUp(Object.assign({}, it, { k: 'sf:9905', needs: ['price'], mode: 'full' }), ioE(['alpha-shop.gr', 'beta-shop.gr', 'gamma-shop.gr']));
+    ok(e3f.stop !== 'enough', 'προϊόν που ζήτησε άνθρωπος (full): όλο το πλάνο, όπως πριν', e3f.stop);
     W(CF.KEY, { products: { 'sf:1': { runAt: new Date().toISOString(), queries: 4, sum: { engines: { bing: { ok: 4, failed: 1, blocked: 0 }, ddg: { ok: 1, blocked: 3 }, cache: { ok: 2 }, shop: { ok: 1 } } } } }, shops: {} }); require(APP + '/lib/store').forget(CF.KEY);
     const ef = CF.efficiency(24);
     ok(ef.n === 1 && ef.searchesPerProduct === 4 && ef.requestsPerProduct === 6, 'μέτρηση στο PC: αιτήματα σε μηχανές ανά προϊόν = ό,τι απάντησαν ή απέτυχαν (όχι η μνήμη, τα καταστήματα, οι παύσεις)', JSON.stringify(ef));

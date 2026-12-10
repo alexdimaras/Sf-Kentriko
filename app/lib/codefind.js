@@ -880,6 +880,10 @@ async function lookUp(it, io) {
     // enough (auto): the first searches done, what is missing confirmed, by enough shops
     const shops = new Set(hits.map((h) => U.shopOf(h.host))).size;
     if (!full && queries >= L.minQueries && !openNeeds(needs, hits).length && shops >= Math.min(L.minShops, 2 + Math.floor(queries / 4))) { stop = 'enough'; break; }
+    // (10/12 «τα προϊόντα την ώρα είναι πολύ χαμηλά», D-10d) the SAME proof sooner: what was missing confirmed by ≥2
+    //  independent shops and ≥ as many shops as the rule above asks at its first stop (3) — the 2nd–3rd search found it
+    //  all, so the 4th only to reach «4 searches» would add nothing to what is accepted. Never a lower bar than that.
+    if (!full && queries >= 1 && queries < L.minQueries && !openNeeds(needs, hits).length && shops >= Math.max(3, Math.min(L.minShops, 2 + Math.floor(L.minQueries / 4)))) { stop = 'enough'; break; }
     // what was missing is proven before any search (the competitors' catalogs / the shops' own search gave the same
     // product by EAN or code in ≥2 independent shops): no engine is asked at all
     if (!full && !queries && !openNeeds(needs, hits).length && new Set(hits.filter((h) => (h.how === 'ean' || h.how === 'code') && h.cls !== 'compare' && h.cls !== 'marketplace').map((h) => U.shopOf(h.host))).size >= 2) { stop = 'enough'; break; }
