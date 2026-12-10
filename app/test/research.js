@@ -278,6 +278,9 @@ function page(o) {
   // the prices get old
   const old = JSON.parse(JSON.stringify(r.hits)).map((h) => Object.assign(h, { at: new Date(Date.now() - 20 * 864e5).toISOString() }));
   ok(cf.openNeeds(['price'], old).includes('price') && !cf.openNeeds(['price'], r.hits).includes('price'), 'a price found 20 days ago is looked up again; one of today is not');
+  // (10/12 audit) two domains / two pages of ONE shop are one source for the price and the photos too
+  { const t = new Date().toISOString(); const twin = [{ host: 'allaboutarmy.gr', url: 'https://allaboutarmy.gr/a', price: 50, avail: 'in', at: t, images: ['https://allaboutarmy.gr/1.jpg'] }, { host: 'allaboutarmy.com', url: 'https://allaboutarmy.com/a', price: 50, avail: 'in', at: t, images: ['https://allaboutarmy.com/2.jpg'] }];
+    ok(cf.openNeeds(['price', 'images'], twin).join() === 'price,images', 'one shop under two domains: price and photos still need a second shop', JSON.stringify(cf.openNeeds(['price', 'images'], twin))); }
   // nothing found → later and later
   const nf = { status: 'not_found', at: now, empties: 1 }, nf3 = { status: 'not_found', at: now, empties: 3 };
   ok(Math.round((cf.dueAt(nf) - Date.now()) / 864e5) === 7 && Math.round((cf.dueAt(nf3) - Date.now()) / 864e5) === 30, 'not found anywhere: again in 7 days, then 14, then 30');

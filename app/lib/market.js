@@ -613,6 +613,8 @@ function unrelatedTitleCodes(f, cf) {
   return f.codes.length > 0 && cf.codes.length > 0;
 }
 const asBefore = (x) => (x.tcodes.length ? Object.assign({}, x, { keys: x.keys0, alpha: x.alpha ? x.keys0.filter((k) => /[A-Z]/.test(k)) : undefined, digits: x.digits ? x.keys0.filter((k) => /\d/.test(k)) : undefined, tcodes: EMPTY }) : x);
+// (a SET / KIT is often the product itself — ΣΕΤ ΚΑΘΑΡΙΣΜΟΥ; an offer pack / combo is what a shop put together)
+const offerPack = (x) => (x.seq || []).some((t) => /^(ΠΑΚΕΤΟ|COMBO|BUNDLE|ΠΡΟΣΦΟΡΑΣ)$/.test(t));
 function compareCore(f, cand, cf) {
   if (unrelatedTitleCodes(f, cf)) { f = asBefore(f); cf = asBefore(cf); }
   // no brand on our side: theirs, if our title says it too
@@ -800,6 +802,9 @@ function compareCore(f, cand, cf) {
     else if (codeClash(f.code, cf.code)) { match = 'similar'; model = ''; why = `Άλλος κωδικός: εμείς ${f.code.base}, εκείνοι ${cf.code.base}`; }
     else if (f.gtin && cf.gtin && f.gtin !== cf.gtin) { match = 'similar'; model = ''; why = 'Άλλο EAN'; }
     else if (f.bundle !== cf.bundle) { match = 'similar'; pkg = 'different'; model = ''; why = cf.bundle ? 'Εκείνοι πουλάνε σετ / πακέτο' : 'Εμείς πουλάμε σετ / πακέτο'; }
+    // (10/12, owner's #130 «πακέτα — GAMO C-15 ΠΑΚΕΤΟ ΠΡΟΣΦΟΡΑΣ») a pack on both sides whose contents neither title names:
+    // two shops' «offer packs» hold different things — without a code / EAN it is for a person, never counted by itself
+    else if (offerPack(f) && offerPack(cf) && !f.parts.length && !cf.parts.length && !(f.gtin && f.gtin === cf.gtin)) { match = 'similar'; pkg = 'unknown'; why = 'Πακέτο και στα δύο, χωρίς να φαίνεται τι περιέχει: επιβεβαίωσε ότι είναι το ίδιο περιεχόμενο'; }
     else if (partMissing) { match = 'similar'; why = pkg === 'different' ? 'Εκείνοι γράφουν ότι η θήκη δεν περιλαμβάνεται (το δικό μας έχει θήκη)' : 'Το δικό μας έχει και κάτι ακόμα («με …») που δεν φαίνεται στο δικό τους'; }
     else if (partExtra) { match = 'similar'; why = 'Το δικό τους έχει και κάτι ακόμα («με …») που δεν έχει το δικό μας'; }
     else if (!codeHit && kindClash(f, cf)) { match = 'similar'; model = ''; why = `Άλλο είδος; Εμείς «${f.kind}», εκείνοι «${cf.kind}»`; }
@@ -1221,7 +1226,8 @@ function stats(list, ctx) {
     unknownStock: list.filter((c) => c.flag === 'unknown').length,
     suspect: list.filter((c) => c.flag === 'suspect').length,
     // how much to trust the market price: 3+ shops high, 2 medium, 1 low
-    confidence: prices.length >= 3 ? 'high' : prices.length === 2 ? 'medium' : prices.length === 1 ? 'low' : '',
+    // (10/12: counted in independent shops — two domains of one shop are one)
+    shops: nShops(use), confidence: nShops(use) >= 3 ? 'high' : nShops(use) === 2 ? 'medium' : prices.length ? 'low' : '',
   };
 }
 
@@ -1257,6 +1263,14 @@ const ACTIONS = { lower: 'Μείωσε', raise: 'Μπορείς να ανεβά�
  *  watch  — something looks cheaper/dearer, but the proof is too weak (one shop, suspect prices): no change
  *  nodata — no comparable offer
  */
+// (10/12 audit) ONE shop is one witness, whatever its domain: a competitor «allaboutarmy.gr» and an internet page of
+// «allaboutarmy.com» are the same shop (util.shopOf, D-30y) — an address by number keeps its port (local test servers)
+function shopKey(c) {
+  let host = '';
+  try { const u = new URL(c.url); host = u.hostname.replace(/^www\./, '').toLowerCase(); if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return host + ':' + u.port; } catch (_) { /* no url */ }
+  return U.shopOf(host || c.shop || '') || String(c.shop || c.url || '');
+}
+const nShops = (list) => new Set(list.map(shopKey)).size;
 function decision(ours, st, list, floor, costVat) {
   const s = settings.all();
   const minShops = Math.max(2, Math.round(Number(s.minShops) || 2)); // one shop alone: only shown, never an action (decision 23/11)
@@ -1283,20 +1297,20 @@ function decision(ours, st, list, floor, costVat) {
   const dearer = used.filter((c) => c.price > ours * 1.02);
   const band = `μέση αγοράς ${money(st.median)}, από ${money(st.min)} έως ${money(st.max)}`;
   if (ours > st.median * 1.05) {
-    if (cheaper.length < minShops) {
+    if (nShops(cheaper) < minShops) {
       const c = cheaper.slice().sort((a, b) => a.price - b.price)[0] || used[0];
-      const who = cheaper.length > 1 ? `Μόνο ${cheaper.length} καταστήματα είναι φθηνότερα (φθηνότερο: ${c.shop}, ${money(c.price)}).` : `Μόνο 1 κατάστημα (${c.shop}, ${money(c.price)}) είναι φθηνότερο από εσένα.`;
+      const who = nShops(cheaper) > 1 ? `Μόνο ${nShops(cheaper)} καταστήματα είναι φθηνότερα (φθηνότερο: ${c.shop}, ${money(c.price)}).` : `Μόνο 1 κατάστημα (${c.shop}, ${money(c.price)}) είναι φθηνότερο από εσένα.`;
       return Object.assign({ action: 'watch', reason: `${who} Για αλλαγή τιμής χρειάζονται τουλάχιστον ${minShops}: ίσως έχει παλιό απόθεμα, προσφορά ή λάθος.${susText}` }, none);
     }
     const sug = suggest(st, floor);
-    if (!(sug.price < ours * 0.99)) return Object.assign({ action: 'hold', reason: `${cheaper.length} καταστήματα είναι φθηνότερα (${band}), αλλά είσαι ήδη στο κατώτατο όριο κόστους.${susText}` }, none);
-    return { action: 'lower', suggested: sug.price, raised: sug.raised, reason: `${cheaper.length} καταστήματα είναι φθηνότερα από εσένα (${band}).${sug.raised ? ' Η πρόταση σταματάει στο κατώτατο όριο κόστους.' : ''}${susText}` };
+    if (!(sug.price < ours * 0.99)) return Object.assign({ action: 'hold', reason: `${nShops(cheaper)} καταστήματα είναι φθηνότερα (${band}), αλλά είσαι ήδη στο κατώτατο όριο κόστους.${susText}` }, none);
+    return { action: 'lower', suggested: sug.price, raised: sug.raised, reason: `${nShops(cheaper)} καταστήματα είναι φθηνότερα από εσένα (${band}).${sug.raised ? ' Η πρόταση σταματάει στο κατώτατο όριο κόστους.' : ''}${susText}` };
   }
   if (ours < st.median * 0.85) {
-    if (dearer.length < minShops) return Object.assign({ action: 'watch', reason: `Είσαι πολύ φθηνότερος από ${dearer.length > 1 ? dearer.length + ' καταστήματα' : 'το ' + (dearer[0] || used[0]).shop + ' (' + money((dearer[0] || used[0]).price) + ')'}, αλλά για αύξηση χρειάζονται τουλάχιστον ${minShops}.${susText}` }, none);
+    if (nShops(dearer) < minShops) return Object.assign({ action: 'watch', reason: `Είσαι πολύ φθηνότερος από ${dearer.length > 1 ? dearer.length + ' καταστήματα' : 'το ' + (dearer[0] || used[0]).shop + ' (' + money((dearer[0] || used[0]).price) + ')'}, αλλά για αύξηση χρειάζονται τουλάχιστον ${minShops}.${susText}` }, none);
     const sug = suggest(st, floor);
     if (!(sug.price > ours * 1.01)) return Object.assign({ action: 'hold', reason: `Η τιμή σου είναι μέσα στην αγορά (${band}).` }, none);
-    return { action: 'raise', suggested: sug.price, raised: sug.raised, reason: `${dearer.length} καταστήματα το πουλάνε ακριβότερα (${band}): χάνεις κέρδος χωρίς λόγο.${susText}` };
+    return { action: 'raise', suggested: sug.price, raised: sug.raised, reason: `${nShops(dearer)} καταστήματα το πουλάνε ακριβότερα (${band}): χάνεις κέρδος χωρίς λόγο.${susText}` };
   }
   return Object.assign({ action: 'hold', reason: `Η τιμή σου είναι μέσα στην αγορά (${band}).${susText}` }, none);
 }
@@ -1616,7 +1630,7 @@ async function run(targets, job, opts) {
 }
 const PROGRESS = 'market-progress';
 // bump when the rules of «the same product» change: every shop is then compared again once
-const MATCH_VERSION = 13; // 13: (10/12) DOT / SIGHT / REFLEX are what a sight IS, not a model word (Holosun HS510C Red Dot = HS510C) // 12: (8/12) a size read from the code (74369-019-L ≠ -XL), the maker's MPN, a code written in our title, provisional suffix rules; the same EAN / whole code with titles naming another colour / size / generation = conflict, never «the same» // 11: brand FIELDS first (two brands = two products; same EAN / code / our brand in their title with another field = conflict), another embroidery = another product // 10: a number after the model code is the variant (K13079-01 ≠ -06), more colour words, sizes S/M/L, one letter is no model word // 9: a colour word inside the model name both titles write (BLACK EAGLE, URBAN LINE) is the model, not the colour // 8: a competitor's product in several colours (Shopify, kept one by one): OUR colour's price / stock / code, or «another variant» when they lack it // 7: the same valid EAN is checked before «another brand» (MIL-TEC / Sturm / Mil Tec) // 6: another colour = the same family, another variant (not counted) // 5: 5: EANs of their variants count; same model code + another EAN = similar // 4: 4: a product without a brand takes theirs when our title names it // 3: pieces written as PCS / ΤΕΜ / ΤΜΧ are the same word
+const MATCH_VERSION = 13; // 13: (10/12) DOT / SIGHT / REFLEX are what a sight IS, not a model word (Holosun HS510C Red Dot = HS510C); a pack on both sides with unnamed contents = for a person // 12: (8/12) a size read from the code (74369-019-L ≠ -XL), the maker's MPN, a code written in our title, provisional suffix rules; the same EAN / whole code with titles naming another colour / size / generation = conflict, never «the same» // 11: brand FIELDS first (two brands = two products; same EAN / code / our brand in their title with another field = conflict), another embroidery = another product // 10: a number after the model code is the variant (K13079-01 ≠ -06), more colour words, sizes S/M/L, one letter is no model word // 9: a colour word inside the model name both titles write (BLACK EAGLE, URBAN LINE) is the model, not the colour // 8: a competitor's product in several colours (Shopify, kept one by one): OUR colour's price / stock / code, or «another variant» when they lack it // 7: the same valid EAN is checked before «another brand» (MIL-TEC / Sturm / Mil Tec) // 6: another colour = the same family, another variant (not counted) // 5: 5: EANs of their variants count; same model code + another EAN = similar // 4: 4: a product without a brand takes theirs when our title names it // 3: pieces written as PCS / ΤΕΜ / ΤΜΧ are the same word
 
 /** The date on this PC's calendar (not UTC), e.g. 2026-10-29. */
 function localDay(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }

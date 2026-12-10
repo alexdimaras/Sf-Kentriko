@@ -124,8 +124,10 @@ function openNeeds(needs, hits, prev) {
     // wrote one → «not published», not «missing» (a product stayed «half» for ever because of it); asked again in 60 days
     if (n === 'ean' && prev && (prev.rounds || 0) >= 2 && days(prev.runAt || prev.at) <= EAN_QUIET_DAYS && new Set(hs.map((h) => U.shopOf(h.host))).size >= 2 && !hs.some((h) => gtin(h.ean))) continue;
     if (n === 'brand' && (agree(hs.map((h) => U.foldKey(h.brand || ''))) >= 2 || hs.some((h) => h.brand && (h.how === 'code' || h.how === 'ean')))) continue;
-    if (n === 'images') { const withImg = hs.filter((h) => (h.images || []).length); const all = new Set(withImg.flatMap((h) => h.images).map((u) => String(u).split('?')[0].split('/').pop())); if (withImg.length >= 2 && all.size >= 2) continue; }
-    if (n === 'price' && hs.filter((h) => h.cls !== 'compare' && h.price > 0 && (h.avail === 'in' || (h.avail == null && h.inStock === true)) && days(h.at) <= PRICE_DAYS).length >= 2) continue;
+    // (10/12 audit) photos and prices too: two INDEPENDENT shops, never two pages / two domains of one shop
+    const shops = (list) => new Set(list.map((h) => U.shopOf(h.host))).size;
+    if (n === 'images') { const withImg = hs.filter((h) => (h.images || []).length); const all = new Set(withImg.flatMap((h) => h.images).map((u) => String(u).split('?')[0].split('/').pop())); if (shops(withImg) >= 2 && all.size >= 2) continue; }
+    if (n === 'price' && shops(hs.filter((h) => h.cls !== 'compare' && h.price > 0 && (h.avail === 'in' || (h.avail == null && h.inStock === true)) && days(h.at) <= PRICE_DAYS)) >= 2) continue;
     left.push(n);
   }
   return left;
