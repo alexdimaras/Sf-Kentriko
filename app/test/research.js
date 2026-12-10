@@ -281,6 +281,11 @@ function page(o) {
   // (10/12 audit) two domains / two pages of ONE shop are one source for the price and the photos too
   { const t = new Date().toISOString(); const twin = [{ host: 'allaboutarmy.gr', url: 'https://allaboutarmy.gr/a', price: 50, avail: 'in', at: t, images: ['https://allaboutarmy.gr/1.jpg'] }, { host: 'allaboutarmy.com', url: 'https://allaboutarmy.com/a', price: 50, avail: 'in', at: t, images: ['https://allaboutarmy.com/2.jpg'] }];
     ok(cf.openNeeds(['price', 'images'], twin).join() === 'price,images', 'one shop under two domains: price and photos still need a second shop', JSON.stringify(cf.openNeeds(['price', 'images'], twin))); }
+  // (10/12 audit) the brand of a product without one: a brand of the title, never a model code / a version word / what it fits
+  { const q = (n) => cf.queriesOf({ name: n, brand: '' }).join(' || ');
+    ok(/NITECORE P20/.test(q(' ΦΑΚΟΣ P20 NITECORE')), 'no brand filed: «ΦΑΚΟΣ P20 NITECORE» is searched as NITECORE P20 (never with the brand «P20»)', q('ΦΑΚΟΣ P20 NITECORE'));
+    ok(!/^"?GLOCK 17"? black/.test(q('ΘΗΚΗ ΠΙΣΤΟΛΙΟΥ ΓΙΑ GLOCK 17 ΜΑΥΡΗ')), 'ΘΗΚΗ ΓΙΑ GLOCK: GLOCK is what it fits, not its brand', q('ΘΗΚΗ ΠΙΣΤΟΛΙΟΥ ΓΙΑ GLOCK 17 ΜΑΥΡΗ'));
+    ok(/patch/.test(q('ΔΙΑΚΡΙΤΙΚΟ VELCRO ΣΗΜΑΙΑ ΕΛΛΑΔΑΣ HELIKON')) || /patch/.test(cf.queriesOf({ name: 'ΔΙΑΚΡΙΤΙΚΟ HELIKON GREEK FLAG', brand: 'HELIKON' }, 20).join(' ')), 'ΔΙΑΚΡΙΤΙΚΟ is searched as «patch» abroad (the owner\'s word, 24/11)'); }
   // nothing found → later and later
   const nf = { status: 'not_found', at: now, empties: 1 }, nf3 = { status: 'not_found', at: now, empties: 3 };
   ok(Math.round((cf.dueAt(nf) - Date.now()) / 864e5) === 7 && Math.round((cf.dueAt(nf3) - Date.now()) / 864e5) === 30, 'not found anywhere: again in 7 days, then 14, then 30');

@@ -398,7 +398,7 @@ function itemsFor(keys, mode) {
 const KIND_EN = [[/^ΣΑΚΙΔ/, 'backpack'], [/^ΠΑΝΤΕΛ/, 'pants'], [/^ΜΠΟΥΦΑΝ/, 'jacket'], [/^ΑΡΒΥΛ|^ΜΠΟΤ/, 'boots'], [/^ΠΑΠΟΥΤΣ/, 'shoes'], [/^ΓΑΝΤ/, 'gloves'], [/^ΦΑΚΟΣ|^ΦΑΚΟΙ|^ΦΑΚΟ$/, 'flashlight'],
   [/^ΜΑΧΑΙΡ|^ΣΟΥΓΙ/, 'knife'], [/^ΘΗΚ/, 'pouch'], [/^ΖΩΝ/, 'belt'], [/^ΚΑΠΕΛ|^ΤΖΟΚΕ/, 'cap'], [/^ΣΚΟΥΦ/, 'beanie'], [/^ΓΥΑΛΙ/, 'glasses'], [/^ΚΙΑΛ/, 'binoculars'], [/^ΔΙΟΠΤΡ|^ΟΠΤΙΚ[ΟΑ]$/, 'scope'],
   [/^ΦΥΣΙΓΓ/, 'shells'], [/^ΒΟΛΙΔ|^ΣΚΑΓΙ/, 'pellets'], [/^ΜΠΛΟΥΖ|^ΦΑΝΕΛ/, 't-shirt'], [/^ΠΟΥΚΑΜ|^ΧΙΤΩΝ/, 'shirt'], [/^ΓΙΛΕΚ/, 'vest'], [/^ΚΑΛΤΣ/, 'socks'], [/^ΣΚΗΝ/, 'tent'],
-  [/^ΥΠΝΟΣΑΚ/, 'sleeping bag'], [/^ΜΠΑΤΑΡ/, 'battery'], [/^ΦΟΡΤΙΣΤ/, 'charger'], [/^ΡΟΛΟΙ/, 'watch'], [/^ΣΗΜΑ/, 'patch'], [/^ΖΑΚΕΤ|^FLEECE/, 'fleece'], [/^ΦΟΥΤΕΡ/, 'hoodie'],
+  [/^ΥΠΝΟΣΑΚ/, 'sleeping bag'], [/^ΜΠΑΤΑΡ/, 'battery'], [/^ΦΟΡΤΙΣΤ/, 'charger'], [/^ΡΟΛΟΙ/, 'watch'], [/^ΣΗΜΑ|^ΔΙΑΚΡΙΤΙΚ/, 'patch'], [/^ΖΑΚΕΤ|^FLEECE/, 'fleece'], [/^ΦΟΥΤΕΡ/, 'hoodie'],
   [/^ΤΣΑΝΤ|^ΣΑΚΟΣ/, 'bag'], [/^ΒΕΡΜΟΥΔ|^ΣΟΡΤΣ/, 'shorts'], [/^ΓΕΜΙΣΤΗΡ/, 'magazine'], [/^ΑΕΡΟΒΟΛ/, 'air rifle'], [/^ΚΑΡΑΜΠΙΝ/, 'shotgun'], [/^ΜΑΣΚ/, 'mask'], [/^ΚΡΑΝ/, 'helmet'],
   [/^ΕΠΙΓΟΝΑΤ/, 'knee pads'], [/^ΠΑΓΟΥΡ/, 'bottle'], [/^ΦΙΛΤΡ/, 'filter'], [/^ΠΥΞΙΔ/, 'compass'], [/^ΣΚΟΠΕΥΤ/, 'sight'], [/^ΛΑΒ/, 'grip'], [/^ΙΜΑΝΤ/, 'sling'], [/^ΚΟΝΤΟΜΑΝΙΚ/, 't-shirt']];
 function kindEn(title) {
@@ -651,10 +651,19 @@ function classify(host, ctx) {
 const CLASS_LABEL = { compare: 'σύγκριση τιμών (Skroutz / BestPrice)', own: 'δικό μας', competitor: 'γνωστός ανταγωνιστής', supplier: 'αντιπρόσωπος / προμηθευτής', maker: 'επίσημος κατασκευαστής', marketplace: 'marketplace', irrelevant: 'άσχετη πηγή', shop: 'νέο πιθανό κατάστημα' };
 
 /** The brand written in a title of ours when the product has none filed: its first Latin word(s) (MIL-TEC of «ΣΑΚΙΔΙΟ MIL-TEC …»). */
+// (10/12 audit, owner's #130 «η κατανόηση να βελτιώνει την έρευνα»: «ΦΑΚΟΣ P20 NITECORE» was searched with the brand
+// «P20», «ΣΑΚΙΔΙΟ ASSAULT MIL-TEC» with «ASSAULT», «ΘΗΚΗ ΓΙΑ GLOCK 17» as the pistol GLOCK) first a brand of the registry
+// written in the title (lib/identity.brandOf — never one after ΓΙΑ / FOR: that is what it fits), then the first Latin
+// word that is no model code (no digits) and comes before ΓΙΑ / FOR
 function guessBrand(name) {
-  const w = U.collapse(U.decodeEntities(name || '')).split(/\s+/).find((x) => /^[A-Za-z][A-Za-z0-9&.-]{2,}$/.test(x));
+  const title = U.collapse(U.decodeEntities(name || ''));
+  try { const b = require('./identity').brandOf({ name: title, brand: '' }); if (b.others && b.others.length === 1) return b.others[0]; } catch (_) { /* no registry: the words */ }
+  const ws = title.split(/\s+/);
+  const stop = ws.findIndex((x, i) => i > 0 && /^(ΓΙΑ|ΓIA|FOR)$/i.test(U.stripTonos(x)));
+  const w = (stop >= 0 ? ws.slice(0, stop) : ws).find((x) => /^[A-Za-z][A-Za-z&.-]{2,}$/.test(x) && !market0().coloursOf(x).size && !market0().MODIFIERS.has(U.foldKey(x)) && !market0()._id.WEAK.has(U.foldKey(x)));
   return w || '';
 }
+const market0 = () => require('./market');
 
 /** Run `fn` over `list`, `n` at a time. */
 async function pool(list, n, fn) {
