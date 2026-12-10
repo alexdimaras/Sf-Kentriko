@@ -41,9 +41,37 @@ function shopWord(kind) {
     return r ? [r.to].concat(rest).join(' ') : kind;
   } catch (_) { return kind; }
 }
+// the leading plain Greek words of a title (at most 3), never a trade name of one kind (12ΒΟΛΑ: see kinds.compound)
+function greekLead(name) {
+  const caps = U.greekUpper(name || '');
+  const m = caps.match(/^([Α-ΩΪΫ]{3,}(?:\s[Α-ΩΪΫ]+){0,2})(?=\s|$)/);
+  return m && !/\d/.test(caps.split(' ')[0]) ? m[1] : '';
+}
+/**
+ * The kind and the model of a supplier's title, the kind's words taken out of the model once. A title of Greek words
+ * only («ΣΑΚΙΔΙΟ ΝΕΟ ΜΟΝΤΕΛΟ») is not all kind: its first word (and the genitives after it: ΣΑΚΙΔΙΟ ΠΛΑΤΗΣ) is the
+ * kind, the rest the model — never the same words twice in the title (11/12: «ΣΑΚΙΔΙΟ ΝΕΟ ΜΟΝΤΕΛΟ MIL-TEC ΣΑΚΙΔΙΟ ΝΕΟ ΜΟΝΤΕΛΟ»).
+ */
+function splitKind(type, model) {
+  const clean = (x) => U.collapse(String(x || '').replace(/\s[-–|,]+(?=\s|$)/g, ' ').replace(/^[\s\-–|,]+|[\s\-–|,]+$/g, ''));
+  model = clean(model);
+  const caps = U.greekUpper(model);
+  if (type && caps === type) {
+    const ws = type.split(' ');
+    let n = 1;
+    while (n < ws.length && /(ΟΥ|ΟΥΣ|ΗΣ|ΩΝ|ΑΣ|ΕΩΣ)$/.test(ws[n])) n++;
+    return { type: ws.slice(0, n).join(' '), model: model.split(' ').slice(n).join(' ') };
+  }
+  if (type && caps.startsWith(type + ' ')) return { type, model: clean(model.slice(type.length)) };
+  return { type, model };
+}
 function guessType(name, category) { return shopWord(guessType0(name, category)); }
 function guessType0(name, category) {
   const t = String(name || '') + ' ' + String(category || '');
+  // (11/12) a Greek title says its kind in its own first word(s): «ΜΠΛΟΥΖΑ MIL-TEC … FIELD SHIRT» is a ΜΠΛΟΥΖΑ, not the
+  //  ΠΟΥΚΑΜΙΣΟ of the English «shirt»; «ΣΑΚΟΣ COMBAT DUFFLE BAG» a ΣΑΚΟΣ, not a ΤΣΑΝΤΑ
+  const lead = greekLead(name);
+  if (lead) return lead;
   for (const [re, gr] of EN_TYPES) if (re.test(t)) return gr;
   // a trade name of one kind only: 12ΒΟΛΑ, 9ΒΟΛΟ, ΜΟΝΟΒΟΛΑ → ΦΥΣΙΓΓΙΑ (the word itself stays in the model)
   const comp = require('./kinds').compound(name);
@@ -298,15 +326,15 @@ function fromExtract(x, opts) {
   // model = name without brand and without type words we translate
   if (brand) model = model.replace(new RegExp('\\b' + brand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i'), '').trim();
   const type = guessType(x.name, x.category || (x.breadcrumbs || []).slice(-1)[0]);
+  let kind = type;
   if (type && /[Ͱ-Ͽ]/.test(x.name || '')) {
     // Greek supplier title: drop the leading type words from the model
-    const caps = U.greekUpper(model);
-    if (caps.startsWith(type + ' ')) model = model.slice(type.length).trim();
+    ({ type: kind, model } = splitKind(type, model));
   } else {
     for (const [re] of EN_TYPES) model = model.replace(re, ' ');
   }
   model = dropCode(U.collapse(model.replace(/\s[-–|]\s*$/, '')), x.code);
-  d.fields = { type, brand, model, extra: '' };
+  d.fields = { type: kind, brand, model, extra: '' };
   d.code = x.code || ''; d.ean = x.ean || '';
   d.descOfficial = x.descHtml || '';
   d.descMode = x.descHtml ? 'official' : 'template';
@@ -361,8 +389,8 @@ function fromPricelist(supplierId, keys) {
     const brand = first.brand || brandIn(first.name, sup ? sup.brands : []) || (sup && sup.brands && sup.brands.length === 1 ? sup.brands[0] : '');
     let model = first.name;
     if (brand) model = model.replace(new RegExp('\\b' + brand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i'), '').trim();
-    const type = guessType(first.name, first.category);
-    if (/[Ͱ-Ͽ]/.test(first.name) && type && U.greekUpper(model).startsWith(type + ' ')) model = model.slice(type.length).trim();
+    let type = guessType(first.name, first.category);
+    if (/[Ͱ-Ͽ]/.test(first.name) && type) ({ type, model } = splitKind(type, model));
     else for (const [re] of EN_TYPES) model = model.replace(re, ' ');
     const colors = [...new Set(its.map((i) => i.color).filter(Boolean))];
     if (its.length > 1) {
@@ -370,7 +398,7 @@ function fromPricelist(supplierId, keys) {
       for (const i of its) { if (i.size) model = model.replace(new RegExp('\\b' + i.size.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i'), ''); }
     }
     for (const c of colors) model = model.replace(new RegExp('\\b' + c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i'), '');
-    d.fields = { type, brand, model: dropCode(U.collapse(model), first.group || first.code), extra: colors.length === 1 ? translateColor(colors[0]) : '' };
+    d.fields = { type, brand, model: dropCode(U.collapse(model.replace(/\s[-–|,]+(?=\s|$)/g, ' ').replace(/[\s\-–|,]+$/, '')), first.group || first.code), extra: colors.length === 1 ? translateColor(colors[0]) : '' };
     if (colors.length === 1) d.color = d.fields.extra;
     d.code = first.group || (its.length === 1 ? first.code : '');
     d.ean = its.length === 1 ? first.ean : '';

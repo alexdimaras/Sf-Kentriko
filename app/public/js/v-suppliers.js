@@ -38,8 +38,8 @@
         if (data.clashes.length) main.appendChild(h('div', { class: 'note warn', style: { marginTop: '12px' } }, 'Μάρκες σε περισσότερους από έναν αντιπρόσωπους (μετράει ο πρώτος): ' + data.clashes.map((c) => c.brand).join(', ')));
       }
       // Unassigned brands helper
-      const assigned = new Set(data.suppliers.flatMap((s) => (s.brands || []).map((b) => b.toUpperCase())));
-      const free = data.brands.filter((b) => !assigned.has(b.name.toUpperCase()));
+      // (the server matches brands however written: MILTEC = MIL-TEC — never a spelling compared here)
+      const free = data.free || [];
       if (free.length) {
         main.appendChild(h('div', { class: 'section-title' }, h('h2', null, 'Μάρκες χωρίς αντιπρόσωπο'), h('span', { class: 'faint' }, 'πάτα μια μάρκα για να τη δώσεις σε αντιπρόσωπο'),
           btn('Βρες αντιπροσώπους αυτόματα', { cls: 'sm', icon: 'search' }, () => App.go('suppliers', { tab: 'find' }))));
@@ -156,7 +156,7 @@
       autoBox.appendChild(h('h2', null, 'Αυτόματος τιμοκατάλογος'));
       autoBox.appendChild(h('label', { class: 'field' }, 'Τιμές και νέα προϊόντα από', catMode));
       if (catMode.value === 'b2b') autoBox.appendChild(h('div', { class: 'grid3', style: { marginTop: '10px' } }, h('label', { class: 'field' }, 'Όνομα χρήστη B2B', b2bUser), h('label', { class: 'field' }, 'Κωδικός B2B', b2bPass, h('small', null, 'Φυλάσσεται κρυπτογραφημένος από τα Windows, μόνο σε αυτόν τον υπολογιστή.')), h('label', { class: 'field' }, 'Οι τιμές του B2B είναι', b2bKind)));
-      if (catMode.value !== 'none') autoBox.appendChild(h('p', { class: 'hint' }, catMode.value === 'b2b' ? 'Λειτουργεί με B2B φτιαγμένα σε WooCommerce (τα περισσότερα στην Ελλάδα). Το πρόγραμμα συνδέεται όπως εσείς και διαβάζει όλο τον κατάλογο με τις δικές σας τιμές.' : 'Λειτουργεί όταν το site τους είναι WooCommerce ή Shopify. Οι τιμές είναι οι λιανικές τους· το κόστος υπολογίζεται από την έκπτωση που δίνετε παραπάνω.'));
+      if (catMode.value !== 'none') autoBox.appendChild(h('p', { class: 'hint' }, catMode.value === 'b2b' ? 'Λειτουργεί με B2B φτιαγμένα σε WooCommerce (τα περισσότερα στην Ελλάδα). Το πρόγραμμα συνδέεται όπως εσείς και διαβάζει όλο τον κατάλογο με τις δικές σας τιμές.' : 'Λειτουργεί με WooCommerce και Shopify (όλος ο κατάλογος μαζί) και με τα περισσότερα άλλα sites (PrestaShop, OpenCart, Magento…) από τον χάρτη του site, λίγες εκατοντάδες σελίδες τη φορά. Οι τιμές είναι οι λιανικές τους· το κόστος υπολογίζεται από την έκπτωση που δίνετε παραπάνω.'));
       autoBox.appendChild(h('label', { class: 'check', style: { marginTop: '8px' } }, autoRefresh, 'Ενημέρωση κάθε μέρα αυτόματα (και το feed, αν υπάρχει)'));
     };
     drawAuto();
@@ -228,7 +228,7 @@
       const brandCbs = commonBrands.map((b) => ({ b, cb: h('input', { type: 'checkbox', checked: !curBrands.some((x) => x.toUpperCase() === b.toUpperCase()) }) }));
       const feedSel = r.feeds.length ? select([['', '— όχι —']].concat(r.feeds.map((x) => [x.url, x.url + ' (' + x.kind.toUpperCase() + ')'])), f.feedUrl.value ? '' : r.feeds[0].url, null) : null;
       const b2bSel = r.b2b.length ? select([['', '— όχι —']].concat(r.b2b.map((x) => [x.url, (x.text || x.url).slice(0, 60) + ' · ' + x.url])), f.b2bUrl.value ? '' : r.b2b[0].url, null) : null;
-      const catOk = r.platform.kind === 'woo' || r.platform.kind === 'shopify';
+      const catOk = r.platform.kind === 'woo' || r.platform.kind === 'shopify' || !!r.platform.sitemap;
       const useCat = catOk ? h('input', { type: 'checkbox', checked: (catMode.value || 'none') === 'none' && !r.feeds.length }) : null;
       const dlg = h('div', null, dlgHead('Βρέθηκαν στο ' + r.website, 'Τσέκαρε ό,τι θέλεις να κρατήσεις. Οι τιμές διορθώνονται πριν την αποθήκευση.'),
         grid.childNodes.length ? grid : h('p', { class: 'muted' }, 'Δεν βρέθηκαν στοιχεία επικοινωνίας στη σελίδα.'),
@@ -237,7 +237,7 @@
         r.brands.other.length ? h('div', { style: { marginTop: '10px' } }, h('div', { class: 'faint', style: { marginBottom: '4px' } }, 'Μάρκες που φέρνει αλλά δεν έχετε (ευκαιρίες για νέα προϊόντα):'), h('div', { class: 'brand-chips' }, r.brands.other.slice(0, 40).map((b) => h('span', null, b.name)))) : null,
         feedSel ? h('label', { class: 'field', style: { marginTop: '14px' } }, 'Βρέθηκε αρχείο προϊόντων (feed)', feedSel) : null,
         b2bSel ? h('label', { class: 'field', style: { marginTop: '10px' } }, 'Σελίδα B2B / σύνδεσης', b2bSel) : null,
-        catOk ? h('label', { class: 'check', style: { marginTop: '10px' } }, useCat, `Ο κατάλογός τους διαβάζεται αυτόματα (${r.platform.kind === 'woo' ? 'WooCommerce' : 'Shopify'}${r.platform.products ? ', ' + fmt.pl(fmt.num(r.platform.products), 'προϊόντα') : ''}): να γίνει ο αυτόματος τιμοκατάλογος`) : null,
+        catOk ? h('label', { class: 'check', style: { marginTop: '10px' } }, useCat, `Ο κατάλογός τους διαβάζεται αυτόματα (${r.platform.kind === 'woo' ? 'WooCommerce' : r.platform.kind === 'shopify' ? 'Shopify' : 'χάρτης του site, σταδιακά'}${r.platform.products ? ', ' + fmt.pl(fmt.num(r.platform.products), 'προϊόντα') : ''}): να γίνει ο αυτόματος τιμοκατάλογος`) : null,
         r.notes.length ? h('div', { class: 'note', style: { marginTop: '12px' } }, r.notes.join(' ')) : null,
         h('div', { class: 'dlg-foot' }, btn('Άκυρο', () => modal.close()), btn('Συμπλήρωση', { cls: 'primary', icon: 'check' }, () => {
           for (const x of rows) if (x.cb.checked) f[x.k].value = x.valIn.value;
@@ -344,7 +344,7 @@
       box.appendChild(h('div', { class: 'panel', style: { marginBottom: '12px' } }, h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('b', null, 'Αυτόματη πηγή: '), label, h('div', { class: 'hint' }, s.autoRefresh !== false ? 'Ενημερώνεται κάθε μέρα με το άνοιγμα του προγράμματος.' : 'Η ημερήσια ενημέρωση είναι κλειστή.', s.lastUpdate ? ` Τελευταία: ${fmt.dateTime(s.lastUpdate.at)}${s.lastUpdate.items != null ? ' · ' + fmt.pl(fmt.num(s.lastUpdate.items), 'κωδικοί') + ' · ' + fmt.pl(fmt.num(s.lastUpdate.changed || 0), 'αλλαγές') + ' τιμής' : ''}` : '')),
         s.catalogMode === 'b2b' ? btn('Δοκιμή σύνδεσης B2B', { cls: 'sm' }, () => POST('/api/suppliers/b2b-test', { id: s.id }).then(() => toast('Η σύνδεση στο B2B πέτυχε.')).catch(fail)) : null,
-        btn('Ενημέρωση τώρα', { cls: 'primary sm', icon: 'sync' }, () => POST(autoSrc ? '/api/suppliers/refresh' : '/api/pricelist/refresh', autoSrc ? { id: s.id } : { supplierId: s.id }).then((job) => App.watchJob(job, { done: (r) => { if (r) toast(`Ενημερώθηκε: ${fmt.pl(fmt.num(r.items), 'κωδικοί')}, ${fmt.pl(fmt.num(r.changed), 'αλλαγές')} τιμής.`); openSupplier(s.id, 'pricelist'); } })).catch(fail)))));
+        btn('Ενημέρωση τώρα', { cls: 'primary sm', icon: 'sync' }, () => POST(autoSrc ? '/api/suppliers/refresh' : '/api/pricelist/refresh', autoSrc ? { id: s.id } : { supplierId: s.id }).then((job) => App.watchJob(job, { done: (r) => { if (r) toast(`Ενημερώθηκε: ${fmt.pl(fmt.num(r.items), 'κωδικοί')}, ${fmt.pl(fmt.num(r.changed), 'αλλαγές')} τιμής.${r.left ? ` Μένουν ${fmt.num(r.left)} σελίδες του site: διαβάζονται στις επόμενες ενημερώσεις.` : ''}`, { ms: 9000 }); openSupplier(s.id, 'pricelist'); } })).catch(fail)))));
     }
     if (info) {
       // what changed with the last file (a new file is a new version: nothing that is missing from it is deleted)
@@ -413,7 +413,7 @@
     const selected = new Set();
     const tableBox = h('div');
     const bulk = h('div', { class: 'bulkbar hidden' });
-    const filters = [['changed', 'Άλλαξε τιμή', cmp.counts.changed], ['loss', 'Κάτω από κόστος', cmp.counts.loss], ['diff', 'Διαφορά τιμής', cmp.counts.diff], ['new', 'Δεν τα έχουμε', cmp.counts.new], ['same', 'Ίδια τιμή', cmp.counts.same], ['all', 'Όλα', cmp.counts.all]];
+    const filters = [['changed', 'Άλλαξε τιμή', cmp.counts.changed], ['loss', 'Κάτω από το ελάχιστο περιθώριο', cmp.counts.loss], ['diff', 'Διαφορά τιμής', cmp.counts.diff], ['new', 'Δεν τα έχουμε', cmp.counts.new], ['same', 'Ίδια τιμή', cmp.counts.same], ['all', 'Όλα', cmp.counts.all]];
     const fbar = h('div', { class: 'tabs' });
     const drawF = () => { clear(fbar); for (const [k, l, n] of filters) fbar.appendChild(h('button', { 'aria-selected': String(k === filter), onclick: () => { filter = k; selected.clear(); drawF(); drawT(); } }, l, h('span', { class: 'badge' + (k === 'loss' && n ? ' high' : '') }, n))); };
     const rowsF = () => cmp.rows.filter((r) => filter === 'all' || (filter === 'changed' ? r.changed : r.status === filter));

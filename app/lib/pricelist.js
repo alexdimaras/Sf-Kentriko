@@ -321,10 +321,14 @@ async function fromCatalog(supplierId, job) {
   if (!base) throw new Error('Δεν έχει οριστεί το site του αντιπροσώπου.');
   const origin = new URL(base).origin;
   let kind = sup.catalogKind;
+  let sitemaps = null;
   if (!kind) {
     const d = await require('./market').detect({ url: origin });
-    if (d.kind !== 'woo' && d.kind !== 'shopify') throw new Error('Ο κατάλογος του site δεν διαβάζεται αυτόματα. Χρησιμοποιήστε feed, Excel ή PDF.');
-    kind = d.kind;
+    if (d.kind === 'woo' || d.kind === 'shopify') kind = d.kind;
+    // (11/12) PrestaShop / OpenCart / Magento / their own: read through the site map, page by page (schema.org,
+    //  PrestaShop's product data, microdata) — at a polite pace, a part at every run until the whole catalog is read
+    else if (d.kind === 'sitemap' && !b2b) { kind = 'sitemap'; sitemaps = d.sitemaps; }
+    else throw new Error('Ο κατάλογος του site δεν διαβάζεται αυτόματα' + (d.status ? ' (' + d.status + ')' : '') + '. Χρησιμοποιήστε feed, Excel ή PDF.');
   }
   let headers;
   if (b2b) {
@@ -334,7 +338,9 @@ async function fromCatalog(supplierId, job) {
   }
   const catalog = require('./catalog');
   const prog = catalog.makeProgress(job).site('sup', sup.name);
-  const r = await compcat.syncOne({ id: 'sup-' + supplierId, name: sup.name, url: origin, kind }, { prog, headers, full: true, cancelled: () => !!(job && job.cancelled()) });
+  // (a site map: up to 400 pages / 20′ a run — what is left is read at the next run; nothing read is lost)
+  const smo = kind === 'sitemap' ? { budget: Number(process.env.SFK_SUP_SITEMAP_PAGES) || 400, maxMs: 20 * 60000 } : {};
+  const r = await compcat.syncOne(Object.assign({ id: 'sup-' + supplierId, name: sup.name, url: origin, kind }, sitemaps ? { sitemaps } : {}), Object.assign({ prog, headers, full: true, cancelled: () => !!(job && job.cancelled()) }, smo));
   if (!r) return null;
   const cat = compcat.load('sup-' + supplierId);
   const prev = store.read('pricelist-' + supplierId, null);
@@ -366,7 +372,7 @@ async function fromCatalog(supplierId, job) {
   const diff = saveVersion(supplierId, { importedAt: U.nowIso(), fileName: (b2b ? 'B2B ' : 'Κατάλογος ') + U.hostOf(origin), source: { catalog: origin, mode: b2b ? 'b2b' : 'public', kind }, mapping: null, priceKind, vatIncluded, items });
   if (sup.catalogKind !== kind) suppliers.save(Object.assign({}, sup, { catalogKind: kind, b2bPass: undefined }));
   const changed = items.filter((i) => i.prevPrice != null && Math.abs(i.prevPrice - i.price) > 0.009).length;
-  return { items: items.length, changed, b2b, diff: diff.counts, version: (store.read('pricelist-' + supplierId, {}) || {}).version };
+  return Object.assign({ items: items.length, changed, b2b, diff: diff.counts, version: (store.read('pricelist-' + supplierId, {}) || {}).version }, kind === 'sitemap' ? { left: r.left || 0 } : {});
 }
 
 /** «Χρώμα: Μαύρο, Μέγεθος: XL» / «Black / XL» → { color, size } (what each part is: by its name, else by what it says). */

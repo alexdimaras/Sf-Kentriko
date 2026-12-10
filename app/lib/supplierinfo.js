@@ -172,6 +172,10 @@ async function lookup(website) {
   const title = (home.html.match(/<title[^>]*>([^<]{2,120})<\/title>/i) || [])[1];
   if (title && !(found.name || []).length) found.name = [{ value: U.collapse(U.decodeEntities(title).split(/[|–—-]/)[0]), source: 'τίτλος σελίδας', hits: 1 }];
   const platform = await platformOf(base, first.generator, home.html);
+  // (11/12) not WooCommerce / Shopify: still readable when the site map leads to product pages with their data
+  if (platform.kind !== 'woo' && platform.kind !== 'shopify') {
+    try { const pr = await Promise.race([require('./sitemapcat').probe({ url: base }), U.sleep(30000).then(() => ({ ok: false }))]); if (pr.ok) platform.sitemap = true; } catch (_) { /* not readable */ }
+  }
   // feeds: links on the page + the usual places of Skroutz/BestPrice feeds
   const feedCands = new Set(first.links.filter((l) => U.hostOf(l.url) === U.hostOf(base) && FEED_HINT.test(l.url)).map((l) => l.url));
   for (const p of FEED_PATHS) feedCands.add(base + p);
@@ -181,9 +185,17 @@ async function lookup(website) {
   // brands: theirs vs ours
   const theirs = await brandsOf(base, platform);
   for (const b of found.brandsFromLinks || []) if (!theirs.has(U.foldKey(b.value))) theirs.set(U.foldKey(b.value), { name: b.value, count: 0 });
-  const ours = new Map(catalog.brandsList().map((b) => [U.foldKey(b.name || b), b]));
-  const common = [], other = [];
-  for (const [k, b] of theirs) (ours.has(k) ? common : other).push({ name: b.name, count: b.count, ours: ours.has(k) ? (ours.get(k).sf || 0) + (ours.get(k).st || 0) : 0 });
+  // (11/12) a brand is the same however written — their «Mil-Tec» is our «MILTEC» (brand registry key, as the suppliers)
+  const bk = require('./suppliers').brandKey;
+  const ours = new Map();
+  for (const b of catalog.brandsList()) { const k = bk(b.name || b); const e = ours.get(k) || { sf: 0, st: 0 }; e.sf += b.sf || 0; e.st += b.st || 0; ours.set(k, e); }
+  const common = [], other = [], seenK = new Set();
+  for (const [, b] of theirs) {
+    const k = bk(b.name);
+    if (seenK.has(k)) continue;
+    seenK.add(k);
+    (ours.has(k) ? common : other).push({ name: b.name, count: b.count, ours: ours.has(k) ? ours.get(k).sf + ours.get(k).st : 0 });
+  }
   common.sort((a, b) => b.ours - a.ours);
   other.sort((a, b) => b.count - a.count);
   const best = (f) => { const l = (found[f] || []).slice().sort((a, b) => b.hits - a.hits || (a.source === 'JSON-LD' ? -1 : 1)); return l; };
@@ -191,6 +203,7 @@ async function lookup(website) {
   const ownHost = U.hostOf(base).replace(/^www\./, '');
   const emails = best('email').sort((a, b) => (b.value.endsWith(ownHost) ? 1 : 0) - (a.value.endsWith(ownHost) ? 1 : 0));
   if (platform.kind === 'woo' || platform.kind === 'shopify') notes.push('Ο κατάλογός τους διαβάζεται αυτόματα: μπορεί να χρησιμοποιηθεί σαν τιμοκατάλογος (λιανικές τους) και για νέα προϊόντα.');
+  else if (platform.sitemap) notes.push('Ο κατάλογός τους διαβάζεται σταδιακά από τον χάρτη του site (σελίδα-σελίδα, λίγες εκατοντάδες τη φορά): μπορεί να χρησιμοποιηθεί σαν τιμοκατάλογος (λιανικές τους) και για νέα προϊόντα.');
   else notes.push('Ο κατάλογός τους δεν διαβάζεται αυτόματα (' + ({ prestashop: 'PrestaShop', magento: 'Magento', opencart: 'OpenCart', wordpress: 'WordPress χωρίς δημόσιο κατάλογο' }[platform.kind] || 'άλλη πλατφόρμα') + ')' + (feeds.length ? ': χρησιμοποιήστε το feed που βρέθηκε.' : '. Χρησιμοποιήστε feed, Excel ή PDF.'));
   return {
     website: base,
