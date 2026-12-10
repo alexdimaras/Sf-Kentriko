@@ -103,7 +103,7 @@
         lvBox.appendChild(v.levels ? App.levelsBar(v.levels, v.levelsBefore) : h('p', { class: 'faint', style: { margin: '4px 0 0' } }, 'Μετριέται μία φορά τη μέρα (ή «Μέτρησε τώρα» παρακάτω): τι καταλαβαίνει το πρόγραμμα για κάθε προϊόν — είδος, μάρκα, μοντέλο, χωρίς αντιφάσεις.'));
         // ---- now on the computer ----
         clear(nowBox).appendChild(h('h2', { style: { margin: '0 0 6px' } }, 'Όλες οι εργασίες που τρέχουν (λεπτομέρειες)'));
-        if (!v.now.length) nowBox.appendChild(h('p', { class: 'faint', style: { margin: 0 } }, 'Τίποτα δεν τρέχει αυτή τη στιγμή.'));
+        nowBox.classList.toggle('hidden', !v.now.length); // (10/12) nothing running: the card is not shown (the bar on top says it)
         for (const x of v.now.slice(0, 12)) {
           const pct = x.total ? Math.min(100, Math.round((100 * x.done) / x.total)) : null;
           nowBox.appendChild(h('div', { style: { padding: '6px 0', borderTop: '1px solid var(--line-2)' } },
@@ -140,14 +140,16 @@
           };
           const here = x.panel && App.panels[x.panel] ? btn(openPanels.has(x.id) ? 'Κλείσε' : 'Άνοιξε εδώ', { cls: 'sm' + (x.state === 'todo' && !x.button ? ' primary' : ' ghost'), icon: 'arrow' }, (e) => { if (openPanels.has(x.id)) openPanels.delete(x.id); else openPanels.add(x.id); e.currentTarget.lastChild.textContent = openPanels.has(x.id) ? 'Κλείσε' : 'Άνοιξε εδώ'; drawPanel(); }) : null;
           drawPanel();
+          const quietDone = x.state === 'done' && !openPanels.has(x.id) && !App.pulse.busy(x.id);
           stepsBox.appendChild(h('div', { style: { padding: '8px 0', borderTop: '1px solid var(--line-2)', opacity: x.state === 'done' && !openPanels.has(x.id) ? 0.7 : 1 } },
             h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap', alignItems: 'center' } },
               h('div', { style: { flex: '1 1 220px', minWidth: 0 } }, h('b', null, `${i + 1}. ${x.title}`), ' ', h('span', { class: 'pill sm ' + st[1] }, st[0]),
                 x.left ? h('div', { style: { fontSize: '14px', marginTop: '2px' } }, 'Μένουν: ', h('b', null, x.left)) : null),
               h('div', { class: 'row tight', style: { gap: '6px', flexWrap: 'wrap' } }, x.button ? go : null, here)),
             x.why ? h('div', { class: 'note warn', style: { margin: '6px 0 0', padding: '6px 10px' } }, '⏸ ' + x.why) : null,
-            x.note ? h('div', { class: 'faint', style: { fontSize: '12.5px', marginTop: '2px', overflowWrap: 'anywhere' } }, x.note) : null,
-            x.auto ? h('div', { class: 'faint', style: { fontSize: '12px' } }, 'Αυτόματα: ' + x.auto) : null, slot));
+            // (10/12 «τα απαραίτητα») a finished line: only its title — the details when it is opened
+            x.note && !quietDone ? h('div', { class: 'faint', style: { fontSize: '12.5px', marginTop: '2px', overflowWrap: 'anywhere' } }, x.note) : null,
+            x.auto && !quietDone ? h('div', { class: 'faint', style: { fontSize: '12px' } }, 'Αυτόματα: ' + x.auto) : null, slot));
         });
         stepsBox.appendChild(App.summaryRow({ title: 'Ποια η διαφορά έρευνας τιμών και έρευνας internet;', build: DIFF }));
         stepsBox.appendChild(App.summaryRow({ title: 'Πώς μοιράζεται η δουλειά στους εργάτες του υπολογιστή;', build: WORKERS }));

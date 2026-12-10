@@ -802,7 +802,7 @@ function seg(options, value, onchange) {
   return wrap;
 }
 function pageHead(title, sub, actions) {
-  return h('div', { class: 'page-head' }, h('div', null, h('h1', null, title), sub ? h('p', null, sub) : null), actions ? h('div', { class: 'page-actions' }, actions) : null);
+  return h('div', { class: 'page-head' }, h('div', null, h('h1', null, title), sub ? h('p', { class: 'intro', title: 'Πάτα για όλο το κείμενο', onclick: (e) => e.currentTarget.classList.toggle('full') }, sub) : null), actions ? h('div', { class: 'page-actions' }, actions) : null);
 }
 
 // ---------- jobs ----------
@@ -933,22 +933,33 @@ function go(view, params) {
 const TABS = ['today', 'work', 'fixes', 'flow'];
 const SHORT = { today: 'Σήμερα', work: 'Εργασίες', flow: 'Ροή', fixes: 'Διορθώσεις', market: 'Τιμές', products: 'Προϊόντα' };
 // the menu in four parts, by the kind of work (audit 23/11, phase 4) — every screen is still there
+// (10/12 «τα απαραίτητα») the everyday screens in front; the specialist ones under «Περισσότερα» (opened on a click, or by
+// itself when one of them is the screen in view) — no screen was removed
 const GROUPS = [
-  ['Σήμερα', ['today']],
-  ['Εργασίες & Προϊόντα', ['work', 'flow', 'fixes', 'products', 'sites', 'checks', 'health', 'new']],
-  ['Αγορά', ['market', 'learn', 'suppliers', 'ai', 'extai']],
+  ['', ['today', 'work', 'flow', 'fixes', 'products', 'new', 'market', 'suppliers']],
+  ['Περισσότερα', ['checks', 'health', 'sites', 'learn', 'ai', 'extai'], true],
   ['Σύστημα', ['system', 'settings']],
 ];
+let navMore = null;
+try { navMore = localStorage.getItem('sfk:navmore') === '1'; } catch (_) { navMore = false; }
 function renderNav(active) {
   const nav = clear($('#nav'));
   const { params } = parseHash();
   // «Σύστημα» is the computers / AI / health / events page of the settings (server, administrator)
   const sysOn = MODE === 'server' && App.me && App.me.role === 'admin';
   const here = active === 'settings' && params.tab === 'workers' ? 'system' : active;
-  for (const [title, ids] of GROUPS) {
+  for (const [title, ids, fold] of GROUPS) {
     const items = ids.filter((id) => id !== 'system' || sysOn);
     if (!items.length) continue;
-    if (title !== 'Σήμερα') nav.appendChild(h('div', { class: 'nav-group' }, title));
+    let open = true;
+    if (fold) {
+      const here0 = items.includes(here);
+      open = navMore || here0;
+      const hidden = items.map((id) => App.badges[id]).filter(Boolean);
+      nav.appendChild(h('button', { type: 'button', class: 'nav-group nav-more', 'aria-expanded': String(open), disabled: here0 ? true : null, onclick: () => { navMore = !open; try { localStorage.setItem('sfk:navmore', navMore ? '1' : '0'); } catch (_) { /* no storage */ } renderNav(parseHash().view); } },
+        h('span', null, title), !open && hidden.length ? h('span', { class: 'badge dot ' + (hidden.some((b) => b.cls === 'crit') ? 'crit' : '') }) : null, icon('chev', 'nav-chev')));
+    } else if (title) nav.appendChild(h('div', { class: 'nav-group' }, title));
+    if (!open) continue;
     for (const id of items) {
       if (id === 'system') { nav.appendChild(h('a', { class: 'nav-item', href: '#/settings?tab=workers', 'aria-current': here === 'system' ? 'page' : null }, icon('shield'), h('span', null, 'Υπολογιστές, AI, υγεία'))); continue; }
       const it = NAV.find((x) => x[0] === id);

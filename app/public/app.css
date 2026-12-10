@@ -1782,3 +1782,26 @@ input::placeholder, textarea::placeholder { color: var(--ink-3); opacity: 1; }
   .section-title .btn { white-space: normal; height: auto; min-height: 34px; padding-top: 6px; padding-bottom: 6px; }
   .page-head h1 { font-size: 24px; }
 }
+
+/* ---------- (10/12) «μόνο τα απαραίτητα»: λιγότερος θόρυβος, τίποτα δεν σβήστηκε ---------- */
+/* menu: «Περισσότερα» opens / closes the specialist screens */
+.nav-more { display: flex; align-items: center; gap: 8px; width: calc(100% - 20px); border: 0; background: none; cursor: pointer; text-align: left; font: inherit; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: rgba(233,237,227,.6); padding: 6px 0; border-radius: 6px; }
+.nav-more:hover:not(:disabled) { color: #F4F1E6; }
+.nav-more:disabled { cursor: default; opacity: 1; }
+.nav-more .nav-chev { width: 14px; height: 14px; margin-left: auto; transition: transform .2s var(--ease); }
+.nav-more[aria-expanded="true"] .nav-chev { transform: rotate(180deg); }
+.nav-more:disabled .nav-chev { visibility: hidden; }
+.nav-more .badge.dot { min-width: 8px; width: 8px; height: 8px; padding: 0; background: #E3C08F; }
+.nav-more .badge.dot.crit { background: var(--signal); }
+/* the explanation under each title: one line, the whole text on a click */
+.page-head p.intro { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; max-width: 80ch; }
+.page-head p.intro.full { -webkit-line-clamp: unset; }
+.page-head p.intro:hover { color: var(--ink); }
+/* Διορθώσεις: only the places that wait for something, only the steps not done */
+.fx-rail .fx-tile.none:not(.on) { display: none; }
+.fx-steps { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.fx-steps li:has(> .fx-step.done:not(.on)) { display: none; }
+/* Τιμές αγοράς: the tiles at 0 step back, the reason of each row in one line (the whole text on hover) */
+.kpi.zero:not([aria-pressed="true"]) { opacity: .55; box-shadow: none; }
+.kpi.zero:not([aria-pressed="true"]):hover { opacity: 1; }
+td.decide .reason { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }

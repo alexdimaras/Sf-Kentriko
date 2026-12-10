@@ -229,7 +229,7 @@
     const drawF = () => {
       clear(tiles);
       for (const k of ['lower', 'raise', 'watch', 'hold', 'nodata']) {
-        tiles.appendChild(h('button', { type: 'button', class: 'kpi ' + k, 'aria-pressed': String(action === k), title: ACT[k][1], onclick: () => { action = action === k ? 'all' : k; page = 1; selected.clear(); drawF(); load(); } },
+        tiles.appendChild(h('button', { type: 'button', class: 'kpi ' + k + (c0[k] ? '' : ' zero'), 'aria-pressed': String(action === k), title: ACT[k][1], onclick: () => { action = action === k ? 'all' : k; page = 1; selected.clear(); drawF(); load(); } },
           h('b', null, fmt.num(c0[k] || 0)), h('span', null, ACT[k][0])));
       }
       // the search box stays the same element (it keeps the focus while you type)
