@@ -55,7 +55,8 @@
       const lvBox = h('div', { class: 'panel', style: { padding: '10px 14px' } });
       const undBox = h('div', { class: 'panel und', style: { padding: '10px 14px' } });
       main.appendChild(lvBox);
-      main.appendChild(undBox);
+      // (10/12) the completeness of the internet research is already the «Έρευνα internet» card above: its breakdown on a click
+      main.appendChild(h('details', { class: 'panel wk-more' }, h('summary', null, 'Έρευνα internet: ανάλυση πληρότητας'), undBox));
       const openPanels = new Set();
       const panelNodes = new Map(); // (the page refreshes every 15″: an open panel is kept as it is, not loaded again)
       const nowBox = h('div', { class: 'panel', style: { padding: '10px 14px' } });
@@ -65,9 +66,12 @@
 
       // (2/12 «να καταλαβαίνω οπτικά πόσα προϊόντα έχει καταλάβει πλήρως, πόσα θέλει ξανά») one bar for the whole catalog
       const PARTS = [['complete', 'Πλήρως', 'ok'], ['partial', 'Μισά (λείπει κάτι)', 'warn'], ['empty', 'Δεν βρέθηκαν στο internet', 'mute'], ['failed', 'Απέτυχαν (ξανά σύντομα)', 'crit'], ['never', 'Δεν ερευνήθηκαν ακόμα', 'none']];
+      let lastUnd = '', lastWork = '';
       const drawUnd = async () => {
         let u; try { u = await GET('/api/research/understanding'); } catch (_) { return; }
         if (!main.isConnected || !u || !u.total) return;
+        // (10/12) the same answer as before: nothing drawn again (the reader's place stays as it is)
+        const uk = JSON.stringify(u); if (uk === lastUnd) return; lastUnd = uk;
         clear(undBox);
         undBox.appendChild(h('div', { class: 'row', style: { justifyContent: 'space-between', alignItems: 'baseline', gap: '6px', flexWrap: 'wrap' } },
           h('h2', { style: { margin: 0 } }, 'Έρευνα internet: πληρότητα'), h('span', { class: 'und-pct' }, h('b', null, u.pct + '%'), ' πλήρως · ', fmt.num(u.complete), ' από ', fmt.num(u.total))));
@@ -97,6 +101,7 @@
         let v;
         try { v = await GET('/api/work'); } catch (e) { clear(stepsBox).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
         if (!main.isConnected) return;
+        const vk = JSON.stringify(v); if (vk === lastWork) return; lastWork = vk;
         // ---- what the program understands of the products (the daily measurement of the Υγεία καταλόγου) ----
         clear(lvBox).appendChild(h('div', { class: 'row', style: { justifyContent: 'space-between', alignItems: 'baseline', gap: '6px', flexWrap: 'wrap' } },
           h('h2', { style: { margin: 0 } }, 'Κατανόηση προϊόντων'), h('a', { href: '#/health', class: 'faint' }, 'Υγεία καταλόγου →')));
@@ -180,7 +185,7 @@
       oneBox.appendChild(inp); oneBox.appendChild(list);
 
       await draw();
-      const timer = setInterval(() => { if (!main.isConnected) { clearInterval(timer); return; } if (!document.hidden) draw(); }, 15000);
+      const timer = setInterval(() => { if (!main.isConnected) { clearInterval(timer); return; } if (!document.hidden) App.keepPlace(draw, main); }, 15000);
     },
   };
 })();

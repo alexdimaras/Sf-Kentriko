@@ -118,6 +118,58 @@ function sitePill(site) { return h('span', { class: 'pill ' + site, title: siteN
 // ---------- activity (for the automatic lock) ----------
 let lastInput = Date.now();
 for (const ev of ['mousedown', 'keydown', 'wheel', 'touchstart']) document.addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true, capture: true });
+// (10/12 «όταν διαβάζεις κάτι να χάνεσαι») reading = scrolling the page: a screen that is being read is not drawn again
+//  under the eyes; a small bar offers the fresh one (see live.busy)
+let lastScroll = 0;
+window.addEventListener('scroll', () => { lastScroll = Date.now(); }, { passive: true });
+
+/**
+ * Draw something again WITHOUT losing the reader's place (10/12): the line the eyes are on stays where it is on the
+ * screen, and what was open (<details>, «Γιατί;») stays open — the new screen is matched to the old one by its words.
+ * `fn` draws (sync or async). Never fails because of this: at worst the scroll is as before.
+ */
+async function keepPlace(fn, root) {
+  const box = root || document.getElementById('main') || document.body;
+  const sig = (el) => el.tagName + '|' + String(el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const y0 = window.scrollY;
+  let anchor = null, top = 0, nth = 0;
+  try {
+    // the first block that starts on the screen (below a sticky header), else the one the top of the screen cuts
+    const cands = box.querySelectorAll('h1,h2,h3,h4,p,li,tr,summary,.card,[data-k],.fx-card,.pick-row,label,b');
+    const head = 70;
+    for (const el of cands) {
+      const r = el.getBoundingClientRect();
+      if (!r.height || r.bottom < head) continue;
+      if (String(el.textContent || '').trim().length < 3) continue;
+      anchor = sig(el); top = r.top;
+      // (the same words more than once on the screen: the same one of them)
+      for (const o of box.querySelectorAll(el.tagName)) { if (o === el) break; if (sig(o) === anchor) nth++; }
+      break;
+    }
+  } catch (_) { anchor = null; }
+  const open = new Set();
+  try {
+    box.querySelectorAll('details[open] > summary').forEach((x) => open.add(sig(x)));
+    box.querySelectorAll('.u-why:not([hidden])').forEach((x) => open.add('WHY|' + sig(x)));
+  } catch (_) { /* nothing kept open */ }
+  await fn();
+  // (App.route puts a NEW <main> in place of the old one: look in the one on the screen now)
+  const now = root && root.isConnected ? root : document.getElementById('main') || document.body;
+  try {
+    if (open.size) {
+      now.querySelectorAll('details > summary').forEach((x) => { if (open.has(sig(x)) && x.parentNode && !x.parentNode.open) x.parentNode.open = true; });
+      now.querySelectorAll('.u-why[hidden]').forEach((x) => { if (open.has('WHY|' + sig(x))) x.hidden = false; });
+    }
+    if (anchor && y0 > 0) {
+      const tag = anchor.split('|')[0];
+      let found = null;
+      let k = 0;
+      for (const el of now.querySelectorAll(tag)) if (sig(el) === anchor) { found = el; if (k++ >= nth) break; }
+      if (found) window.scrollBy(0, found.getBoundingClientRect().top - top);
+      else window.scrollTo(0, y0);
+    } else if (y0 > 0) window.scrollTo(0, y0);
+  } catch (_) { try { window.scrollTo(0, y0); } catch (__) { /* nothing */ } }
+}
 
 // ---------- API ----------
 // The program in the cloud sleeps when nobody uses it (free plan) and needs some seconds to wake up; a request may
@@ -256,8 +308,7 @@ const kept = {
     this.timer = setTimeout(() => {
       const working = live.busy() || (opening && lastInput > this.routeAt + 120);
       if (working) { live.showBar(); return; } // never under the fingers: a small bar offers the fresh screen
-      const y = window.scrollY;
-      App.route({ quiet: true }).then(() => window.scrollTo(0, y));
+      keepPlace(() => App.route({ quiet: true }));
     }, 80);
   },
   /** Something changed elsewhere (another PC, a job): ask again what the open screen shows. */
@@ -377,6 +428,9 @@ async function logout() {
 const VIEW_KEYS = {
   // (2/12 «μου κλείνει τη σελίδα») screens where a person types / pastes: never redrawn by a change elsewhere
   extai: /^$/, sites: /^site-profile-/,
+  // (10/12) screens that refresh themselves (own timer) or show only their own data: they used to fall back to «today»
+  //  = any change at all, and asked everything again every few seconds while research ran
+  work: /^$/, ai: /^$/, health: /^(catalog-health$|catalog-trust$)/, learn: /^(match-checks$|accuracy)/,
   today: /./, products: /^(catalog-|links$|costs$|market$)/, checks: /^(catalog-|ignored$|links$|settings$)/, new: /^(drafts$|catalog-)/,
   suppliers: /^(suppliers$|orders$|pricelist-|supplier-)/, market: /^(market$|market-decisions$|competitors$|costs$|catalog-)/, settings: /^(settings$|users$)/, fixes: /^(fixes$|catalog-|enrich-cache$|pricelist-|links$|ignored$)/, flow: /^(fixes$|catalog-|market$|links$|ignored$|enrich-cache$)/,
 };
@@ -412,13 +466,20 @@ const live = {
   },
   busy() {
     const a = document.activeElement;
-    return drawer.isOpen() || modal.isOpen() || lockShown || (a && a.matches && a.matches('input, textarea, select, [contenteditable]')) || Date.now() - lastInput < 2500 || !!document.querySelector('.bulkbar:not(.hidden)');
+    return drawer.isOpen() || modal.isOpen() || lockShown || (a && a.matches && a.matches('input, textarea, select, [contenteditable]')) || Date.now() - lastInput < 2500 || !!document.querySelector('.bulkbar:not(.hidden)')
+      // (10/12) someone is reading: scrolled in the last 20″, or reading further down the page
+      || Date.now() - lastScroll < 20000 || window.scrollY > 300;
   },
   apply() {
     const keys = [...this.pendingKeys];
     if (!keys.length) return;
     const view = parseHash().view;
     const re = keys.includes('*') ? /./ : VIEW_KEYS[view] || VIEW_KEYS.today;
+    // (10/12) the menu's numbers at most every 15″ (they were asked again every ~2″ while research ran), the open
+    //  screen at most every 10″ — what changes in between is taken by the next one, never lost
+    const now = Date.now(), wait = Math.max((this.badgesAt || 0) + 15000, (this.checkAt || 0) + 10000) - now;
+    if (!keys.includes('*') && wait > 0) { clearTimeout(this.timer); this.timer = setTimeout(() => this.apply(), wait); return; }
+    this.badgesAt = this.checkAt = now;
     refreshBadges();
     if (keys.some((k) => /^(settings|catalog-|sync-status)/.test(k))) refreshState().catch(() => {});
     if (!keys.some((k) => re.test(k))) { this.pendingKeys.clear(); return; }
@@ -428,7 +489,7 @@ const live = {
   showBar() {
     if (this.bar) return;
     this.bar = h('div', { class: 'livebar', role: 'status' }, icon('sync'), h('span', null, 'Υπάρχουν νέα στοιχεία (από άλλον υπολογιστή ή αυτόματη εργασία).'),
-      h('button', { type: 'button', class: 'btn sm', onclick: () => { this.pendingKeys.clear(); this.hideBar(); const y = window.scrollY; App.route({ quiet: true }).then(() => window.scrollTo(0, y)); } }, 'Ανανέωση'));
+      h('button', { type: 'button', class: 'btn sm', onclick: () => { this.pendingKeys.clear(); this.hideBar(); keepPlace(() => App.route({ quiet: true })); } }, 'Ανανέωση'));
     document.body.appendChild(this.bar);
   },
   hideBar() { if (this.bar) { this.bar.remove(); this.bar = null; } },
@@ -930,54 +991,62 @@ function go(view, params) {
   if (location.hash === target) App.route(); else location.hash = target;
 }
 // phone: the four screens used most, at the bottom; everything else in the menu sheet (the sidebar)
-const TABS = ['today', 'work', 'fixes', 'flow'];
-const SHORT = { today: 'Σήμερα', work: 'Εργασίες', flow: 'Ροή', fixes: 'Διορθώσεις', market: 'Τιμές', products: 'Προϊόντα' };
-// the menu in four parts, by the kind of work (audit 23/11, phase 4) — every screen is still there
-// (10/12 «τα απαραίτητα») the everyday screens in front; the specialist ones under «Περισσότερα» (opened on a click, or by
-// itself when one of them is the screen in view) — no screen was removed
-const GROUPS = [
-  ['', ['today', 'work', 'flow', 'fixes', 'products', 'new', 'market', 'suppliers']],
-  ['Περισσότερα', ['checks', 'health', 'sites', 'learn', 'ai', 'extai'], true],
-  ['Σύστημα', ['system', 'settings']],
+const TABS = ['today', 'work', 'fixes', 'products'];
+const SHORT = { today: 'Σήμερα', work: 'Εργασίες', fixes: 'Διορθώσεις', products: 'Προϊόντα' };
+// (10/12 «αφαίρεσε ό,τι δεν χρειάζεται, συγχώνευσε όπου χρειάζεται») the menu = 8 places of work. Screens that answer the
+// same question live in ONE place, as tabs on top of it (HUBS): Εργασίες = τι τρέχει + ροή · Κατάλογος = έλεγχοι + υγεία ·
+// Προϊόντα = όλα + νέα · Τιμές αγοράς = τιμές + καταστήματα · AI = βοηθός + εξωτερικό + ακρίβεια. Every address still works.
+const HUBS = [
+  { id: 'today', label: 'Σήμερα', icon: 'today', views: [['today', 'Σήμερα']] },
+  { id: 'work', label: 'Εργασίες', icon: 'sync', views: [['work', 'Τι τρέχει'], ['flow', 'Ροή εργασίας']] },
+  { id: 'fixes', label: 'Διορθώσεις', icon: 'fixes', views: [['fixes', 'Διορθώσεις']] },
+  { id: 'products', label: 'Προϊόντα', icon: 'products', views: [['products', 'Όλα τα προϊόντα'], ['new', 'Νέα προϊόντα']] },
+  { id: 'catalog', label: 'Κατάλογος', icon: 'checks', views: [['checks', 'Έλεγχοι'], ['health', 'Υγεία καταλόγου']] },
+  { id: 'market', label: 'Τιμές αγοράς', icon: 'market', views: [['market', 'Τιμές'], ['sites', 'Καταστήματα']] },
+  { id: 'suppliers', label: 'Αντιπρόσωποι', icon: 'suppliers', views: [['suppliers', 'Αντιπρόσωποι']] },
+  { id: 'ai', label: 'AI', icon: 'bolt', views: [['ai', 'Βοηθός & τι κάνει'], ['learn', 'Ακρίβεια'], ['extai', 'Εξωτερικό AI']] },
 ];
-let navMore = null;
-try { navMore = localStorage.getItem('sfk:navmore') === '1'; } catch (_) { navMore = false; }
+const hubOf = (view) => HUBS.find((x) => x.views.some(([v]) => v === view));
+/** The badge of a place: the most urgent of its screens, numbers added up. */
+function hubBadge(hub) {
+  const bs = hub.views.map(([v]) => App.badges[v]).filter(Boolean);
+  if (!bs.length) return null;
+  return { n: bs.reduce((a, b) => a + (Number(b.n) || 0), 0), cls: (bs.find((b) => b.cls === 'crit') || bs.find((b) => b.cls) || {}).cls || '' };
+}
+/** The tabs of a place, on top of each of its screens. */
+function hubBar(view) {
+  const hub = hubOf(view);
+  if (!hub || hub.views.length < 2) return null;
+  return h('nav', { class: 'hubbar', 'aria-label': hub.label }, hub.views.map(([v, label]) => {
+    const b = App.badges[v];
+    return h('a', { href: '#/' + v, class: 'hub-tab', 'aria-current': v === view ? 'page' : null }, label, b ? h('span', { class: 'badge ' + (b.cls || '') }, b.n) : null);
+  }));
+}
 function renderNav(active) {
   const nav = clear($('#nav'));
   const { params } = parseHash();
   // «Σύστημα» is the computers / AI / health / events page of the settings (server, administrator)
   const sysOn = MODE === 'server' && App.me && App.me.role === 'admin';
-  const here = active === 'settings' && params.tab === 'workers' ? 'system' : active;
-  for (const [title, ids, fold] of GROUPS) {
-    const items = ids.filter((id) => id !== 'system' || sysOn);
-    if (!items.length) continue;
-    let open = true;
-    if (fold) {
-      const here0 = items.includes(here);
-      open = navMore || here0;
-      const hidden = items.map((id) => App.badges[id]).filter(Boolean);
-      nav.appendChild(h('button', { type: 'button', class: 'nav-group nav-more', 'aria-expanded': String(open), disabled: here0 ? true : null, onclick: () => { navMore = !open; try { localStorage.setItem('sfk:navmore', navMore ? '1' : '0'); } catch (_) { /* no storage */ } renderNav(parseHash().view); } },
-        h('span', null, title), !open && hidden.length ? h('span', { class: 'badge dot ' + (hidden.some((b) => b.cls === 'crit') ? 'crit' : '') }) : null, icon('chev', 'nav-chev')));
-    } else if (title) nav.appendChild(h('div', { class: 'nav-group' }, title));
-    if (!open) continue;
-    for (const id of items) {
-      if (id === 'system') { nav.appendChild(h('a', { class: 'nav-item', href: '#/settings?tab=workers', 'aria-current': here === 'system' ? 'page' : null }, icon('shield'), h('span', null, 'Υπολογιστές, AI, υγεία'))); continue; }
-      const it = NAV.find((x) => x[0] === id);
-      if (!it) continue;
-      const b = App.badges[id];
-      nav.appendChild(h('a', { class: 'nav-item', href: '#/' + id, 'aria-current': id === here ? 'page' : null }, icon(it[2]), h('span', { title: it[1] }, it[1]), b ? h('span', { class: 'badge ' + (b.cls || '') }, b.n) : null));
-    }
+  const sys = active === 'settings' && params.tab === 'workers';
+  const hereHub = hubOf(active);
+  for (const hub of HUBS) {
+    const b = hubBadge(hub);
+    nav.appendChild(h('a', { class: 'nav-item', href: '#/' + hub.views[0][0], 'aria-current': hereHub === hub ? 'page' : null }, icon(hub.icon), h('span', { title: hub.label }, hub.label), b ? h('span', { class: 'badge ' + (b.cls || '') }, b.n) : null));
   }
+  nav.appendChild(h('div', { class: 'nav-group' }, 'Σύστημα'));
+  if (sysOn) nav.appendChild(h('a', { class: 'nav-item', href: '#/settings?tab=workers', 'aria-current': sys ? 'page' : null }, icon('shield'), h('span', null, 'Υπολογιστές & υγεία')));
+  nav.appendChild(h('a', { class: 'nav-item', href: '#/settings', 'aria-current': active === 'settings' && !sys ? 'page' : null }, icon('settings'), h('span', null, 'Ρυθμίσεις')));
   const tb = $('#tabbar');
   if (tb) {
     clear(tb);
     for (const id of TABS) {
-      const item = NAV.find((x) => x[0] === id);
-      const b = App.badges[id];
-      tb.appendChild(h('a', { href: '#/' + id, 'aria-current': id === active ? 'page' : null }, h('span', { class: 'ic' }, icon(item[2]), b ? h('span', { class: 'badge ' + (b.cls || '') }, b.n) : null), h('span', null, SHORT[id])));
+      const hub = HUBS.find((x) => x.id === id);
+      const b = hubBadge(hub);
+      tb.appendChild(h('a', { href: '#/' + hub.views[0][0], 'aria-current': hereHub === hub ? 'page' : null }, h('span', { class: 'ic' }, icon(hub.icon), b ? h('span', { class: 'badge ' + (b.cls || '') }, b.n) : null), h('span', null, SHORT[id])));
     }
-    const other = NAV.filter(([id]) => !TABS.includes(id)).some(([id]) => id === active);
-    const moreBadge = NAV.filter(([id]) => !TABS.includes(id)).map(([id]) => App.badges[id]).find(Boolean);
+    const rest = HUBS.filter((x) => !TABS.includes(x.id));
+    const other = rest.includes(hereHub) || active === 'settings';
+    const moreBadge = rest.map(hubBadge).find(Boolean);
     tb.appendChild(h('button', { type: 'button', 'aria-current': other ? 'page' : null, 'aria-label': 'Όλο το μενού', onclick: () => menu.toggle() }, h('span', { class: 'ic' }, icon('menu'), moreBadge ? h('span', { class: 'badge dot ' + (moreBadge.cls || '') }) : null), h('span', null, 'Μενού')));
   }
   const mb = $('#mbar');
@@ -1100,6 +1169,8 @@ App.route = async function (opts) {
   // while the screen opens, what was kept is shown at once and asked again behind it
   kept.opening = token;
   setTimeout(() => { if (kept.opening === token) kept.opening = 0; }, 400);
+  document.body.dataset.view = view;
+  const hb = hubBar(view); if (hb) main.appendChild(hb); // the tabs of the place (Εργασίες, Κατάλογος, …) on top
   $('#main').replaceWith(main);
   // another screen starts from its top (the same screen with other filters stays where it is)
   if (!quiet && kept.view !== view) window.scrollTo(0, 0);
@@ -1140,6 +1211,6 @@ function newVersion(v) {
   } else reload();
 }
 
-Object.assign(App, { summaryRow, startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
+Object.assign(App, { keepPlace, summaryRow, startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
 // a tab seen again after it was hidden: what changed meanwhile, once
 document.addEventListener('visibilitychange', () => { if (!document.hidden && App.stale) { App.stale = false; refreshState().catch(() => {}); } });
