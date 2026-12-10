@@ -1,7 +1,7 @@
 'use strict';
 // SF Κέντρο — (10/12/2026, R3 του risk-based πλάνου) Σύνδεση και κλείδωμα μετά από λάθος κωδικούς, με πραγματικό server.
-// Γιατί: από το κινητό όλα περνούν από το Cloudflare Tunnel. Το cloudflared τρέχει στο ίδιο PC, άρα ο server βλέπει
-// κάθε αίτημα από 127.0.0.1 — όπως ακριβώς και σε αυτό το τεστ. Εδώ φαίνεται τι σημαίνει αυτό για το κλείδωμα.
+// B117 (10/12): μέσω Tunnel όλα έρχονται από 127.0.0.1· ο server παίρνει τον επισκέπτη από το CF-Connecting-IP (μόνο από
+// τοπική σύνδεση), ώστε ένας ξένος να μην κλειδώνει τον ιδιοκτήτη.
 // Σε δικό του προσωρινό φάκελο, χωρίς βάση, χωρίς internet, χωρίς πραγματικούς κωδικούς.
 const fs = require('fs');
 const os = require('os');
@@ -13,7 +13,6 @@ const APP = path.join(__dirname, '..');
 const PW = 'Test-pass-123456';
 let passes = 0, fails = 0;
 function ok(cond, name, detail) { if (cond) passes++; else fails++; console.log((cond ? '  ok   ' : '  FAIL ') + name + (cond || detail === undefined ? '' : ' — ' + detail)); }
-function note(s) { console.log('  note ' + s); }
 const section = (s) => console.log('\n' + s);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
@@ -81,22 +80,49 @@ const locked = (r) => /Πολλές λάθος προσπάθειες/.test(r.bo
     const spoofed = await login(s.base, 'stranger-9', 'wrong-password-x', { 'X-Forwarded-For': '198.51.100.7' });
     ok(locked(spoofed), 'αλλάζοντας το X-Forwarded-For ο επιτιθέμενος δεν ξεφεύγει από το κλείδωμα διεύθυνσης', spoofed.body.error);
 
-    // R3: what a stranger on the internet does to the owner when everything comes through the Tunnel (127.0.0.1).
-    // This records today's behaviour; it does not fail the run. Decision on the fix: owner (risk plan R3).
-    const owner = await login(s.base, 'admin', PW);
-    if (owner.status === 200) note('R3: το κλείδωμα ενός ξένου ΔΕΝ κλειδώνει τον ιδιοκτήτη');
-    else note('R3 ΕΠΙΒΕΒΑΙΩΘΗΚΕ: 5 λάθος κωδικοί ενός ξένου (άλλα ονόματα χρήστη) κλειδώνουν και τον ιδιοκτήτη, γιατί μέσω Tunnel όλοι είναι 127.0.0.1 — ' + owner.body.error);
+    await stop(s); s = await startServer(tmp, { SFK_ADMIN_USER: 'admin', SFK_ADMIN_PASSWORD: PW });
+
+    // B117: through the Tunnel everything comes from the local cloudflared (127.0.0.1, as here) with the visitor's
+    // real address in CF-Connecting-IP
+    section('B117 · μέσω Tunnel: ένας ξένος δεν κλειδώνει τον ιδιοκτήτη');
+    const STRANGER = { 'CF-Connecting-IP': '203.0.113.50' }, OWNER = { 'CF-Connecting-IP': '198.51.100.20' };
+    for (let i = 0; i < 5; i++) await login(s.base, 'stranger-' + i, 'wrong-password-x', STRANGER);
+    ok(locked(await login(s.base, 'stranger-9', 'wrong-password-x', STRANGER)), 'ο ξένος κλειδώνεται (η διεύθυνσή του)');
+    const ownerIn = await login(s.base, 'admin', PW, OWNER);
+    ok(ownerIn.status === 200, 'ο ιδιοκτήτης από το κινητό του μπαίνει κανονικά', ownerIn.status + ' ' + ownerIn.body.error);
+    const ownerDirect = await login(s.base, 'admin', PW);
+    ok(ownerDirect.status === 200, 'και από το ίδιο το PC (χωρίς Tunnel)', ownerDirect.status + ' ' + ownerDirect.body.error);
+    section('B117 · ο ξένος ξέρει το όνομα «admin»');
+    const S2 = { 'CF-Connecting-IP': '203.0.113.51' };
+    for (let i = 0; i < 5; i++) await login(s.base, 'admin', 'wrong-password-' + i, S2);
+    ok(locked(await login(s.base, 'admin', PW, S2)), 'από τη διεύθυνση του ξένου το «admin» κλειδώνει μετά από 5');
+    ok((await login(s.base, 'admin', PW, OWNER)).status === 200, 'ο ιδιοκτήτης από άλλη διεύθυνση μπαίνει ακόμη');
+    for (let n = 0; n < 4; n++) for (let i = 0; i < 4; i++) await login(s.base, 'admin', 'wrong-password-' + i, { 'CF-Connecting-IP': '203.0.113.' + (60 + n) });
+    // 5 + 16 = 21 wrong tries for «admin» from 5 addresses → the name is locked everywhere (a brute force spread out)
+    ok(locked(await login(s.base, 'admin', PW, OWNER)), 'πάνω από 20 λάθος για το ίδιο όνομα από πολλές διευθύνσεις: κλειδώνει παντού (κατανεμημένη επίθεση)');
+    section('B117 · CF-Connecting-IP πιστεύεται μόνο από τον ίδιο τον υπολογιστή');
+    {
+      // from the network (not this computer) a made-up CF-Connecting-IP is ignored: a new value each try still gets locked
+      const lan = Object.values(os.networkInterfaces()).flat().find((a) => a && !a.internal && a.family === 'IPv4');
+      if (!lan) ok(true, '(χωρίς διεύθυνση δικτύου εδώ: ο έλεγχος από το δίκτυο παραλείπεται)');
+      else {
+        const lanBase = s.base.replace('127.0.0.1', lan.address);
+        for (let i = 0; i < 5; i++) await login(lanBase, 'lan-' + i, 'wrong-password-x', { 'CF-Connecting-IP': '203.0.113.' + (100 + i) });
+        const r = await login(lanBase, 'lan-9', 'wrong-password-x', { 'CF-Connecting-IP': '203.0.113.200' });
+        ok(locked(r), 'από άλλο υπολογιστή του δικτύου ένα ψεύτικο CF-Connecting-IP αγνοείται (κλειδώνει κανονικά)', r.status + ' ' + r.body.error);
+      }
+    }
 
     await stop(s); s = null;
 
     // ---------- 2. with SFK_TRUST_PROXY=1 (only behind a proxy you trust) ----------
     s = await startServer(tmp, { SFK_ADMIN_USER: 'admin', SFK_ADMIN_PASSWORD: PW, SFK_TRUST_PROXY: '1' });
-    section('Με SFK_TRUST_PROXY=1: το κλείδωμα του χρήστη μένει, όποια διεύθυνση κι αν δηλωθεί');
-    for (let i = 0; i < 5; i++) await login(s.base, 'admin', 'wrong-password-' + i, { 'X-Forwarded-For': '203.0.113.' + (i + 1) });
-    const viaNewIp = await login(s.base, 'admin', PW, { 'X-Forwarded-For': '198.51.100.7' });
-    ok(locked(viaNewIp), 'ο ίδιος χρήστης μένει κλειδωμένος ακόμη και από «νέα» διεύθυνση', viaNewIp.status + ' ' + viaNewIp.body.error);
-    const other = await login(s.base, 'nobody-else', 'wrong-password-x', { 'X-Forwarded-For': '198.51.100.8' });
-    if (!locked(other)) note('R3: με SFK_TRUST_PROXY=1 μια πλαστή διεύθυνση παρακάμπτει το κλείδωμα ανά διεύθυνση (το κλείδωμα ανά χρήστη μένει)');
+    section('Με SFK_TRUST_PROXY=1: μετρά η ΤΕΛΕΥΤΑΙΑ διεύθυνση (αυτή που πρόσθεσε ο proxy μας)');
+    for (let i = 0; i < 5; i++) await login(s.base, 'nobody-' + i, 'wrong-password-' + i, { 'X-Forwarded-For': '203.0.113.' + (i + 1) + ', 192.0.2.9' });
+    const viaNewIp = await login(s.base, 'nobody-x', 'wrong-password-x', { 'X-Forwarded-For': '198.51.100.7, 192.0.2.9' });
+    ok(locked(viaNewIp), 'αλλαγμένη πρώτη διεύθυνση δεν παρακάμπτει το κλείδωμα', viaNewIp.status + ' ' + viaNewIp.body.error);
+    const other = await login(s.base, 'admin', PW, { 'X-Forwarded-For': '192.0.2.10' });
+    ok(other.status === 200, 'άλλος επισκέπτης (άλλη διεύθυνση από τον proxy) μπαίνει', other.status + ' ' + other.body.error);
   } catch (e) {
     ok(false, 'το τεστ τελείωσε χωρίς εξαίρεση', e && e.stack);
     if (s) console.log(s.child.log.slice(-2000));

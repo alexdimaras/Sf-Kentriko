@@ -2,7 +2,8 @@
 // Users and sessions for the shared (server / cloud) mode: every PC opens the same program in a browser,
 // each person with their own name and password.
 //  • Passwords are never stored: only a slow scrypt hash with salt (like the PIN).
-//  • Wrong passwords: after 5 tries a wait of 1 minute, doubling each time, per user and per address.
+//  • Wrong passwords: after 5 tries a wait of 1 minute, doubling each time, per address and per user+address;
+//    one user name everywhere only after 20 (B117: a stranger cannot lock the owner out).
 //  • Sessions: a random id in an HttpOnly, SameSite=Strict cookie; only its hash is kept on disk, so a copy of
 //    the data folder cannot be used to log in. A session ends after the idle minutes of Settings → Security.
 //  • Every call also needs the session's own CSRF token in a header (a page of another site cannot send it).
@@ -70,12 +71,17 @@ function remove(id) {
 // ---------- login throttling (per user name and per address) ----------
 const fails = new Map(); // key -> { n, until }
 function blockedFor(key) { const f = fails.get(key); return f && f.until > Date.now() ? Math.ceil((f.until - Date.now()) / 1000) : 0; }
-function noteFail(key) {
+function noteFail(key, every) {
+  const k = every || 5;
   const f = fails.get(key) || { n: 0, until: 0 };
   f.n++;
-  if (f.n % 5 === 0) f.until = Date.now() + 60000 * Math.pow(2, f.n / 5 - 1);
+  if (f.n % k === 0) f.until = Date.now() + 60000 * Math.pow(2, f.n / k - 1);
   fails.set(key, f);
 }
+// (10/12, B117) a user name is locked per address after 5 wrong tries, and everywhere only after 20: a stranger who
+// knows the name «admin» cannot lock the owner out with 5 tries from somewhere else
+const USER_ALL = 20;
+const userKeys = (user, ip) => ['u:' + user + '|' + ip, 'u:' + user];
 
 // a fixed hash, so a wrong user name costs the same time as a wrong password (nothing tells which one was wrong)
 let DUMMY = null; // made the first time it is needed (a slow hash: not at every start)
@@ -83,13 +89,14 @@ const dummy = () => DUMMY || (DUMMY = hashPw(crypto.randomBytes(12).toString('he
 /** remember: stay signed in on this device (phone): 30 days without use instead of the idle minutes (while the program is being built: one sign-in a month per device). */
 function login(userName, password, ip, ua, remember) {
   const user = String(userName || '').trim().toLowerCase();
-  const wait = Math.max(blockedFor('u:' + user), blockedFor('ip:' + ip));
+  const [uip, uall] = userKeys(user, ip);
+  const wait = Math.max(blockedFor(uip), blockedFor(uall), blockedFor('ip:' + ip));
   if (wait) throw new Error(`Πολλές λάθος προσπάθειες. Δοκίμασε ξανά σε ${wait} δευτερόλεπτα.`);
   const u = all().find((x) => x.user === user);
   const p = u ? u.pass : dummy();
   const ok = crypto.timingSafeEqual(kdf(password || '', p.salt), Buffer.from(p.hash, 'base64')) && !!u;
-  if (!ok) { noteFail('u:' + user); noteFail('ip:' + ip); throw new Error('Λάθος όνομα χρήστη ή κωδικός.'); }
-  fails.delete('u:' + user); fails.delete('ip:' + ip);
+  if (!ok) { noteFail(uip); noteFail(uall, USER_ALL); noteFail('ip:' + ip); throw new Error('Λάθος όνομα χρήστη ή κωδικός.'); }
+  fails.delete(uip); fails.delete('ip:' + ip);
   store.update('users', [], (l) => { const x = l.find((y) => y.id === u.id); if (x) x.lastLoginAt = U.nowIso(); return l; });
   return startSession(u, ip, ua, remember);
 }
