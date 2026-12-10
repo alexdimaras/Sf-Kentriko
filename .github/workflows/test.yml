@@ -45,6 +45,11 @@ jobs:
     defaults:
       run:
         working-directory: app
+        # (as on the shop's PC: cmd → Windows PowerShell 5.1. Under the runner's default pwsh 7 shell, the PS7 module
+        # path leaks into powershell.exe and Expand-Archive fails with «ExtractToDirectory … argument count 3»)
+        shell: cmd
+    env:
+      PSModulePath: C:\Program Files\WindowsPowerShell\Modules;C:\Windows\system32\WindowsPowerShell\v1.0\Modules
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
