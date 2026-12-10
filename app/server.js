@@ -1898,8 +1898,14 @@ async function feedWebResearch() {
   try {
     const seen = store.read('weak-research', {}) || {};
     const day = Date.now() - 864e5;
-    const keys = [...new Set(require('./lib/fixes').weakList().map((x) => x.site + ':' + x.pid))].filter((k) => !busy.has(k) && !(seen[k] > day)).slice(0, 40);
-    if (keys.length) { weak = cf.itemsFor(keys, 'full').map((it) => Object.assign(it, { reason: 'δεύτερη πηγή για εγκεκριμένη αλλαγή' })); for (const k of keys) seen[k] = Date.now(); store.write('weak-research', seen); }
+    // (10/12, B135) not a «full» research any more (12–20 searches, up to 4½′ each — on the owner's PC 33 of the last 40
+    // researches were these and the rest of the catalog waited): the normal one, asked only for the fields that stand on
+    // one shop; it still goes on until two INDEPENDENT shops agree (openNeeds), and stops when nothing new comes
+    const fx = require('./lib/fixes');
+    const weakNeeds = new Map();
+    for (const x of fx.weakList()) { const k = x.site + ':' + x.pid, n = fx.RECHECK_NEED[x.field]; if (!weakNeeds.has(k)) weakNeeds.set(k, new Set()); if (n) weakNeeds.get(k).add(n); }
+    const keys = [...weakNeeds.keys()].filter((k) => !busy.has(k) && !(seen[k] > day)).slice(0, 40);
+    if (keys.length) { weak = cf.itemsFor(keys, '').map((it) => Object.assign(it, { needs: weakNeeds.get(it.k).size ? [...weakNeeds.get(it.k)] : it.needs, reason: 'δεύτερη πηγή για εγκεκριμένη αλλαγή' })); for (const k of keys) seen[k] = Date.now(); store.write('weak-research', seen); }
   } catch (e) { console.error('weak research:', e.message); }
   for (const it of weak) busy.add(it.k);
   let items = weak.concat(cf.candidates(400).filter((x) => !busy.has(x.k))).slice(0, want * 20);
