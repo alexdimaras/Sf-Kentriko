@@ -97,10 +97,15 @@ function buildNow() {
   if (!require('./security').hasPin()) tasks.push({ level: sups.some((x) => x.b2bPass) ? 'high' : 'low', title: 'Βάλε PIN στο πρόγραμμα', text: sups.some((x) => x.b2bPass) ? 'Υπάρχουν αποθηκευμένοι κωδικοί B2B. Με PIN κλειδώνονται επιπλέον και το πρόγραμμα κλειδώνει μόνο του μετά από 30 λεπτά χωρίς χρήση.' : 'Το πρόγραμμα κλειδώνει μόνο του μετά από 30 λεπτά χωρίς χρήση και ζητάει PIN στο άνοιγμα.', action: { kind: 'view', view: 'settings', tab: 'security', label: 'Ορισμός PIN' } });
 
   // fixes the program filled in by itself, waiting for a yes
+  // (10/12) «one click for all» only for what may go in bulk: codes / EAN / prices are approved one by one (fixes.ONE_BY_ONE)
+  const sureText = (f) => {
+    const bulk = f.sureBulk == null ? f.sure : f.sureBulk, one = f.sure - bulk;
+    return [bulk ? `${pl(bulk, 'είναι σίγουρη', 'είναι σίγουρες')} (ένα κλικ για ${bulk === 1 ? 'αυτή' : 'όλες'}).` : '', one ? `${pl(one, 'σίγουρη είναι κωδικός/τιμή', 'σίγουρες είναι κωδικοί/τιμές')}: έγκριση μία-μία.` : ''].filter(Boolean).join(' ');
+  };
   let fx = { pending: 0, sure: 0, approved: 0, products: 0 };
   if (synced) {
     fx = require('./fixes').summary();
-    if (fx.pending) tasks.push({ level: fx.sure ? 'high' : 'medium', title: `${pl(fx.pending, 'έτοιμη διόρθωση περιμένει', 'έτοιμες διορθώσεις περιμένουν')} έγκριση`, text: `Για ${pl(fx.products, 'προϊόν', 'προϊόντα')}: περιγραφές και φωτογραφίες από τους αντιπροσώπους, τίτλοι, τιμές, κατηγορίες. ${fx.sure ? fx.sure + ' είναι σίγουρες (ένα κλικ για όλες).' : ''} Τίποτα δεν αλλάζει στα sites χωρίς το αρχείο.`, action: { kind: 'view', view: 'fixes', label: 'Έλεγχος και έγκριση' } });
+    if (fx.pending) tasks.push({ level: fx.sure ? 'high' : 'medium', title: `${pl(fx.pending, 'έτοιμη διόρθωση περιμένει', 'έτοιμες διορθώσεις περιμένουν')} έγκριση`, text: `Για ${pl(fx.products, 'προϊόν', 'προϊόντα')}: περιγραφές και φωτογραφίες από τους αντιπροσώπους, τίτλοι, τιμές, κατηγορίες. ${fx.sure ? sureText(fx) : ''} Τίποτα δεν αλλάζει στα sites χωρίς το αρχείο.`, action: { kind: 'view', view: 'fixes', label: 'Έλεγχος και έγκριση' } });
     if (fx.approved) tasks.push({ level: 'medium', title: `${pl(fx.approved, 'εγκεκριμένη διόρθωση δεν έχει', 'εγκεκριμένες διορθώσεις δεν έχουν')} περάσει στα sites`, text: 'Φτιάξε το αρχείο ενημέρωσης και ανέβασέ το στο WooCommerce.', action: { kind: 'view', view: 'fixes', tab: 'approved', label: 'Αρχείο' } });
     if (fx.exported) tasks.push({ level: 'low', title: `${pl(fx.exported, 'διόρθωση είναι', 'διορθώσεις είναι')} στο αρχείο, όχι ακόμα στο site`, text: 'Ανέβασε το αρχείο στο WooCommerce (Προϊόντα → Εισαγωγή, «Ενημέρωση υπαρχόντων») και μετά πάτα «Ανάγνωση από τα sites»: τότε φεύγουν από εδώ.', action: { kind: 'view', view: 'fixes', tab: 'exported', label: 'Δες τα' } });
   }

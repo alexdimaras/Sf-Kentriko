@@ -42,7 +42,7 @@
       }
       if (!d.tasks.length) list.appendChild(h('div', { class: 'panel empty' }, h('h3', null, 'Όλα εντάξει'), h('p', null, 'Πάτα «Ανάγνωση από τα sites» αριστερά όταν αλλάξουν προϊόντα, για να ξαναγίνουν οι έλεγχοι.')));
       main.appendChild(list);
-      if (!readsBad) { main.appendChild(h('div', { class: 'section-title' }, h('h2', null, 'Ανάγνωση των sites'))); main.appendChild(App.readsCard()); }
+      // (10/12 «όχι το ίδιο πράγμα πιο κάτω») readings that went well are already in the side menu: here only when something is wrong
 
       if (d.history && d.history.length) {
         main.appendChild(h('div', { class: 'section-title' }, h('h2', null, 'Τι άλλαξε στα sites'), h('span', { class: 'faint' }, 'σε σχέση με την προηγούμενη ανάγνωση')));

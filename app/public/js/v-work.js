@@ -55,7 +55,8 @@
       const lvBox = h('div', { class: 'panel', style: { padding: '10px 14px' } });
       const undBox = h('div', { class: 'panel und', style: { padding: '10px 14px' } });
       main.appendChild(lvBox);
-      main.appendChild(undBox);
+      // (10/12) the completeness of the internet research is already the «Έρευνα internet» card above: its breakdown on a click
+      main.appendChild(h('details', { class: 'panel wk-more' }, h('summary', null, 'Έρευνα internet: ανάλυση πληρότητας'), undBox));
       const openPanels = new Set();
       const panelNodes = new Map(); // (the page refreshes every 15″: an open panel is kept as it is, not loaded again)
       const nowBox = h('div', { class: 'panel', style: { padding: '10px 14px' } });

@@ -126,7 +126,7 @@ const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|κ�
       await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
       await page.waitForTimeout(800);
       const fx = await page.evaluate(() => ({ bulk: !![...document.querySelectorAll('main button')].find((b) => /Έγκριση όλων των σίγουρων/.test(b.textContent)), text: document.querySelector('main').innerText }));
-      ok(!fx.bulk && /εγκρίνονται μόνο ένας-ένας/.test(fx.text), 'σίγουρες που είναι μόνο τιμές: κανένα κουμπί «Έγκριση όλων των σίγουρων» (θα ενέκρινε 0), λέει ότι πάνε ένα-ένα');
+      ok(!fx.bulk && /ένας-ένας|ένα-ένα/.test(fx.text), 'σίγουρες που είναι μόνο τιμές: κανένα κουμπί «Έγκριση όλων των σίγουρων» (θα ενέκρινε 0), λέει ότι πάνε ένα-ένα');
       // Σύστημα: the total counts the lines that need attention, «not checked yet» apart
       await page.goto(BASE + '/#/settings?tab=workers');
       await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
@@ -140,6 +140,22 @@ const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|κ�
         return { said: said == null ? 0 : Number(said), look, text: all.innerText };
       });
       ok(sys && (sys.said === 0 || sys.said <= sys.look + 1) && !/(\d+) γραμμές θέλουν προσοχή/.test(sys.text) === !sys.said, 'Σύστημα: «Συνολικά» μετρά μόνο τις γραμμές που θέλουν προσοχή', sys && JSON.stringify(sys));
+      // (10/12) the menu: 8 places, the screens of a place as tabs; the same check never twice on one page
+      await page.goto(BASE + '/#/flow');
+      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      const nav = await page.evaluate(() => ({ items: [...document.querySelectorAll('#nav a.nav-item')].map((a) => a.textContent.replace(/\d+$/, '').trim()), here: (document.querySelector('#nav a[aria-current=page]') || {}).textContent || '', tabs: [...document.querySelectorAll('main .hubbar .hub-tab')].map((a) => a.textContent.replace(/\d+$/, '').trim()) }));
+      ok(nav.items.slice(0, 8).join('|') === 'Σήμερα|Εργασίες|Διορθώσεις|Προϊόντα|Κατάλογος|Τιμές αγοράς|Αντιπρόσωποι|AI' && /Εργασίες/.test(nav.here) && nav.tabs.join('|') === 'Τι τρέχει|Ροή εργασίας', 'μενού με 8 θέσεις· η Ροή εργασίας είναι καρτέλα των Εργασιών', JSON.stringify(nav));
+      await page.goto(BASE + '/#/checks');
+      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      const titles = await page.evaluate(() => [...document.querySelectorAll('main .check-row h3')].map((x) => x.textContent));
+      ok(titles.length && new Set(titles).size === titles.length, 'Έλεγχοι: κάθε έλεγχος μία φορά (τα δύο sites στην ίδια γραμμή)', JSON.stringify(titles));
+      await page.goto(BASE + '/#/today');
+      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      const today = await page.evaluate(() => document.querySelector('main').innerText);
+      ok(!/ένα κλικ για όλες/.test(today) && /έγκριση μία-μία/.test(today), 'Σήμερα: οι σίγουρες τιμές δεν λέγονται «ένα κλικ για όλες»', (today.match(/.{0,60}σίγουρ.{0,80}/) || [''])[0]);
       // the save sign and the bar on top never cover each other on a computer
       const cover = await page.evaluate(() => {
         const s = document.querySelector('.savepill'); const p = document.querySelector('.pulse-in'); if (!s || !p) return null;

@@ -29,12 +29,23 @@
         clear(list);
         const rows = data.checks.filter((c) => (!sev || c.severity === sev) && (!siteF || c.site === siteF));
         if (!rows.length) list.appendChild(h('div', { class: 'panel empty' }, h('h3', null, 'Τίποτα εδώ'), h('p', null, 'Δεν βρέθηκαν θέματα σε αυτή την κατηγορία.')));
+        // (10/12 «όχι το ίδιο πράγμα πιο κάτω») the same check on both sites = ONE row, a button per site with its number
+        const groups = [];
         for (const c of rows) {
-          list.appendChild(h('button', { type: 'button', class: 'check-row ' + c.severity, onclick: () => openCheck(c.id) },
+          const g = groups.find((x) => x.title === c.title && x.severity === c.severity);
+          if (g) g.items.push(c); else groups.push({ title: c.title, severity: c.severity, help: c.help, items: [c] });
+        }
+        for (const g of groups) {
+          const first = g.items[0];
+          const open = () => openCheck(first.id);
+          const total = g.items.reduce((a, c) => a + (c.total || 0), 0);
+          list.appendChild(h('div', { class: 'check-row ' + g.severity, role: 'button', tabindex: '0', onclick: open, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } } },
             h('div', { class: 'bar' }),
-            h('div', null, h('h3', null, c.title), c.help ? h('p', null, c.help) : null),
-            h('div', { class: 'row tight' }, sitePill(c.site), c.fix ? h('span', { class: 'pill' }, 'Με αρχείο διόρθωσης') : null),
-            h('div', { class: 'count' }, fmt.num(c.total))));
+            h('div', null, h('h3', null, g.title), g.help ? h('p', null, g.help) : null),
+            h('div', { class: 'row tight' }, g.items.map((c) => g.items.length > 1
+              ? h('button', { type: 'button', class: 'pill site-n ' + c.site, title: 'Άνοιξε για ' + siteName(c.site), onclick: (e) => { e.stopPropagation(); openCheck(c.id); } }, siteName(c.site), h('b', null, fmt.num(c.total)))
+              : sitePill(c.site)), g.items.some((c) => c.fix) ? h('span', { class: 'pill' }, 'Με αρχείο διόρθωσης') : null),
+            h('div', { class: 'count' }, fmt.num(total))));
         }
       };
       main.appendChild(strip);

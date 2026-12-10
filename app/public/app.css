@@ -1805,3 +1805,66 @@ input::placeholder, textarea::placeholder { color: var(--ink-3); opacity: 1; }
 .kpi.zero:not([aria-pressed="true"]) { opacity: .55; box-shadow: none; }
 .kpi.zero:not([aria-pressed="true"]):hover { opacity: 1; }
 td.decide .reason { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* =====================================================================================================================
+   (10/12) Νέα δομή: 8 θέσεις στο μενού, οι οθόνες κάθε θέσης ως καρτέλες πάνω της · πλαϊνό μενού ως αιωρούμενο πάνελ ·
+   το ίδιο πράγμα δεν φαίνεται δύο φορές στην ίδια σελίδα.
+   ===================================================================================================================== */
+/* the side menu floats, with air around it */
+@media (min-width: 821px) {
+  #app { grid-template-columns: calc(var(--side) + 12px) minmax(0, 1fr); }
+  .side { margin: 12px 0 12px 12px; height: calc(100vh - 24px); top: 12px; border-radius: 20px; overflow: hidden;
+    background: radial-gradient(140% 60% at 0% 0%, #4A5E45 0%, transparent 60%), linear-gradient(180deg, #3A4B35 0%, #2B3727 100%);
+    box-shadow: 0 1px 0 rgba(255,255,255,.06) inset, 0 24px 48px -24px rgba(28,40,26,.55); }
+  :root[data-theme="dark"] .side { background: linear-gradient(180deg, #1D251B 0%, #141A13 100%); box-shadow: inset 0 0 0 1px rgba(255,255,255,.05); }
+}
+@media (min-width: 821px) and (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .side { background: linear-gradient(180deg, #1D251B 0%, #141A13 100%); box-shadow: inset 0 0 0 1px rgba(255,255,255,.05); } }
+.brand { padding: 22px 20px 20px; }
+#nav { gap: 3px; padding: 6px 12px; }
+.nav-item { padding: 10px 12px; border-radius: 12px; font-size: 14.5px; font-weight: 540; }
+.nav-item svg { width: 19px; height: 19px; }
+.nav-item[aria-current="page"] { background: #F4F1E6; color: #24301F; box-shadow: 0 6px 16px -8px rgba(0,0,0,.45); font-weight: 650; }
+.nav-item[aria-current="page"] svg { opacity: 1; color: #A8712F; }
+.nav-item[aria-current="page"] .badge { background: #A8712F; color: #fff; }
+.nav-group { margin: 16px 12px 4px; }
+/* the background of the work area: a soft light from the top, not flat */
+body { background: radial-gradient(1200px 500px at 70% -10%, color-mix(in srgb, var(--surface) 85%, transparent), transparent 70%) fixed, var(--ground); }
+
+/* the tabs of a place (Εργασίες: Τι τρέχει · Ροή εργασίας …) */
+.hubbar { display: inline-flex; gap: 4px; padding: 4px; margin: 0 0 18px; border-radius: 14px; background: color-mix(in srgb, var(--surface-2) 80%, transparent); border: 1px solid var(--line-2); box-shadow: inset 0 1px 2px rgba(28,34,29,.06); max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.hubbar::-webkit-scrollbar { display: none; }
+.hub-tab { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 16px; border-radius: 10px; color: var(--ink-2); text-decoration: none; font-weight: 600; white-space: nowrap; transition: background-color .15s ease, color .15s ease, box-shadow .2s var(--ease); }
+.hub-tab:hover { color: var(--ink); background: color-mix(in srgb, var(--surface) 60%, transparent); }
+.hub-tab[aria-current="page"] { background: var(--surface); color: var(--ink); box-shadow: var(--e2), var(--hi); }
+.hub-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+main.enter > .hubbar { animation: none; }
+
+/* page titles: more presence */
+.page-head { margin-bottom: 22px; }
+.page-head h1 { font-size: 30px; font-weight: 720; letter-spacing: -.028em; font-variation-settings: "FLAR" 40; }
+@media (max-width: 600px) { .page-head h1 { font-size: 24px; } .hubbar { margin-bottom: 14px; } .hub-tab { height: 34px; padding: 0 12px; } }
+
+/* Κέντρο εργασιών: the bar on top says the same as the cards of this page — not shown here; Pause as one compact row */
+body[data-view="work"] #pulse { display: none; }
+@media (min-width: 760px) {
+  .pz-hero { flex-direction: row; text-align: left; justify-content: flex-start; gap: 18px; padding: 14px 20px; }
+  .pz-hero > * { min-width: 0; }
+  .pz-big { flex-direction: row; gap: 12px; }
+}
+.pz-ring { width: 56px; height: 56px; box-shadow: 0 8px 18px -10px rgba(0,0,0,.5); }
+.pz-ring svg { width: 24px; height: 24px; }
+details.wk-more > summary { cursor: pointer; font-weight: 650; padding: 4px 0; list-style: none; display: flex; align-items: center; gap: 8px; }
+details.wk-more > summary::-webkit-details-marker { display: none; }
+details.wk-more > summary::before { content: ""; width: 7px; height: 7px; border-right: 2px solid var(--ink-3); border-bottom: 2px solid var(--ink-3); transform: rotate(-45deg); transition: transform .2s var(--ease); }
+details.wk-more[open] > summary::before { transform: rotate(45deg); }
+details.wk-more > .panel { border: 0; box-shadow: none; padding: 8px 0 0 !important; background: transparent; }
+/* Έλεγχοι: one row per check, a button per site with its own number */
+.pill.site-n { border: 0; cursor: pointer; gap: 6px; font: inherit; font-size: 12px; font-weight: 600; }
+.pill.site-n b { font-weight: 750; }
+.pill.site-n:hover { filter: brightness(.96); box-shadow: inset 0 0 0 1px currentColor; }
+.check-row[role="button"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (min-width: 901px) { .pulse-in { padding-left: 28px; padding-right: 176px; gap: 5px; } .savepill { right: 28px; } }
+
+/* dark theme: the chosen menu item glows softly instead of a light block */
+:root[data-theme="dark"] .nav-item[aria-current="page"] { background: rgba(227,192,143,.16); color: #F4F1E6; box-shadow: inset 0 0 0 1px rgba(227,192,143,.25); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .nav-item[aria-current="page"] { background: rgba(227,192,143,.16); color: #F4F1E6; box-shadow: inset 0 0 0 1px rgba(227,192,143,.25); } }
