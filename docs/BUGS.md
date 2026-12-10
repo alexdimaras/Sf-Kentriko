@@ -9,6 +9,13 @@
 | B119 | P3 | Επαναφορά από GitHub: όταν ένα αρχείο ήταν χαλασμένο, οι άλλες λήψεις συνέχιζαν όσο ξεκινούσε η επόμενη προσπάθεια και έμεναν μισά `*.cloud-<pid>` στον φάκελο δεδομένων | `app/test/restore.js` | διορθώθηκε 10/12 — `allSettled` + καμία νέα λήψη μετά από αποτυχία |
 | B120 | P3 | Ουρά σε αρχεία (χωρίς βάση): οι αλλαγές γράφονται με καθυστέρηση 300 ms και το κλείσιμο δεν τις έσωζε (εργασία που μόλις τελείωσε μπορούσε να ξανατρέξει) | `app/test/soak.js` | διορθώθηκε 10/12 — `coord.flush()` στο `flushLocal` |
 
+### Εξαρτήσεις (R8, 10/12/2026)
+`npm audit --omit=dev`: 11 (2 υψηλά, 9 μέτρια), όλα μέσω `exceljs` και `node-html-parser`. **Καμία αναβάθμιση τώρα**, γιατί η «διόρθωση» του npm είναι υποβάθμιση σε παλιές κύριες εκδόσεις (`exceljs` 1.7, `node-html-parser` 2.2).
+- `unzipper` (zip slip) / `archiver` / `uuid`: το `exceljs` χρησιμοποιείται μόνο για να ΓΡΑΦΕΙ αναφορές Excel (`lib/reports.js`)· οι τιμοκατάλογοι Excel διαβάζονται με `@e965/xlsx`. Ο ευάλωτος κώδικας ανάγνωσης zip δεν τρέχει.
+- `css-what` / `css-select`: αφορά selectors από τρίτους· το πρόγραμμα δίνει μόνο δικούς του σταθερούς selectors (`lib/extract.js`) σε HTML ανταγωνιστών.
+- Σημείωση: στο PC που τρέχει από το zip του GitHub χωρίς npm, το `pdf-parse` δεν υπάρχει (`lib/need.js`): τιμοκατάλογοι PDF δουλεύουν μόνο σε εγκατάσταση με `node_modules` (B118).
+- Επανέλεγχος: στον εβδομαδιαίο risk-based έλεγχο της Δευτέρας.
+
 ## Νέα διάγνωση (3/12/2026, master engineering)
 - TESTED fix: στο `app/lib/cloudsave.js` ο υπολογισμός hash διαβάζει πλέον αρχεία μέσω stream και το `app/lib/pgsave.js` χρησιμοποιεί async `stat/readFile` στο save path. Regression test `app/test/cloudsave.js`; πλήρη suite rerun σε εξέλιξη. Δεν υπάρχει ακόμη live latency measurement.
 - TESTED fix pending full-suite confirmation: `app/lib/fixes.js` δεν αναφέρει ψεύτικη αντίφαση όταν το hash/πηγή της κατηγορίας αλλάξει αλλά η category ID είναι ίδια. Το `app/test/rules.js` καλύπτει ίδια και διαφορετική category ID. Δεν καλύφθηκε ακόμη όλη η requested matrix (restart, duplicate decisions, DB write failure).
