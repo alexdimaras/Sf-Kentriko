@@ -99,6 +99,18 @@ function fromHtml(html, url) {
   if (!out.mpn) out.mpn = md('mpn');
   if (!out.ean) out.ean = validGtin(md('gtin13') || md('gtin') || md('gtin12') || md('gtin14') || md('gtin8'));
   if (out.availability === 'unknown') out.availability = availOf(md('availability'));
+  // (11/12) PrestaShop writes the product into the page (data-product): its code, maker and price when nothing else says
+  if (!ld.found && /\bdata-product=/i.test(html)) {
+    const o = require('./sitemapcat').otherProduct(html, url);
+    if (o) {
+      out.isProduct = true;
+      if (!out.sku && o.s) out.sku = o.s;
+      if (!out.brand && o.b) out.brand = o.b;
+      if (!out.name && o.n) out.name = o.n;
+      if (!out.price && o.p) { out.price = o.p; out.currency = out.currency || o.c; }
+      if (out.availability === 'unknown' && o.st != null) out.availability = o.st ? 'in' : 'out';
+    }
+  }
   const imgs = [];
   if (meta['og:image']) imgs.push(meta['og:image']);
   imgs.push(...ld.images);

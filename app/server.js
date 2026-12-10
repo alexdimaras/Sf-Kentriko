@@ -376,7 +376,7 @@ const routes = {
     const list = suppliers.list();
     const counts = supplierCounts();
     const updates = store.read('supplier-updates', []);
-    return { suppliers: list.map((s) => Object.assign(suppliers.view(s), { products: counts[s.id] || { sf: 0, st: 0 }, pricelist: pricelist.info(s.id), lastUpdate: updates.find((u) => u.supplierId === s.id) || null })), clashes: suppliers.brandClashes(list), brands: catalog.brandsList() };
+    return { suppliers: list.map((s) => Object.assign(suppliers.view(s), { products: counts[s.id] || { sf: 0, st: 0 }, pricelist: pricelist.info(s.id), lastUpdate: updates.find((u) => u.supplierId === s.id) || null })), clashes: suppliers.brandClashes(list), brands: catalog.brandsList(), free: suppliers.unassigned(catalog.brandsList()) };
   },
   // "fill in from the website": contact details, brands, feeds, B2B, catalog
   'POST /api/suppliers/lookup': (b) => supplierinfo.lookup(b.website),
@@ -505,13 +505,16 @@ const routes = {
       const items = cf.itemsFor(b.keys.slice(0, 400));
       if (!items.length) throw new Error('Κανένα προϊόν.');
       return (async () => {
-        const ws = coordReady ? (await coord.workersView()).filter((w) => w.online && (w.caps.types || []).includes('codes.web')) : [];
+        // (11/12 «έρευνα για μάρκες / κατηγορίες») only a computer that works now takes them (a stopped one — mode «off»,
+        //  as every new one starts — would keep them waiting for ever), as for one product
+        const ws = coordReady ? (await coord.workersView()).filter((w) => w.online && (w.caps.types || []).includes('codes.web') && workerActive(w)) : [];
         if (ws.length) {
           for (let i = 0; i < items.length; i += 10) await coord.enqueue('codes.web', webPayload(items.slice(i, i + 10), { origin: 'manual', kind: 'button', by: ctx && ctx.user ? ctx.user.name : '', reason: 'επέλεξες προϊόντα για έρευνα' }), { dedupKey: 'codes.web:pick:' + items[i].k + ':' + Date.now(), priority: 20, auto: true });
           await feedWebResearch();
-          return { queued: items.length, computers: ws.length };
+          return { queued: items.length, computers: ws.length, asked: b.keys.length };
         }
-        return jobs.start('codes', `Έρευνα στο internet (${items.length})`, (job) => webCodes(job, { items: items.slice(0, 60) }));
+        // (every chosen product, here: it was cut at 60 in silence while the screen said «για 300 προϊόντα»)
+        return jobs.start('codes', `Έρευνα στο internet (${items.length})`, (job) => webCodes(job, { items }));
       })();
     }
     return jobs.start('codes', 'Κωδικοί από το internet', (job) => webCodes(job, { max: Math.min(200, Number(b.max) || 25) }));

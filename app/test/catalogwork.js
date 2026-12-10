@@ -180,6 +180,11 @@ const BC = require('../lib/brandcheck');
     ok(rec.verdict === 'verified' && calls === 1 && !BC.resultOf('NORDKAP'), '46. σταματά μόλις επαληθευτεί (1 αναζήτηση)· noSave = δεν γράφει', JSON.stringify([rec.verdict, calls]));
     const err = await BC.check('NORDKAP', { io: { search: async () => { throw new Error('429'); } }, noSave: true });
     ok(err.verdict === 'error', '47. οι μηχανές δεν απάντησαν: «Δεν έγινε ο έλεγχος» (όχι «δεν υπάρχει»)', err.verdict);
+    // (11/12) every engine failed without an exception (network / pause): still no verdict — before: «Δεν βρέθηκε» for 60 days
+    const silent = await BC.check('NORDKAP', { io: { search: async () => { const l = []; l.engines = [{ id: 'bing', state: 'error', kind: 'network' }, { id: 'ddg', state: 'blocked' }]; return l; } }, noSave: true });
+    ok(silent.verdict === 'error', '47β. καμία μηχανή δεν απάντησε (χωρίς σφάλμα): «Δεν έγινε ο έλεγχος», όχι «Δεν βρέθηκε»', silent.verdict);
+    const empty = await BC.check('ZEPHYRA', { io: { search: async () => { const l = []; l.engines = [{ id: 'bing', state: 'ok', n: 0 }]; return l; } }, noSave: true });
+    ok(empty.verdict === 'notfound', '47γ. μηχανή απάντησε «0 αποτελέσματα»: «Δεν βρέθηκε»', empty.verdict);
     const acts = BC.actsOf(rec, 'NORDKAP');
     const reg = acts.find((x) => x.do === 'brand');
     ok(reg && reg.body.known && reg.body.verdict === 'same' && reg.body.names[0] === 'NORDKAP' && /nordkap-outdoor/.test(reg.body.source), '48. «Καταχώρησε ως μάρκα» = κλικ του ανθρώπου, με το site της ως πηγή', JSON.stringify(reg));

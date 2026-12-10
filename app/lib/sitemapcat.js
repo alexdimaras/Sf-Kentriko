@@ -154,6 +154,9 @@ const metaOf = (html, prop) => { const m = html.match(new RegExp(`<meta[^>]+(?:p
  */
 function productOf(html, url) {
   const list = ldProducts(html);
+  // (11/12) no schema.org block on the page: what the shop's own platform writes into it (PrestaShop's product data,
+  //  schema.org microdata) — many PrestaShop / OpenCart / custom shops (and suppliers) have only these
+  if (!list.length) { const o = otherProduct(html, url); if (o) return o; }
   const isGroup = (x) => /ProductGroup/i.test([].concat(x['@type'] || []).join(' '));
   // the page's own product: the one whose address matches, else the first with an offer
   const offersOf = (x) => [].concat(x.offers || []).flatMap((o) => (o && o.offers ? [].concat(o.offers) : [o])).filter(Boolean);
@@ -196,6 +199,46 @@ function productOf(html, url) {
     i: typeof img === 'string' ? img : str(img && (img.url || img.contentUrl)) || metaOf(html, 'og:image'), c: cur || 'EUR',
     ...(vlist ? { v: vlist } : {}),
   };
+}
+// the value of one schema.org microdata property (itemprop="…"): its content / href, else the element's text
+function itemprop(html, prop) {
+  const re = new RegExp(`<([a-z0-9]+)[^>]*\\bitemprop=["']${prop}["'][^>]*>`, 'i');
+  const m = html.match(re);
+  if (!m) return '';
+  const tag = m[0];
+  const attr = (tag.match(/\bcontent=["']([^"']*)["']/i) || tag.match(/\bhref=["']([^"']*)["']/i) || [])[1];
+  if (attr != null) return str(attr);
+  const rest = html.slice(m.index + tag.length, m.index + tag.length + 400);
+  return str(rest.split(/<\/[a-z0-9]+>/i)[0].replace(/<[^>]+>/g, ' '));
+}
+/**
+ * A product page without JSON-LD: PrestaShop 1.7+ writes the product into the page itself (data-product: name,
+ * reference, price_amount, quantity, manufacturer_name, cover), else schema.org microdata (itemprop="sku" / "price" …).
+ * The same shape as productOf, or null. Nothing guessed: a price must be written, a code only when written.
+ */
+function otherProduct(html, url) {
+  let ps = null;
+  const dm = html.match(/\bdata-product=(["'])([\s\S]*?)\1/i);
+  if (dm) { try { ps = JSON.parse(U.decodeEntities(dm[2])); } catch (_) { ps = null; } }
+  if (ps && typeof ps === 'object' && (ps.name || ps.id_product)) {
+    const price = U.parseNumber(ps.price_amount != null ? ps.price_amount : ps.price);
+    const name = str(ps.name) || metaOf(html, 'og:title');
+    if (!name || !(price > 0)) return null;
+    const q = Number(ps.quantity);
+    // its own word first (available / last_remaining_items / unavailable), else the quantity; sold out but orderable = unknown
+    const av = String(ps.availability || '');
+    const stock = /^(available|last_remaining_items)$/.test(av) ? true : av === 'unavailable' ? false
+      : Number.isFinite(q) && ps.quantity !== '' && ps.quantity != null ? (q > 0 ? true : ps.allow_oosp ? null : false) : null;
+    const cover = ps.cover && typeof ps.cover === 'object' ? ((ps.cover.large || ps.cover.bySize && Object.values(ps.cover.bySize).pop() || {}).url || '') : '';
+    return { n: U.untexturize(name), s: str(ps.reference), m: '', g: require('./extract').validGtin(str(ps.ean13 || ps.ean || '')), b: str(ps.manufacturer_name), u: url, p: U.r2(price), pm: 0, r: 0, st: stock, i: cover || metaOf(html, 'og:image'), c: 'EUR' };
+  }
+  if (!/itemtype=["'][^"']*schema\.org\/Product/i.test(html)) return null;
+  const price = U.parseNumber(itemprop(html, 'price') || itemprop(html, 'lowPrice'));
+  const name = itemprop(html, 'name') || metaOf(html, 'og:title');
+  if (!name || !(price > 0)) return null;
+  const av = itemprop(html, 'availability');
+  const stock = !av ? null : /OutOfStock|SoldOut|Discontinued/i.test(av) ? false : /InStock|LimitedAvailability|OnlineOnly/i.test(av) ? true : null;
+  return { n: U.untexturize(name), s: itemprop(html, 'sku'), m: itemprop(html, 'mpn'), g: require('./extract').validGtin(itemprop(html, 'gtin13') || itemprop(html, 'gtin') || itemprop(html, 'gtin12') || itemprop(html, 'gtin14')), b: itemprop(html, 'brand'), u: url, p: U.r2(price), pm: 0, r: 0, st: stock, i: itemprop(html, 'image') || metaOf(html, 'og:image'), c: (itemprop(html, 'priceCurrency') || 'EUR').toUpperCase() };
 }
 /** A group's own code: the one all its variants share, or their common part (K16110-01-S, -M → K16110-01) — never the first one's. */
 function groupCode(skus) {
@@ -353,4 +396,4 @@ async function probe(c, opts) {
   return good >= 2 ? { ok: true, sitemaps: maps, sample } : { ok: false, why: 'οι σελίδες προϊόντων δεν δείχνουν τιμή σε τυποποιημένη μορφή' };
 }
 
-module.exports = { sync, probe, productOf, eachUrl, findSitemaps, slugTokens, ldProducts };
+module.exports = { sync, probe, productOf, otherProduct, eachUrl, findSitemaps, slugTokens, ldProducts };

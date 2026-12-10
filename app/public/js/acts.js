@@ -154,7 +154,13 @@
 
   function research(keys, label, ctx) {
     return POST('/api/codes/find', keys ? { keys } : { site: ctx.site, id: ctx.id, mode: 'full' })
-      .then((job) => { toast(keys ? `Η έρευνα ξεκίνησε για ${fmt.pl(fmt.num(keys.length), 'προϊόντα')}: ό,τι βρεθεί έρχεται στις Διορθώσεις για έγκριση.` : 'Η έρευνα ξεκίνησε: ό,τι βρεθεί έρχεται εδώ για έγκριση.'); watchJob(job, { done: () => done(ctx, (label || 'Έρευνα') + ': τελείωσε.') }); })
+      .then((job) => {
+        // (11/12) the number the server took (at most 400), and where: the shop's computers or this one
+        const n = job && job.queued != null ? job.queued : keys ? Math.min(keys.length, 400) : 0;
+        toast(!keys ? 'Η έρευνα ξεκίνησε: ό,τι βρεθεί έρχεται εδώ για έγκριση.'
+          : `Η έρευνα ξεκίνησε για ${fmt.pl(fmt.num(n), 'προϊόντα')}${job && job.computers ? ' στους υπολογιστές' : ''}${keys.length > n ? ` (από ${fmt.num(keys.length)}: τα υπόλοιπα με νέο πάτημα)` : ''}: ό,τι βρεθεί έρχεται στις Διορθώσεις για έγκριση.`, { ms: 8000 });
+        watchJob(job, { done: () => done(ctx, (label || 'Έρευνα') + ': τελείωσε.') });
+      })
       .catch(fail);
   }
 

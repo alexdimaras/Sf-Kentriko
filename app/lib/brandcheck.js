@@ -79,19 +79,25 @@ async function check(name, o) {
     io = { search: (q) => sfind.searchWide(q, state) };
   }
   const hits = [], asked = [];
-  let err = '';
+  let err = '', answered = 0;
   for (const q of queriesFor(n, opt.kind).slice(0, opt.kind ? 3 : 2)) {
     if (opt.cancelled && opt.cancelled()) break;
     try {
       const list = await io.search(q);
-      asked.push({ q, n: (list || []).length });
+      // (11/12) an answer = an engine that said «here are the results»; errors / pauses of every engine are no answer
+      const engs = (list && list.engines) || null;
+      const okAns = !engs || engs.some((e) => e.state === 'ok');
+      if (okAns) answered++;
+      else err = err || 'καμία μηχανή δεν απάντησε (' + engs.map((e) => e.id + ': ' + (e.error || e.state)).join(', ').slice(0, 160) + ')';
+      asked.push(Object.assign({ q, n: (list || []).length }, okAns ? {} : { error: 'καμία απάντηση' }));
       for (const h of list || []) hits.push(Object.assign({ q }, h));
     } catch (e) { err = e.message || String(e); asked.push({ q, n: 0, error: err }); }
     // enough already: its own site and two shops after the first search
     const j = judge(n, hits);
     if (j.verdict === 'verified') break;
   }
-  const r = hits.length || !err ? judge(n, hits) : { verdict: 'error', label: LABEL.error, official: null, shops: [], independent: 0, why: ['Οι μηχανές αναζήτησης δεν απάντησαν: ' + err] };
+  // nothing heard from any engine is no verdict: never «Δεν βρέθηκε» (= «not a brand») for 60 days from a network fault
+  const r = hits.length || answered ? judge(n, hits) : { verdict: 'error', label: LABEL.error, official: null, shops: [], independent: 0, why: ['Οι μηχανές αναζήτησης δεν απάντησαν: ' + err] };
   const rec = Object.assign({ name: n, key: sq(n), at: U.nowIso(), asked }, r);
   if (!opt.noSave) require('./store').update(STORE, {}, (d) => { d[rec.key] = rec; return d; });
   return rec;
@@ -118,7 +124,8 @@ function autoNext(max) {
   let secs = [];
   try { secs = require('./brands').discoverView().sections; } catch (_) { secs = []; }
   const done = read();
-  const old = (r) => !r || Date.now() - Date.parse(r.at || 0) > 60 * 864e5;
+  // (11/12) a check the engines did not answer is tried again in 6 hours, not in 60 days
+  const old = (r) => !r || Date.now() - Date.parse(r.at || 0) > (r.verdict === 'error' ? 6 * 36e5 : 60 * 864e5);
   const out = [];
   for (const sec of secs) {
     if (sec.id !== 'unknown') continue;
