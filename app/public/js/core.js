@@ -387,9 +387,14 @@ function showLogin(setup) {
   const [fPass2, pass2] = field('Ξανά ο κωδικός', { type: 'password', autocomplete: 'new-password' });
   const remember = h('input', { type: 'checkbox', checked: true });
   const fRemember = h('label', { class: 'check', title: 'Για το κινητό σου: η σύνδεση κρατάει 30 μέρες χωρίς χρήση αντί για τα λεπτά της ασφάλειας. Όχι σε κοινόχρηστο υπολογιστή.' }, remember, 'Μείνε συνδεδεμένος σε αυτή τη συσκευή');
+  // (10/12) Enter in a field of the form fired BOTH its own handler and the form's submit: two sign-ins at once, and the
+  //  page could keep the cookie of one and the token of the other («Απαγορεύεται.» right after signing in). One at a time.
+  let sending = false;
   const go = async () => {
+    if (sending) return;
     err.textContent = '';
     if (setup && pass.value !== pass2.value) { err.textContent = 'Οι δύο κωδικοί δεν είναι ίδιοι.'; return; }
+    sending = true;
     try {
       const r = await fetch(setup ? '/api/setup' : '/api/login', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Client': CLIENT }, body: JSON.stringify(setup ? { code: code.value, name: name.value, user: user.value, password: pass.value } : { user: user.value, password: pass.value, remember: remember.checked }) });
       const d = await r.json().catch(() => ({}));
@@ -400,7 +405,7 @@ function showLogin(setup) {
       const w = lockWaiters; lockWaiters = []; w.forEach((f) => f());
       if (App.state) { refreshState().then(() => App.route()).catch(() => {}); }
       live.start();
-    } catch (e) { err.textContent = 'Ο διακομιστής δεν απαντά.'; }
+    } catch (e) { err.textContent = 'Ο διακομιστής δεν απαντά.'; } finally { sending = false; }
   };
   for (const i of [code, name, user, pass, pass2]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
   const box = h('div', { id: 'lock', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Σύνδεση' },

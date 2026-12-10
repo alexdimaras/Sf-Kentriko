@@ -12,6 +12,9 @@ const U = require('./util');
 
 const N = 1 << 15;
 const kdf = (pw, salt) => crypto.scryptSync(String(pw), Buffer.from(salt, 'base64'), 32, { N, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+// (10/12) the sign-in's hash OFF the program's only thread: scryptSync held every screen and every computer's request
+//  ~0,1–0,2″ per sign-in (measured: 9 sign-ins at once froze the server 0,9″). Same parameters, same hashes.
+const kdfAsync = (pw, salt) => new Promise((ok, no) => crypto.scrypt(String(pw), Buffer.from(salt, 'base64'), 32, { N, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (e, k) => (e ? no(e) : ok(k))));
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 
 function all() { return store.read('users', []); }
@@ -81,13 +84,21 @@ function noteFail(key) {
 let DUMMY = null; // made the first time it is needed (a slow hash: not at every start)
 const dummy = () => DUMMY || (DUMMY = hashPw(crypto.randomBytes(12).toString('hex')));
 /** remember: stay signed in on this device (phone): 30 days without use instead of the idle minutes (while the program is being built: one sign-in a month per device). */
+// (sign-ins one after the other, as before: the answers keep their order — a page that sends its sign-in twice keeps the
+//  cookie and the token of the same session — and the counting of wrong tries stays exact)
+let loginChain = Promise.resolve();
 function login(userName, password, ip, ua, remember) {
+  const p = loginChain.then(() => loginNow(userName, password, ip, ua, remember));
+  loginChain = p.catch(() => {});
+  return p;
+}
+async function loginNow(userName, password, ip, ua, remember) {
   const user = String(userName || '').trim().toLowerCase();
   const wait = Math.max(blockedFor('u:' + user), blockedFor('ip:' + ip));
   if (wait) throw new Error(`Πολλές λάθος προσπάθειες. Δοκίμασε ξανά σε ${wait} δευτερόλεπτα.`);
   const u = all().find((x) => x.user === user);
   const p = u ? u.pass : dummy();
-  const ok = crypto.timingSafeEqual(kdf(password || '', p.salt), Buffer.from(p.hash, 'base64')) && !!u;
+  const ok = crypto.timingSafeEqual(await kdfAsync(password || '', p.salt), Buffer.from(p.hash, 'base64')) && !!u;
   if (!ok) { noteFail('u:' + user); noteFail('ip:' + ip); throw new Error('Λάθος όνομα χρήστη ή κωδικός.'); }
   fails.delete('u:' + user); fails.delete('ip:' + ip);
   store.update('users', [], (l) => { const x = l.find((y) => y.id === u.id); if (x) x.lastLoginAt = U.nowIso(); return l; });

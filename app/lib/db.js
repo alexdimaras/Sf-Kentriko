@@ -65,7 +65,7 @@ async function migrate(pool) {
 }
 
 /** Tests only: an empty queue. */
-async function reset(pool) { await pool.query('TRUNCATE jobs, workers, pairings, audit_log'); const c = workerCaches.get(pool); if (c) c.clear(); }
+async function reset(pool) { await pool.query('TRUNCATE jobs, workers, pairings, audit_log'); const lcr = liveCaches.get(pool); if (lcr) { lcr.at = 0; lcr.p = null; } const c = workerCaches.get(pool); if (c) c.clear(); }
 
 // (7/12, docs/BENCHMARK-RESEARCH.md: ~50 queries per researched product, 6 round trips per claim and 5 per «still
 // working») The computers' rows are kept in memory too: only this program writes them, every write goes through here
@@ -83,30 +83,41 @@ function workerCache(pool) {
 // ---------- the queue (same calls as lib/coord-store.js) ----------
 const LIGHT_KEYS = ['status', 'workerId', 'workerName', 'leaseUntil', 'beatAt', 'progress', 'progressAt', 'restartGrace', 'notBefore', 'error', 'attempts', 'cancel'];
 function meter(k, n) { try { require('./bandwidth').add(k, n); } catch (_) { /* a counter only */ } }
+// (10/12, docs/BENCHMARK-RESEARCH.md) the live jobs were read again ~once a second (the bar on every screen, «Τώρα», the
+//  Κέντρο εργασιών, the queue's own checks): 200 reads in 4 minutes, ~67 ms each through Supabase. Reads within
+//  LIVE_TTL_MS share one answer (each caller gets its own copy); every write of a job through this program forgets it.
+const LIVE_TTL_MS = Math.max(0, Number(process.env.SFK_DB_LIVE_TTL_MS) || 1000);
+const liveCaches = new WeakMap();
 function coordBackend(pool) {
   const row = (r) => (r ? r.data : null);
+  if (!liveCaches.has(pool)) liveCaches.set(pool, { at: 0, p: null });
+  const lc = liveCaches.get(pool);
+  const forget = () => { lc.at = 0; lc.p = null; };
+  const copy = (list) => list.map((j) => (typeof structuredClone === 'function' ? structuredClone(j) : JSON.parse(JSON.stringify(j))));
   const wc = workerCache(pool);
   // (a row read again keeps its time: the cache is fresh for WORKER_TTL_MS from the last read or write)
   const keep = (w, bulk) => { const c = wc.get(w.id); wc.set(w.id, { w, at: Date.now(), dirty: false }); if (!bulk && !c) wc.allAt = 0; };
   // a row read again never loses what was kept only in memory (a light save not yet written): that stays, still to write
   const fresher = (w) => { const c = w && wc.get(w.id); if (!c || !c.dirty) return w; Object.assign(w, { lastSeen: c.w.lastSeen, online: c.w.online, caps: c.w.caps }); return w; };
   const reread = (w) => { const c = w && wc.get(w.id); const dirty = !!(c && c.dirty); fresher(w); keep(w); if (dirty) wc.get(w.id).dirty = true; return w; };
-  const put = (j) => pool.query(
+  const put = (j) => (forget(), pool.query(
     `INSERT INTO jobs (id, type, status, priority, auto, dedup_key, worker_id, lease_until, attempts, created_at, completed_at, idem, data)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
      ON CONFLICT (id) DO UPDATE SET type=$2, status=$3, priority=$4, auto=$5, dedup_key=$6, worker_id=$7, lease_until=$8, attempts=$9, completed_at=$11, idem=$12, data=$13`,
-    [j.id, j.type, j.status, j.priority | 0, !!j.auto, j.dedupKey || '', j.workerId || '', Math.round(j.leaseUntil || 0), j.attempts | 0, j.createdAt, j.completedAt || null, j.idem || '', j]);
+    [j.id, j.type, j.status, j.priority | 0, !!j.auto, j.dedupKey || '', j.workerId || '', Math.round(j.leaseUntil || 0), j.attempts | 0, j.createdAt, j.completedAt || null, j.idem || '', j]).finally(forget));
   return {
     kind: 'postgres',
     // a «still working» / a lease extended: only the few fields that change are sent (a patch merged into the row), not
     // the whole job with its list of products — 25/11: whole jobs every 15″ × 12 jobs used up the free bandwidth
     async save(j, o) {
+      forget();
       if (o && o.light) {
         const patch = {};
         for (const k of LIGHT_KEYS) if (j[k] !== undefined) patch[k] = j[k];
         if (o.log) patch.log = j.log;
         const r = await pool.query('UPDATE jobs SET status=$2, worker_id=$3, lease_until=$4, attempts=$5, data = data || $6::jsonb WHERE id=$1', [j.id, j.status, j.workerId || '', Math.round(j.leaseUntil || 0), j.attempts | 0, JSON.stringify(patch)]);
         meter('db.jobs', 200 + JSON.stringify(patch).length);
+        forget();
         if (r.rowCount === 1) return;
       }
       await put(j);
@@ -114,7 +125,15 @@ function coordBackend(pool) {
     },
     async job(id) { return row((await pool.query('SELECT data FROM jobs WHERE id = $1', [id])).rows[0]); },
     async findByKey(key) { return (await pool.query('SELECT data FROM jobs WHERE dedup_key = $1 ORDER BY created_at DESC LIMIT 20', [key])).rows.map(row); },
-    async live() { return (await pool.query(`SELECT data FROM jobs WHERE status IN ('queued','assigned','running')`)).rows.map(row); },
+    async live() {
+      if (!LIVE_TTL_MS) return (await pool.query(`SELECT data FROM jobs WHERE status IN ('queued','assigned','running')`)).rows.map(row);
+      if (!lc.p || Date.now() - lc.at > LIVE_TTL_MS) {
+        const p = pool.query(`SELECT data FROM jobs WHERE status IN ('queued','assigned','running')`).then((r) => r.rows.map(row));
+        lc.p = p; lc.at = Date.now();
+        p.catch(() => { if (lc.p === p) forget(); });
+      }
+      return copy(await lc.p);
+    },
     async byWorker(id) { return (await pool.query(`SELECT data FROM jobs WHERE worker_id = $1 AND status IN ('assigned','running')`, [id])).rows.map(row); },
     async recent(n) { return (await pool.query('SELECT data FROM jobs ORDER BY created_at DESC LIMIT $1', [n])).rows.map(row); },
     /**
@@ -132,7 +151,9 @@ function coordBackend(pool) {
       for (const j of rs.rows.map(row)) {
         if (!ok(j)) continue;
         take(j);
+        forget();
         const r = await pool.query(`UPDATE jobs SET status=$2, worker_id=$3, lease_until=$4, attempts=$5, data=$6 WHERE id=$1 AND status = 'queued' RETURNING id`, [j.id, j.status, j.workerId || '', Math.round(j.leaseUntil || 0), j.attempts | 0, j]);
+        forget();
         if (r.rowCount === 1) return j;
       }
       return null;
