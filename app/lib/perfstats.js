@@ -106,4 +106,13 @@ function waitMeter() {
   };
 }
 
-module.exports = { startLoop, wrapPool, dbQuery, storeWrite, jobTimes, partialTaken, count, view, reset, waitMeter, pct };
+/**
+ * (10/12, D-10d) May a search take an EXTRA engine now (one more than the engine it waits for)? Only when no runner of
+ * this computer waits in the line of any search engine — that turn would otherwise serve another product's search.
+ * pend: the supervisor's lines, key → waiting permits ('site:…' keys are the shops' pages, not engines).
+ */
+function spareFree(pend) {
+  return !Object.keys(pend || {}).some((k) => !String(k).startsWith('site:') && Array.isArray(pend[k]) && pend[k].length > 0);
+}
+
+module.exports = { startLoop, wrapPool, dbQuery, storeWrite, jobTimes, partialTaken, count, view, reset, waitMeter, spareFree, pct };

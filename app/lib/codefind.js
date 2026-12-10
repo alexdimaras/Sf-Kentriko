@@ -833,6 +833,8 @@ function sameCodeOf(it, pg) {
  *   status: complete · partial (something missing) · family_only (only other variants of the model) · not_found ·
  *   no_results · pages_failed · search_failed · blocked · cancelled
  */
+// (the «engines» of an answer that are not search engines: a cached answer, our catalogs, a shop's own search, Skroutz / BestPrice)
+const NOT_ENGINE = new Set(['cache', 'cache-old', 'catalog', 'shop', 'skroutz', 'bestprice']);
 async function lookUp(it, io) {
   const market = require('./market');
   const sfind = require('./supplierfind');
@@ -921,7 +923,12 @@ async function lookUp(it, io) {
       act({ k: 'q', t: String(step.q).slice(0, 140), p: String(it.name || '').slice(0, 80) });
       // (the first search of the product also asks Skroutz / BestPrice)
       const t1 = Date.now();
-      try { results = await io.search(step.q, { compare: !compared }); compared = true; time.search += Date.now() - t1; } catch (e) {
+      // (10/12 «τα προϊόντα την ώρα είναι πολύ χαμηλά», D-10d) the first search of the product asks every engine at once;
+      //  each later one waits for ONE engine — first one that has not seen this product yet — and asks the rest only from
+      //  turns nobody else waits for (spare): every request of an engine serves one more product instead of the same
+      //  product a second time. The rules of «ίδιο» do not change; a person's product (full) stays wide every time.
+      const used = Object.entries(sum.engines).concat(Object.entries(sum.cachedEng || {})).filter(([id, x]) => x && x.ok > 0 && !NOT_ENGINE.has(id)).map(([id]) => id);
+      try { results = await io.search(step.q, { compare: !compared, spare: !full && compared, used }); compared = true; time.search += Date.now() - t1; } catch (e) {
         time.search += Date.now() - t1;
         if (e instanceof sfind.Blocked) {
           if (!queries) throw e; // nothing done yet: the job waits and asks again for this product
@@ -1529,7 +1536,7 @@ function backlog() {
  */
 function efficiency(hours) {
   const since = Date.now() - (hours || 24) * 3600e3;
-  const out = { n: 0, searches: 0, pages: 0, exactPages: 0, found: 0, nothing: 0, failed: 0, stops: {}, cacheHits: 0, engines: {}, time: { n: 0, total: 0, search: 0, shops: 0, pages: 0, ai: 0 } };
+  const out = { n: 0, searches: 0, requests: 0, pages: 0, exactPages: 0, found: 0, nothing: 0, failed: 0, stops: {}, cacheHits: 0, engines: {}, time: { n: 0, total: 0, search: 0, shops: 0, pages: 0, ai: 0 } };
   for (const e of Object.values(data().products)) {
     if (!e.runAt || new Date(e.runAt).getTime() < since) continue;
     out.n++;
@@ -1539,6 +1546,8 @@ function efficiency(hours) {
     if ((sm.exact || 0) > 0) out.found++; else if (FAILED.has(e.status)) out.failed++; else out.nothing++;
     if (e.stop) out.stops[e.stop] = (out.stops[e.stop] || 0) + 1;
     if (sm.time && sm.time.total > 0) { out.time.n++; for (const f of ['total', 'search', 'shops', 'pages', 'ai']) out.time[f] += Number(sm.time[f]) || 0; }
+    // (10/12, D-10d) the requests the engines really answered or failed (a paused / skipped engine was not asked)
+    for (const [k, v] of Object.entries(sm.engines || {})) if (k !== 'cache' && k !== 'cache-old' && k !== 'shop' && k !== 'catalog') out.requests += (v.ok || 0) + (v.failed || 0);
     for (const [k, v] of Object.entries(sm.engines || {})) { if (k === 'cache') { out.cacheHits += v.ok || 0; continue; } const E = out.engines[k] || (out.engines[k] = { ok: 0, results: 0, failed: 0, blocked: 0 }); E.ok += v.ok || 0; E.results += v.results || 0; E.failed += v.failed || 0; E.blocked += v.blocked || 0; }
   }
   const r = (a, b) => (b ? Math.round((a / b) * 10) / 10 : 0);
@@ -1546,7 +1555,7 @@ function efficiency(hours) {
   const T = out.time;
   out.secondsPerProduct = T.n ? { n: T.n, total: r(T.total, T.n), search: r(T.search, T.n), shops: r(T.shops, T.n), pages: r(T.pages, T.n), ai: r(T.ai, T.n) } : null;
   delete out.time;
-  return Object.assign(out, { searchesPerProduct: r(out.searches, out.n), pagesPerProduct: r(out.pages, out.n), pageHitPct: out.pages ? Math.round((100 * out.exactPages) / out.pages) : 0, foundPct: out.n ? Math.round((100 * out.found) / out.n) : 0, stopLabels: STOP_LABEL });
+  return Object.assign(out, { searchesPerProduct: r(out.searches, out.n), requestsPerProduct: r(out.requests, out.n), pagesPerProduct: r(out.pages, out.n), pageHitPct: out.pages ? Math.round((100 * out.exactPages) / out.pages) : 0, foundPct: out.n ? Math.round((100 * out.found) / out.n) : 0, stopLabels: STOP_LABEL });
 }
 /** How far the search has come (failed researches are counted apart: they are not «looked up»). */
 function status() {

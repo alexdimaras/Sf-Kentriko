@@ -127,10 +127,15 @@ function pageHtml(pg, port) {
   const size = 30000 + ((pg.path.length * 7919) % 120000);
   return `<!doctype html><html><head><meta charset="utf-8"><title>${pg.title}</title><meta property="og:title" content="${pg.title}"><meta property="og:image" content="${ld.image[0]}"><script type="application/ld+json">${JSON.stringify(ld)}</script></head><body><h1 class="product_title">${pg.title}</h1>${pg.sku ? `<span class="sku">${pg.sku}</span>` : ''}${pad(size)}</body></html>`;
 }
-function rank(q, max) {
+// (10/12, D-10d) --split: Bing and DuckDuckGo do not know the same pages (each ~70% of this world, as real engines
+//  differ) — asking one engine instead of two can then lose a shop: the accuracy measured says how much
+const SPLIT = argv.includes('--split');
+const hashOf = (s) => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return h; };
+function rank(q, max, eng) {
   const qt = tokens(q.replace(/\bsite:\S+/g, ''));
   const out = [];
   for (const pg of PAGES) {
+    if (SPLIT && eng && hashOf(pg.host + pg.path + '#' + eng) % 10 >= 7) continue;
     let s = 0; for (const w of qt) if (pg.tok.has(w)) s++;
     if (s >= Math.max(2, Math.ceil(qt.size * 0.5))) out.push([s + (pg.listing ? 0.5 : 0), pg]); // (listings rank high, as on the real engines)
   }
@@ -149,7 +154,7 @@ function startWorld() {
         const port = srv.address().port;
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         if (eng === 'yahoo') return res.end('<html><body><form action="https://consent.yahoo.com/v2/collectConsent" name="consentUUID">Before you continue</form></body></html>');
-        const list = rank(q, 10);
+        const list = rank(q, 10, eng);
         if (eng === 'bing') return res.end(`<html><body><ol id="b_results">${list.map((pg) => `<li class="b_algo"><h2><a href="http://${pg.host}:${port}${pg.path}">${pg.title.slice(0, 70)}</a></h2><p>${pg.title}</p></li>`).join('') || '<li class="b_no">No results</li>'}</ol></body></html>`);
         return res.end(`<html><body><div class="results">${list.slice().sort(() => Math.random() - 0.5).map((pg) => `<div class="result results_links"><a class="result__a" href="http://${pg.host}:${port}${pg.path}">${pg.title.slice(0, 70)}</a><a class="result__snippet">${pg.title}</a></div>`).join('') || '<div class="no-results">No results.</div>'}</div></body></html>`);
       }

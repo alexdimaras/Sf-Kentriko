@@ -804,7 +804,7 @@ const routes = {
     const ps = require('./lib/perfstats');
     if (q && q.reset === '1') { ps.reset(); require('./lib/reqtime').reset(); }
     const m = process.memoryUsage();
-    return { server: ps.view(), mem: { rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576) }, routes: require('./lib/reqtime').view(40), workers: [...workerLoad.entries()].map(([id, l]) => ({ id, at: l.at, cpu: l.cpu, ram: l.ram, procMB: l.procMB, busy: l.busy, slots: l.perf ? l.perf.slots : l.slots, wait: l.wait || null, perHour: l.perHour, runnerList: l.runnerList || [] })) };
+    return { server: ps.view(), mem: { rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576) }, routes: require('./lib/reqtime').view(40), workers: [...workerLoad.entries()].map(([id, l]) => ({ id, at: l.at, cpu: l.cpu, ram: l.ram, procMB: l.procMB, busy: l.busy, slots: l.perf ? l.perf.slots : l.slots, wait: l.wait || null, spare: l.spare || null, perHour: l.perHour, runnerList: l.runnerList || [] })) };
   },
   // the safe self-repairs: which exist, and one run at once by a person (the same limits, checked again after)
   'GET /api/system/repairs': () => require('./lib/repair').list(),
@@ -1349,6 +1349,8 @@ function cleanLoad(l) {
     research: ['local-full', 'cloud-light', 'manual'].includes(l.research) ? l.research : '', cpus: lnum(l.cpus, 256),
     // (7/12) how long its runners waited for their turn (engines / shops / AI) — numbers only (lib/perfstats.js)
     ...(l.wait && typeof l.wait === 'object' ? { wait: Object.fromEntries(Object.entries(l.wait).slice(0, 20).filter(([k, v]) => /^[a-z0-9_:.-]{1,20}$/.test(k) && v && typeof v === 'object').map(([k, v]) => [k, { n: lnum(v.n, 1e9), avgMs: lnum(v.avgMs, 1e8), p95: lnum(v.p95, 1e8), maxMs: lnum(v.maxMs, 1e8), totalS: lnum(v.totalS, 1e9) }])) } : {}),
+    // (10/12) extra engines of a search: given from free turns / not given because another search was waiting
+    ...(l.spare && typeof l.spare === 'object' ? { spare: { given: lnum(l.spare.given, 1e9), skipped: lnum(l.spare.skipped, 1e9) } } : {}),
     // every engine the computer asked (SearXNG, Brave, Google… — 29/11 «να φαίνονται όλες οι μηχανές»), as it is now
     engines: Object.fromEntries(['ddg', 'bing', 'yahoo'].concat(Object.keys(eng).filter((k) => /^[a-z0-9_-]{2,20}$/.test(k) && !['ddg', 'bing', 'yahoo'].includes(k)).slice(0, 10)).map((k) => [k, eng[k] === 'paused' ? 'paused' : 'ok'])), dormant: !!l.dormant,
     ...(l.perf && typeof l.perf === 'object' ? { perf: { profile: ['gentle', 'normal', 'boost'].includes(l.perf.profile) ? l.perf.profile : 'normal', used: ['gentle', 'normal', 'boost'].includes(l.perf.used) ? l.perf.used : 'normal', label: String(l.perf.label || '').slice(0, 20), slots: lnum(l.perf.slots, 64), ...(l.perf.useful != null ? { useful: lnum(l.perf.useful, 64) } : {}), ...(l.perf.waitShare != null ? { waitShare: lnum(l.perf.waitShare, 100) } : {}), max: lnum(l.perf.max, 64), pages: lnum(l.perf.pages, 10), domainGap: lnum(l.perf.domainGap, 60000), down: !!l.perf.down, reason: String(l.perf.reason || '').slice(0, 160) } } : {}),

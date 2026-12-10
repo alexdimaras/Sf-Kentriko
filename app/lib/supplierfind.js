@@ -185,11 +185,11 @@ const ENGINES = [
 // daily quotas. Google's own result pages are never scraped (against its terms, and it blocks them anyway).
 // cfg: { searxng: { url }, brave: { key, perDay }, google: { key, cx, perDay } } — kept encrypted (lib/searchkeys.js).
 const usage = { day: '', n: {} };
-function underQuota(id, perDay) {
+function underQuota(id, perDay, look) {
   const d = new Date().toISOString().slice(0, 10);
   if (usage.day !== d) { usage.day = d; usage.n = {}; }
   if (perDay > 0 && (usage.n[id] || 0) >= perDay) return false;
-  usage.n[id] = (usage.n[id] || 0) + 1;
+  if (!look) usage.n[id] = (usage.n[id] || 0) + 1;
   return true;
 }
 // ---------- the engines INSIDE SearXNG, tuned by themselves (29/11: «να ρυθμίζονται αυτόματα») ----------
@@ -276,9 +276,11 @@ function apiEngines(cfg) {
   if (c.google && c.google.key && c.google.cx) out.push({ id: 'google', name: 'Google Programmable Search', api: true, perDay: Number(c.google.perDay) || 90, url: (q) => `${process.env.SFK_SEARCH_GOOGLE || 'https://www.googleapis.com/customsearch/v1'}?key=${encodeURIComponent(c.google.key)}&cx=${encodeURIComponent(c.google.cx)}&num=10&q=${encodeURIComponent(q)}`, parse: (j) => (j.items || []).map((r) => ({ url: r.link, title: r.title || '', snippet: r.snippet || '' })) });
   return out;
 }
-async function apiSearch(eng, q, state, maxWait) {
-  if (!underQuota(eng.id, eng.perDay)) { const e = new Error('όριο ημέρας του παρόχου'); e.quota = true; throw e; }
-  await paced(eng, state, maxWait);
+async function apiSearch(eng, q, state, maxWait, spare) {
+  if (!underQuota(eng.id, eng.perDay, true)) { const e = new Error('όριο ημέρας του παρόχου'); e.quota = true; throw e; }
+  await paced(eng, state, maxWait, spare);
+  // (10/12) counted once the turn is given: a search that went without this engine does not use up its daily limit
+  underQuota(eng.id, eng.perDay);
   if (eng.own) {
     // the person's own instance may be on the shop's network: asked directly (its address was written by an administrator)
     const r = await fetch(eng.url(q), { headers: { Accept: 'application/json' }, signal: AbortSignal.any([AbortSignal.timeout(20000)].concat(state.signal ? [state.signal] : [])) });
@@ -299,16 +301,18 @@ function gapMs() { const g = Number(process.env.SFK_SEARCH_GAP_MS) || 0; return 
 let permitSeq = 0;
 const permits = new Map();
 // maxWait (29/11): «only if your turn comes within this» — the computer answers 'busy' instead of a place far in the line
-function askPermit(eng, maxWait) {
+function askPermit(eng, maxWait, spare) {
   if (!permits.size && !askPermit.on) { askPermit.on = true; process.on('message', (m) => { if (m && m.t === 'permit' && permits.has(m.id)) { const f = permits.get(m.id); permits.delete(m.id); f(m.busy ? 'busy' : m.ok !== false); } }); }
   const id = ++permitSeq;
-  return new Promise((ok) => { permits.set(id, ok); process.send(Object.assign({ t: 'permit', id, eng }, maxWait != null ? { maxWait } : {})); });
+  return new Promise((ok) => { permits.set(id, ok); process.send(Object.assign({ t: 'permit', id, eng }, maxWait != null ? { maxWait } : {}, spare ? { spare: 1 } : {})); });
 }
 function tellBlocked(eng, why) { if (process.env.SFK_RUNNER && process.send) try { process.send({ t: 'blocked', eng, why: why || '' }); } catch (_) { /* parent gone */ } }
 function count(k) { if (process.env.SFK_RUNNER && process.send) try { process.send({ t: 'count', k }); } catch (_) { /* parent gone */ } }
-async function paced(eng, state, maxWait) {
+// spare (10/12 «να ανέβει δραστικά»): only a turn nobody else is waiting for — an extra engine for a search that has its
+// own already never takes the place of another runner's search (on one computer alone, nothing changes)
+async function paced(eng, state, maxWait, spare) {
   if (process.env.SFK_RUNNER && process.send) {
-    const r = await askPermit(eng.id, maxWait);
+    const r = await askPermit(eng.id, maxWait, spare);
     // its turn is far (a slow engine — DuckDuckGo every 8″ — with many searches waiting): this search goes without it
     if (r === 'busy') throw Object.assign(new Error('η σειρά της ήταν μακριά: αυτή η αναζήτηση έγινε χωρίς αυτήν'), { skipped: true });
     // refused: that engine is resting (it turned someone away a little while ago) — not a new refusal
@@ -393,7 +397,14 @@ async function searchWide0(q, state, o) {
   //  the list WHOSE TURN COMES SOON: Bing when free, else SearXNG / Yahoo / DuckDuckGo — each at its own unchanged pace
   //  and pauses, but all of them serving DIFFERENT searches at the same time. Nobody is asked faster; the engines add up.
   //  None free soon → wait for the first one, as before. A permit asked «only if soon» and refused costs nothing.
-  const cands = ANCHORS.filter(usable);
+  // (10/12 «τα προϊόντα την ώρα είναι πολύ χαμηλά») o.used: the engines that already answered this product's earlier
+  //  searches — one that has not seen it yet is asked first (each product still sees every working engine, now one
+  //  search on each instead of every engine on every search); the order of quality stays among the rest
+  const used = new Set((o && o.used) || []);
+  const best = ANCHORS.filter(usable);
+  const cands = best.slice().sort((a, b) => (used.has(a) ? 1 : 0) - (used.has(b) ? 1 : 0));
+  // o.spare: the extra engines of this search only from turns nobody else waits for (the supervisor says)
+  const spare = !!(o && o.spare);
   let anchor = '', granted = '';
   if (cands.length > 1 && process.env.SFK_ANCHOR_SPREAD !== '0') {
     for (const id of cands) {
@@ -402,15 +413,18 @@ async function searchWide0(q, state, o) {
       try { await paced(eng, state, ANCHOR_SOON_MS[id] || ANCHOR_SOON_MS.other); anchor = id; granted = id; break; } catch (e) { if (e && e.skipped) continue; if (e instanceof Blocked) continue; throw e; }
     }
   }
-  if (!anchor) anchor = cands[0] || ANCHORS.find((id) => all.some((e) => e.id === id) && !state.blocked.has(id) && !((downUntil[id] || 0) > Date.now())) || '';
+  // (none free soon: wait for the best one, as before — never a long line for the sake of variety)
+  if (!anchor) anchor = best[0] || ANCHORS.find((id) => all.some((e) => e.id === id) && !state.blocked.has(id) && !((downUntil[id] || 0) > Date.now())) || '';
   await Promise.all(all.map(async (eng) => {
     if (state.blocked.has(eng.id) || (downUntil[eng.id] || 0) > Date.now()) { engines.push({ id: eng.id, state: 'paused' }); return; }
     const maxWait = eng.id === anchor ? null : eng.compare ? COMPARE_WAIT_MS : OPTIONAL_WAIT_MS;
     try {
       let res;
-      if (eng.api) res = await apiSearch(eng, q, state, maxWait);
+      // (the anchor is waited for as before; Skroutz / BestPrice are asked only on the first, wide search)
+      const extra = spare && maxWait != null && !eng.compare;
+      if (eng.api) res = await apiSearch(eng, q, state, maxWait, extra);
       else {
-        if (eng.id !== granted) await paced(eng, state, maxWait);
+        if (eng.id !== granted) await paced(eng, state, maxWait, extra);
         const r = await http.get(eng.url(q), { retries: 0, timeout: 20000, signal: state.signal });
         if (r.status === 202) throw new Blocked(eng.name);
         // a page that asks for consent to cookies (Yahoo in Europe sends every visitor to consent.yahoo.com /

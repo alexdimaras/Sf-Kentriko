@@ -375,6 +375,10 @@ function page(o) {
     const sp = N.speedOf(eff, [{ name: 'PC-1', busy: 6, slots: 6, perf: { label: 'Κανονική', max: 12, slots: 6, waitShare: 70 } }]);
     ok(sp && sp.limit === 'engines' && sp.max === 12 && sp.allowed === 6 && sp.lines.some((l) => /Εργάτες: έως 12/.test(l) && /ένας ανά πυρήνα/.test(l)) && sp.lines.some((l) => /περισσότεροι εργάτες δεν θα την έκαναν πιο γρήγορη/.test(l)) && sp.engines.find((e) => e.id === 'bing').state === 'ok' && sp.engines.find((e) => e.id === 'ddg').state === 'blocked' && sp.engines.find((e) => e.id === 'yahoo').state === 'failing' && sp.waitPct === 70, 'το «12» = ένας εργάτης ανά πυρήνα · το ταβάνι είναι ο ρυθμός των μηχανών αναζήτησης (οι εργάτες περιμένουν 70%) — με αριθμούς', JSON.stringify(sp));
     ok(N.speedOf(null, []) === null, 'χωρίς μετρήσεις: τίποτα (όχι ψεύτικα νούμερα)');
+    // (10/12, D-10d) the requests of the engines per product, and the extra engines given / left out
+    const sp2 = N.speedOf(Object.assign({}, eff, { requestsPerProduct: 8.4 }), [{ name: 'PC-1', busy: 6, slots: 6, spare: { given: 40, skipped: 900 }, perf: { label: 'Κανονική', max: 12, slots: 6, waitShare: 70 } }]);
+    ok(sp2.perProduct.requests === 8.4 && sp2.lines.some((l) => /ρωτιέται μία μηχανή/.test(l) && /δόθηκαν 40, παραλείφθηκαν 900/.test(l)) && !sp.lines.some((l) => /ρωτιέται μία μηχανή/.test(l)) && /αιτήματα σε μηχανές/.test(NB),
+      '«Γιατί δεν πάει πιο γρήγορα;»: αιτήματα σε μηχανές ανά προϊόν + πόσες έξτρα μηχανές δόθηκαν / παραλείφθηκαν (μόνο όταν το λέει ο υπολογιστής)', JSON.stringify(sp2.lines));
     ok(/function aheadChart/.test(NB) && /function speedBox/.test(NB) && /Γιατί δεν πάει πιο γρήγορα;/.test(NB) && /Τι μπαίνει στη δουλειά τις επόμενες 14 μέρες/.test(NB) && /nb-next/.test(NB) && /Όλος ο κατάλογος/.test(NB), 'η κάρτα internet: μέρη, επόμενο κύμα, 14 μέρες, όλος ο κατάλογος, «Γιατί δεν πάει πιο γρήγορα;»');
     ok(Number((SW.match(/sfk-shell-v(\d+)/) || [])[1]) >= 14, 'νέα έκδοση οθόνης (το κινητό παίρνει τα νέα αρχεία)');
     ok(/js\/nowboard\.js/.test(IX) && /'\/js\/nowboard\.js'/.test(SW) && /App\.nowBoard\(nbBox\)/.test(VW2) && /App\.nowBoard\(x, \{ compact: true \}\)/.test(PJ) && /\/api\/now/.test(NB), 'ο πίνακας «Τώρα, ζωντανά» στο Κέντρο εργασιών και στο pop-up της γραμμής (ένα αρχείο)');
@@ -912,6 +916,58 @@ function page(o) {
     ok(/liveShop\.has\(String\(c\.id\)\)\) \{ job\.log\(`\$\{c\.name\}: διαβάζεται ήδη/.test(SV2), 'η ημερήσια έρευνα δεν βάζει δεύτερη εργασία σε κατάστημα που διαβάζεται ήδη');
     const JT2 = fs.readFileSync(APP + '/lib/jobtypes.js', 'utf8'), CS = fs.readFileSync(APP + '/lib/compcat.js', 'utf8');
     ok(/mergeStaged\(keptCat, cat\)/.test(JT2) && /mergeStaged\(onDisk, \{ kind: 'sitemap'/.test(CS), 'το αποτέλεσμα και η αποθήκευση κάθε 20″ ενώνονται με ό,τι υπάρχει — ποτέ πάνω από αυτό');
+  }
+
+  section('(10/12 «τα προϊόντα την ώρα είναι πολύ χαμηλά», D-10d) μία μηχανή ανά αναζήτηση μετά την πρώτη · έξτρα μόνο από ελεύθερη σειρά');
+  {
+    const PS = require(APP + '/lib/perfstats');
+    ok(PS.spareFree({}) && PS.spareFree({ bing: [], 'site:a.gr': [{}] }) && !PS.spareFree({ bing: [{}] }) && !PS.spareFree({ ddg: [], yahoo: [{}] }),
+      'ο επόπτης: έξτρα μηχανή μόνο όταν δεν περιμένει κανείς σε καμία μηχανή (οι σελίδες καταστημάτων δεν μετρούν)');
+    const WK = fs.readFileSync(APP + '/worker.js', 'utf8');
+    ok(/m\.spare && lane !== QUICK_LANE && !spareFree\(pend\)\) \{ spareSkip\+\+; p\.send\(\{ t: 'permit', id: m\.id, ok: false, busy: true \}\)/.test(WK),
+      '…και την αρνείται ως «busy» (η αναζήτηση πάει χωρίς αυτήν, όχι σφάλμα)· το προϊόν που περιμένει άνθρωπος (γρήγορη λωρίδα) ποτέ');
+    // the runner's side, as on the PC: a supervisor that gives every turn but no extra engine (a busy computer)
+    const hitsBy = {};
+    const eg = http.createServer((q, res) => { const e = q.url.split('?')[0].slice(1); hitsBy[e] = (hitsBy[e] || 0) + 1; res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<ol id="b_results"><li class="b_algo"><h2><a href="https://z.gr/p/1">Z</a></h2></li></ol><a class="result__a" href="https://z.gr/p/1">Z</a><a href="https://r.search.yahoo.com/_ylt=x/RU=https%3a%2f%2fz.gr%2fp%2f1/RK=2/RS=x">Z</a>'); });
+    await new Promise((x) => eg.listen(0, '127.0.0.1', x));
+    const base = 'http://127.0.0.1:' + eg.address().port;
+    const keep = { d: process.env.SFK_SEARCH_DDG, b: process.env.SFK_SEARCH_BING, y: process.env.SFK_SEARCH_YAHOO, r: process.env.SFK_RUNNER };
+    const keepSend = process.send;
+    Object.assign(process.env, { SFK_SEARCH_DDG: base + '/ddg', SFK_SEARCH_BING: base + '/bing', SFK_SEARCH_YAHOO: base + '/yahoo', SFK_RUNNER: '1' });
+    const asks = [];
+    process.send = (m) => { if (m && m.t === 'permit') { asks.push(m); setImmediate(() => process.emit('message', { t: 'permit', id: m.id, ok: !m.spare, busy: !!m.spare })); } return true; };
+    const SF = require(APP + '/lib/supplierfind');
+    SF.resetEngineErrors();
+    const st = { blocked: new Set(), used: new Set(), noCache: true };
+    let r1, r2, err = null;
+    try {
+      r1 = await SF.searchWide('spare test one', st, { compare: false });
+      var asks1 = asks.splice(0);
+      for (const k of Object.keys(hitsBy)) delete hitsBy[k];
+      r2 = await SF.searchWide('spare test two', st, { spare: true, used: ['bing', 'yahoo'] });
+    } catch (e) { err = e; }
+    process.send = keepSend; if (!keepSend) delete process.send;
+    for (const [k, v] of Object.entries({ SFK_SEARCH_DDG: keep.d, SFK_SEARCH_BING: keep.b, SFK_SEARCH_YAHOO: keep.y, SFK_RUNNER: keep.r })) { if (v == null) delete process.env[k]; else process.env[k] = v; }
+    eg.close();
+    const st1 = r1 ? Object.fromEntries((r1.engines || []).map((e) => [e.id, e.state])) : {}, st2 = r2 ? Object.fromEntries((r2.engines || []).map((e) => [e.id, e.state])) : {};
+    ok(!err && asks1.every((m) => !m.spare) && Object.values(st1).filter((x) => x !== 'skipped').length >= 2, 'η πρώτη αναζήτηση του προϊόντος: όλες οι μηχανές, καμία ως «έξτρα»', JSON.stringify([err && err.message, asks1, st1]));
+    ok(!err && asks[0] && asks[0].eng === 'ddg' && !asks[0].spare && st2.ddg === 'ok', 'οι επόμενες: πρώτα η μηχανή που δεν έχει δει ακόμα το προϊόν (εδώ DuckDuckGo), κανονικά στη σειρά της', JSON.stringify([err && err.message, asks, st2]));
+    ok(!err && asks.filter((m) => m.eng !== 'ddg').every((m) => m.spare) && st2.bing === 'skipped' && st2.yahoo === 'skipped' && !hitsBy.bing && !hitsBy.yahoo && hitsBy.ddg === 1,
+      'οι άλλες μόνο ως «έξτρα»: σε γεμάτο υπολογιστή δεν ρωτιούνται καθόλου (1 αίτημα αντί για 3) — χωρίς σφάλμα', JSON.stringify([asks, st2, hitsBy]));
+    // the research of a product: what it asks for, search by search
+    const CF = require(APP + '/lib/codefind');
+    const seen = [];
+    const io = { own: new Set(), compHosts: new Set(), supplierHosts: new Set(), act: () => {}, search: async (q, o) => { seen.push(o || {}); const r = []; r.engines = [{ id: 'bing', state: 'ok', n: 0 }, { id: 'ddg', state: 'skipped' }, { id: 'skroutz', state: 'ok', n: 0 }]; return r; }, page: async () => { throw new Error('none'); } };
+    const it = { k: 'sf:9901', name: 'ΣΑΚΙΔΙΟ ZETAMARK ORION 30L ΜΑΥΡΟ', brand: 'ZETAMARK', sku: 'ZM-ORION-30', ean: '', price: 50, needs: ['images', 'price'] };
+    await CF.lookUp(it, io);
+    ok(seen.length >= 2 && seen[0].compare === true && seen[0].spare === false && seen.slice(1).every((o) => o.spare === true && o.compare === false && o.used.join() === 'bing'),
+      'έρευνα προϊόντος: η 1η αναζήτηση πλατιά (+ Skroutz/BestPrice), οι επόμενες με «έξτρα μόνο αν είναι ελεύθερη» και ποιες μηχανές το έχουν δει (όχι Skroutz)', JSON.stringify(seen));
+    seen.length = 0;
+    await CF.lookUp(Object.assign({}, it, { k: 'sf:9902', mode: 'full' }), io);
+    ok(seen.length >= 2 && seen.every((o) => o.spare === false), 'προϊόν που ζήτησε άνθρωπος («Ψάξε τώρα», full): κάθε αναζήτηση σε όλες τις μηχανές, όπως πριν', JSON.stringify(seen.map((o) => o.spare)));
+    W(CF.KEY, { products: { 'sf:1': { runAt: new Date().toISOString(), queries: 4, sum: { engines: { bing: { ok: 4, failed: 1, blocked: 0 }, ddg: { ok: 1, blocked: 3 }, cache: { ok: 2 }, shop: { ok: 1 } } } } }, shops: {} }); require(APP + '/lib/store').forget(CF.KEY);
+    const ef = CF.efficiency(24);
+    ok(ef.n === 1 && ef.searchesPerProduct === 4 && ef.requestsPerProduct === 6, 'μέτρηση στο PC: αιτήματα σε μηχανές ανά προϊόν = ό,τι απάντησαν ή απέτυχαν (όχι η μνήμη, τα καταστήματα, οι παύσεις)', JSON.stringify(ef));
   }
 
   console.log(`\n${passes} ok, ${fails} failed`);

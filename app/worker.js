@@ -463,6 +463,7 @@ async function supervise() {
   const gapBy = {};
   let okSince = Date.now();
   const lastBy = {}, pausedUntil = {}, engSeen = new Set(), downDay = {};
+  let spareGiven = 0, spareSkip = 0; // (10/12) extra engines given / not given (someone else was waiting)
   let stopping = false, paused = false, dormant = false;
   // one question to this computer's Ollama at a time, whichever runner asks (it is one program, one memory)
   const aiQueue = [];
@@ -489,6 +490,7 @@ async function supervise() {
   const pend = {}, fired = {};
   // (7/12) how long each runner waited for its turn — per engine, for the shops, for the AI (docs/BENCHMARK-RESEARCH.md §5)
   const waits = require('./lib/perfstats').waitMeter();
+  const spareFree = require('./lib/perfstats').spareFree;
   const fire = (key, item) => { item.t = setTimeout(() => { fired[key] = Date.now(); waits.add(key, Date.now() - (item.req || Date.now())); pend[key] = (pend[key] || []).filter((x) => x !== item); try { if (item.p.connected) item.p.send({ t: 'permit', id: item.id, ok: true }); } catch (_) { /* gone */ } }, Math.max(0, item.at - Date.now())); };
   const grant = (p, id, key, gap, first) => {
     const list = pend[key] || (pend[key] = []);
@@ -561,6 +563,11 @@ async function supervise() {
         const gap = gapBy[m.eng] || (gapBy[m.eng] = Math.max(START_GAP, floorOf(m.eng)));
         // «only if my turn comes soon» (29/11): a search does not wait 90″ in the line of a slow engine — it goes without it
         if (m.maxWait != null && lane !== QUICK_LANE && Math.max(Date.now(), (lastBy[m.eng] || 0) + gap) - Date.now() > Number(m.maxWait)) { p.send({ t: 'permit', id: m.id, ok: false, busy: true }); return; }
+        // (10/12 «τα προϊόντα την ώρα είναι πολύ χαμηλά») an EXTRA engine for a search that has its own already: only a
+        //  turn nobody else waits for — while any runner waits in the line of any engine, that turn serves its search
+        //  (each request of an engine = one more product, not the same product a second time). The pace stays the same.
+        if (m.spare && lane !== QUICK_LANE && !spareFree(pend)) { spareSkip++; p.send({ t: 'permit', id: m.id, ok: false, busy: true }); return; }
+        if (m.spare) spareGiven++;
         grant(p, m.id, m.eng, gap + Math.random() * gap * 0.3, lane === QUICK_LANE);
       }
     });
@@ -655,6 +662,7 @@ async function supervise() {
       ai: { busy: aiBusy, waiting: aiQueue.length, away: aiAway, model: aiLoaded, swaps: aiSwaps, given: aiGiven },
       presence: presence.view(),
       perHour: { products: per('product'), pages: per('page'), searches: per('search'), jobs: per('job'), byEngine, spanMin: Math.round(span / 60000) },
+      spare: { given: spareGiven, skipped: spareSkip },
       // (the three of always, and every other engine this computer asked: SearXNG, Brave, Google — 28/11)
       engines: Object.fromEntries(['ddg', 'bing', 'yahoo', 'skroutz', 'bestprice'].concat([...engSeen].filter((e) => !['ddg', 'bing', 'yahoo'].includes(e))).map((e) => [e, (pausedUntil[e] || 0) > Date.now() ? 'paused' : 'ok'])),
       gaps: Object.assign({}, gapBy),

@@ -71,6 +71,9 @@ function speedOf(eff, loads) {
   } else if (limit === 'pages') lines.push(`Τον περισσότερο χρόνο τον παίρνει το άνοιγμα σελίδων καταστημάτων (~${nf(Math.round(E.pagesPerProduct || 0))} ανά προϊόν): κάθε κατάστημα διαβάζεται ευγενικά, λίγες σελίδες τη φορά.`);
   else if (limit === 'ai') lines.push('Τον περισσότερο χρόνο τον παίρνει το AI: ένα μοντέλο στον υπολογιστή απαντά μία ερώτηση τη φορά (μόνο σε ελεύθερο PC ή τη νύχτα).');
   else if (limit === 'shops') lines.push('Τον περισσότερο χρόνο τον παίρνει η αναζήτηση μέσα στα ίδια τα καταστήματα της μάρκας.');
+  // (10/12, D-10d) one engine per search after the first of a product; a second only from a turn nobody waits for
+  const spGiven = L.reduce((a, l) => a + ((l.spare && l.spare.given) || 0), 0), spSkip = L.reduce((a, l) => a + ((l.spare && l.spare.skipped) || 0), 0);
+  if (spGiven + spSkip > 0) lines.push(`Μετά την 1η αναζήτηση κάθε προϊόντος ρωτιέται μία μηχανή· δεύτερη μόνο όταν δεν περιμένει άλλη αναζήτηση (δόθηκαν ${nf(spGiven)}, παραλείφθηκαν ${nf(spSkip)}) — έτσι κάθε αίτημα πάει σε ένα ακόμα προϊόν.`);
   // why this many runners (the «12»): one per core with the memory it has; how many the profile of now allows
   // (the profile of the computer — «Κανονική» = half of them while someone works on it, so that the PC does not drag)
   const prof = L.length === 1 ? L[0].perf || null : null;
@@ -78,7 +81,7 @@ function speedOf(eff, loads) {
   if (max) lines.push(`Εργάτες: έως ${nf(max)}${L.length > 1 ? ` σε ${L.length} υπολογιστές` : ''} — ένας ανά πυρήνα του επεξεργαστή, όσο φτάνει η μνήμη${allowed && allowed < max ? `· τώρα επιτρέπονται ${nf(allowed)}${prof && prof.label ? ` («${prof.label}»: ${prof.reason ? cut(prof.reason, 90) : PROF[prof.label] || ''})` : ''}` : ''}${busy ? `· δουλεύουν ${nf(busy)}` : ''}.${allowed && allowed < max && prof && prof.label === 'Κανονική' ? ' Όλοι μαζί δουλεύουν τη νύχτα ή όταν το PC είναι αδρανές («Πότε στο φουλ» στην κάρτα του υπολογιστή).' : ''}`);
   return {
     limit, waitPct, max, allowed, busy, searchesPerHour,
-    perProduct: S && S.total > 0 ? { sec: Math.round(S.total), searches: Math.round((E.searchesPerProduct || 0) * 10) / 10, pages: Math.round(E.pagesPerProduct || 0), n: S.n || 0 } : null,
+    perProduct: S && S.total > 0 ? { sec: Math.round(S.total), searches: Math.round((E.searchesPerProduct || 0) * 10) / 10, requests: Math.round((E.requestsPerProduct || 0) * 10) / 10, pages: Math.round(E.pagesPerProduct || 0), n: S.n || 0 } : null,
     parts, engines: eng.slice(0, 6), lines,
   };
 }

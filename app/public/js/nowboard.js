@@ -81,7 +81,7 @@
     if (!sp) return null;
     const box = h('details', { class: 'nb-speed' });
     box.appendChild(h('summary', null, h('span', null, 'Γιατί δεν πάει πιο γρήγορα;'), sp.perProduct ? h('b', null, `~${num(sp.perProduct.sec)}″ ανά προϊόν`) : null));
-    if (sp.perProduct) box.appendChild(h('div', { class: 'nb-meta' }, `Κάθε προϊόν, μέσος όρος 24 ωρών: ~${fmt.num(sp.perProduct.searches)} αναζητήσεις · ~${num(sp.perProduct.pages)} σελίδες καταστημάτων · ~${num(sp.perProduct.sec)}″ (${num(sp.perProduct.n)} προϊόντα μετρημένα).`));
+    if (sp.perProduct) box.appendChild(h('div', { class: 'nb-meta' }, `Κάθε προϊόν, μέσος όρος 24 ωρών: ~${fmt.num(sp.perProduct.searches)} αναζητήσεις${sp.perProduct.requests ? ` (~${fmt.num(sp.perProduct.requests)} αιτήματα σε μηχανές)` : ''} · ~${num(sp.perProduct.pages)} σελίδες καταστημάτων · ~${num(sp.perProduct.sec)}″ (${num(sp.perProduct.n)} προϊόντα μετρημένα).`));
     if (sp.parts.length) box.appendChild(h('div', { class: 'nb-areas' }, ...sp.parts.map((x) => h('div', null,
       h('div', { class: 'nb-area-t' }, h('span', null, x.label[0].toUpperCase() + x.label.slice(1)), h('b', null, `${x.pct}% · ~${num(x.sec)}″`)), meter(x.pct)))));
     for (const t of sp.lines) box.appendChild(h('p', { class: 'nb-speed-p' }, t));
