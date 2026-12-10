@@ -66,10 +66,14 @@ function remove(id) {
   index = null;
 }
 
+// (10/12 audit: «MILTEC» on the product, «MIL-TEC» on the supplier → no supplier at all) a brand is matched by the
+// brand registry's key (lib/brands.js coreKey: the same brand however written — MIL-TEC = Mil Tec = MILTEC), never by
+// the spelling; a distributor / maker keeps its own key there, so two different companies never join.
+function brandKey(b) { try { return require('./brands').coreKey(b) || U.foldKey(b); } catch (_) { return U.foldKey(b); } }
 function brandClashes(all) {
   const m = new Map();
   for (const s of all) for (const b of s.brands || []) {
-    const k = U.foldKey(b);
+    const k = brandKey(b);
     if (!m.has(k)) m.set(k, { brand: b, ids: [] });
     m.get(k).ids.push(s.id);
   }
@@ -82,7 +86,7 @@ function buildIndex() {
   const kw = [];
   for (const s of list()) {
     if (s.active === false) continue;
-    for (const b of s.brands || []) if (!byBrand.has(U.foldKey(b))) byBrand.set(U.foldKey(b), s);
+    for (const b of s.brands || []) if (!byBrand.has(brandKey(b))) byBrand.set(brandKey(b), s);
     for (const k of s.keywords || []) kw.push([U.foldKey(k), s]);
   }
   index = { byBrand, kw };
@@ -90,7 +94,7 @@ function buildIndex() {
 }
 function forProduct(p) {
   const ix = index || buildIndex();
-  if (p.brand && ix.byBrand.has(U.foldKey(p.brand))) return ix.byBrand.get(U.foldKey(p.brand));
+  if (p.brand && ix.byBrand.has(brandKey(p.brand))) return ix.byBrand.get(brandKey(p.brand));
   if (ix.kw.length) {
     const t = ' ' + U.foldKey(p.name + ' ' + (p.sku || '')) + ' ';
     for (const [k, s] of ix.kw) if (t.includes(' ' + k + ' ') || (k.length >= 4 && t.includes(k))) return s;
