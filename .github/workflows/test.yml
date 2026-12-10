@@ -36,3 +36,26 @@ jobs:
         run: node test/coord.js && node test/workers.js && node test/db.js
       - name: connection scenarios in a real browser (the cloud suspended, old PC link, start, no internet, restart)
         run: npm i --no-save playwright@1.63.0 && npx playwright install --with-deps chromium && SFK_REQUIRE_BROWSER=1 node test/conn.js
+
+  # (10/12/2026, risk plan R1) The launcher and the update are Windows batch files: they only run on Windows,
+  # so on Linux test/launcher.js is skipped. Here they really run, in a temp folder with a fake node/cloudflared.
+  windows-launcher:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - name: launcher, lock, tunnel and update on Windows (B23, B24)
+        run: node test/launcher.js
+      - name: one server per computer on Windows
+        run: node test/single.js
+      - name: sign-in and lock-out on Windows
+        run: node test/auth.js

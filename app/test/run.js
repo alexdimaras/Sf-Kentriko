@@ -141,6 +141,7 @@ function supplierSite() {
   for (const id of oneByOne) fixes.decide([id], 'approved', 'test');
   ok(require(APP + '/lib/knowledge').learned().counts.examples >= 1, 'approved titles are kept as examples of the shop\'s naming (Ρυθμίσεις → Λέξεις καταστήματος)', JSON.stringify(require(APP + '/lib/knowledge').learned().counts));
   const ex = fixes.exportFile('sf', 'test');
+  { const bad = require('./csvgolden').invariants(ex.csv); ok(bad.length === 0, 'the real update file keeps every rule of a WooCommerce import (test/csvgolden.js)', bad.slice(0, 5).join(' · ')); }
   ok(/^\uFEFFID,Name,/.test(ex.csv) && ex.csv.includes('Cordura 500D') && ex.csv.includes('GTIN, UPC, EAN, or ISBN'), 'one WooCommerce update file with only the changed columns');
   ok(fixes.compute().items.filter((c) => c.status === 'exported').length === sure.count + oneByOne.length - fixes.compute().items.filter((c) => c.site === 'st' && c.status === 'approved').length, 'exported fixes are marked');
   {

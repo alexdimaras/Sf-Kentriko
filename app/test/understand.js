@@ -240,6 +240,7 @@ const F = (u, f) => u.fields.find((x) => x.field === f) || {};
     ok(again.count === 0 && again.rows.every((r) => /ήδη/.test(r.skip)), '18δ. δεύτερη φορά: «εγκρίθηκε ήδη», καμία διπλή γραμμή', JSON.stringify(again.rows.map((r) => r.skip)));
     // the file for the site: the new category under its parent, the parent not listed beside it
     const xf = fixes.exportFile('sf', 'owner');
+    { const bad = require('./csvgolden').invariants(xf.csv); ok(bad.length === 0, 'the new-subcategory CSV keeps every rule of a WooCommerce import', bad.slice(0, 5).join(' · ')); }
     const line = xf.csv.split(/\r?\n/).find((l) => /^9,|^"9"/.test(l)) || '';
     ok(/ΕΝΔΥΣΗ > ΖΑΚΕΤΕΣ ΧΕΙΜΩΝΙΑΤΙΚΕΣ/.test(xf.csv) && !/ΕΝΔΥΣΗ, ΕΝΔΥΣΗ > |ΕΝΔΥΣΗ > ΖΑΚΕΤΕΣ ΧΕΙΜΩΝΙΑΤΙΚΕΣ, ΕΝΔΥΣΗ"/.test(xf.csv) && (xf.gate.notes || []).some((n) => /νέα κατηγορία/.test(n.why)), '19. αρχείο CSV: «ΕΝΔΥΣΗ > ΖΑΚΕΤΕΣ…» (τη φτιάχνει η εισαγωγή), σημείωση στον τελικό έλεγχο', line + ' | ' + JSON.stringify(xf.gate.notes));
     // codes, EAN, prices and titles: never for many at once

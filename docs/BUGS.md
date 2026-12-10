@@ -1,5 +1,11 @@
 # Γνωστά σφάλματα και κίνδυνοι (BUGS) — ενημερώθηκε 6/12/2026
 
+## Risk-based έλεγχος 10/12/2026
+
+| # | Σοβ. | Τι | Απόδειξη | Κατάσταση |
+|---|---|---|---|---|
+| B117 | P2 | Μέσω Cloudflare Tunnel όλα τα αιτήματα έρχονται από 127.0.0.1 (το `cloudflared` τρέχει στο PC, `SFK_TRUST_PROXY` κλειστό): 5 λάθος κωδικοί από οποιονδήποτε, με οποιοδήποτε όνομα χρήστη, κλειδώνουν και τον ιδιοκτήτη (κοινό κλείδωμα `ip:`), με αναμονή που διπλασιάζεται. Με `SFK_TRUST_PROXY=1` το `X-Forwarded-For` πλαστογραφείται (μένει μόνο το κλείδωμα ανά χρήστη). | `app/test/auth.js` (`note R3 ΕΠΙΒΕΒΑΙΩΘΗΚΕ`) | **ανοιχτό** — διόρθωση με απόφαση ιδιοκτήτη (π.χ. `CF-Connecting-IP` μόνο από τοπικό `cloudflared`) |
+
 ## Νέα διάγνωση (3/12/2026, master engineering)
 - TESTED fix: στο `app/lib/cloudsave.js` ο υπολογισμός hash διαβάζει πλέον αρχεία μέσω stream και το `app/lib/pgsave.js` χρησιμοποιεί async `stat/readFile` στο save path. Regression test `app/test/cloudsave.js`; πλήρη suite rerun σε εξέλιξη. Δεν υπάρχει ακόμη live latency measurement.
 - TESTED fix pending full-suite confirmation: `app/lib/fixes.js` δεν αναφέρει ψεύτικη αντίφαση όταν το hash/πηγή της κατηγορίας αλλάξει αλλά η category ID είναι ίδια. Το `app/test/rules.js` καλύπτει ίδια και διαφορετική category ID. Δεν καλύφθηκε ακόμη όλη η requested matrix (restart, duplicate decisions, DB write failure).

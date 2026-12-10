@@ -181,6 +181,7 @@ function shop() {
         let csvOut = null;
         const ex = fixes.exportFile('sf', 'test', { save: (name, csv) => { csvOut = csv; return { name, saved: true }; } });
         const leaf = String(cat.to.path).split(' › ').slice(-1)[0];
+        { const bad = require('./csvgolden').invariants(csvOut); ok(bad.length === 0, 'the category CSV keeps every rule of a WooCommerce import', bad.slice(0, 5).join(' · ')); }
         ok(ex.saved && ex.saved.saved && /Categories/.test(csvOut) && csvOut.includes(leaf) && csvOut.includes(String(cat.pid)), 'the CSV carries the product ID and its category (WooCommerce «Categories»)', csvOut && csvOut.slice(0, 160));
         const d6 = onDisk();
         ok(d6.status === 'exported' && !!d6.exportedAt && Number(d6.raw.id) === Number(cat.to.id) && now().status === 'exported', 'after the file: «in a file» on disk, the decided category kept', JSON.stringify(d6 && { s: d6.status, raw: d6.raw }));
@@ -562,6 +563,7 @@ function shop() {
           ok(by.brand && by.brand.to === 'Pentagon Tactical' && by.gtin.to === '5205550001117' && by.cats.to.id === catId && by.cats.to.path && by.price.to.regular === 59.9 && by.price.to.sale === 0 && mine.every((c) => c.status === 'approved' && /εσένα|alex/.test(c.source.label)),
             'brand, EAN, category (from the site\'s list), price written by the person: approved, with «από εσένα» as the source', JSON.stringify(mine.map((c) => [c.field, c.to, c.status])));
           const csv = fixes.exportFile('sf', 'alex');
+          { const bad = require('./csvgolden').invariants(csv.csv); ok(bad.length === 0, 'the hand-written changes CSV keeps every rule of a WooCommerce import', bad.slice(0, 5).join(' · ')); }
           ok(csv && csv.count >= 1, 'and they go into the WooCommerce file like any approved change');
           // the history that cannot be changed silently (APPROVAL_WORKFLOW ΣΤ1–ΣΤ3)
           const DL = require(APP + '/lib/decisionlog');
