@@ -466,6 +466,8 @@ function fakeOllama(state) {
     const now = Date.now();
     ok(AM.nextIndex([{ model: 'a', at: now - 1000 }, { model: 'b', at: now - 500 }], 'b', now) === 1, 'the AI queue: the model already loaded goes first (no unload/load on a 6 GB card)');
     ok(AM.nextIndex([{ model: 'a', at: now - 20000 }, { model: 'b', at: now - 500 }], 'b', now) === 0, '…but nobody waits more than 15″ for that');
+    ok(AM.nextIndex([{ model: 'b', at: now - 20000 }, { model: 'a', at: now - 100, first: true }], 'b', now) === 1, '(10/12) a question a person waits for goes before the research\'s own — even one waiting longer, even another model');
+    ok(AM.nextIndex([{ model: 'a', at: now - 900, first: true }, { model: 'b', at: now - 100 }, { model: 'b', at: now - 50, first: true }], 'b', now) === 2 && AM.nextIndex([{ model: 'a', at: now - 900, first: true }, { model: 'b', at: now - 100 }], 'b', now) === 0, '…among those, the loaded model first; without one loaded, the first asked');
     ok(AM.roleOf('queries') === 'fast' && AM.roleOf('judge') === 'strong' && AM.roleOf('photo') === 'vision' && AM.roleOf('whatever') === 'strong', 'each kind of question has its role (unknown → strong)');
     const U2 = AM.usage({ items: [{ task: 'queries', model: 'qwen2.5:3b', ms: 1000 }, { task: 'queries', model: 'qwen2.5:3b', ms: 3000, ok: false }, { task: 'judge', model: 'qwen2.5:7b', ms: 5000 }] });
     ok(U2.find((x) => x.role === 'fast').calls === 2 && U2.find((x) => x.role === 'fast').avgMs === 2000 && U2.find((x) => x.role === 'fast').failed === 1, 'the use per role and model: questions, average time, failures', JSON.stringify(U2));
@@ -518,7 +520,7 @@ function fakeOllama(state) {
         if (req.url === '/api/tags') return send({ models: [{ name: 'qwen2.5:7b', size: 4.7e9, details: { family: 'qwen2' } }, { name: 'qwen2.5:3b', size: 1.9e9, details: { family: 'qwen2' } }, { name: 'gemma3:4b', size: 3.3e9, details: { family: 'gemma3' } }] });
         if (req.url === '/api/show') { const m = JSON.parse(b).model; return send({ capabilities: /gemma3/.test(m) ? ['completion', 'vision'] : ['completion'] }); }
         if (req.url === '/api/version') return send({ version: '0.12.6' });
-        const j = JSON.parse(b || '{}'); st.asked.push([j.model, (j.images || []).length]);
+        const j = JSON.parse(b || '{}'); st.asked.push([j.model, (j.images || []).length, j.prompt === undefined]);
         send({ model: j.model, response: JSON.stringify({ same_model: 'yes', same_colour: 'no', same_shape: 'yes', matches_text: 'yes', same_product_or_kind: 'same_product', other_version: 'no', category: 'other_colour', why: 'άλλο χρώμα (λαδί)' }), done: true });
       });
     });
@@ -533,6 +535,24 @@ function fakeOllama(state) {
     try { await localai.modelFor('photo'); } catch (e) { err = e.code + ' ' + e.message; }
     ok(/model_missing/.test(err) && /llava:7b/.test(err), 'a person\'s choice for a role that is not installed: an error that says it (never swapped silently)', err);
     settings.save({ localAI: { models: { vision: '' } } }); localai.resetRoles();
+    // (10/12) the chat («Μίλα στο AI») asks the FAST model — before: modelFor('fast'), no kind of question → the strong 7B
+    st.asked.length = 0;
+    await require(APP + '/lib/assistant').say('πες μου κάτι όμορφο για τον ουρανό', 'Δοκιμή');
+    ok(st.asked.length > 0 && st.asked.every((x) => x[0] === 'qwen2.5:3b'), 'the chat («Μίλα στο AI») asks the fast model (3B) — before: the strong 7B, seconds more for each answer', JSON.stringify(st.asked));
+    // (10/12) the chat opened → its model loaded before the question (no prompt: nothing written), once in 2 minutes
+    st.asked.length = 0; localai.resetWarm();
+    const w1 = await localai.warm('chat'), w2 = await localai.warm('chat');
+    ok(w1.warmed && w1.model === 'qwen2.5:3b' && w2.skipped === 'recent' && st.asked.length === 1 && st.asked[0][0] === 'qwen2.5:3b' && st.asked[0][2] === true, 'the chat opened: its model is loaded at once, before the first question — once, not at every look', JSON.stringify([w1, w2, st.asked]));
+    const P = require(APP + '/lib/pause');
+    P.set(true, 'Δοκιμή'); localai.resetWarm(); st.asked.length = 0;
+    const w3 = await localai.warm('chat');
+    const w4 = await P.as(true, () => localai.warm('chat'));
+    P.set(false, 'Δοκιμή'); localai.resetWarm();
+    ok(w3.skipped === 'paused' && w4.warmed && st.asked.length === 1, 'paused: nothing loaded by itself — when a person opens the chat, it is', JSON.stringify([w3, w4]));
+    settings.save({ localAI: { enabled: false } }); localai.resetWarm(); st.asked.length = 0;
+    const w5 = await localai.warm('chat');
+    settings.save({ localAI: { enabled: true } });
+    ok(w5.skipped === 'off' && !st.asked.length, 'the AI switched off: nothing is loaded');
     // the AI's eyes on one photo (pictures fetched where the AI runs: only JPEG / PNG)
     const img = http.createServer((req, res) => { if (/\.webp/.test(req.url)) { res.writeHead(200, { 'Content-Type': 'image/webp' }); return res.end(Buffer.from('RIFF0000WEBPVP8 ')); } res.writeHead(200, { 'Content-Type': 'image/jpeg' }); res.end(REAL_JPG); });
     await new Promise((r) => img.listen(0, '127.0.0.1', r));

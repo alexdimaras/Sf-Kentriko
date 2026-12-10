@@ -29,6 +29,13 @@ let backend = null;
 const listeners = new Set();
 function onChange(fn) { listeners.add(fn); }
 function changed() { for (const fn of listeners) { try { fn(); } catch (_) { /* a listener never breaks the queue */ } } }
+// (10/12 «να φυσάει — κάθε έρευνα ή εργασία AI αμέσως») the computers wait ON the line for work (waitClaim): told the
+// moment a job they can take is in line (a new one, one back in line, a place freed) — no more 4–15″ between asks
+const waiters = new Set();
+/** A job of this type can be taken now ('' = any type: a place freed, the pause ended) — by any computer, or by `wid`'s. */
+function ready(type, wid) { for (const w of [...waiters]) if ((!wid || w.wid === wid) && (!type || !w.only || w.only.has(type))) w.wake(); }
+/** Every computer waiting on the line asks again now (the pause ended / the program closes / a test). */
+function kick() { ready(''); }
 const now = () => Date.now();
 const iso = (ms) => new Date(ms == null ? now() : ms).toISOString();
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -71,6 +78,7 @@ async function enqueue(type, payload, opts) {
   };
   await backend.save(job);
   changed();
+  ready(type);
   return job;
 }
 
@@ -105,7 +113,7 @@ const QUICK = new Set(['ai.call', 'codes.one']);
 async function claim(workerId, max, types, o) {
   const personOnly = !!(o && o.personOnly);
   const w = await backend.worker(workerId);
-  if (!w || w.revoked) return [];
+  if (!w || w.revoked) return Object.assign([], { revoked: true }); // (10/12: the wait on the line ends at once)
   await touchWorker(w, {});
   const only = Array.isArray(types) && types.length ? new Set(types.map(String)) : null;
   const quick = only && [...only].every((t) => QUICK.has(t));
@@ -132,6 +140,32 @@ async function claim(workerId, max, types, o) {
   if (out.length) changed();
   return out;
 }
+/**
+ * (10/12) claim() — and when there is nothing now, wait up to `ms` ON the line: the moment a job this computer may take
+ * is in line, it is taken and answered (one of the waiting computers gets it: the hand-out stays compare-and-set). `o` may
+ * be a function (what holds NOW: «Παύση» may come while it waits) · `gone()` true = stop waiting (the computer hung up,
+ * the program closes, it is paused) → [] at once.
+ */
+async function waitClaim(workerId, max, types, o, ms, gone) {
+  const opts = () => (typeof o === 'function' ? o() : o);
+  const stop = () => (typeof gone === 'function' ? !!gone() : false);
+  const until = now() + Math.max(0, Math.min(Number(ms) || 0, 60000));
+  const only = Array.isArray(types) && types.length ? new Set(types.map(String)) : null;
+  for (;;) {
+    if (stop()) return [];
+    const got = await claim(workerId, max, types, opts());
+    if (got.length || got.revoked || stop()) return got;
+    const left = until - now();
+    if (left <= 0) return [];
+    await new Promise((res) => {
+      const w = { only, wid: workerId, wake: () => { clearTimeout(t); waiters.delete(w); res(); } };
+      const t = setTimeout(w.wake, left);
+      waiters.add(w);
+    });
+  }
+}
+/** How many computers' workers wait on the line now (the screens / tests). */
+function waiting() { return waiters.size; }
 
 /**
  * The last steps of a job as the computer sent them (searches, pages, AI questions — lib/codefind.js io.act): only known
@@ -222,6 +256,8 @@ async function finish(j, status) {
   const h = handler(j.type);
   if (h && h.after) { try { await h.after(j); } catch (e) { console.error('[coord after]', j.type, e.message); } }
   changed();
+  // (10/12) a place of that computer is free: its runners waiting on the line ask again
+  if (j.workerId) ready('', j.workerId);
   return { ok: status === 'completed', status };
 }
 
@@ -255,6 +291,10 @@ async function requeue(j, delayMs) {
   j.progress = { done: 0, total: 0, msg: 'Ξανά στη σειρά' + (j.error ? ' (' + j.error.slice(0, 80) + ')' : '') };
   await backend.save(j);
   changed();
+  // (10/12) back in line: the computers waiting on the line hear it now — or the moment it is allowed again
+  const type = j.type;
+  if (!(delayMs > 0)) ready(type);
+  else { const t = setTimeout(() => ready(type), delayMs + 50); if (t.unref) t.unref(); }
   return { ok: true, requeued: true };
 }
 
@@ -473,6 +513,7 @@ async function revoke(id) {
   // its jobs go back to the queue at once
   for (const j of await backend.byWorker(id)) { j.error = 'Ο υπολογιστής αφαιρέθηκε.'; await requeue(j, 0); }
   changed();
+  ready('', id); // (10/12) its runners waiting on the line hear it now (not at the end of their wait)
   return true;
 }
 
@@ -667,4 +708,4 @@ async function stats() {
   return { queued: l.filter((j) => j.status === 'queued').length, running: l.filter((j) => j.status !== 'queued').length, workers: ws.length, online: ws.filter((w) => w.online).length };
 }
 
-module.exports = { types, takeOutWaiting, someoneNow, leftMs, handOver, HANDOVER_MIN_LEFT_MS, snapshot, _setStartedAt: (t) => { startedAt = t; }, heldBy, release, setAliveCheck, healthOf, someoneFor, setActiveCheck, recoverCloud, takePartial, setMode, setPerf, setWhen, cloudRamMB, liveOf, rawJob, use, register, handler, enqueue, claim, heartbeat, complete, fail, cancel, sweep, newPairing, pair, workerByToken, hello, revoke, cloudTick, job, live, recent, workersView, stats, onChange, LEASE_MS, OFFLINE_MS, sha };
+module.exports = { waitClaim, kick, ready, waiting, types, takeOutWaiting, someoneNow, leftMs, handOver, HANDOVER_MIN_LEFT_MS, snapshot, _setStartedAt: (t) => { startedAt = t; }, heldBy, release, setAliveCheck, healthOf, someoneFor, setActiveCheck, recoverCloud, takePartial, setMode, setPerf, setWhen, cloudRamMB, liveOf, rawJob, use, register, handler, enqueue, claim, heartbeat, complete, fail, cancel, sweep, newPairing, pair, workerByToken, hello, revoke, cloudTick, job, live, recent, workersView, stats, onChange, LEASE_MS, OFFLINE_MS, sha };

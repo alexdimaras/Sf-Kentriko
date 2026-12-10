@@ -859,7 +859,8 @@ const routes = {
   // «Δεδομένα για ανάλυση»: the numbers and samples of the research, the approvals and the learning, for an AI to look at
   'GET /api/analysis/pack': async () => require('./lib/analysis').pack({ version: VERSION, workerRev: WORKER_REV, workers: coordReady ? await coord.workersView() : [] }),
   'POST /api/system/check': () => systemCheck(),
-  'POST /api/workers/mode': async (b) => ({ ok: await coord.setMode(String(b.id || ''), String(b.mode || '')) }),
+  // (10/12) a computer switched on gets its work now (not at the next round of 30″)
+  'POST /api/workers/mode': async (b) => { const r = { ok: await coord.setMode(String(b.id || ''), String(b.mode || '')) }; feedSoon(); return r; },
   'POST /api/workers/perf': async (b) => ({ ok: await coord.setPerf(String(b.id || ''), String(b.profile || '')) }),
   'POST /api/workers/when': async (b) => ({ ok: await coord.setWhen(String(b.id || ''), { night: b.night, idle: b.idle, full: b.full }) }),
   'POST /api/workers/revoke': async (b) => ({ ok: await coord.revoke(String(b.id || '')) }),
@@ -1127,7 +1128,8 @@ const routes = {
     return Object.assign(pauseView(), { text: v.on ? 'Παύση: οι υπολογιστές σταματούν τη δουλειά τους σε λίγα δευτερόλεπτα· ό,τι έτρεχε συνεχίζει από εκεί με «Συνέχεια».' : 'Συνέχεια: η δουλειά ξαναρχίζει από εκεί που έμεινε.' });
   },
   'POST /api/ai/shift/now': async () => { const sh = require('./lib/aishift'); const c = sh.current(); if (c) return { running: true, text: `Το AI δουλεύει ήδη: ${c.label}` }; sh.tick().catch(() => {}); return { started: true, text: 'Ξεκίνησε μία παρτίδα της βάρδιας.' }; },
-  'GET /api/assistant': (q) => require('./lib/assistant').history(q.n),
+  // (10/12) the chat opened: its model loaded meanwhile (the first answer without the seconds of loading)
+  'GET /api/assistant': (q) => { localai.warm('chat').catch(() => null); return require('./lib/assistant').history(q.n); },
   'POST /api/assistant/say': (b, _, ctx) => require('./lib/assistant').say(String(b.text || ''), ctx.user ? ctx.user.name : ''),
   'POST /api/assistant/confirm': (b, _, ctx) => require('./lib/assistant').confirm(String(b.id || ''), ctx.user ? ctx.user.name : ''),
   'POST /api/assistant/cancel': (b) => require('./lib/assistant').cancel(String(b.id || '')),
@@ -1472,7 +1474,26 @@ async function handleWorker(req, res, url, q, key0) {
     if (key0 === 'POST /api/worker/load') { workerLoad.set(w.id, cleanLoad(b.load)); return send(res, 200, { ok: true, paused: pause.on() || !!closing, closing: !!closing, active: workerActive(w) }); }
     // a question to its AI is answered whatever the mode; other work only when it is on
     // (9/12) paused: only a question to the AI that a person asked and waits for; closing: nothing
-    if (key0 === 'POST /api/worker/claim') { const quick = Array.isArray(b.types) && b.types.length === 1 && b.types[0] === 'ai.call'; if (closing || (pause.on() && !quick)) return send(res, 200, { jobs: [], paused: true, mode: w.mode || 'off' }); if (!quick && !workerActive(w)) return send(res, 200, { jobs: [], paused: true, mode: w.mode || 'off' }); return send(res, 200, { jobs: await coord.claim(w.id, b.max, b.types, { personOnly: pause.on() }) }); }
+    if (key0 === 'POST /api/worker/claim') {
+      const quick = Array.isArray(b.types) && b.types.length === 1 && b.types[0] === 'ai.call';
+      const held = () => closing || (pause.on() && !quick) || (!quick && !workerActive(w));
+      if (held()) return send(res, 200, { jobs: [], paused: true, mode: w.mode || 'off' });
+      // (10/12 «να φυσάει — κάθε έρευνα ή εργασία AI αμέσως») wait: the computer waits ON the line (up to 20″) and is
+      //  answered the moment there is work for it — before, an idle runner asked again only after 4–15″. lp: this program
+      //  waits on the line (a newer worker asks again at once; an older one sends no wait and is answered as before)
+      const waitMs = Math.max(0, Math.min(Number(b.wait) || 0, 20000));
+      let hung = false;
+      const onGone = () => { hung = true; };
+      // (the answer's «close» before it is sent = the line was cut; a request's own «close» only says its body was read)
+      res.on('close', onGone);
+      const jobs = await coord.waitClaim(w.id, b.max, b.types, () => ({ personOnly: pause.on() }), waitMs, () => hung || res.destroyed || held());
+      res.off('close', onGone);
+      if (jobs.revoked) return send(res, 401, { error: 'Ο υπολογιστής αφαιρέθηκε. Κάνε ξανά σύζευξη.' });
+      // the computer hung up while its job was being handed out (its runner stopped, the program closes): the job goes
+      // back to the line at once, without using up a try — never 90″ of a lease nobody holds
+      if (jobs.length && (hung || res.destroyed)) { for (const j of jobs) await coord.release(w.id, j.id, j.attempt, 'ο υπολογιστής έκλεισε τη σύνδεση πριν την πάρει').catch(() => null); return; }
+      return send(res, 200, held() && !jobs.length ? { jobs, paused: true, mode: w.mode || 'off' } : { jobs, lp: 1 });
+    }
     // (attempt: which try of the job this computer is doing — an older try that wakes up late changes nothing; older
     // workers send none and are taken as before)
     if (key0 === 'POST /api/worker/heartbeat') return send(res, 200, await coord.heartbeat(w.id, String(b.id || ''), b.progress, b.log, b.partial, b.attempt));
@@ -2404,6 +2425,8 @@ async function closeNow(code, why) {
   if (closing) return;
   closing = Date.now();
   console.log(`κλείσιμο (${why}): τα δεδομένα στον δίσκο, οι υπολογιστές σταματούν, έξοδος σε λίγα δευτερόλεπτα`);
+  // (10/12) the computers waiting on the line for work are answered at once («κλείνει»)
+  try { coord.kick(); } catch (_) { /* no queue */ }
   flushLocal();
   // (never longer than this, whatever hangs)
   setTimeout(() => { flushLocal(); process.exit(code); }, Number(process.env.SFK_CLOSE_MAX_MS) || 6000).unref();
@@ -2432,6 +2455,8 @@ function pauseView() { const v = pause.view(); return Object.assign(v, { closing
 // (9/12) «Παύση» pressed: what runs now stops (the program's own jobs here, the AI at its next question; the computers at
 //  their next report, every 3″); «Συνέχεια»: what waited goes on — the research is fed again at once
 pause.onChange((on, st) => {
+  // (10/12) the computers waiting on the line hear it at once: «Παύση» answers them «paused», «Συνέχεια» gives work now
+  try { coord.kick(); } catch (_) { /* no queue yet */ }
   if (on) {
     try { require('./lib/aishift').halt(); } catch (_) { /* not started */ }
     let n = 0; try { n = jobs.stopAuto(); } catch (_) { /* fine */ }

@@ -408,6 +408,101 @@ async function makeBackend() {
     ok(after.length === 1 && after[0].id === bg.id, '«Συνέχεια»: the rest is given as before');
   }
 
+  section('(10/12) «Να φυσάει»: ο υπολογιστής περιμένει ΣΤΗ ΓΡΑΜΜΗ — παίρνει τη δουλειά τη στιγμή που μπαίνει');
+  {
+    coord.register('test.lp', { label: 'Άμεση', cloudOk: false, apply: (jj, r) => r });
+    coord.register('test.lpai', { label: 'Άμεση AI', cloudOk: false, apply: (jj, r) => r });
+    const cL = await coord.newPairing('alex');
+    const lw = await coord.pair(cL.code, 'PC Άμεσο', { cpus: 4, ramMB: 8000, slots: 1 });
+    const cL2 = await coord.newPairing('alex');
+    const lw2 = await coord.pair(cL2.code, 'PC Άμεσο 2', { cpus: 4, ramMB: 8000, slots: 1 });
+    const ms = () => Number(process.hrtime.bigint() / 1000000n);
+    const sleep = (t) => new Promise((r) => setTimeout(r, t));
+    let t0 = ms();
+    const none = await coord.waitClaim(lw.id, 1, ['test.lp'], {}, 300, () => false);
+    ok(!none.length && ms() - t0 >= 280 && ms() - t0 < 1500 && coord.waiting() === 0, 'τίποτα στη σειρά: περιμένει όσο ζητήθηκε και απαντά άδειο (κανένας δεν μένει να περιμένει)', ms() - t0);
+    t0 = ms();
+    const p1 = coord.waitClaim(lw.id, 1, ['test.lp'], {}, 5000, () => false);
+    await sleep(150);
+    const waitedBefore = coord.waiting();
+    const tq = ms();
+    const j1 = await coord.enqueue('test.lp', { n: 1 }, { by: 'person' });
+    const got1 = await p1;
+    ok(waitedBefore === 1 && got1.length === 1 && got1[0].id === j1.id && ms() - tq < 300, 'η εργασία δίνεται τη στιγμή που μπαίνει στη σειρά (όχι μετά από 4–15″)', `${ms() - tq} ms`);
+    await coord.complete(lw.id, j1.id, 'i-j1', { ok: 1 }, got1[0].attempt);
+    // a waiter for the AI is not woken by research work — only by its own kind
+    t0 = ms();
+    const pa = coord.waitClaim(lw2.id, 1, ['test.lpai'], {}, 600, () => false);
+    await sleep(50);
+    const other = await coord.enqueue('test.lp', { n: 2 }, {});
+    const gotA = await pa;
+    ok(!gotA.length && ms() - t0 >= 550 && (await coord.rawJob(other.id)).status === 'queued', 'ο εργάτης του AI δεν ξυπνά για έρευνα (και δεν την παίρνει)');
+    const pa2 = coord.waitClaim(lw2.id, 1, ['test.lpai'], {}, 5000, () => false);
+    await sleep(50);
+    const ask = await coord.enqueue('test.lpai', { q: 'x' }, { by: 'person' });
+    const gotA2 = await pa2;
+    ok(gotA2.length === 1 && gotA2[0].id === ask.id, '…ξυπνά αμέσως για ερώτηση στο AI');
+    // two computers wait, one job: one gets it, the other goes on waiting (no job to two)
+    await coord.complete(lw2.id, ask.id, 'i-ask', { ok: 1 }, gotA2[0].attempt);
+    const w1 = coord.waitClaim(lw2.id, 1, ['test.lp'], {}, 800, () => false);
+    const w2 = coord.waitClaim(lw.id, 1, ['test.lp'], {}, 800, () => false);
+    await sleep(50);
+    // (the queued «other» job is taken first by the one that asks first — both then wait for the next)
+    const firstGot = (await Promise.race([w1, w2]));
+    const third = await coord.enqueue('test.lp', { n: 3 }, {});
+    const [r1, r2] = await Promise.all([w1, w2]);
+    const ids = [...r1, ...r2].map((x) => x.id);
+    ok(ids.length === 2 && new Set(ids).size === 2 && ids.includes(other.id) && ids.includes(third.id) && firstGot.length === 1, 'δύο υπολογιστές περιμένουν: κάθε εργασία σε έναν μόνο (καμία δύο φορές)', JSON.stringify([r1.map((x) => x.id), r2.map((x) => x.id)]));
+    // a place frees (its job ends): the same computer's waiting runner takes the next one at once
+    for (const x of [...r1, ...r2]) { const wid = r1.includes(x) ? lw2.id : lw.id; await coord.complete(wid, x.id, 'i-' + x.id, { ok: 1 }, x.attempt); }
+    const hold = await coord.waitClaim(lw.id, 1, ['test.lp'], {}, 0, () => false);
+    const busyJob = await coord.enqueue('test.lp', { n: 4 }, {});
+    const hb = await coord.claim(lw.id, 1, ['test.lp']);
+    const next = await coord.enqueue('test.lp', { n: 5 }, {});
+    const pf = coord.waitClaim(lw.id, 1, ['test.lp'], {}, 5000, () => false);
+    await sleep(100);
+    const stillWaiting = coord.waiting() >= 1;
+    const tf = ms();
+    await coord.complete(lw.id, busyJob.id, 'i-busy', { ok: 1 }, hb[0].attempt);
+    const gotF = await pf;
+    ok(!hold.length && hb.length === 1 && stillWaiting && gotF.length === 1 && gotF[0].id === next.id && ms() - tf < 300, 'μία θέση στον υπολογιστή (γεμάτη): περιμένει· μόλις τελειώσει η εργασία του, παίρνει την επόμενη αμέσως', `${ms() - tf} ms`);
+    // back in line later (the engines rest): taken the moment it is allowed again
+    const back = await coord.enqueue('test.lp', { n: 6 }, {});
+    const hb2 = await coord.claim(lw2.id, 1, ['test.lp']);
+    await coord.release(lw2.id, back.id, hb2[0].attempt, 'οι μηχανές ξεκουράζονται', 400);
+    const tr = ms();
+    const gotR = await coord.waitClaim(lw2.id, 1, ['test.lp'], {}, 5000, () => false);
+    ok(hb2[0].id === back.id && gotR.length === 1 && gotR[0].id === back.id && ms() - tr >= 350 && ms() - tr < 1500, 'εργασία που γύρισε στη σειρά «σε λίγο»: δίνεται τη στιγμή που επιτρέπεται ξανά', `${ms() - tr} ms`);
+    await coord.complete(lw2.id, back.id, 'i-back', { ok: 1 }, gotR[0].attempt);
+    await coord.complete(lw.id, next.id, 'i-next', { ok: 1 }, gotF[0].attempt);
+    // «Παύση» / closing: the waiting computer is answered at once
+    let stopNow = false;
+    const tp = ms();
+    const pp = coord.waitClaim(lw.id, 1, ['test.lp'], {}, 10000, () => stopNow);
+    await sleep(80);
+    stopNow = true; coord.kick();
+    const gotP = await pp;
+    ok(!gotP.length && ms() - tp < 600 && coord.waiting() === 0, '«Παύση» / κλείσιμο: ο υπολογιστής που περιμένει παίρνει απάντηση αμέσως', `${ms() - tp} ms`);
+    // personOnly read at each wake (the pause may come while it waits)
+    let po = true;
+    const pq = coord.waitClaim(lw.id, 1, ['test.lp'], () => ({ personOnly: po }), 3000, () => false);
+    await sleep(50);
+    const auto = await coord.enqueue('test.lp', { n: 7 }, {});
+    await sleep(120);
+    const asked = await coord.enqueue('test.lp', { n: 8 }, { by: 'person' });
+    const gotQ = await pq;
+    ok(gotQ.length === 1 && gotQ[0].id === asked.id && (await coord.rawJob(auto.id)).status === 'queued', 'σε παύση: όσο περιμένει, παίρνει μόνο ό,τι ζήτησε άνθρωπος');
+    po = false;
+    // a computer removed while it waits on the line: answered at once («αφαιρέθηκε»), not at the end of its wait
+    await coord.complete(lw.id, asked.id, 'i-asked', { ok: 1 }, gotQ[0].attempt);
+    const trv = ms();
+    const prv = coord.waitClaim(lw2.id, 1, ['test.lpai'], {}, 10000, () => false);
+    await sleep(80);
+    await coord.revoke(lw2.id);
+    const gotRv = await prv;
+    ok(!gotRv.length && gotRv.revoked === true && ms() - trv < 800 && coord.waiting() === 0, 'υπολογιστής που αφαιρέθηκε ενώ περιμένει: απάντηση αμέσως («αφαιρέθηκε»), όχι στο τέλος της αναμονής', `${ms() - trv} ms`);
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   if (backend.close) await backend.close();
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }

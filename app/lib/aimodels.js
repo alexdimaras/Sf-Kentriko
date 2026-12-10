@@ -118,6 +118,10 @@ function bodyFor(model, body) { return THINKS.test(model || '') ? Object.assign(
  */
 function nextIndex(queue, loaded, now, maxWait) {
   if (!queue.length) return -1;
+  // (10/12 «κάθε εργασία AI αμέσως») what a person waits for (a question to the AI, the research of ONE product) goes
+  //  before the research's own questions — the loaded model first among them
+  const firsts = queue.map((x, i) => (x.first ? i : -1)).filter((i) => i >= 0);
+  if (firsts.length) { if (loaded) { const k = firsts.find((i) => queue[i].model === loaded || !queue[i].model); if (k != null) return k; } return firsts[0]; }
   const t = now || Date.now(), mw = maxWait || 15000;
   if (t - (queue[0].at || t) >= mw) return 0;
   if (loaded) { const k = queue.findIndex((x) => x.model === loaded || !x.model); if (k >= 0) return k; }

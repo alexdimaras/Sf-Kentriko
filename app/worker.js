@@ -27,6 +27,8 @@ process.env.APPDATA = process.env.APPDATA || path.join(os.homedir(), '.config');
 fs.mkdirSync(process.env.SFK_DATA, { recursive: true });
 const CONF = path.join(HOME, 'worker.json');
 const POLL = Number(process.env.SFK_POLL_MS) || 15000;
+// (10/12) how long a runner waits ON the line for work (the program answers the moment there is some; 0 = ask as before)
+const LP_WAIT = process.env.SFK_LP_WAIT_MS != null ? Math.max(0, Number(process.env.SFK_LP_WAIT_MS) || 0) : 20000;
 // a shop's own connection: the searches can come a little faster than from the cloud (each engine 2.5–4 s apart)
 process.env.SFK_SEARCH_GAP_MS = process.env.SFK_SEARCH_GAP_MS || '1200';
 
@@ -215,9 +217,12 @@ async function hwProbe() {
 function client(conf) {
   const token = secrets.reveal(conf.token);
   const base = conf.server;
-  const call = async (method, p, body, raw) => {
+  const call = async (method, p, body, raw, o) => {
     let r;
-    try { r = await fetch(base + p, { method, headers: Object.assign({ Authorization: 'Bearer ' + token, 'User-Agent': 'sf-kentro-worker/' + VERSION }, body ? { 'Content-Type': 'application/json' } : {}), body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(raw ? 300000 : 120000) }); } catch (e) { throw e; }
+    // (10/12) o.signal: the runner may stop waiting on the line (its pause, its end)
+    const limit = AbortSignal.timeout(raw ? 300000 : 120000);
+    const signal = o && o.signal && typeof AbortSignal.any === 'function' ? AbortSignal.any([limit, o.signal]) : limit;
+    try { r = await fetch(base + p, { method, headers: Object.assign({ Authorization: 'Bearer ' + token, 'User-Agent': 'sf-kentro-worker/' + VERSION }, body ? { 'Content-Type': 'application/json' } : {}), body: body ? JSON.stringify(body) : undefined, signal }); } catch (e) { throw e; }
     if (r.status === 401 || r.status === 403) { const e = new Error('Ο υπολογιστής δεν αναγνωρίζεται πια (αφαιρέθηκε;). Κάνε ξανά σύζευξη.'); e.fatal = true; throw e; }
     if (r.status === 503) {
       const t = await r.text().catch(() => '');
@@ -371,8 +376,11 @@ async function runnerLoop() {
   jobtypes.register();
   const api = client(conf);
   let paused = false, running = 0, wait = 1000;
+  // (10/12 «να φυσάει») the runner waits ON the line for work (the program answers the moment there is some); a pause
+  //  of this computer (battery) stops that wait at once
+  let asking = null;
   process.on('message', (m) => {
-    if (m && m.t === 'pause') paused = !!m.on;
+    if (m && m.t === 'pause') { paused = !!m.on; if (paused && asking) asking.abort(); }
     // the profile of the computer (Ήπια / Κανονική / Ενίσχυση): how many pages of a product are read at once
     if (m && m.t === 'perf' && Number(m.pages) > 0) process.env.SFK_PAGES_PARALLEL = String(Math.min(6, Math.floor(m.pages)));
   });
@@ -382,19 +390,33 @@ async function runnerLoop() {
     try {
       if (!paused && running === 0) {
         const rest = !LANE && Date.now() < restResearchUntil;
-        const r = await api.call('POST', '/api/worker/claim', LANE ? { max: 1, types: [LANE] } : rest ? { max: 1, types: [...coord.types()].filter((t) => !ENGINE_TYPES.has(t) && t !== 'ai.call') } : { max: 1 });
+        // (resting engines: wait on the line only a little — the engines are allowed again soon)
+        const body = Object.assign(LANE ? { max: 1, types: [LANE] } : rest ? { max: 1, types: [...coord.types()].filter((t) => !ENGINE_TYPES.has(t) && t !== 'ai.call') } : { max: 1 }, { wait: rest ? Math.max(0, Math.min(LP_WAIT, restResearchUntil - Date.now())) : LP_WAIT });
+        asking = new AbortController();
+        const askedAt = Date.now();
+        const r = await api.call('POST', '/api/worker/claim', body, false, { signal: asking.signal });
+        asking = null;
         const j = (r.jobs || [])[0];
         if (j) {
           running++;
           toParent({ t: 'job', job: { id: j.id, type: j.type, attempt: j.attempt, label: (coord.handler(j.type) || {}).label || j.type } });
           await runJob(api, conf, j).finally(() => { running--; toParent({ t: 'job', job: null }); toParent({ t: 'count', k: 'job' }); });
           wait = 300;
-        } else wait = LANE === QUICK_LANE ? 4000 : POLL; // (the quick lane asks more often: a person is waiting)
+        // (10/12) the program waited on the line and had nothing: ask again at once (never faster than once a second);
+        //  an older program (no lp) or «paused": as before
+        } else if (r.lp && !r.paused) wait = Math.max(50, 1000 - (Date.now() - askedAt));
+        else wait = LANE === QUICK_LANE ? 4000 : POLL; // (the quick lane asks more often: a person is waiting)
       } else wait = LANE ? 1500 : POLL;
     } catch (e) {
+      const stopped = !!(asking && asking.signal.aborted);
+      asking = null;
       if (e.fatal) { log(e.message); process.exit(3); }
-      log('σύνδεση: ' + e.message);
-      wait = Math.min(120000, Math.max(wait, 2000) * 2);
+      // (its own pause stopped the wait on the line: nothing went wrong)
+      if (stopped) wait = LANE ? 1500 : POLL;
+      else {
+        log('σύνδεση: ' + e.message);
+        wait = Math.min(120000, Math.max(wait, 2000) * 2);
+      }
     }
     await new Promise((x) => setTimeout(x, wait));
   }
@@ -451,7 +473,7 @@ async function supervise() {
   let aiLoaded = '', aiSwaps = 0, aiGiven = 0;
   const nextAi = () => {
     while (!aiBusy && aiQueue.length) {
-      const k = require('./lib/aimodels').nextIndex(aiQueue.map((x) => ({ model: x[2], at: x[3] })), aiLoaded);
+      const k = require('./lib/aimodels').nextIndex(aiQueue.map((x) => ({ model: x[2], at: x[3], first: !!x[4] })), aiLoaded);
       const [p, id, model, asked] = aiQueue.splice(Math.max(0, k), 1)[0];
       if (p.connected === false) continue;
       waits.add('ai', Date.now() - (asked || Date.now()));
@@ -523,7 +545,7 @@ async function supervise() {
         pausedUntil[m.eng] = Date.now() + hrs * 3600000; log(`${m.eng}: μπλόκο, παύση ${hrs} ώρ.`);
       } else if (m.t === 'blocked') { tell('SEARCH_BLOCKED_' + String(m.eng).toUpperCase().replace(/[^A-Z0-9]/g, ''), 'warn', `η μηχανή αναζήτησης ${m.eng} ζήτησε παύση (10 λεπτά, μετά πιο αργά)`, 'search'); pausedUntil[m.eng] = Date.now() + 10 * 60000; gapBy[m.eng] = Math.min(ceilOf(m.eng), (gapBy[m.eng] || Math.max(START_GAP, floorOf(m.eng))) * 2); okSince = Date.now(); log(`η μηχανή αναζήτησης ${m.eng} ζήτησε παύση: 10 λεπτά, μετά πιο αργά (${gapBy[m.eng]} ms)`); }
       // (29/11 the owner: the AI of the research only when nobody works on the PC, or at night — asked by a person: always)
-      else if (m.t === 'ailock') { if (!lane && !presence.aiAllowed()) { aiAway++; try { p.send({ t: 'ailock', id: m.id, skip: true }); } catch (_) { /* gone */ } return; } aiQueue.push([p, m.id, String(m.model || ''), Date.now()]); nextAi(); }
+      else if (m.t === 'ailock') { if (!lane && !presence.aiAllowed()) { aiAway++; try { p.send({ t: 'ailock', id: m.id, skip: true }); } catch (_) { /* gone */ } return; } aiQueue.push([p, m.id, String(m.model || ''), Date.now(), !!lane]); nextAi(); }
       else if (m.t === 'aicancel') { const k = aiQueue.findIndex(([q, id]) => q === p && id === m.id); if (k >= 0) aiQueue.splice(k, 1); }
       else if (m.t === 'aiunlock') { if (aiOwner === p) { aiBusy = false; aiOwner = null; } nextAi(); }
       else if (m.t === 'permit' && String(m.eng).startsWith('site:')) {
@@ -654,6 +676,8 @@ async function supervise() {
     //  computer stopped from Ρυθμίσεις → Υπολογιστές stays stopped)
     if (r && r.paused && !dormant) await rest(r.closing ? 'το πρόγραμμα κλείνει' : 'Παύση από το πρόγραμμα');
     else if (r && r.paused === false && r.active !== false && dormant && restFor && askedAt > restAt) wake(restFor === 'Παύση από το πρόγραμμα' ? 'τέλος της παύσης' : 'το πρόγραμμα απαντά ξανά');
+    // (10/12) switched on from Ρυθμίσεις → Υπολογιστές: at the next report (3″), not at the next hello (up to 15″)
+    else if (r && r.paused === false && r.active === true && dormant && !restFor && askedAt > restAt) wake('άνοιξε από τις Ρυθμίσεις');
   };
   setInterval(() => { report().catch(() => {}); }, Number(process.env.SFK_LOAD_MS) || 3000);
   setInterval(retireIdle, 60000).unref();

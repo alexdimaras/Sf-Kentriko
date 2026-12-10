@@ -257,6 +257,30 @@ async function modelFor(task) {
   return (await chooseModel()).model;
 }
 
+/**
+ * (10/12 «να φυσάει») The model of a kind of question loaded in Ollama BEFORE the question: a person who opens the chat
+ * gets the first answer without the seconds of loading (a 3B model on a CPU 2–5″, a 7B 5–15″). Ollama loads a model
+ * when asked with no prompt (nothing is written, nothing counted). Only this computer's Ollama (never a job in the
+ * queue for it), at most once every 2 minutes per model, never while paused (what a person opens passes).
+ */
+const warmAt = new Map();
+const WARM_EVERY = 120000;
+async function warm(task) {
+  const c = cfg();
+  if (!c.enabled || remote) return { skipped: 'off' };
+  if (require('./pause').blocks()) return { skipped: 'paused' };
+  let model = '';
+  try { model = await modelFor(task || 'chat'); } catch (_) { return { skipped: 'no_model' }; }
+  if (!model) return { skipped: 'no_model' };
+  if (Date.now() - (warmAt.get(model) || 0) < WARM_EVERY) return { skipped: 'recent', model };
+  warmAt.set(model, Date.now());
+  const t0 = Date.now();
+  try {
+    await ollamaFetch(resolveUrl(c.url), '/api/generate', require('./aimodels').bodyFor(model, { model, keep_alive: '15m' }), { timeout: 60000 });
+    return { warmed: true, model, ms: Date.now() - t0 };
+  } catch (e) { warmAt.delete(model); return { error: e.message, model }; }
+}
+
 /** Strip a «thinking» model's reasoning (<think>…</think>) and the polite openings: only the text. */
 function cleanAnswer(s) {
   return String(s || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^<think>[\s\S]*$/i, '').replace(/^\s*(Φυσικά|Βεβαίως|Ορίστε|Εδώ είναι)[^\n]{0,80}:\s*\n/i, '').trim();
@@ -545,4 +569,4 @@ async function translateFull(html) {
 }
 async function translate(html) { return (await translateFull(html)).html; }
 
-module.exports = { logBatch, parseLoose, visionProbe, ollamaVersion, roles, modelFor, resetRoles: () => { rolesMemo = { at: 0, v: null }; }, NUM_CTX, cpuOnly, resetCpuOnly: () => { cpuOnlyUntil = 0; }, visionModels, withImages, askJson, logUse, setRemote, status, generate, ask, test, describe, describeFull, translate, translateFull, pickModel, modelsOf, resolveUrl, ollamaFetch, guardFacts, cleanAnswer, toHtml, DEFAULT_URL, where };
+module.exports = { warm, resetWarm: () => warmAt.clear(), logBatch, parseLoose, visionProbe, ollamaVersion, roles, modelFor, resetRoles: () => { rolesMemo = { at: 0, v: null }; }, NUM_CTX, cpuOnly, resetCpuOnly: () => { cpuOnlyUntil = 0; }, visionModels, withImages, askJson, logUse, setRemote, status, generate, ask, test, describe, describeFull, translate, translateFull, pickModel, modelsOf, resolveUrl, ollamaFetch, guardFacts, cleanAnswer, toHtml, DEFAULT_URL, where };

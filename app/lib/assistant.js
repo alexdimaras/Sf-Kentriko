@@ -106,7 +106,8 @@ async function askAi(text) {
   if (!(s.localAI && s.localAI.enabled)) return { none: 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI).' };
   try {
     const localai = require('./localai');
-    const model = await localai.modelFor('fast').catch(() => '');
+    // (10/12) the «fast» ROLE is asked by the kind of question («chat»): modelFor('fast') is no kind → the strong (7B) model
+    const model = await localai.modelFor('chat').catch(() => '');
     const r = await localai.askJson(promptOf(text), SCHEMA, validate, { maxTokens: 400, task: 'chat', model: model || undefined });
     return r && r.data ? Object.assign({ by: r.model || '' }, r.data) : { none: 'Το AI δεν έδωσε καθαρή απάντηση.' };
   } catch (e) { return { none: 'Το AI δεν απάντησε: ' + (e.message || e) }; }

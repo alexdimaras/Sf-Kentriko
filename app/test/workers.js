@@ -370,6 +370,41 @@ function web() {
     ws = await get('/api/workers');
     const mk3 = await get('/api/market?site=sf');
     ok(ws.workers.length === 1 && mk3.rows.filter((r) => r.competitors.length).length >= 5, 'after a restart the computers and the results are still there' + (process.env.COORD_PG ? ' (from the database)' : ''), JSON.stringify([ws.workers.length, mk3.rows.length]));
+    // (10/12 «να φυσάει — κάθε έρευνα ή εργασία AI αμέσως») a computer with the REAL pace of asking (15″ between asks,
+    //  as on the shop's PC): what a person asks starts at once — it waits ON the line, not 4–15″ for the next ask
+    section('(10/12) Άμεσα: ο υπολογιστής περιμένει στη γραμμή — ερώτηση στο AI / έρευνα ενός προϊόντος ξεκινούν αμέσως');
+    {
+      for (const x of (await get('/api/workers')).workers) await post('/api/workers/revoke', { id: x.id });
+      const w4 = startWorker('four');
+      w4.env.SFK_POLL_MS = '15000';
+      await pairWorker(w4);
+      for (const x of (await get('/api/workers')).workers) if (x.mode === 'off') await post('/api/workers/mode', { id: x.id, mode: 'always' });
+      const r4 = w4.run();
+      await until(async () => (await get('/api/workers')).workers.some((x) => x.online && x.mode === 'always' && (x.caps || {}).rev), 10000);
+      // (its runners asked once at their start and found nothing: before, the AI lane slept 15″ now)
+      await sleep(3000);
+      const ta = Date.now();
+      const at = await post('/api/ai/test', {});
+      const aiMs = Date.now() - ta;
+      ok(at && at.ok && at.where === 'computer' && aiMs < 5000, `a question to the computer's AI is answered at once (${Math.round(aiMs / 100) / 10}″ — before: up to 15″ more, waiting for the next ask)`, JSON.stringify(at && [at.ok, at.where, at.error]));
+      const tq = Date.now();
+      const q4 = await post('/api/codes/find', { site: 'sf', id: 105, mode: 'full' });
+      const began = await until(async () => { const j = (await get('/api/jobs')).find((x) => x.id === q4.id); return j && j.status !== 'queued' ? j : null; }, 15000);
+      const qMs = Date.now() - tq;
+      ok(q4 && q4.type === 'codes.one' && began && qMs < 2500, `the research of ONE product a person asked for starts at once (${Math.round(qMs / 100) / 10}″ — before: up to 4″)`, JSON.stringify(began && [began.status, began.worker]));
+      const q4d = await until(async () => { const j = (await get('/api/jobs')).find((x) => x.id === q4.id); return j && ['completed', 'failed'].includes(j.status) ? j : null; }, 90000);
+      ok(q4d && q4d.status === 'completed' && r4.p.exitCode == null && !/σύνδεση:/.test(r4.out()), 'done, and the waits on the line never showed as a connection error', JSON.stringify([q4d && q4d.status, r4.out().slice(-300)]));
+      // switched off and on again from Ρυθμίσεις → Υπολογιστές: it works again at its next load report (3″), not at
+      // the next hello (up to 15″)
+      const id4 = (await get('/api/workers')).workers.find((x) => x.online).id;
+      await post('/api/workers/mode', { id: id4, mode: 'off' });
+      const off4 = await until(async () => /σταμάτησε από τις Ρυθμίσεις/.test(r4.out()), 25000);
+      const tw = Date.now();
+      await post('/api/workers/mode', { id: id4, mode: 'always' });
+      const on4 = await until(async () => /άνοιξε από τις Ρυθμίσεις/.test(r4.out()), 20000);
+      const wMs = Date.now() - tw;
+      ok(off4 && on4 && wMs < 6000, `a computer switched on from the settings works again at once (${Math.round(wMs / 100) / 10}″ — before: up to 15″)`, r4.out().slice(-400));
+    }
     shopB.srv.close();
   } finally {
     for (const p of workers) { try { p.kill('SIGKILL'); } catch (_) { /* gone */ } }
