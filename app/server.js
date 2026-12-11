@@ -1985,6 +1985,9 @@ async function feedWebResearch() {
   // early (something still missing, researched ≥3 days ago — the searches are asked afresh) — the computer is never idle
   // while something is missing; the engines keep their own pace (the permits of the worker)
   if (items.length < free && runningJobs + queuedJobs < slots && settings.all().webResearchPull !== false) { const seen = new Set(items.map((y) => y.k)); items = items.concat(cf.candidates(400, { ahead: cf.aheadMs(), pull: true }).filter((x) => !busy.has(x.k) && !seen.has(x.k)).map((x) => Object.assign(x, { reason: 'ελεύθερος υπολογιστής: πριν τη σειρά του' }))).slice(0, Math.max(free, 1) * 5); }
+  // (11/12 «θέλω πάντα να μη σταματάει») «Αυτόματα, συνεχώς» and still free runners: whatever still misses something,
+  //  researched ≥24 h ago, the oldest first (lib/codefind.js candidates fill)
+  if (items.length < free && runningJobs + queuedJobs < slots && settings.all().aiAuto) { const seen = new Set(items.map((y) => y.k)); items = items.concat(cf.candidates(Math.max(free, 1) * 5, { fill: true }).filter((x) => !busy.has(x.k) && !seen.has(x.k))).slice(0, Math.max(free, 1) * 5); }
   if (!items.length) return;
   const per = Math.max(1, Math.min(20, Math.ceil(items.length / free)));
   // (7/12) the key of a group is its products (not the time — «codes.web:<first>:<ms>» was never the same twice, so the

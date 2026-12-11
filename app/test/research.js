@@ -422,6 +422,10 @@ function page(o) {
     const ago5 = new Date(Date.now() - 5 * 864e5).toISOString();
     W('web-codes', { products: { 'sf:2': { status: 'partial', at: ago5, runAt: ago5, hits: [], needsLeft: ['sku'], rounds: 1, rv: cf.RESEARCH_VERSION } } }); store.forget('web-codes');
     ok(!cf.candidates().some((x) => x.k === 'sf:2') && cf.restudy(true).counts.open >= 1, 'researched by today\'s rules → waits for its turn (nothing run twice)');
+    { const fl = cf.candidates(10, { fill: true }); ok(fl.some((x) => x.k === 'sf:2') && /συνεχώς/.test(fl.find((x) => x.k === 'sf:2').reason), '«Αυτόματα, συνεχώς» και τίποτα άλλο: παίρνει κι αυτό (κάτι λείπει, ψάχτηκε πριν ≥24 ώρες) — ο υπολογιστής δεν κάθεται (11/12)', JSON.stringify(fl.map((x) => x.k)));
+      const now1 = new Date().toISOString(); W('web-codes', { products: { 'sf:2': { status: 'partial', at: now1, runAt: now1, hits: [], needsLeft: ['sku'], rounds: 1, rv: cf.RESEARCH_VERSION } } }); store.forget('web-codes');
+      ok(!cf.candidates(10, { fill: true }).some((x) => x.k === 'sf:2'), 'ποτέ ό,τι ψάχτηκε τις τελευταίες 24 ώρες');
+      W('web-codes', { products: { 'sf:2': { status: 'partial', at: ago5, runAt: ago5, hits: [], needsLeft: ['sku'], rounds: 1, rv: cf.RESEARCH_VERSION } } }); store.forget('web-codes'); }
     cf.save({ 'sf:2': { status: 'partial', hits: [], needsLeft: ['sku'], rv: cf.RESEARCH_VERSION, trace: { at: new Date().toISOString(), queries: [], pages: [] } } });
     ok(store.read('web-codes').products['sf:2'].rv === cf.RESEARCH_VERSION, 'the rules\' version is kept with the result');
     W('web-codes', {}); store.forget('web-codes');

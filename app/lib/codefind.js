@@ -302,6 +302,7 @@ function workPool(o) {
       if (due <= now || (old && now - at > 864e5)) { out.due++; out.pool++; continue; }
       if (due <= now + AHEAD_MS) { out.ahead++; out.pool++; continue; }
       if (pullOn && pullable(prev, now)) { out.early++; out.pool++; continue; }
+      if (fast() && prev && prev.status && !FAILED.has(prev.status) && now - at >= 864e5) { out.early++; out.pool++; continue; } // (11/12: «συνεχώς» takes it too)
       out.later++;
       const enter = Math.min(due - AHEAD_MS, pullOn ? pullAt(prev) : Infinity, old ? at + 864e5 : Infinity);
       if (enter <= now + ENTRY_DAYS * 864e5) {
@@ -316,6 +317,10 @@ function workPool(o) {
 function candidates(limit, opts) {
   const ahead = Math.max(0, Number((opts || {}).ahead) || 0); // (1/12) idle computer: what is due in the next hours, now
   const pull = !!(opts || {}).pull;
+  // (11/12 «θέλω πάντα να μη σταματάει» — pack 11/12: 0 left, 8.227 «in line for later», the PC idle) «Αυτόματα, συνεχώς»
+  //  and nothing else to do: ANY product that still misses something and was researched ≥24 h ago, the oldest research
+  //  first — the computer never stands idle while something is missing (the engines keep their own pace)
+  const fill = !!(opts || {}).fill;
   const catalog = require('./catalog');
   const L = catalog.links();
   const d = data();
@@ -335,6 +340,12 @@ function candidates(limit, opts) {
       if (!left.length) continue;
       const old = oldRules(prev) && now - new Date(prev.at || 0).getTime() > 864e5;
       const early = pull && dueAt(prev) > now + ahead && pullable(prev, now);
+      const age = prev ? now - new Date(prev.at || 0).getTime() : Infinity;
+      if (fill) {
+        if (!prev || !prev.status || age < 864e5 || (FAILED.has(prev.status) && dueAt(prev) > now)) continue;
+        out.push(Object.assign(itemOf(site, p, prev, left), { rank: Math.min(...left.map((x) => ORDER[x])), score: Math.min(365, age / 864e5) - Math.min(3, Number(prev.dry) || 0) / 2, reason: 'συνεχώς: ό,τι λείπει ακόμα, η παλιότερη έρευνα πρώτη' }));
+        continue; // (all of them are looked at: the oldest are chosen, not the first in the catalog)
+      }
       if (dueAt(prev) > now + ahead && !old && !early) continue;
       const score = left.reduce((a, n) => a + WEIGHT[n], 0) + (prev ? 0 : 3) + (p.inStock !== false ? 1 : 0) - (old && dueAt(prev) > now ? 1 : 0) - (early ? (prev.status === 'partial' ? 2 : 4) : 0) - Math.min(3, Number(prev && prev.dry) || 0);
       out.push(Object.assign(itemOf(site, p, prev, left), { rank: Math.min(...left.map((x) => ORDER[x])), score }));
