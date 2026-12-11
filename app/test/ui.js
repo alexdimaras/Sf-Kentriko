@@ -126,6 +126,9 @@ const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|κ�
       await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
       await page.waitForTimeout(800);
       const fx = await page.evaluate(() => ({ bulk: !![...document.querySelectorAll('main button')].find((b) => /Έγκριση όλων των σίγουρων/.test(b.textContent)), text: document.querySelector('main').innerText }));
+      // (11/12 «χάος στις Διορθώσεις») one decision = one «Έγκριση»; the cards in groups of the same kind with a heading
+      const fx2 = await page.evaluate(() => ({ twice: [...document.querySelectorAll('.fx-card')].filter((c) => c.querySelectorAll('.fx-change[data-id]').length === 1 && [...c.querySelectorAll('button')].filter((b) => /Έγκριση/.test(b.textContent)).length > 1).length, groups: document.querySelectorAll('.fx-grp').length, compact: document.querySelectorAll('.fx-card.compact').length }));
+      ok(fx2.twice === 0 && fx2.groups > 0 && fx2.compact > 0, 'Διορθώσεις: ένα «Έγκριση» ανά απόφαση, κάρτες ανά είδος με επικεφαλίδα, απλές αλλαγές σε μία γραμμή', JSON.stringify(fx2));
       ok(!fx.bulk && /ένας-ένας|ένα-ένα/.test(fx.text), 'σίγουρες που είναι μόνο τιμές: κανένα κουμπί «Έγκριση όλων των σίγουρων» (θα ενέκρινε 0), λέει ότι πάνε ένα-ένα');
       // Σύστημα: the total counts the lines that need attention, «not checked yet» apart
       await page.goto(BASE + '/#/settings?tab=workers');
