@@ -708,8 +708,12 @@ function discoverView() {
         // (9/12) «Έλεγξε τη μάρκα»: what the internet showed for the name (its own site, independent shops) — a person decides
         let ck = null;
         try { const BC = require('./brandcheck'); ck = BC.resultOf(x.name); x.check = ck ? { verdict: ck.verdict, label: ck.label, why: ck.why, official: ck.official, shops: (ck.shops || []).slice(0, 4), at: ck.at } : null; } catch (_) { ck = null; }
-        const m = many(x.name, `Είναι μάρκα: «${x.name}» σε ${num(keys.length)}`, 'Κράτα μόνο τα προϊόντα που ξέρεις ότι είναι αυτής της μάρκας.');
-        if (ck && ck.verdict === 'notfound') m.primary = false;
+        // (10/12 «να μην γίνεται να μην τις διασταυρώνει») without outside proof the button says so and is never the first
+        const sure = !!ck && ck.verdict === 'verified';
+        const m = many(x.name, sure ? `Είναι μάρκα: «${x.name}» σε ${num(keys.length)}` : `Είναι μάρκα (χωρίς διασταύρωση): «${x.name}» σε ${num(keys.length)}`,
+          sure ? 'Κράτα μόνο τα προϊόντα που ξέρεις ότι είναι αυτής της μάρκας.' : 'ΔΕΝ έχει διασταυρωθεί στο internet (δικό της site + ≥2 καταστήματα). Πάτα το μόνο αν το ξέρεις σίγουρα· αλλιώς «Έλεγξε τη μάρκα».');
+        m.primary = sure;
+        if (!sure) m.ghost = true;
         let bc = [];
         try { bc = require('./brandcheck').actsOf(ck, x.name); } catch (_) { bc = []; }
         acts.push(m, ...bc, ignore('Δεν είναι μάρκα'));

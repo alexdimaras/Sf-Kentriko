@@ -68,6 +68,8 @@ const ICONS = {
   alert: 'M12 3l10 18H2zM12 10v5M12 18h.01',
   fixes: 'M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z',
   menu: 'M4 7h16M4 12h16M4 17h16',
+  tag: 'M3 12V4h8l10 10-8 8zM7.5 8.5h.01',
+  tree: 'M4 4h6v5H4zM14 15h6v5h-6zM14 7h6v5h-6zM7 9v8h7M7 10h7',
   phone: 'M8 3h8a1 1 0 011 1v16a1 1 0 01-1 1H8a1 1 0 01-1-1V4a1 1 0 011-1zM11 18h2',
   user: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0',
   logout: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10',
@@ -1017,7 +1019,7 @@ function startSync(sites, full) {
 
 // ---------- router & shell ----------
 const NAV = [
-  ['today', 'Σήμερα', 'today'], ['work', 'Κέντρο εργασιών', 'sync'], ['flow', 'Ροή εργασίας', 'bolt'], ['fixes', 'Διορθώσεις', 'fixes'], ['products', 'Προϊόντα', 'products'], ['checks', 'Έλεγχοι καταλόγου', 'checks'], ['health', 'Υγεία καταλόγου', 'checks'], ['new', 'Νέα προϊόντα', 'new'],
+  ['today', 'Σήμερα', 'today'], ['work', 'Κέντρο εργασιών', 'sync'], ['flow', 'Ροή εργασίας', 'bolt'], ['fixes', 'Διορθώσεις', 'fixes'], ['products', 'Προϊόντα', 'products'], ['checks', 'Έλεγχοι καταλόγου', 'checks'], ['health', 'Υγεία καταλόγου', 'checks'], ['brands', 'Μάρκες', 'tag'], ['categories', 'Κατηγορίες', 'tree'], ['new', 'Νέα προϊόντα', 'new'],
   ['suppliers', 'Αντιπρόσωποι', 'suppliers'], ['market', 'Τιμές αγοράς', 'market'], ['sites', 'Κατανόηση Καταστημάτων', 'search'], ['learn', 'Ακρίβεια & εκμάθηση', 'check'], ['ai', 'AI: μίλα, τι κάνει & βρίσκει', 'bolt'], ['extai', 'Εξωτερικό AI', 'copy'], ['settings', 'Ρυθμίσεις', 'settings'],
 ];
 function parseHash() {
@@ -1042,6 +1044,9 @@ const HUBS = [
   { id: 'fixes', label: 'Διορθώσεις', icon: 'fixes', views: [['fixes', 'Διορθώσεις']] },
   { id: 'products', label: 'Προϊόντα', icon: 'products', views: [['products', 'Όλα τα προϊόντα'], ['new', 'Νέα προϊόντα']] },
   { id: 'catalog', label: 'Κατάλογος', icon: 'checks', views: [['checks', 'Έλεγχοι'], ['health', 'Υγεία καταλόγου']] },
+  // (10/12 «ΜΑΡΚΕΣ και κατηγορίες… σε ξεχωριστές κατηγορίες») each one a place of its own
+  { id: 'brands', label: 'Μάρκες', icon: 'tag', views: [['brands', 'Μάρκες']] },
+  { id: 'categories', label: 'Κατηγορίες', icon: 'tree', views: [['categories', 'Κατηγορίες']] },
   { id: 'market', label: 'Τιμές αγοράς', icon: 'market', views: [['market', 'Τιμές'], ['sites', 'Καταστήματα']] },
   { id: 'suppliers', label: 'Αντιπρόσωποι', icon: 'suppliers', views: [['suppliers', 'Αντιπρόσωποι']] },
   { id: 'ai', label: 'AI', icon: 'bolt', views: [['ai', 'Βοηθός & τι κάνει'], ['learn', 'Ακρίβεια'], ['extai', 'Εξωτερικό AI']] },

@@ -101,6 +101,24 @@ function forProduct(p) {
   }
   return null;
 }
+/** The (active) supplier of a brand, however the brand is written (MILTEC = MIL-TEC), or null. */
+function ofBrand(brand) { const ix = index || buildIndex(); return (brand && ix.byBrand.get(brandKey(brand))) || null; }
+/**
+ * The shop's brands that no supplier brings, one entry per brand however it is written in the catalog
+ * (11/12: «MILTEC · 50» was offered as «without supplier» while «MIL-TEC» was on a supplier — the screen compared spellings).
+ * list: catalog.brandsList() ({ name, sf, st }).
+ */
+function unassigned(list) {
+  const m = new Map();
+  for (const b of list || []) {
+    if (!b || !b.name || ofBrand(b.name)) continue;
+    const k = brandKey(b.name);
+    const e = m.get(k);
+    if (!e) m.set(k, { name: b.name, sf: b.sf || 0, st: b.st || 0, top: (b.sf || 0) + (b.st || 0) });
+    else { e.sf += b.sf || 0; e.st += b.st || 0; if ((b.sf || 0) + (b.st || 0) > e.top) { e.name = b.name; e.top = (b.sf || 0) + (b.st || 0); } }
+  }
+  return [...m.values()].map(({ top, ...x }) => x).sort((a, b) => (b.sf + b.st) - (a.sf + a.st));
+}
 function matches(s, p) { const f = forProduct(p); return !!f && f.id === s.id; }
 function resetIndex() { index = null; }
 
@@ -156,4 +174,4 @@ function orderEmail(o) {
   return { to: sup.email || '', subject, body, mailto: `mailto:${encodeURIComponent(sup.email || '')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}` };
 }
 
-module.exports = { view, list, get, save, remove, forProduct, matches, resetIndex, brandClashes, orders, saveOrder, setOrderStatus, removeOrder, orderEmail };
+module.exports = { view, list, get, save, remove, forProduct, ofBrand, unassigned, brandKey, matches, resetIndex, brandClashes, orders, saveOrder, setOrderStatus, removeOrder, orderEmail };

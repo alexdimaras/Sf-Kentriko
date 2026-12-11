@@ -32,15 +32,20 @@ function judge(name, hits) {
   try { const F = require('./supplierfind'); NEVER = F.NEVER; MARKET = F.MARKETPLACE; COMPARE = F.COMPARE; } catch (_) { /* tests without it */ }
   const byShop = new Map();
   let official = null;
+  // (10/12 «να τις διασταυρώνει») what the registry already knows: the brand's official sites (checked by hand / approved
+  // by a person) are its own site whatever their address looks like; a site a person refused never is
+  let known = [], refused = new Set();
+  try { const B = require('./brands'); known = B.officialSites(name).map((s) => U.shopOf(s)); refused = new Set([...B.officialRejected()].filter((k) => k.startsWith(B.sq(B.canon(name)) + '|') || k.startsWith(B.sq(name) + '|')).map((k) => k.split('|')[1])); } catch (_) { /* tests without the registry */ }
   for (const h of hits || []) {
     const host = hostOf(h.url);
     if (!host || !/^https?:/i.test(h.url) || OWN.test(host)) continue;
     const text = sq(`${h.title || ''} ${h.snippet || ''}`);
     const named = N.length >= 2 && text.includes(N);
     // (10/12) the address IS the name (alone or with a company word) — «name + shop» (miltec-shop.gr) is a shop
-    const inHost = S.length >= 3 && require('./officialsite').looksOfficial(host, [S].concat(require('./officialsite').keysOf(name)));
+    const regSite = known.includes(U.shopOf(host));
+    const inHost = !refused.has(U.siteOf(host)) && (regSite || (S.length >= 3 && require('./officialsite').looksOfficial(host, [S].concat(require('./officialsite').keysOf(name)))));
     // its own site: the name in the address and in the page, not a marketplace / social site / price comparison
-    if (inHost && named && !NEVER.test(host) && !MARKET.test(host) && !COMPARE.test(host)) {
+    if (inHost && (named || regSite) && !NEVER.test(host) && !MARKET.test(host) && !COMPARE.test(host)) {
       if (!official || host.split('.').length < hostOf(official.url).split('.').length) official = { host, url: (() => { try { return new URL(h.url).origin; } catch (_) { return h.url; } })(), title: U.collapse(h.title || '').slice(0, 140) };
       continue;
     }
@@ -79,19 +84,25 @@ async function check(name, o) {
     io = { search: (q) => sfind.searchWide(q, state) };
   }
   const hits = [], asked = [];
-  let err = '';
+  let err = '', answered = 0;
   for (const q of queriesFor(n, opt.kind).slice(0, opt.kind ? 3 : 2)) {
     if (opt.cancelled && opt.cancelled()) break;
     try {
       const list = await io.search(q);
-      asked.push({ q, n: (list || []).length });
+      // (11/12) an answer = an engine that said «here are the results»; errors / pauses of every engine are no answer
+      const engs = (list && list.engines) || null;
+      const okAns = !engs || engs.some((e) => e.state === 'ok');
+      if (okAns) answered++;
+      else err = err || 'καμία μηχανή δεν απάντησε (' + engs.map((e) => e.id + ': ' + (e.error || e.state)).join(', ').slice(0, 160) + ')';
+      asked.push(Object.assign({ q, n: (list || []).length }, okAns ? {} : { error: 'καμία απάντηση' }));
       for (const h of list || []) hits.push(Object.assign({ q }, h));
     } catch (e) { err = e.message || String(e); asked.push({ q, n: 0, error: err }); }
     // enough already: its own site and two shops after the first search
     const j = judge(n, hits);
     if (j.verdict === 'verified') break;
   }
-  const r = hits.length || !err ? judge(n, hits) : { verdict: 'error', label: LABEL.error, official: null, shops: [], independent: 0, why: ['Οι μηχανές αναζήτησης δεν απάντησαν: ' + err] };
+  // nothing heard from any engine is no verdict: never «Δεν βρέθηκε» (= «not a brand») for 60 days from a network fault
+  const r = hits.length || answered ? judge(n, hits) : { verdict: 'error', label: LABEL.error, official: null, shops: [], independent: 0, why: ['Οι μηχανές αναζήτησης δεν απάντησαν: ' + err] };
   const rec = Object.assign({ name: n, key: sq(n), at: U.nowIso(), asked }, r);
   if (!opt.noSave) require('./store').update(STORE, {}, (d) => { d[rec.key] = rec; return d; });
   return rec;
@@ -106,7 +117,7 @@ function actsOf(rec, name) {
   if (rec && rec.verdict === 'verified') acts.push({ do: 'brand', body: { verdict: 'same', known: true, names: [rec.name], canon: rec.name, rel: 'alias', source: rec.official ? rec.official.url : '', site: rec.official ? rec.official.url : '' }, label: 'Καταχώρησε ως μάρκα', primary: true, done: `Καταχωρήθηκε: ${rec.name} είναι μάρκα (πηγή: ${rec.official ? rec.official.host : 'internet'}).` });
   if (rec && rec.verdict === 'small') acts.push({ do: 'brand', body: { verdict: 'same', known: true, names: [rec.name], canon: rec.name, rel: 'alias', source: rec.official ? rec.official.url : (rec.shops[0] || {}).url || '' }, label: 'Είναι μάρκα (το ξέρω)', done: `Καταχωρήθηκε: ${rec.name} είναι μάρκα.` });
   if (rec && rec.official) acts.push({ do: 'link', url: rec.official.url, label: 'Άνοιξε το site της', ghost: true });
-  acts.push({ do: 'brandcheck', name: rec ? rec.name : name, label: rec ? 'Έλεγξε ξανά' : 'Έλεγξε τη μάρκα στο internet', ghost: !!rec });
+  acts.push({ do: 'brandcheck', name: rec ? rec.name : name, label: rec ? 'Έλεγξε ξανά' : 'Έλεγξε τη μάρκα στο internet', ghost: !!rec, primary: !rec || rec.verdict === 'error' });
   return acts;
 }
 
@@ -118,7 +129,8 @@ function autoNext(max) {
   let secs = [];
   try { secs = require('./brands').discoverView().sections; } catch (_) { secs = []; }
   const done = read();
-  const old = (r) => !r || Date.now() - Date.parse(r.at || 0) > 60 * 864e5;
+  // (11/12) a check the engines did not answer is tried again in 6 hours, not in 60 days
+  const old = (r) => !r || Date.now() - Date.parse(r.at || 0) > (r.verdict === 'error' ? 6 * 36e5 : 60 * 864e5);
   const out = [];
   for (const sec of secs) {
     if (sec.id !== 'unknown') continue;

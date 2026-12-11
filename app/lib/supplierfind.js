@@ -596,7 +596,12 @@ async function run(job, opts) {
     return !b.searchedAt || new Date(b.searchedAt).getTime() < monthAgo;
   });
   todo = todo.slice(0, o.limit);
+  // (11/12 «αντιπρόσωποι δεν δουλεύουν») the same engines as the research of products — SearXNG of the PC, the user's
+  //  search APIs, Bing, Yahoo, DuckDuckGo, each at its own pace (searchWide). It asked DuckDuckGo → Bing alone before,
+  //  and a DuckDuckGo that did not connect lost the whole question (Bing never asked): every brand «nothing», for a month.
   const state = { blocked: new Set(), used: new Set(), signal: job && job.signal };
+  try { state.apis = require('./searchkeys').config(); } catch (_) { /* none */ }
+  const ask = o.search || ((q) => searchWide(q, state));
   let done = 0, found = 0;
   d.blocked = null;
   for (const t of todo) {
@@ -606,35 +611,47 @@ async function run(job, opts) {
     if (job && job.cancelled()) break;
     if (job) job.progress(done, todo.length, `Αναζήτηση αντιπροσώπου: ${t.brand}`);
     const hits = [];
-    let stop = false;
+    let stop = false, answered = 0;
     const qs = queriesFor(t.brand);
     for (let qi = 0; qi < qs.length; qi++) {
       const q = qs[qi];
       if (qi === 2 && score(t.brand, hits, comps).some((c) => c.kind === 'distributor' && c.score >= 7)) break;
       try {
-        const res = await search(q, state);
-        res.slice(0, 10).forEach((r, i) => hits.push(Object.assign({ q, rank: i + 1 }, r)));
+        const res = await ask(q);
+        // an answer = at least one engine said «here are the results» (even none); errors / pauses are no answer
+        if (!res.engines || res.engines.some((e) => e.state === 'ok')) answered++;
+        // (searchWide keeps each result's place in its own engine's list: that is the rank)
+        res.slice(0, 15).forEach((r, i) => hits.push(Object.assign({}, r, { q, rank: (Number.isFinite(r.rank) ? r.rank : i) + 1 })));
       } catch (e) {
-        if (e instanceof Blocked) { stop = true; break; }
+        if (e instanceof Blocked || e.cancelled) { stop = !e.cancelled; break; }
         if (job) job.log(`${t.brand}: ${e.message}`);
       }
       if (job && job.cancelled()) break;
     }
+    if (job && job.cancelled()) break;
+    // no engine answered any question of this brand: nothing was learned — not «nothing found» for a month (stop here,
+    // the next run continues from this brand)
+    if (!stop && !answered) {
+      stop = true;
+      d.blocked = { at: U.nowIso(), msg: 'Καμία μηχανή αναζήτησης δεν απάντησε (δίκτυο ή παύση των μηχανών). Θα συνεχίσει αυτόματα σε επόμενη εκτέλεση.' };
+    }
     if (stop) {
-      d.blocked = { at: U.nowIso(), msg: 'Οι μηχανές αναζήτησης ζήτησαν να σταματήσουμε για λίγο (πολλές αναζητήσεις). Θα συνεχίσει αυτόματα σε επόμενη εκτέλεση.' };
+      d.blocked = d.blocked || { at: U.nowIso(), msg: 'Οι μηχανές αναζήτησης ζήτησαν να σταματήσουμε για λίγο (πολλές αναζητήσεις). Θα συνεχίσει αυτόματα σε επόμενη εκτέλεση.' };
       if (job) job.log(d.blocked.msg);
       break;
     }
     const rejected = new Set([...(d.rejected[t.key] || []), ...d.never]);
     let cands = score(t.brand, hits, comps).filter((c) => !rejected.has(c.host));
     // open the 3 best (not the maker's or competitors') to check them
-    for (const c of cands.filter((x) => x.kind === 'distributor' && x.score >= 3).slice(0, 3)) {
-      if (job && job.cancelled()) break;
+    // (11/12, «πιο γρήγορα») the three sites are three different companies: opened at the same time, each at its own
+    //  polite pace (it was one after the other — up to 3 × 60″ per brand)
+    await Promise.all(cands.filter((x) => x.kind === 'distributor' && x.score >= 3).slice(0, 3).map(async (c) => {
+      if (job && job.cancelled()) return;
       try { await verify(t.brand, c); } catch (e) {
         if (e.network && /Δεν βρέθηκε|αρνήθηκε/.test(e.message)) c.dead = true; // the site does not exist any more
         else { c.score -= 2; c.why.push('δεν άνοιξε: ' + e.message); }
       }
-    }
+    }));
     cands = cands.filter((c) => !c.dead).sort((a, b) => b.score - a.score).slice(0, 6).map((c) => Object.assign(c, { confidence: confidence(c) }));
     const prev = d.brands[t.key] || {};
     const good = cands.filter(useful);
@@ -678,7 +695,9 @@ function view() {
   const d = data();
   const t = targets();
   const tk = new Map(t.map((x) => [x.key, x]));
-  const rows = Object.values(d.brands).map((b) => Object.assign({}, b, { stats: (tk.get(b.key) || b).stats, stillTarget: tk.has(b.key) }));
+  // (11/12) a brand that got a supplier by hand since its search («Τον ξέρω ήδη», Νέος αντιπρόσωπος) is no question any more
+  const rows = Object.values(d.brands).map((b) => Object.assign({}, b, { stats: (tk.get(b.key) || b).stats, stillTarget: tk.has(b.key) }))
+    .filter((b) => b.stillTarget || b.status === 'approved' || b.status === 'dismissed');
   rows.sort((a, b) => ({ found: 0, nothing: 1, approved: 2, dismissed: 3 }[a.status] - { found: 0, nothing: 1, approved: 2, dismissed: 3 }[b.status]) || ((b.candidates[0] || {}).score || 0) - ((a.candidates[0] || {}).score || 0));
   return {
     rows,

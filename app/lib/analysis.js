@@ -104,14 +104,21 @@ function research() {
     try { store.forget(key); } catch (_) { /* (read again when needed) */ }
   }
   traces.sort((a, b) => (a[1].at < b[1].at ? 1 : -1));
+  // (10/12 «το Bing έφερε 1145 αποτελέσματα, βρέθηκε το 3%») what happened to the RESULTS of each search: opened, or why
+  //  not (already seen, our site, marketplace, not a product page, learned skip, unrelated title, limit) — and in total
+  const why = (o) => (/^δεν άνοιξε: /.test(o) ? 'δεν άνοιξε: τίτλος' : /^όριο σελίδων/.test(o) ? 'όριο σελίδων' : o || '—');
+  const notOpened = {};
+  for (const [, t] of traces.slice(0, 200)) for (const r of t.results || []) inc(notOpened, why(r.open));
+  const fate = (t, qi) => { const c = {}; for (const r of t.results || []) if (r.q === qi) inc(c, why(r.open)); return c; };
+  const resultHosts = (t, qi) => (t.results || []).filter((r) => r.q === qi && r.open !== 'ναι').slice(0, 6).map((r) => r.host + ' (' + why(r.open) + ')');
   const last = traces.slice(0, 40).map(([k, t]) => ({
     k, at: t.at, mode: t.mode, ms: t.ms, stop: t.stop, coverage: t.coverage,
-    queries: (t.queries || []).slice(0, 12).map((q) => ({ q: q.q, why: q.why, n: q.n, ok: (q.engines || []).filter((x) => x.state === 'ok').map((x) => x.id), bad: (q.engines || []).filter((x) => x.state !== 'ok').map((x) => x.id + ':' + x.state), error: q.error })),
+    queries: (t.queries || []).slice(0, 12).map((q, qi) => ({ q: q.q, why: q.why, n: q.n, fate: fate(t, qi), notOpened: resultHosts(t, qi), ok: (q.engines || []).filter((x) => x.state === 'ok').map((x) => x.id), bad: (q.engines || []).filter((x) => x.state !== 'ok').map((x) => x.id + ':' + x.state), error: q.error })),
     pages: (t.pages || []).slice(0, 30).map((p) => ({ host: p.host, outcome: p.outcome, why: p.why, title: p.title, ai: p.ai })),
   }));
   return {
     states: part(() => cf.status()), restudy: part(() => cf.restudy()), perDay, averagesPerProduct: { queries: avg('queries'), opened: avg('opened'), read: avg('read'), same: avg('exact'), family: avg('family'), rejected: avg('rejected'), errors: avg('errors') },
-    rejectReasons: reasons, sameBy: how, stops, coverage: cover,
+    rejectReasons: reasons, resultFate: notOpened, sameBy: how, stops, coverage: cover,
     topHosts: Object.entries(hosts).sort((a, b) => b[1] - a[1]).slice(0, 60),
     engines: part(() => cf.engineView()), last,
   };

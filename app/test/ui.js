@@ -48,7 +48,7 @@ function startServer(dataDir, port) {
 }
 async function waitReady(port, ms) { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { const r = await fetch(`http://127.0.0.1:${port}/readyz`); if (r.status === 200) return true; } catch (_) { /* not yet */ } await sleep(250); } return false; }
 
-const ROUTES = ['today', 'work', 'flow', 'fixes', 'products', 'sites', 'checks', 'health', 'new', 'market', 'learn', 'suppliers', 'ai', 'extai', 'settings', 'settings?tab=workers'];
+const ROUTES = ['today', 'work', 'flow', 'fixes', 'products', 'sites', 'checks', 'health', 'brands', 'categories', 'new', 'market', 'learn', 'suppliers', 'ai', 'extai', 'settings', 'settings?tab=workers'];
 const BAD_TEXT = /NaN|undefined|\[object Object\]|Invalid Date|Infinity/;
 // a plural noun right after the number 1 (the words fmt.pl knows)
 const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|καταστήματα|πηγές|φορές|μάρκες|κατηγορίες|υπολογιστές|προτάσεις|διορθώσεις|ευρήματα|παραλλαγές|ώρες|μέρες)(?![Ͱ-Ͽ])/;
@@ -145,7 +145,7 @@ const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|κ�
       await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
       await page.waitForTimeout(600);
       const nav = await page.evaluate(() => ({ items: [...document.querySelectorAll('#nav a.nav-item')].map((a) => a.textContent.replace(/\d+$/, '').trim()), here: (document.querySelector('#nav a[aria-current=page]') || {}).textContent || '', tabs: [...document.querySelectorAll('main .hubbar .hub-tab')].map((a) => a.textContent.replace(/\d+$/, '').trim()) }));
-      ok(nav.items.slice(0, 8).join('|') === 'Σήμερα|Εργασίες|Διορθώσεις|Προϊόντα|Κατάλογος|Τιμές αγοράς|Αντιπρόσωποι|AI' && /Εργασίες/.test(nav.here) && nav.tabs.join('|') === 'Τι τρέχει|Ροή εργασίας', 'μενού με 8 θέσεις· η Ροή εργασίας είναι καρτέλα των Εργασιών', JSON.stringify(nav));
+      ok(nav.items.slice(0, 10).join('|') === 'Σήμερα|Εργασίες|Διορθώσεις|Προϊόντα|Κατάλογος|Μάρκες|Κατηγορίες|Τιμές αγοράς|Αντιπρόσωποι|AI' && /Εργασίες/.test(nav.here) && nav.tabs.join('|') === 'Τι τρέχει|Ροή εργασίας', 'μενού με 10 θέσεις (Μάρκες, Κατηγορίες χωριστά, 10/12)· η Ροή εργασίας είναι καρτέλα των Εργασιών', JSON.stringify(nav));
       await page.goto(BASE + '/#/checks');
       await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
       await page.waitForTimeout(600);

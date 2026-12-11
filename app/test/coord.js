@@ -503,6 +503,28 @@ async function makeBackend() {
     ok(!gotRv.length && gotRv.revoked === true && ms() - trv < 800 && coord.waiting() === 0, 'υπολογιστής που αφαιρέθηκε ενώ περιμένει: απάντηση αμέσως («αφαιρέθηκε»), όχι στο τέλος της αναμονής', `${ms() - trv} ms`);
   }
 
+  {
+    section('Έρευνα τιμών δεν πιάνει όλες τις θέσεις όσο περιμένει έρευνα internet (10/12)');
+    coord.register('market.shop', { label: 'Κατάστημα', apply: (j2, r2) => r2 });
+    coord.register('test.inet', { label: 'Internet', apply: (j2, r2) => r2 });
+    const cs = await coord.newPairing('admin');
+    const pcS = await coord.pair(cs.code, 'PC Shops', { cpus: 12, ramMB: 16000, types: ['market.shop', 'test.inet'], slots: 12 });
+    const shopsQ = [];
+    for (let i = 0; i < 10; i++) shopsQ.push(await coord.enqueue('market.shop', { shop: 'c' + i }, { priority: 5, by: 'person', key: 'shop-c' + i }));
+    const webs = [];
+    for (let i = 0; i < 10; i++) webs.push(await coord.enqueue('test.inet', { n: i }, { key: 'web-' + i }));
+    const g1 = await coord.claim(pcS.id, 12);
+    const nShop = g1.filter((x) => x.type === 'market.shop').length, nWeb = g1.filter((x) => x.type === 'test.inet').length;
+    ok(g1.length === 12 && nShop === 4 && nWeb === 8, 'με 12 θέσεις: έως 4 καταστήματα (το 1/3), οι άλλες 8 θέσεις για έρευνα internet', `${nShop} καταστήματα, ${nWeb} internet`);
+    for (const x of g1.filter((y) => y.type === 'test.inet')) await coord.complete(pcS.id, x.id, 'k-' + x.id, { ok: 1 }, x.attempt);
+    const g2 = await coord.claim(pcS.id, 12);
+    ok(g2.filter((x) => x.type === 'market.shop').length === 0 && g2.filter((x) => x.type === 'test.inet').length === 2, 'όσο περιμένει internet, δεν μπαίνει πέμπτο κατάστημα', JSON.stringify(g2.map((x) => x.type)));
+    for (const x of g2) await coord.complete(pcS.id, x.id, 'k-' + x.id, { ok: 1 }, x.attempt);
+    const g3 = await coord.claim(pcS.id, 12);
+    ok(g3.length === 6 && g3.every((x) => x.type === 'market.shop'), 'χωρίς άλλη δουλειά στη σειρά, τα καταστήματα παίρνουν όλες τις ελεύθερες θέσεις', JSON.stringify(g3.map((x) => x.type)));
+    for (const x of g1.concat(g3).filter((y) => y.type === 'market.shop')) await coord.complete(pcS.id, x.id, 'k-' + x.id, { ok: 1 }, x.attempt);
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   if (backend.close) await backend.close();
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }

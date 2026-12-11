@@ -113,6 +113,14 @@ const MODIFIERS = new Set(['PRO', 'PLUS', 'MAX', 'MINI', 'MICRO', 'NANO', 'LITE'
   'SMALL', 'MEDIUM', 'LARGE', 'REGULAR', 'PORTED', 'HOLLOW', 'THREADED', 'LASER', 'WOOD', 'WALNUT', 'SYNTHETIC', 'POLYMER', 'STAINLESS', 'INOX', 'BLUED', 'CERAKOTE', 'TARGET', 'COMP', 'COMPETITION', 'MATCH', 'OR', 'NEXTGEN', 'ADVANCED', 'MITT', 'MITTS', 'MITTEN', 'LEFT', 'RIGHT', 'LH', 'RH']);
 const ntok = (t) => t.replace(/[-./]/g, '');
 const SPEC = /^\d+(?:[.,]\d+)?(?:MM|CM|M|ML|LT|L|LTR|G|GR|KG|LM|MAH|W|V|OZ|IN|INCH|ΕΚ|ΜΜ|ΓΡ)$/;
+// (10/12) words that describe a product, never name its model (a shop adds them to the title): not «their extra word»
+const DESCRIBES = new Set(['RECHARGEABLE', 'ΕΠΑΝΑΦΟΡΤΙΖΟΜΕΝΟΣ', 'ΕΠΑΝΑΦΟΡΤΙΖΟΜΕΝΗ', 'ΕΠΑΝΑΦΟΡΤΙΖΟΜΕΝΟ', 'WATERPROOF', 'ΑΔΙΑΒΡΟΧΟ', 'ΑΔΙΑΒΡΟΧΟΣ', 'ΑΔΙΑΒΡΟΧΗ', 'ΑΔΙΑΒΡΟΧΑ', 'LUMENS', 'LUMEN', 'KEYCHAIN', 'ΜΠΡΕΛΟΚ', 'USB', 'USBC']);
+// a number followed by its unit as a word («700 Lumens»): the unit, as SPEC writes it
+const UNIT_WORD = { LUMENS: 'LM', LUMEN: 'LM' };
+// (only the light of a lamp: a capacity, a length, a weight often IS the version — 20L / 36L — and stays a model word)
+const LOOSE_UNITS = new Set(['LM']);
+// a page's empty value written as a word (JSON-LD «brand: false») is no brand
+const JUNK_BRAND = /^\s*(false|true|null|undefined|none|n\/?a|-+|0)\s*$/i;
 
 function tokensOf(name) {
   return U.greekUpper(U.untexturize(U.decodeEntities(name))).replace(/["'«»()[\],;:!?+*&|]/g, ' ').split(/\s+/).filter(Boolean).map((t) => U.fixMixedScript(t).text);
@@ -628,7 +636,8 @@ function compareCore(f, cand, cf) {
   // EAN or the same whole code, or with their TITLE naming our brand, it is a CONFLICT for a person: never chosen alone.
   {
     const Bx = require('./brands');
-    const theirField = cand && cand.b ? String(cand.b) : '';
+    // (10/12, owner's PC: «το πεδίο λέει false») a page's empty value written as a word is no brand
+    const theirField = cand && cand.b && !JUNK_BRAND.test(String(cand.b)) ? String(cand.b) : '';
     const house = (v) => Bx.HOUSE.test(Bx.sq(v));
     const differ = !!(f.brand && theirField && !house(f.brand) && !house(theirField) && f.brandKey !== cf.brandKey && !sameBrand(f.brand, theirField) && !Bx.same(f.brand, theirField, { maker: true }) && Bx.coreKey(f.brand) !== Bx.coreKey(theirField));
     if (differ) {
@@ -734,7 +743,13 @@ function compareCore(f, cand, cf) {
   // (10/12 audit: «Holosun HS510C Red Dot» was only «similar» to «ΣΚΟΠΕΥΤΙΚΟ HOLOSUN HS510C») «RED DOT» / «GREEN DOT» is
   // what the product IS (a sight), not another model word — only after a colour word, so a model named DOT still counts
   const dotKind = (k) => k === 'DOT' && cf.seq && cf.seq.some((t, i) => t === 'DOT' && i > 0 && colourOfTok(cf.seq[i - 1]));
-  const extra = cf.keys.filter((k) => !ourSet.has(k) && !brandSet.has(k) && !dotKind(k) && ![...ourSet].some((o) => o.length >= 3 && k.length >= 3 && (o.includes(k) || k.includes(o))));
+  // (10/12, owner's PC: NITECORE TIP SE was «similar» in 9 shops of 10 because their title adds «Rechargeable» / «700lm»)
+  // a word that DESCRIBES the product (rechargeable, waterproof, lumens…) or the lumens of a lamp when our title writes none
+  // are no model word: not «extra». Lumens we DO write (our 500LM, their 700LM) still count, and so does every other spec (20L / 36L); a modifier
+  // (PRO, MINI, SE…) and another model code are still checked below as before.
+  const ourUnits = new Set([...ourSet].map((o) => (String(o).match(SPEC) ? String(o).replace(/^[\d.,]+/, '') : '')).filter(Boolean));
+  const specOnly = (k) => { const u = SPEC.test(k) ? k.replace(/^[\d.,]+/, '') : /^\d+$/.test(k) && cf.seq ? UNIT_WORD[cf.seq[cf.seq.indexOf(k) + 1]] || '' : ''; return !!u && LOOSE_UNITS.has(u) && !ourUnits.has(u); };
+  const extra = cf.keys.filter((k) => !ourSet.has(k) && !brandSet.has(k) && !dotKind(k) && !DESCRIBES.has(k) && !specOnly(k) && ![...ourSet].some((o) => o.length >= 3 && k.length >= 3 && (o.includes(k) || k.includes(o))));
   const theirKeys = cf.keys.filter((k) => !brandSet.has(k));
   const back = theirKeys.length ? (theirKeys.length - extra.length) / theirKeys.length : 1;
   // different kind of product (shirt vs pants, pouch vs bag): not the same, whatever the model words say
@@ -965,7 +980,7 @@ function annotate(f, cand, cf, r) {
 // Backwards compatible single comparison (used for products found by search).
 /** A page / offer as the matching reads it (7/12: its description, variants and where its code comes from too). */
 function candOf(cand) {
-  const c = { n: cand.name, s: cand.sku, b: cand.brand, p: cand.price, g: cand.ean || '', m: cand.mpn || '', i: cand.img || '' };
+  const c = { n: cand.name, s: cand.sku, b: JUNK_BRAND.test(String(cand.brand || '')) ? '' : cand.brand, p: cand.price, g: cand.ean || '', m: cand.mpn || '', i: cand.img || '' };
   if (cand.desc) c.d = String(cand.desc).slice(0, 6000);
   if (Array.isArray(cand.variants) && cand.variants.length) c.v = cand.variants.slice(0, 40);
   if (cand.codeFrom) c.f = cand.codeFrom;
@@ -1684,7 +1699,7 @@ async function run(targets, job, opts) {
 }
 const PROGRESS = 'market-progress';
 // bump when the rules of «the same product» change: every shop is then compared again once
-const MATCH_VERSION = 13; // 13: (10/12) DOT / SIGHT / REFLEX are what a sight IS, not a model word (Holosun HS510C Red Dot = HS510C); a pack on both sides with unnamed contents = for a person // 12: (8/12) a size read from the code (74369-019-L ≠ -XL), the maker's MPN, a code written in our title, provisional suffix rules; the same EAN / whole code with titles naming another colour / size / generation = conflict, never «the same» // 11: brand FIELDS first (two brands = two products; same EAN / code / our brand in their title with another field = conflict), another embroidery = another product // 10: a number after the model code is the variant (K13079-01 ≠ -06), more colour words, sizes S/M/L, one letter is no model word // 9: a colour word inside the model name both titles write (BLACK EAGLE, URBAN LINE) is the model, not the colour // 8: a competitor's product in several colours (Shopify, kept one by one): OUR colour's price / stock / code, or «another variant» when they lack it // 7: the same valid EAN is checked before «another brand» (MIL-TEC / Sturm / Mil Tec) // 6: another colour = the same family, another variant (not counted) // 5: 5: EANs of their variants count; same model code + another EAN = similar // 4: 4: a product without a brand takes theirs when our title names it // 3: pieces written as PCS / ΤΕΜ / ΤΜΧ are the same word
+const MATCH_VERSION = 14; // 14: (10/12) words that describe (rechargeable, waterproof, lumens) and a spec of a unit our title does not write are no «extra» model word // 13: (10/12) DOT / SIGHT / REFLEX are what a sight IS, not a model word (Holosun HS510C Red Dot = HS510C); a pack on both sides with unnamed contents = for a person // 12: (8/12) a size read from the code (74369-019-L ≠ -XL), the maker's MPN, a code written in our title, provisional suffix rules; the same EAN / whole code with titles naming another colour / size / generation = conflict, never «the same» // 11: brand FIELDS first (two brands = two products; same EAN / code / our brand in their title with another field = conflict), another embroidery = another product // 10: a number after the model code is the variant (K13079-01 ≠ -06), more colour words, sizes S/M/L, one letter is no model word // 9: a colour word inside the model name both titles write (BLACK EAGLE, URBAN LINE) is the model, not the colour // 8: a competitor's product in several colours (Shopify, kept one by one): OUR colour's price / stock / code, or «another variant» when they lack it // 7: the same valid EAN is checked before «another brand» (MIL-TEC / Sturm / Mil Tec) // 6: another colour = the same family, another variant (not counted) // 5: 5: EANs of their variants count; same model code + another EAN = similar // 4: 4: a product without a brand takes theirs when our title names it // 3: pieces written as PCS / ΤΕΜ / ΤΜΧ are the same word
 
 /** The date on this PC's calendar (not UTC), e.g. 2026-10-29. */
 function localDay(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }

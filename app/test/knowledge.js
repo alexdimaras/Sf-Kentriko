@@ -297,6 +297,14 @@ W('settings', { firstRunDone: true });
     const mk = require(path.join(APP, 'lib', 'market'));
     ok(mk.score({ name: 'ΣΚΟΠΕΥΤΙΚΟ HOLOSUN HS510C', brand: 'HOLOSUN', price: 300 }, { name: 'Holosun HS510C Red Dot', brand: 'Holosun', price: 310 }).match === 'exact', '«Holosun HS510C Red Dot» = «ΣΚΟΠΕΥΤΙΚΟ HOLOSUN HS510C» (RED DOT = το είδος)');
     ok(mk.score({ name: 'ΣΚΟΠΕΥΤΙΚΟ HOLOSUN HS510C', brand: 'HOLOSUN', price: 300 }, { name: 'Holosun HE510C-GR Green Dot', brand: 'Holosun', price: 340 }).match !== 'exact', '…αλλά HE510C-GR δεν είναι το ίδιο');
+    // (10/12, PC του ιδιοκτήτη: NITECORE TIP SE «παρόμοιο» σε 9 από 10 καταστήματα)
+    const tip = { name: 'ΦΑΚΟΣ LED NITECORE TIP SE ΓΚΡΙ', brand: 'NITECORE', price: 30 };
+    ok(mk.score(tip, { name: 'ΦΑΚΟΣ LED NITECORE TIP SE, Μπρελόκ, Rechargeable, GREY', brand: '', price: 31 }).match === 'exact', '«Rechargeable» στον τίτλο τους περιγράφει, δεν είναι άλλο μοντέλο');
+    ok(mk.score(tip, { name: 'ΦΑΚΟΣ ΜΠΡΕΛΟΚ LED NITECORE TIP SE 700lm ΓΚΡΙ', brand: '', price: 31 }).match === 'exact' && mk.score(tip, { name: 'Φακός Nitecore TIP SE LED - 700 Lumens Grey', brand: '', price: 31 }).match === 'exact', 'τα lumens όταν ο δικός μας τίτλος δεν γράφει (700lm / «700 Lumens»)');
+    ok(mk.score({ name: 'ΦΑΚΟΣ NITECORE P20 500LM', brand: 'NITECORE', price: 60 }, { name: 'ΦΑΚΟΣ NITECORE P20 700LM', brand: '', price: 60 }).match !== 'exact', '…αλλά άλλα lumens από τα δικά μας = άλλη έκδοση');
+    ok(mk.score({ name: 'ΣΑΚΙΔΙΟ MIL-TEC ASSAULT ΜΑΥΡΟ', brand: 'MIL-TEC', price: 60 }, { name: 'ΣΑΚΙΔΙΟ MIL-TEC ASSAULT 36L ΜΑΥΡΟ', brand: '', price: 60 }).match !== 'exact', '…και χωρητικότητα (36L) μένει λέξη μοντέλου');
+    ok(mk.score(tip, { name: 'ΦΑΚΟΣ LED NITECORE TIP SE PRO GREY', brand: '', price: 31 }).match !== 'exact' && mk.score(tip, { name: 'ΦΑΚΟΣ LED NITECORE TIP3 Rechargeable GREY', brand: '', price: 31 }).match !== 'exact', '…PRO / TIP3 μένουν άλλο μοντέλο');
+    ok(!/false/.test(mk.score({ name: 'ΓΑΝΤΙΑ MECHANIX M-PACT ΜΑΥΡΑ', brand: 'MECHANIX', price: 30 }, { name: 'Γάντια Mechanix M-Pact Black', brand: 'false', price: 30 }).why || ''), 'μάρκα «false» μιας σελίδας = καμία μάρκα, όχι αντίφαση');
   }
 
   console.log(`\n${passes} ok, ${fails} failed`);
