@@ -163,7 +163,7 @@ async function makeBackend() {
     const perf = require(APP + '/lib/perf');
     const P = (x) => perf.policy(Object.assign({ cpus: 8, ramTotalMB: 16384, ramUsedPct: 40, cpuPct: 20, ollama: false }, x));
     const g = P({ profile: 'gentle' }), n = P({ profile: 'normal' }), b = P({ profile: 'boost' });
-    ok(g.slots === 2 && g.pages === 1 && n.slots === 4 && n.pages === 2 && b.slots === 8 && b.pages === 3, '8 cores / 16 GB: gentle 2 jobs (1 page) · normal 4 (2) · boost 8 (3)', JSON.stringify([g.slots, n.slots, b.slots]));
+    ok(g.slots === 2 && g.pages === 1 && n.slots === 4 && n.pages === 2 && b.slots === 30 && b.pages === 3, '8 cores / 16 GB: gentle 2 jobs (1 page) · normal 4 (2) · boost by memory, not cores: 30 (3) (11/12)', JSON.stringify([g.slots, n.slots, b.slots]));
     ok(g.domainGap > n.domainGap && n.domainGap > b.domainGap && !('engineGap' in b), 'the gentler, the more polite to each shop; the pace of the search engines is not the profile\'s to change');
     ok(P({ profile: 'boost', ramTotalMB: 8192, ollama: true }).slots === 1, '8 GB with the AI model: the room of Ollama is kept → 1 job');
     const down = P({ profile: 'normal', ramUsedPct: 85 });
