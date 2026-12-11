@@ -32,15 +32,20 @@ function judge(name, hits) {
   try { const F = require('./supplierfind'); NEVER = F.NEVER; MARKET = F.MARKETPLACE; COMPARE = F.COMPARE; } catch (_) { /* tests without it */ }
   const byShop = new Map();
   let official = null;
+  // (10/12 «να τις διασταυρώνει») what the registry already knows: the brand's official sites (checked by hand / approved
+  // by a person) are its own site whatever their address looks like; a site a person refused never is
+  let known = [], refused = new Set();
+  try { const B = require('./brands'); known = B.officialSites(name).map((s) => U.shopOf(s)); refused = new Set([...B.officialRejected()].filter((k) => k.startsWith(B.sq(B.canon(name)) + '|') || k.startsWith(B.sq(name) + '|')).map((k) => k.split('|')[1])); } catch (_) { /* tests without the registry */ }
   for (const h of hits || []) {
     const host = hostOf(h.url);
     if (!host || !/^https?:/i.test(h.url) || OWN.test(host)) continue;
     const text = sq(`${h.title || ''} ${h.snippet || ''}`);
     const named = N.length >= 2 && text.includes(N);
     // (10/12) the address IS the name (alone or with a company word) — «name + shop» (miltec-shop.gr) is a shop
-    const inHost = S.length >= 3 && require('./officialsite').looksOfficial(host, [S].concat(require('./officialsite').keysOf(name)));
+    const regSite = known.includes(U.shopOf(host));
+    const inHost = !refused.has(U.siteOf(host)) && (regSite || (S.length >= 3 && require('./officialsite').looksOfficial(host, [S].concat(require('./officialsite').keysOf(name)))));
     // its own site: the name in the address and in the page, not a marketplace / social site / price comparison
-    if (inHost && named && !NEVER.test(host) && !MARKET.test(host) && !COMPARE.test(host)) {
+    if (inHost && (named || regSite) && !NEVER.test(host) && !MARKET.test(host) && !COMPARE.test(host)) {
       if (!official || host.split('.').length < hostOf(official.url).split('.').length) official = { host, url: (() => { try { return new URL(h.url).origin; } catch (_) { return h.url; } })(), title: U.collapse(h.title || '').slice(0, 140) };
       continue;
     }
@@ -112,7 +117,7 @@ function actsOf(rec, name) {
   if (rec && rec.verdict === 'verified') acts.push({ do: 'brand', body: { verdict: 'same', known: true, names: [rec.name], canon: rec.name, rel: 'alias', source: rec.official ? rec.official.url : '', site: rec.official ? rec.official.url : '' }, label: 'Καταχώρησε ως μάρκα', primary: true, done: `Καταχωρήθηκε: ${rec.name} είναι μάρκα (πηγή: ${rec.official ? rec.official.host : 'internet'}).` });
   if (rec && rec.verdict === 'small') acts.push({ do: 'brand', body: { verdict: 'same', known: true, names: [rec.name], canon: rec.name, rel: 'alias', source: rec.official ? rec.official.url : (rec.shops[0] || {}).url || '' }, label: 'Είναι μάρκα (το ξέρω)', done: `Καταχωρήθηκε: ${rec.name} είναι μάρκα.` });
   if (rec && rec.official) acts.push({ do: 'link', url: rec.official.url, label: 'Άνοιξε το site της', ghost: true });
-  acts.push({ do: 'brandcheck', name: rec ? rec.name : name, label: rec ? 'Έλεγξε ξανά' : 'Έλεγξε τη μάρκα στο internet', ghost: !!rec });
+  acts.push({ do: 'brandcheck', name: rec ? rec.name : name, label: rec ? 'Έλεγξε ξανά' : 'Έλεγξε τη μάρκα στο internet', ghost: !!rec, primary: !rec || rec.verdict === 'error' });
   return acts;
 }
 

@@ -21,7 +21,8 @@ const sq = (s) => U.foldKey(String(s || '')).replace(/[^A-Z0-9Α-Ω]/g, '');
 const gwords = (s) => U.stripTonos(U.decodeEntities(String(s || ''))).toLocaleUpperCase('el-GR').split(/[^A-Z0-9\u0370-\u03ff]+/).filter(Boolean);
 const greek = (w) => /^[\u0370-\u03ff]+$/.test(w);
 const keyOf = (site, path) => site + ':' + U.foldKey(String(path || '')).replace(/[^A-Z0-9Α-Ω›]+/g, ' ').trim();
-const GENERIC_SENT = /(specialforces|special forces|κατάστημ|καταστημ|τιμ[έεή]ς|προσφορ|αποστολ|παραγγελ|εκπτώσ|εκπτωσ|στο site|e-?shop)/i;
+// (10/12: «αποστολή» alone is a mission too — «για κάθε αποστολή στο πεδίο»: only the shipping phrases are the shop's talk)
+const GENERIC_SENT = /(specialforces|special forces|κατάστημ|καταστημ|τιμ[έεή]ς|προσφορ|δωρε[άα]ν αποστολ|έξοδα αποστολ|εξοδα αποστολ|αποστολ[ήέη]ς? (εντός|εντος|σε όλη|σε ολη|με courier|σε \d)|παραγγελ|εκπτώσ|εκπτωσ|στο site|e-?shop)/i;
 
 /** What a description is made of → { logo, heading, paras, center, text }. */
 function parse(html) {
@@ -73,7 +74,10 @@ function facts(site, target, input, ctx) {
   if (brandKey) { let c = idx.byId.get(parentId); let g = 0; while (c && g++ < 8 && S.brandOf.get(c.id)) c = idx.byId.get(c.parent); kindCat = c || null; }
   const kind = brandKey ? (kindCat ? kindCat.name : '') : name;
   const brandName = brandKey ? (sq(name) === brandKey || !kind ? name : brandDisplay(brandKey, name)) : '';
-  const out = { name, kind, brand: brandName, brandKey, logo: '', logoFrom: '', brandSays: [], kindSays: [], materials: [], n: prods.length };
+  const out = { name, kind, brand: brandName, brandKey, logo: '', logoFrom: '', brandSays: [], kindSays: [], brandFacts: [], children: [], brandsIn: [], materials: [], n: prods.length };
+  // (10/12 «τις περιγραφές να τις φτιάχνει καλά») a sentence naming ANOTHER brand of the catalog is never about this one
+  const knownB = (() => { try { return [...(input ? input.brands || new Map() : catalog.knownBrands()).keys()].map(sq).filter((b) => b.length >= 3 && b !== brandKey); } catch (_) { return []; } })();
+  const namesOther = (t) => { const ws = new Set(U.foldKey(t).split(/[^A-Z0-9Α-Ω]+/).filter((w) => w.length >= 3)); return knownB.some((b) => ws.has(b)); };
   // the shop's own words about the brand: the other categories of the same brand (their general sentences)
   // (the words that name a KIND in the shop: the Greek words of its category names — a brand sentence naming one that is
   // not this category's kind talks about another kind: «Τα άρβυλα της Pentagon…» is no sentence for its jackets)
@@ -90,13 +94,16 @@ function facts(site, target, input, ctx) {
       // (the logo the shop already shows for the brand — only a picture of the shop's own site, never another's)
       if (P.logo && !out.logo && ownImage(P.logo)) { out.logo = P.logo; out.logoFrom = idx.pathOf(c.id).join(' › '); }
       for (const t of P.paras.flatMap(sentences)) {
-        if (GENERIC_SENT.test(t) || !sq(t).includes(brandKey) || otherKind(t)) continue;
+        if (GENERIC_SENT.test(t) || !sq(t).includes(brandKey) || otherKind(t) || namesOther(t)) continue;
         if (!out.brandSays.some((x) => x.text === t)) out.brandSays.push({ text: t, from: idx.pathOf(c.id).join(' › ') });
       }
     }
   }
   // the shop's own words about the kind: the kind category's description (no other brand named in the sentence)
-  const kc = brandKey ? kindCat : cat;
+  let kc = brandKey ? kindCat : cat;
+  // (10/12) no words of its own for the kind: the nearest category above it that has them and is not a brand's
+  // (ΣΑΚΙΔΙΑ › ΣΑΚΙΔΙΑ ΗΜΕΡΑΣ: what the shop says of its backpacks is true of its day backpacks too — never the reverse)
+  for (let g = 0; kc && stripHtml(kc.desc).length < 20 && g < 4; g++) { let up = idx.byId.get(kc.parent); while (up && S.brandOf.get(up.id)) up = idx.byId.get(up.parent); kc = up || null; }
   if (kc && kc.desc) {
     const brands = (() => { try { return input ? input.brands || new Map() : catalog.knownBrands(); } catch (_) { return new Map(); } })();
     for (const t of parse(kc.desc).paras.flatMap(sentences)) {
@@ -106,13 +113,51 @@ function facts(site, target, input, ctx) {
       out.kindSays.push({ text: t, from: idx.pathOf(kc.id).join(' › ') });
     }
   }
+  // the brand's registry: its country, from the entry checked against outside sources (never a guess, never a note)
+  if (brandKey) {
+    try {
+      const B = require('./brands');
+      const r = B.resolve(brandKey);
+      const e = r && r.entry;
+      const adj = e && COUNTRY[String(e.country || '').toUpperCase()];
+      if (adj && e.origin === 'seed' && (e.sources || []).length) out.brandFacts.push({ text: `Η ${r.canon}${e.full && sq(e.full) !== sq(r.canon) ? ` (${e.full})` : ''} είναι ${adj} μάρκα.`, from: 'μητρώο μαρκών (ελεγμένο με ' + (e.sources || []).length + ' πηγές)' });
+    } catch (_) { /* no registry */ }
+  }
+  // what is inside: its own subcategories with products (the shop's own names), and — for a category of a kind — the
+  // brands of the brand FIELD that ≥2 of its products carry (a title alone is not a brand)
+  if (cat) {
+    // (a brand's subcategory is said by «Μάρκες που θα συναντήσετε»; the same name twice is said once)
+    const kids = [...(S.children.get(cat.id) || [])].map((id) => idx.byId.get(id)).filter((c) => c && !S.brandOf.get(c.id) && (S.byCat.get(c.id) || []).length);
+    const seenK = new Set();
+    out.children = kids.sort((a, b) => (S.byCat.get(b.id) || []).length - (S.byCat.get(a.id) || []).length)
+      .filter((c) => { const k = sq(c.name); if (seenK.has(k)) return false; seenK.add(k); return true; }).slice(0, 6).map((c) => U.collapse(c.name));
+  }
+  if (!brandKey) {
+    const all = [];
+    const walk = (id, g) => { if (g > 6) return; for (const p of S.byCat.get(id) || []) all.push(p); for (const k of S.children.get(id) || []) walk(k, g + 1); };
+    if (cat) walk(cat.id, 0); else all.push(...prods);
+    const seen = new Set(), cnt = new Map();
+    let MATB = new Set(), HOUSE = /$^/;
+    try { const B = require('./brands'); MATB = B.MATERIALS; HOUSE = B.HOUSE; } catch (_) { /* none */ }
+    for (const p of all) {
+      if (!p.brand || p.brandSource === 'title' || seen.has(p.id)) continue;
+      seen.add(p.id);
+      let nm = U.collapse(U.decodeEntities(p.brand)).toUpperCase();
+      try { nm = require('./brands').canon(nm).toUpperCase(); } catch (_) { /* as written */ }
+      if (HOUSE.test(sq(nm)) || MATB.has(nm)) continue;
+      cnt.set(nm, (cnt.get(nm) || 0) + 1);
+    }
+    out.brandsIn = [...cnt.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([nm]) => nm);
+  }
   // the products: the materials their titles write (≥2 products — a fact of the category, not of one product)
   const I = require('./identity');
   let MATS = new Set();
   try { MATS = require('./brands').MATERIALS || new Set(); } catch (_) { MATS = new Set(); }
   const mats = new Map();
   for (const p of prods) {
-    const seen = new Set(U.foldKey(String(p.name || '')).split(/[^A-Z0-9Α-Ω]+/).filter((w) => w.length >= 3 && (I.MATERIAL.test(w) || MATS.has(w)) && sq(w) !== brandKey));
+    // (a word of the product's own brand is no material: HELIKON-TEX is not «TEX»)
+    const own = new Set(U.foldKey(String(p.brand || '')).split(/[^A-Z0-9Α-Ω]+/).filter(Boolean));
+    const seen = new Set(U.foldKey(String(p.name || '')).split(/[^A-Z0-9Α-Ω]+/).filter((w) => w.length >= 3 && (I.MATERIAL.test(w) || MATS.has(w)) && sq(w) !== brandKey && !own.has(w)));
     for (const w of seen) mats.set(w, (mats.get(w) || 0) + 1);
   }
   out.materials = [...mats.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).map(([w]) => w).slice(0, 4);
@@ -130,6 +175,7 @@ function brandDisplay(key, fallback) {
   return fallback;
 }
 
+const COUNTRY = { GR: 'ελληνική', DE: 'γερμανική', US: 'αμερικανική', USA: 'αμερικανική', IT: 'ιταλική', TW: 'ταϊβανέζικη', CZ: 'τσέχικη', ES: 'ισπανική', SE: 'σουηδική', PL: 'πολωνική', GB: 'βρετανική', UK: 'βρετανική', FR: 'γαλλική', AT: 'αυστριακή', CH: 'ελβετική', FI: 'φινλανδική', NO: 'νορβηγική', DK: 'δανική', JP: 'ιαπωνική', CN: 'κινέζικη', NL: 'ολλανδική', BE: 'βελγική', TR: 'τουρκική', IL: 'ισραηλινή', CA: 'καναδική', AU: 'αυστραλιανή', PT: 'πορτογαλική', SI: 'σλοβενική', HR: 'κροατική', RU: 'ρωσική', KR: 'κορεατική', BG: 'βουλγαρική' };
 const accentsMap = () => { try { return require('./catalog').accents(); } catch (_) { return new Map(); } };
 const list3 = (a) => (a.length <= 1 ? a.join('') : a.slice(0, -1).join(', ') + ' και ' + a[a.length - 1]);
 
@@ -142,24 +188,47 @@ function compose(F, st) {
   const kindT = F.kind ? F.kind.split('/').map((x) => U.titleCase(U.collapse(x), A)).join('/') : '';
   const heading = U.collapse([kindT, F.brand].filter(Boolean).join(' ')) || F.name;
   const sources = [];
-  const parts = [];
   const end = (t) => (/[.!;…]$/.test(t) ? t : t + '.');
-  if (F.brandSays.length) { parts.push(end(F.brandSays[0].text)); sources.push({ what: 'Πρόταση για τη μάρκα', from: 'δική σας περιγραφή: ' + F.brandSays[0].from }); }
-  if (F.kindSays.length) { parts.push(end(F.kindSays[0].text)); sources.push({ what: 'Πρόταση για το είδος', from: 'δική σας περιγραφή: ' + F.kindSays[0].from }); }
-  if ((F.materials || []).length) { parts.push(`Υλικά που θα συναντήσετε: ${list3(F.materials)}.`); sources.push({ what: 'Υλικά', from: 'οι τίτλοι ≥2 προϊόντων της κατηγορίας' }); }
-  const thin = !F.brandSays.length && !F.kindSays.length;
-  // (nothing the shop has said about the brand or the kind: one plain sentence, true of any category — never a claim)
-  if (thin) parts.push(`Δείτε όλα τα διαθέσιμα μοντέλα της κατηγορίας «${heading}».`);
+  // (10/12) as long as the shop's own descriptions (their median), never a wall of text: the facts in order of worth
+  const budget = Math.max(320, Math.min(900, Math.round(((st && st.medianLen) || 350) * 1.6)));
+  let used = 0;
+  const take = (list, max, what, from) => {
+    const out = [];
+    for (const x of list || []) {
+      if (out.length >= max) break;
+      const t = end(x.text);
+      if (out.length && used + t.length > budget) break;
+      if (out.some((y) => y === t)) continue;
+      out.push(t); used += t.length;
+      sources.push({ what, from: from(x) });
+    }
+    return out;
+  };
+  const p1 = take(F.brandFacts, 1, 'Χώρα της μάρκας', (x) => x.from).concat(take(F.brandSays, 2, 'Πρόταση για τη μάρκα', (x) => 'δική σας περιγραφή: ' + x.from));
+  const p2 = take(F.kindSays, 2, 'Πρόταση για το είδος', (x) => 'δική σας περιγραφή: ' + x.from);
+  const p3 = [];
+  // a category's name inside a sentence: the Greek words in lower case with their accents, the Latin ones (brands) as they are
+  const inSentence = (x) => U.collapse(x).split(' ').map((w) => (/[\u0370-\u03ff]/.test(w) ? U.titleCase(w, A).toLocaleLowerCase('el-GR') : w)).join(' ');
+  if ((F.children || []).length >= 1) { p3.push(`Θα βρείτε ${list3(F.children.map(inSentence))}.`); sources.push({ what: 'Τι περιέχει', from: 'οι υποκατηγορίες της, με προϊόντα' }); }
+  if ((F.brandsIn || []).length >= 1) { p3.push(F.brandsIn.length === 1 ? `Μάρκα που θα συναντήσετε: ${F.brandsIn[0]}.` : `Μάρκες που θα συναντήσετε: ${list3(F.brandsIn)}.`); sources.push({ what: 'Μάρκες', from: 'το πεδίο μάρκας ≥2 προϊόντων της κατηγορίας' }); }
+  if ((F.materials || []).length) { p3.push(`Υλικά που θα συναντήσετε: ${list3(F.materials)}.`); sources.push({ what: 'Υλικά', from: 'οι τίτλοι ≥2 προϊόντων της κατηγορίας' }); }
+  const own = p1.length + p2.length;
+  const thin = !own && !p3.length;
+  // (nothing the shop has said and nothing in it to name: one plain sentence, true of any category — never a claim)
+  if (thin) p3.push(`Δείτε όλα τα διαθέσιμα μοντέλα της κατηγορίας «${heading}».`);
   if (F.logo) sources.push({ what: 'Λογότυπο', from: 'το ίδιο με την ' + F.logoFrom });
   const center = !st || st.center >= 50;
   const al = center ? ' style="text-align: center"' : '';
+  const paras = [p1.concat(p2).join(' '), p3.join(' ')].filter(Boolean);
   const html = [
     F.logo && (!st || st.logo >= 30) ? `<h2${al}><img src="${esc(F.logo)}" alt="${esc(F.brand || F.name)}" /></h2>` : '',
     `<h2${al}>${esc(heading)}</h2>`,
-    parts.length ? `<p${al}>${esc(parts.join(' '))}</p>` : '',
+    ...paras.map((t) => `<p${al}>${esc(t)}</p>`),
   ].filter(Boolean).join('\n');
-  const text = [heading, parts.join(' ')].filter(Boolean).join('\n');
-  return { html, text, heading, sources, thin };
+  const text = [heading].concat(paras).join('\n');
+  // quality: how much of it is the shop's own words (shown next to the text: «καλό» / «μέτριο» / «λίγα στοιχεία»)
+  const quality = thin ? 'thin' : own >= 2 || (own >= 1 && p3.length) ? 'good' : 'fair';
+  return { html, text, heading, sources, thin, quality };
 }
 
 function read() { try { return require('./store').read(STORE, null) || {}; } catch (_) { return {}; } }
@@ -204,7 +273,7 @@ function list0(site, o) {
         { do: 'catdesc', key, verdict: 'undo', label: 'Αναίρεση', ghost: true }]
       : [{ do: 'catdesc', key, verdict: 'approve', html, label: 'Έγκριση κειμένου', primary: !d.thin, site, id: target.id || 0, path },
         { do: 'catdesc-edit', key, html, label: 'Αλλαγή κειμένου', site, id: target.id || 0, path }];
-    out.push({ key, site, id: target.id || 0, path, n, isNew: !target.id, kind: F.kind, brand: F.brand, heading: d.heading, html, text: stripHtml(html), sources: d.sources, thin: d.thin, state: rec ? rec.status : 'draft', by: rec ? rec.by : '', at: rec ? rec.at : '', acts: acts.filter(Boolean) });
+    out.push({ key, site, id: target.id || 0, path, n, isNew: !target.id, kind: F.kind, brand: F.brand, heading: d.heading, html, text: stripHtml(html), sources: d.sources, thin: d.thin, quality: d.quality, state: rec ? rec.status : 'draft', by: rec ? rec.by : '', at: rec ? rec.at : '', acts: acts.filter(Boolean) });
   };
   for (const c of idx.cats) {
     if (S.isDefault(c.id) || stripHtml(c.desc).length >= 20) continue;
@@ -218,7 +287,8 @@ function list0(site, o) {
     for (const x of nc.slice(0, 40)) add({ parentId: x.parentId, name: String(x.name || '').replace(/\s*\(όνομα για απόφαση\)\s*$/, ''), products: x.products || [] }, x.path, (x.products || []).length);
   }
   const order = { approved: 0, draft: 1 };
-  return { site, style: st, items: out.sort((a, b) => (order[a.state] - order[b.state]) || (a.thin - b.thin) || (b.n - a.n)) };
+  const qo = { good: 0, fair: 1, thin: 2 };
+  return { site, style: st, items: out.sort((a, b) => (order[a.state] - order[b.state]) || ((qo[a.quality] || 0) - (qo[b.quality] || 0)) || (b.n - a.n)) };
 }
 
 /** The person's answer: approve (with their text) · done (pasted in WooCommerce) · undo (back to a draft). */

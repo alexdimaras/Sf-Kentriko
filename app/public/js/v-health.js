@@ -8,7 +8,8 @@
   const { h, clear, btn, fmt, GET, POST, toast, fail, pageHead, sitePill, watchJob } = App;
   const TREND = { better: ['▼ βελτίωση', 'ok'], worse: ['▲ επιδείνωση', 'crit'], same: ['= ίδιο', ''], none: ['πρώτη μέτρηση', ''], unknown: ['δεν μετρήθηκε', 'warn'] };
   const when = (t) => (t ? new Date(t).toLocaleString('el-GR', { timeZone: 'Europe/Athens', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : '—');
-  const TABS = [['first', 'Τι να κάνω πρώτα'], ['cats', 'Κατηγορίες'], ['brands', 'Μάρκες'], ['all', 'Όλα τα νούμερα'], ['trust', 'Αξιοπιστία']];
+  // (10/12) «Κατηγορίες» and «Μάρκες» are screens of their own now (v-cats.js, v-brands.js): the old tabs lead there
+  const TABS = [['first', 'Τι να κάνω πρώτα'], ['all', 'Όλα τα νούμερα'], ['trust', 'Αξιοπιστία']];
   const CATS = [['merge', 'Ίδιες / παρόμοιες'], ['desc', 'Περιγραφές'], ['newcats', 'Νέες υποκατηγορίες']];
   const PANEL_TAB = { brands: ['brands'], newcats: ['cats', 'newcats'], merge: ['cats', 'merge'], desc: ['cats', 'desc'] };
 
@@ -16,20 +17,20 @@
     async render(main, p) {
       const head = h('div'), hero = h('div'), tabs = h('div', { class: 'tabs', role: 'tablist' }), body = h('div', { class: 'stack' });
       main.append(head, hero, tabs, body);
+      if (p.t === 'brands') { App.go('brands', { t: 'found' }); return; }
+      if (p.t === 'cats') { App.go('categories', { t: CATS.some(([k]) => k === p.s) ? p.s : 'merge' }); return; }
       let tab = TABS.some(([k]) => k === p.t) ? p.t : 'first';
-      let sub = CATS.some(([k]) => k === p.s) ? p.s : 'merge';
       let v = null;
       const measure = () => POST('/api/catalog-health/measure', {}).then((job) => {
         toast('Μετράω όλο τον κατάλογο (λίγα δευτερόλεπτα έως 1–2 λεπτά)…');
         watchJob(job, { done: () => { toast('Η μέτρηση έγινε.'); load(); } });
       }).catch(fail);
       const showItems = (id, label) => App.panels.items(id, label, () => load());
-      const openPanel = (name) => { const t = PANEL_TAB[name]; if (!t) return; tab = t[0]; if (t[1]) sub = t[1]; drawTabs(); show(); };
+      const openPanel = (name) => { const t = PANEL_TAB[name]; if (!t) return; if (t[0] === 'brands') App.go('brands', { t: 'found' }); else App.go('categories', { t: t[1] || 'merge' }); };
       const drawTabs = () => {
         clear(tabs);
-        const cnt = (ids) => ids.reduce((a, id) => a + (((v && v.metrics) || []).find((m) => m.id === id) || {}).n || 0, 0);
-        const badge = { first: (v && v.priority || []).length, cats: cnt(['cat-dup', 'cat-new']), brands: cnt(['pi-brand-find']) };
-        for (const [k, l] of TABS) tabs.appendChild(h('button', { role: 'tab', 'aria-selected': String(tab === k), onclick: () => { tab = k; App.keep({ t: tab, s: tab === 'cats' ? sub : '' }); drawTabs(); show(); } }, l, badge[k] ? h('span', { class: 'badge' + (k === 'first' ? ' coy' : '') }, fmt.num(badge[k])) : null));
+        const badge = { first: (v && v.priority || []).length };
+        for (const [k, l] of TABS) tabs.appendChild(h('button', { role: 'tab', 'aria-selected': String(tab === k), onclick: () => { tab = k; App.keep({ t: tab }); drawTabs(); show(); } }, l, badge[k] ? h('span', { class: 'badge' + (k === 'first' ? ' coy' : '') }, fmt.num(badge[k])) : null));
       };
 
       // ---- Τι να κάνω πρώτα: ό,τι είναι ΛΑΘΟΣ πρώτα, μετά ό,τι είναι άγνωστο, μετά ό,τι λείπει — με κουμπί επί τόπου ----
@@ -79,25 +80,13 @@
         }).catch((e) => { clear(wrap).appendChild(h('div', { class: 'note crit' }, e.message)); });
         return wrap;
       };
-      // ---- Κατηγορίες: ίδιες / παρόμοιες, περιγραφές, νέες υποκατηγορίες (το SpecialForces πρώτα) ----
-      const cats = () => {
-        const box = h('div');
-        const pick = App.seg(CATS, sub, (k) => { sub = k; App.keep({ t: 'cats', s: sub }); draw(); });
-        const draw = () => clear(box).appendChild(sub === 'merge' ? App.panels.merge({ site: 'sf' }) : sub === 'desc' ? App.panels.desc({ site: 'sf' }) : App.panels.newcats({ sites: ['sf', 'st'] }));
-        draw();
-        return h('div', { class: 'stack' }, h('div', { class: 'row tight', style: { justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' } }, pick, h('span', { class: 'faint' }, 'SpecialForces πρώτα· τα ίδια ονόματα και στα δύο sites έρχονται μετά.')), h('div', { class: 'panel' }, box));
-      };
       const show = () => {
         clear(body);
         if (!v || !v.measured) {
           body.appendChild(h('div', { class: 'panel empty' }, h('h3', null, 'Δεν έχει γίνει μέτρηση ακόμα'), h('p', null, 'Η μέτρηση κοιτά όλα τα προϊόντα από ό,τι ήδη ξέρει το πρόγραμμα (δεν ψάχνει στο internet, δεν αλλάζει τίποτα). Γίνεται και μόνη της μία φορά τη μέρα.'), btn('Νέα μέτρηση', { cls: 'primary', icon: 'sync' }, measure)));
-          if (tab === 'cats') body.appendChild(cats());
-          if (tab === 'brands') body.appendChild(h('div', { class: 'panel' }, App.panels.brands()));
           return;
         }
         if (tab === 'first') body.appendChild(first());
-        else if (tab === 'cats') body.appendChild(cats());
-        else if (tab === 'brands') body.appendChild(h('div', { class: 'panel' }, App.panels.brands()));
         else if (tab === 'all') body.appendChild(all());
         else body.appendChild(trust());
       };
