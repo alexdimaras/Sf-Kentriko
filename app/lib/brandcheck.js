@@ -43,7 +43,10 @@ function judge(name, hits) {
     const named = N.length >= 2 && text.includes(N);
     // (10/12) the address IS the name (alone or with a company word) — «name + shop» (miltec-shop.gr) is a shop
     const regSite = known.includes(U.shopOf(host));
-    const inHost = !refused.has(U.siteOf(host)) && (regSite || (S.length >= 3 && require('./officialsite').looksOfficial(host, [S].concat(require('./officialsite').keysOf(name)))));
+    // (11/12, K25) the result's own title says «Official» / «Original» next to the name: more words after the name in its
+    // address are accepted (never a shop word) — K25 ORIGINAL TACTICAL KNIVES → k25-tacticalknives.com
+    const titled = named && /\b(official|original|oficial|offiziell|officiel|ufficiale)\b|επίσημ/i.test(`${h.title || ''} ${h.snippet || ''}`);
+    const inHost = !refused.has(U.siteOf(host)) && (regSite || (S.length >= 3 && require('./officialsite').looksOfficial(host, [S].concat(require('./officialsite').keysOf(name)), { titled })));
     // its own site: the name in the address and in the page, not a marketplace / social site / price comparison
     if (inHost && (named || regSite) && !NEVER.test(host) && !MARKET.test(host) && !COMPARE.test(host)) {
       if (!official || host.split('.').length < hostOf(official.url).split('.').length) official = { host, url: (() => { try { return new URL(h.url).origin; } catch (_) { return h.url; } })(), title: U.collapse(h.title || '').slice(0, 140) };
@@ -83,9 +86,12 @@ async function check(name, o) {
     try { state.apis = require('./searchkeys').config(); } catch (_) { /* none */ }
     io = { search: (q) => sfind.searchWide(q, state) };
   }
+  // (11/12 «με μία αναζήτηση βρίσκω ότι αυτή είναι η official σελίδα του K25, γιατί όχι το πρόγραμμα;») a short name
+  // (K25, ESP, CAT) is lost among other things of the same name: the third search says what our products of it ARE
+  const kind = opt.kind || (opt.io ? '' : kindOf(n));
   const hits = [], asked = [];
   let err = '', answered = 0;
-  for (const q of queriesFor(n, opt.kind).slice(0, opt.kind ? 3 : 2)) {
+  for (const q of queriesFor(n, kind).slice(0, kind ? 3 : 2)) {
     if (opt.cancelled && opt.cancelled()) break;
     try {
       const list = await io.search(q);
@@ -106,6 +112,24 @@ async function check(name, o) {
   const rec = Object.assign({ name: n, key: sq(n), at: U.nowIso(), asked }, r);
   if (!opt.noSave) require('./store').update(STORE, {}, (d) => { d[rec.key] = rec; return d; });
   return rec;
+}
+
+/** What our products of a brand mostly are, in English («knife» for K25): the word engines need next to a short name. */
+function kindOf(name) {
+  try {
+    const catalog = require('./catalog');
+    const cf = require('./codefind');
+    const B = require('./brands');
+    const k = B.coreKey(name);
+    const n = new Map();
+    for (const site of catalog.SITES) for (const p of catalog.load(site).products) {
+      if (!p.brand || B.coreKey(p.brand) !== k) continue;
+      const w = cf.kindEn ? cf.kindEn(p.name) : '';
+      if (w) n.set(w, (n.get(w) || 0) + 1);
+    }
+    const top = [...n].sort((a, b) => b[1] - a[1])[0];
+    return top ? top[0] : '';
+  } catch (_) { return ''; }
 }
 
 /** The last check of a name (or null). */
@@ -143,4 +167,4 @@ function autoNext(max) {
   return out;
 }
 
-module.exports = { check, judge, queriesFor, resultOf, actsOf, read, autoNext, LABEL, STORE };
+module.exports = { kindOf, check, judge, queriesFor, resultOf, actsOf, read, autoNext, LABEL, STORE };
