@@ -217,6 +217,13 @@ function web() {
     const wk = await get('/api/work');
     const ids = wk.steps.map((x) => x.id);
     ok(Array.isArray(wk.now) && ['sync', 'market', 'web', 'fixes'].every((x) => ids.includes(x)) && ids.indexOf('sync') < ids.indexOf('market') && ids.indexOf('market') < ids.indexOf('web') && wk.steps.every((x) => x.title && x.state && (x.button || x.panel || x.state === 'done')) && ['health', 'brands', 'cat-merge', 'cat-desc', 'cat-new'].every((x) => ids.includes(x)), 'Κέντρο εργασιών: όλες οι εκκρεμότητες με σειρά, κατάσταση και κουμπί (ή «Άνοιξε εδώ» — 9/12: Υγεία, Μάρκες, Ενοποίηση, Περιγραφές, Νέες υποκατηγορίες)', JSON.stringify(ids));
+    ok(wk.auto && wk.auto.on === false && wk.auto.computers >= 1 && wk.auto.ai && typeof wk.auto.ai.left === 'number', 'Κέντρο AI: ο διακόπτης «Αυτόματα, συνεχώς» και τι μένει στο AI (11/12)', JSON.stringify(wk.auto));
+    const au = await post('/api/work/auto', { on: true });
+    const wk2 = await get('/api/work');
+    const ww = (await get('/api/workers')).workers || [];
+    ok(au.ok && au.computers >= 1 && wk2.auto.on === true && ww.filter((w) => !w.revoked).every((w) => w.when && w.when.full), '«Αυτόματα, συνεχώς»: κάθε υπολογιστής στο φουλ όσο είναι ανοιχτός', JSON.stringify([au, wk2.auto && wk2.auto.on]));
+    const au2 = await post('/api/work/auto', { on: false });
+    ok(au2.ok && (await get('/api/work')).auto.on === false, 'και σβήνει (όπως πριν: νύχτα / αδρανές)');
     const run = await post('/api/work/run', { id: 'web' });
     ok(run && typeof run.text === 'string' && run.text.length > 3, 'το κουμπί «Ξεκίνα τώρα» απαντά τι έκανε (ή γιατί όχι)', JSON.stringify(run));
     const mk = await get('/api/market?site=sf');

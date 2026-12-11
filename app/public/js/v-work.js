@@ -32,6 +32,10 @@
       // (11/12 «δεν καταλαβαίνω αν το έχεις φτιάξει») the newest version — or what is old and one press to update it
       const verBox = h('div', { class: 'aic-ver' });
       main.appendChild(verBox);
+      // (11/12 «να μπαίνουν έξυπνα αυτόματα όταν είναι ανοιχτό το PC … να τελειώσουν κάποια στιγμή») one switch: every
+      //  computer works fully whenever it is open and the AI goes on until nothing is left · when the AI ends
+      const autoBox = h('div', { class: 'panel aic-auto' });
+      main.appendChild(autoBox);
       // (9/12 «να βλέπω με ωραίο UI τι κάνει όντως τώρα σε όλα και τι ρεαλιστικά απομένει») «Τώρα, ζωντανά»: four cards
       //  (internet · computers · prices · AI) — what moves now, what is left, when it ends (public/js/nowboard.js)
       const nbBox = h('div');
@@ -121,6 +125,24 @@
           verBox.appendChild(h('div', { style: { fontSize: '13px' } }, `✓ Τρέχει η τελευταία έκδοση${ver.current ? ' (' + ver.current + ')' : ''}${(ver.computers || []).some((c) => c.online) ? ' · υπολογιστές ' + ver.worker : ''}`));
         }
       };
+      const drawAuto = (a) => {
+        clear(autoBox);
+        if (!a) { autoBox.style.display = 'none'; return; }
+        autoBox.style.display = '';
+        const sw = h('input', { type: 'checkbox', checked: !!a.on, 'aria-label': 'Αυτόματα, συνεχώς όσο είναι ανοιχτό το PC' });
+        sw.onchange = async () => {
+          sw.disabled = true;
+          try { const r = await POST('/api/work/auto', { on: sw.checked }); toast(r.text, { ms: 7000 }); lastWork = ''; draw(); } catch (e) { sw.checked = !sw.checked; fail(e); } finally { sw.disabled = false; }
+        };
+        const ai = a.ai || {};
+        const hrs = (x) => x == null ? '' : x < 1 ? `~${Math.max(1, Math.round(x * 60))} λεπτά` : `~${fmt.num(Math.round(x))} ώρ${Math.round(x) === 1 ? 'α' : 'ες'}`;
+        autoBox.appendChild(h('label', { class: 'aic-sw' }, sw, h('span', null, h('b', null, 'Αυτόματα, συνεχώς'), h('span', { class: 'faint' }, a.on
+          ? ' — οι υπολογιστές δουλεύουν στο φουλ όσο είναι ανοιχτοί, το AI συνεχίζει παρτίδα με παρτίδα μέχρι να τελειώσει. «Παύση» πάνω τα σταματά όλα.'
+          : ' — τώρα δουλεύουν στο φουλ μόνο τη νύχτα και όταν το PC είναι αδρανές. Άναψέ το για να τελειώσουν όσο πιο γρήγορα γίνεται.'))));
+        autoBox.appendChild(h('div', { class: 'faint', style: { fontSize: '13px', marginTop: '6px' } }, ai.left
+          ? `AI: μένουν ${fmt.num(ai.left)}` + (ai.unknown ? ' · η ώρα τέλους φαίνεται μετά την πρώτη παρτίδα κάθε δουλειάς' : ` · τελειώνει σε ${hrs(ai.hours)} με τον σημερινό ρυθμό`) + ' — ' + ai.kinds.map((k) => `${k.label.split(' (')[0]} ${fmt.num(k.left)}${k.perMin ? ` (${fmt.num(k.perMin)}/λεπτό)` : ''}`).join(' · ') + '. Η έρευνα: δες «μένουν» στις κάρτες κάτω.'
+          : 'AI: τίποτα δεν μένει τώρα — όλα ελεγμένα.'));
+      };
       drawUnd();
       const draw = async () => {
         drawUnd();
@@ -129,6 +151,7 @@
         if (!main.isConnected) return;
         const vk = JSON.stringify(v); if (vk === lastWork) return; lastWork = vk;
         drawVer(v.version);
+        drawAuto(v.auto);
         // ---- what the program understands of the products (the daily measurement of the Υγεία καταλόγου) ----
         clear(lvBox).appendChild(h('div', { class: 'row', style: { justifyContent: 'space-between', alignItems: 'baseline', gap: '6px', flexWrap: 'wrap' } },
           h('h2', { style: { margin: 0 } }, 'Κατανόηση προϊόντων'), h('a', { href: '#/health', class: 'faint' }, 'Υγεία καταλόγου →')));

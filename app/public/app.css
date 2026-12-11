@@ -2071,3 +2071,8 @@ details.wk-more > .panel { border: 0; box-shadow: none; padding: 8px 0 0 !import
 .hl-zero.ok { color: var(--ok); font-weight: 600; }
 .wrap-all-numbers .panel + .panel { margin-top: 0; }
 @media (max-width: 760px) { .hl-row { grid-template-columns: minmax(0, 1fr); } .hl-row > .hl-grid, .hl-row > .hl-zero { grid-column: 1; } }
+
+/* (11/12) Κέντρο AI: «Αυτόματα, συνεχώς» */
+.aic-auto { padding: 10px 14px; margin: 0 0 12px; }
+.aic-sw { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.aic-sw input { width: 20px; height: 20px; margin-top: 2px; flex: none; accent-color: var(--accent, #4b5d3a); }

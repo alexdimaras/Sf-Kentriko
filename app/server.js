@@ -865,6 +865,14 @@ const routes = {
   // (10/12) a computer switched on gets its work now (not at the next round of 30″)
   'POST /api/workers/mode': async (b) => { const r = { ok: await coord.setMode(String(b.id || ''), String(b.mode || '')) }; feedSoon(); return r; },
   'POST /api/workers/perf': async (b) => ({ ok: await coord.setPerf(String(b.id || ''), String(b.profile || '')) }),
+  'POST /api/work/auto': async (b) => {
+    const on = !!(b && b.on);
+    settings.save({ aiAuto: on });
+    let n = 0;
+    if (coordReady) for (const w of (await coord.workersView()).filter((x) => !x.revoked)) { if (await coord.setWhen(w.id, Object.assign({}, w.when, { full: on }))) n++; }
+    if (on) { try { require('./lib/aishift').nudge(); } catch (_) { /* the shift starts at its next step */ } }
+    return { ok: true, on, computers: n, text: on ? `Αυτόματα, συνεχώς: ${n} υπολογιστ${n === 1 ? 'ής δουλεύει' : 'ές δουλεύουν'} στο φουλ όσο είναι ανοιχτ${n === 1 ? 'ός' : 'οί'} και το AI συνεχίζει μέχρι να τελειώσει. «Παύση» τα σταματά όλα.` : 'Αυτόματα μόνο τη νύχτα και όταν το PC είναι αδρανές (όπως πριν).' };
+  },
   'POST /api/workers/when': async (b) => ({ ok: await coord.setWhen(String(b.id || ''), { night: b.night, idle: b.idle, full: b.full }) }),
   'POST /api/workers/revoke': async (b) => ({ ok: await coord.revoke(String(b.id || '')) }),
   'GET /api/audit': (q) => audit.list(Math.min(1000, Number(q.n) || 200)),
@@ -906,6 +914,14 @@ const routes = {
       out.version = { local: !!lv.local, current: lv.current || '', latest: lv.latest || '', newer: !!lv.newer, canRestart: !!lv.canRestart, worker: rev,
         computers: ws.map((w) => { const r = String((w.caps && w.caps.rev) || w.rev || ''); return { name: w.name, online: !!w.online, rev: r, current: !r || r === rev }; }) };
     } catch (_) { out.version = null; }
+    // (11/12 «να μπαίνουν έξυπνα αυτόματα οι έρευνες όταν είναι ανοιχτό το PC … να τελειώσουν κάποια στιγμή») the switch
+    //  «Αυτόματα, συνεχώς»: on = every computer works fully whenever it is open (its «Πότε στο φουλ» → «πάντα») and the AI
+    //  goes on batch after batch while there is work · what is left for the AI and when it ends, from measured speed
+    try {
+      const ws = coordReady ? (await coord.workersView()).filter((w) => !w.revoked) : [];
+      const pcs = ws;
+      out.auto = { on: pcs.length ? pcs.every((w) => w.when && w.when.full) : !!settings.all().aiAuto, computers: pcs.length, ai: require('./lib/aishift').eta() };
+    } catch (_) { out.auto = null; }
     // now: the queue's jobs (computers) and this program's own jobs
     if (coordReady) for (const j of (await coord.live()).filter((x) => x.type !== 'ai.call').slice(0, 30)) out.now.push({ label: j.label, status: j.queued ? 'στη σειρά' : 'τρέχει', worker: j.worker || '', done: nz(j.done), total: nz(j.total), msg: String(j.msg || '').slice(0, 140) });
     for (const j of jobs.running()) out.now.push({ label: j.label, status: 'τρέχει', worker: 'πρόγραμμα', done: nz(j.done), total: nz(j.total), msg: String(j.msg || '').slice(0, 140) });
@@ -1190,7 +1206,7 @@ const routes = {
 };
 // server mode: open without a session / only for administrators
 const PUBLIC_ROUTES = new Set(['GET /api/session', 'POST /api/login', 'POST /api/setup', 'POST /api/logout']);
-const ADMIN_ROUTES = new Set(['GET /api/system/perf', 'POST /api/tunnel/check', 'POST /api/system/check-update', 'POST /api/system/auto-update', 'POST /api/system/stop', 'GET /api/system/log', 'POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/when', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/analysis/pack', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
+const ADMIN_ROUTES = new Set(['GET /api/system/perf', 'POST /api/tunnel/check', 'POST /api/system/check-update', 'POST /api/system/auto-update', 'POST /api/system/stop', 'GET /api/system/log', 'POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/when', 'POST /api/work/auto', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/analysis/pack', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
 
 const OPEN_WHEN_LOCKED = new Set(['GET /api/lock', 'POST /api/unlock', 'POST /api/shutdown', 'GET /api/session']);
 function safeEq(a, b) { a = Buffer.from(String(a || '')); b = Buffer.from(String(b || '')); return a.length === b.length && crypto.timingSafeEqual(a, b); }

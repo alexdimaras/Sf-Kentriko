@@ -322,11 +322,41 @@ async function runKind(id) {
     return r;
   } finally { busy = false; }
 }
+// (11/12 «να τελειώσουν αυτές κάποια στιγμή, γιατί είναι πολλές») a step that did work is followed by the next one in
+// 3″, not in 5′: the shift goes on, batch after batch, while there is work and it is allowed (Παύση / «Πότε στο φουλ» /
+// a heavy job are asked again before every batch). Nothing left → back to a look every 5′.
+let soonT = null;
+function shiftStep() {
+  return tick().then((r) => {
+    if (r && r.kind && r.did && !soonT) { soonT = setTimeout(() => { soonT = null; shiftStep(); }, Number(process.env.SFK_AI_SHIFT_NEXT_MS) || 3000); if (soonT.unref) soonT.unref(); }
+    return r;
+  }).catch((e) => { console.error('ai shift:', e.message); return null; });
+}
+function nudge() { if (!soonT && !busy) { soonT = setTimeout(() => { soonT = null; shiftStep(); }, 1000); if (soonT.unref) soonT.unref(); } }
+/** (11/12) what is left for the AI and when it ends, from the speed MEASURED in the last batch of each kind (kept 60″). */
+let etaMemo = null;
+function eta() {
+  if (etaMemo && Date.now() - etaMemo.at < 60000) return etaMemo.v;
+  const d = data();
+  const kinds = [];
+  let left = 0, mins = 0, unknown = false;
+  for (const a of coverage().areas) {
+    if (!a.left) continue;
+    const st = (d.kinds || {})[a.id] || {};
+    const perMin = st.did && st.ms ? Math.round((st.did / (st.ms / 60000)) * 10) / 10 : 0;
+    if (!perMin) unknown = true; else mins += a.left / perMin;
+    left += a.left;
+    kinds.push({ id: a.id, label: a.label, left: a.left, perMin, hours: perMin ? Math.round((a.left / perMin / 60) * 10) / 10 : null });
+  }
+  const v = { left, hours: left ? Math.round((mins / 60) * 10) / 10 : 0, unknown, kinds };
+  etaMemo = { at: Date.now(), v };
+  return v;
+}
 function start(d) {
   deps = d || {};
   if (timer) return;
-  setTimeout(() => tick().catch(() => {}), 3 * 60000).unref();
-  timer = setInterval(() => tick().catch((e) => console.error('ai shift:', e.message)), EVERY_MS);
+  setTimeout(() => shiftStep(), 3 * 60000).unref();
+  timer = setInterval(() => shiftStep(), EVERY_MS);
   timer.unref();
 }
 /**
@@ -378,4 +408,4 @@ function view() {
     kinds: KINDS.map((k) => Object.assign({ id: k.id, label: k.label, what: k.what }, (d.kinds || {})[k.id] || {})) };
 }
 
-module.exports = { order, queued, rereadReviews, current, startKind, startAll, stopAll, halt, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };
+module.exports = { order, eta, nudge, shiftStep, queued, rereadReviews, current, startKind, startAll, stopAll, halt, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };
