@@ -1614,7 +1614,7 @@ function status() {
  */
 let undMemo = { at: 0, v: null };
 function understanding(o) {
-  if (!(o && o.fresh) && undMemo.v && Date.now() - undMemo.at < 60000) return undMemo.v;
+  if (!(o && o.fresh) && undMemo.v && Date.now() - undMemo.at < (Number(process.env.SFK_RESEARCH_MEMO_MS) || 120000)) return undMemo.v; // (11/12: a pass over the whole catalog — at most every 2′)
   const catalog = require('./catalog');
   const L = catalog.links();
   const d = data();

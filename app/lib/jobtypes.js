@@ -340,7 +340,14 @@ function registerCodes() {
         let r = null;
         // the AI proposes searches for a product that was searched before without the same product being found
         let aiq = null;
-        if (aiTools && !(it.aiQueries || []).length && (it.mode === 'full' || (it.round || 0) >= 1)) { try { aiq = await aiTools.queries(it); if (aiq && aiq.list.length) it.aiQueries = aiq.list; } catch (_) { aiq = null; } }
+        // (11/12 «όλες οι έρευνες αργές») in the normal research the AI's searches come LAST in the plan and the research
+        //  stops long before them (no new shop for 3 searches after the first 4: «stale» — 7.259 of 10.588 products); every
+        //  product of a second round still waited for the ONE Ollama of the computer (12 runners in its line) to write
+        //  searches nobody asked. Now: always in a full research; in the normal one only when its plan is short enough
+        //  that they can be reached.
+        const L0 = Object.assign({}, io.limits || {});
+        const reach = it.mode === 'full' || cf.planOf(Object.assign({}, it, { aiQueries: [] }), Number(L0.maxQueries) || 12).length < (Number(L0.minQueries) || 4) + (Number(L0.stale) || 3);
+        if (aiTools && reach && !(it.aiQueries || []).length && (it.mode === 'full' || (it.round || 0) >= 1)) { try { aiq = await aiTools.queries(it); if (aiq && aiq.list.length) it.aiQueries = aiq.list; } catch (_) { aiq = null; } }
         for (;;) {
           try { r = await cf.lookUp(it, io); if (aiq) r.aiq = aiq; break; } catch (e) {
             if (!(e instanceof sfind.Blocked)) { r = { hits: [], read: 0, status: e && e.cancelled ? 'cancelled' : 'error', trace: { at: U.nowIso(), queries: [], pages: [], error: String(e.message || e).slice(0, 200) } }; break; }
