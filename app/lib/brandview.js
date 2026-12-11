@@ -1,0 +1,190 @@
+'use strict';
+// SF Κέντρο — «Μάρκες» as a screen of its own (asked 10/12: «ΜΑΡΚΕΣ και κατηγορίες… σε ξεχωριστές κατηγορίες που θα
+// φαίνεται τι βρίσκει το πρόγραμμα· να βρίσκει ποιες μάρκες είναι, να μην γίνεται να μην τις διασταυρώνει»).
+//   statusOf   how sure the program is that a name IS a brand, and from where — never a guess: every level says its
+//              sources, and «Διασταυρωμένη» needs outside proof that agrees (D-9c: its own site + ≥2 independent shops,
+//              or the registry entry that was checked against outside sources with its URLs / its official site)
+//   overview   every brand of both catalogs (the brand field, grouped by the registry), with its products, its spellings,
+//              its official site, the findings of the discovery on it and its cross-check level
+//   autoNextAll the names the program checks by itself next: first the unknown brands of the titles (brandcheck.autoNext),
+//              then the brands of the field that were never cross-checked — the most products first. Nothing is
+//              registered by itself: the person's click (brands.decide) as always.
+// Pure reading; the searches are brandcheck.check (the engines' own calm pace).
+const U = require('./util');
+
+const LEVEL = {
+  verified: ['Διασταυρωμένη', 'ok', 'Εξωτερικές πηγές συμφωνούν: δικό της site και ανεξάρτητα καταστήματα (ή το μητρώο, ελεγμένο με πηγές).'],
+  person: ['Δική σου απόφαση', 'ok', 'Την καταχώρησες εσύ· ο έλεγχος στο internet συνεχίζει να μαζεύει πηγές.'],
+  partial: ['Μία πηγή — θέλει ματιά', 'warn', 'Βρέθηκε μόνο μία ένδειξη (μόνο site ή μόνο ένα κατάστημα ή μόνο ο αντιπρόσωπος).'],
+  conflict: ['Αντίφαση πηγών', 'crit', 'Οι πηγές λένε διαφορετικά πράγματα (π.χ. άλλο επίσημο site από το μητρώο).'],
+  notbrand: ['Δεν είναι μάρκα', 'crit', 'Υλικό / χαρακτηριστικό / εταιρεία που τη φέρνει, γραμμένο στο πεδίο μάρκας.'],
+  notfound: ['Δεν βρέθηκε στο internet', 'crit', 'Καμία σελίδα δεν τη γράφει: μάλλον μοντέλο ή λέξη του τίτλου.'],
+  error: ['Ο έλεγχος δεν έγινε', '', 'Οι μηχανές αναζήτησης δεν απάντησαν· ξαναδοκιμάζει μόνο του.'],
+  unchecked: ['Δεν διασταυρώθηκε ακόμα', '', 'Μπαίνει στη σειρά ελέγχου (λίγες μάρκες κάθε 2 ώρες, ή «Διασταύρωσε τώρα»).'],
+};
+const ORDER = ['conflict', 'notbrand', 'notfound', 'partial', 'error', 'unchecked', 'person', 'verified'];
+const OLD_DAYS = 60;
+const hostOf = (s) => U.siteOf(String(s || '').replace(/^https?:\/\//i, '').split('/')[0]);
+
+/**
+ * How sure, and from where → { level, label, cls, why, sources: [{ kind, text, url?, strong }], check? }.
+ * ctx (optional, for many names at once): { suppliers: Map(brandKey → supplier name), notBrand: Set(sq) }.
+ */
+function statusOf(name, ctx) {
+  const B = require('./brands');
+  const BC = require('./brandcheck');
+  const c = ctx || {};
+  const r = B.resolve(name);
+  const canon = r && !['manufacturer', 'distributor'].includes(r.rel) ? r.canon : U.collapse(String(name || '')).toUpperCase();
+  const key = B.sq(canon);
+  const sources = [];
+  let strong = 0, weak = 0, person = false;
+  if (c.notBrand && c.notBrand.has(B.sq(name))) {
+    return { level: 'notbrand', label: LEVEL.notbrand[0], cls: LEVEL.notbrand[1], why: LEVEL.notbrand[2], sources: [{ kind: 'rule', text: 'Η λέξη είναι υλικό / χαρακτηριστικό (CORDURA, MOLLE…) — ποτέ μάρκα', strong: true }], canon };
+  }
+  if (r && ['manufacturer', 'distributor'].includes(r.rel)) {
+    return { level: 'notbrand', label: LEVEL.notbrand[0], cls: LEVEL.notbrand[1], why: `Στο μητρώο: ${r.rel === 'manufacturer' ? 'κατασκευαστής' : 'διανομέας'} της ${r.canon}, όχι η μάρκα.`, sources: [{ kind: 'registry', text: `Μητρώο: ${U.collapse(name)} = ${B.REL[r.rel].toLowerCase()} της ${r.canon}`, strong: true }], canon: r.canon };
+  }
+  const official = B.officialSites(canon);
+  if (r) {
+    const e = r.entry || {};
+    const srcs = (e.sources || []).filter(Boolean);
+    if (e.origin === 'seed') {
+      const checked = !!e.site || srcs.length >= 2;
+      sources.push({ kind: 'registry', text: checked ? `Μητρώο μαρκών, ελεγμένο με ${srcs.length || 1} εξωτερικ${(srcs.length || 1) === 1 ? 'ή πηγή' : 'ές πηγές'}${e.full ? ` (${e.full})` : ''}` : 'Μητρώο μαρκών χωρίς εξωτερική πηγή', url: srcs[0] || '', strong: checked });
+      if (checked) strong++; else weak++;
+    } else {
+      // (a person's «Είναι μάρκα» / «Καταχώρησε ως μάρκα»: their word — with the source the check gave, if any)
+      person = true;
+      const src = srcs[0] || '';
+      sources.push({ kind: 'person', text: 'Την καταχώρησες στο μητρώο' + (src ? ` (πηγή: ${hostOf(src) || src})` : ''), url: src, strong: false });
+    }
+  }
+  for (const s of official) sources.push({ kind: 'official', text: `Επίσημο site: ${s}`, url: 'https://' + s, strong: false });
+  // (an official site a person approved — not the registry's own checked one — is one source more, not a proof alone)
+  if (official.length && !(r && r.entry && r.entry.origin === 'seed' && r.entry.site)) weak++;
+  const ck = BC.resultOf(canon) || (U.collapse(name).toUpperCase() !== canon ? BC.resultOf(name) : null);
+  let conflict = '';
+  if (ck) {
+    const when = String(ck.at || '').slice(0, 10);
+    if (ck.verdict === 'verified') { strong++; sources.push({ kind: 'internet', text: `Internet (${when}): δικό της site ${ck.official ? ck.official.host : ''} + ${ck.independent} ανεξάρτητα καταστήματα`, url: ck.official ? ck.official.url : '', strong: true }); }
+    else if (ck.verdict === 'small') { weak++; sources.push({ kind: 'internet', text: `Internet (${when}): ${ck.official ? 'μόνο δικό της site ' + ck.official.host : `${ck.independent} κατάστημα, χωρίς δικό της site`}`, url: ck.official ? ck.official.url : ((ck.shops || [])[0] || {}).url || '', strong: false }); }
+    else if (ck.verdict === 'notfound') sources.push({ kind: 'internet', text: `Internet (${when}): καμία σελίδα δεν τη γράφει`, strong: false, against: true });
+    else sources.push({ kind: 'internet', text: `Internet (${when}): ο έλεγχος δεν έγινε`, strong: false });
+    // the internet's own site for the name is not the one the registry knows → two sources that disagree
+    if (ck.official && official.length && !official.includes(hostOf(ck.official.host))) {
+      const shopOf = (h) => U.shopOf(h);
+      if (!official.some((s) => shopOf(s) === shopOf(ck.official.host))) conflict = `Το μητρώο λέει ${official.join(', ')}, η αναζήτηση βρήκε ${ck.official.host}`;
+    }
+  }
+  const sup = c.suppliers ? c.suppliers.get(key) || c.suppliers.get(B.sq(name)) : supplierOf(canon);
+  if (sup) { weak++; sources.push({ kind: 'supplier', text: `Ο αντιπρόσωπος ${sup} τη δηλώνει ως μάρκα του`, strong: false }); }
+  let level;
+  if (conflict) level = 'conflict';
+  else if (strong >= 1) level = 'verified';
+  else if (person) level = 'person';
+  else if (weak >= 1) level = 'partial';
+  else if (ck && ck.verdict === 'notfound') level = 'notfound';
+  else if (ck && ck.verdict === 'error') level = 'error';
+  else level = 'unchecked';
+  const L = LEVEL[level];
+  return { level, label: L[0], cls: L[1], why: conflict || L[2], sources, canon, check: ck ? { verdict: ck.verdict, label: ck.label, at: ck.at, why: ck.why || [], official: ck.official || null, shops: (ck.shops || []).slice(0, 5) } : null };
+}
+
+function suppliersMap() {
+  const m = new Map();
+  let list = [];
+  try { list = require('./store').read('suppliers', []) || []; } catch (_) { list = []; }
+  const B = require('./brands');
+  for (const s of list) for (const b of (s && s.brands) || []) if (b) { m.set(B.coreKey(b), s.name); m.set(B.sq(b), s.name); }
+  return m;
+}
+function supplierOf(name) { const B = require('./brands'); return suppliersMap().get(B.coreKey(name)) || ''; }
+
+/** Is it time to (re)check a name on the internet? Never checked, an old check, or no outside proof yet. */
+function due(st) {
+  if (!st || ['verified', 'notbrand', 'conflict'].includes(st.level)) return false;
+  const ck = st.check;
+  if (!ck) return true;
+  const age = Date.now() - Date.parse(ck.at || 0);
+  if (ck.verdict === 'error') return age > 6 * 36e5;
+  return age > OLD_DAYS * 864e5;
+}
+
+let memo = null;
+/**
+ * Every brand of both catalogs → { at, counts: { level → n }, total, items: [{ key, name, spellings, sf, st, titleOnly,
+ * level, label, cls, why, sources, check, official, issues: [{ sec, label, n }], examples, due }] }.
+ */
+function overview(o) {
+  const opt = o || {};
+  const B = require('./brands');
+  const catalog = require('./catalog');
+  const st = require('./store');
+  let v = '';
+  try { v = [catalog.bothVer(), st.ver(B.KEY), st.ver(require('./brandcheck').STORE), st.ver('suppliers')].join('|'); } catch (_) { v = ''; }
+  if (!opt.lists && memo && v && memo.v === v) return memo.r;
+  const lists = opt.lists || catalog.SITES.map((site) => ({ site, products: catalog.load(site).products }));
+  const rows = new Map();
+  for (const { site, products } of lists) for (const p of products) {
+    if (p.type === 'variation' || !p.brand) continue;
+    const raw = U.collapse(U.decodeEntities(String(p.brand))).toUpperCase();
+    const sqk = B.sq(raw);
+    if (!sqk || B.HOUSE.test(sqk)) continue;
+    const r = B.resolve(raw);
+    const key = r && !['manufacturer', 'distributor'].includes(r.rel) ? B.sq(r.canon) : sqk;
+    const x = rows.get(key) || rows.set(key, { key, name: r && !['manufacturer', 'distributor'].includes(r.rel) ? r.canon : raw, spellings: new Map(), sf: 0, st: 0, titleOnly: 0, examples: [] }).get(key);
+    x[site] = (x[site] || 0) + 1;
+    if (p.brandSource === 'title') x.titleOnly++;
+    x.spellings.set(raw, (x.spellings.get(raw) || 0) + 1);
+    if (x.examples.length < 4) x.examples.push({ site, id: p.id, name: p.name });
+  }
+  // the findings of the discovery, on the brand they concern (what the program found that needs a person)
+  const issues = new Map();
+  const notBrand = new Set();
+  let disc = { sections: [] };
+  try { disc = opt.lists ? B.discover({ lists: opt.lists }) : B.discover(); } catch (_) { disc = { sections: [] }; }
+  const addIssue = (name, sec, n) => { const k = B.coreKey(name); if (!k) return; const l = issues.get(k) || issues.set(k, []).get(k); if (!l.some((x) => x.sec === sec.id)) l.push({ sec: sec.id, label: sec.label, n: n || 0 }); };
+  for (const sec of disc.sections || []) for (const x of sec.items || []) {
+    if (sec.id === 'notBrand') { notBrand.add(B.sq(x.name)); addIssue(x.name, sec, x.n); }
+    else if (sec.id === 'wrong' || sec.id === 'maker') { if (x.from) addIssue(x.from, sec, x.n); }
+    else if (sec.id === 'spelling' || sec.id === 'homonym' || sec.id === 'lines') for (const nm of x.names || []) addIssue(nm, sec, x.n);
+    else if (sec.id === 'titleOnly') addIssue(x.name, sec, x.n);
+  }
+  const ctx = { suppliers: suppliersMap(), notBrand };
+  const items = [...rows.values()].map((x) => {
+    const s = statusOf(x.name, ctx);
+    const spellings = [...x.spellings.entries()].sort((a, b) => b[1] - a[1]).map(([n, k]) => ({ name: n, n: k }));
+    return { key: x.key, name: x.name, spellings, sf: x.sf || 0, st: x.st || 0, n: (x.sf || 0) + (x.st || 0), titleOnly: x.titleOnly,
+      level: s.level, label: s.label, cls: s.cls, why: s.why, sources: s.sources, check: s.check, official: s.level === 'notbrand' ? [] : B.officialSites(x.name),
+      issues: issues.get(x.key) || [], examples: x.examples, due: due(s) };
+  }).sort((a, b) => (ORDER.indexOf(a.level) - ORDER.indexOf(b.level)) || (b.n - a.n));
+  const counts = Object.fromEntries(Object.keys(LEVEL).map((k) => [k, 0]));
+  for (const x of items) counts[x.level]++;
+  const r = { at: U.nowIso(), total: items.length, products: items.reduce((a, x) => a + x.n, 0), counts, levels: Object.fromEntries(Object.entries(LEVEL).map(([k, [label, cls, why]]) => [k, { label, cls, why }])), items, due: items.filter((x) => x.due).length };
+  if (!opt.lists && v) memo = { v, r };
+  return r;
+}
+
+/**
+ * The next names to check on the internet by itself (or with «Διασταύρωσε τώρα»): the unknown brands of the titles first
+ * (the discovery), then the brands of the field without outside proof — the most products first.
+ */
+function autoNextAll(max) {
+  const n = Math.max(1, Math.min(20, Number(max) || 3));
+  const BC = require('./brandcheck');
+  const out = [];
+  try { for (const x of BC.autoNext(n)) if (!out.includes(x)) out.push(x); } catch (_) { /* discovery not ready */ }
+  if (out.length >= n) return out.slice(0, n);
+  let ov = { items: [] };
+  try { ov = overview(); } catch (_) { ov = { items: [] }; }
+  for (const x of ov.items.filter((i) => i.due).sort((a, b) => b.n - a.n)) {
+    if (out.length >= n) break;
+    if (!out.includes(x.name)) out.push(x.name);
+  }
+  return out;
+}
+
+function reset() { memo = null; }
+
+module.exports = { statusOf, overview, autoNextAll, due, reset, LEVEL, ORDER };

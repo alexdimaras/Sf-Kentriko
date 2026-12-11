@@ -1005,8 +1005,8 @@ const routes = {
     // (2/12) the button does the WHOLE work, to the end (Σταμάτα: POST /api/ai/stop)
     if (id === 'health') return { job: await routes['POST /api/catalog-health/measure'](), text: 'Η μέτρηση ξεκίνησε.' };
     if (id === 'brands') {
-      const names = require('./lib/brandcheck').autoNext(5);
-      if (!names.length) return { text: 'Καμία άγνωστη μάρκα δεν περιμένει έλεγχο (ελέγχθηκαν όλες τις τελευταίες 60 μέρες).' };
+      const names = require('./lib/brandview').autoNextAll(5);
+      if (!names.length) return { text: 'Καμία μάρκα δεν περιμένει διασταύρωση (ελέγχθηκαν όλες πρόσφατα).' };
       const job = jobs.start('brandcheck-auto', `Έλεγχος νέων μαρκών (${names.length})`, async (j) => { const BC = require('./lib/brandcheck'); const outL = []; for (const n of names) { if (j.cancelled()) break; j.progress(outL.length, names.length, n); try { const r = await BC.check(n, { signal: j.signal, cancelled: () => j.cancelled() }); outL.push(`${n}: ${r.label}`); j.log(`${n}: ${r.label}`); } catch (e) { j.log(`${n}: ${e.message}`); } } return { checked: outL }; });
       return { job, started: true, text: 'Ο έλεγχος ξεκίνησε: ' + names.join(', ') };
     }
@@ -1081,6 +1081,16 @@ const routes = {
     const name = String((b && b.name) || '').slice(0, 60);
     if (!name.trim()) throw new Error('Ποιο όνομα;');
     return jobs.start('brandcheck-' + require('./lib/brands').sq(name), 'Έλεγχος μάρκας: ' + name, async (job) => { const r = await BC.check(name, { kind: b && b.kind, signal: job.signal, cancelled: () => job.cancelled() }); require('./lib/brands').reset(); return r; });
+  },
+  // (10/12 «Μάρκες» / «Κατηγορίες» σε δικές τους οθόνες) every brand with its cross-check · every category with what was found
+  'GET /api/brands/overview': () => require('./lib/brandview').overview(),
+  'GET /api/categories/overview': (q) => require('./lib/catview').overview(q.site === 'st' ? 'st' : 'sf'),
+  // «Διασταύρωσε τώρα»: the next names without outside proof, checked on the internet one after the other (calm pace)
+  'POST /api/brands/check-next': (b) => {
+    const names = require('./lib/brandview').autoNextAll(Math.min(20, Math.max(1, Number(b && b.n) || 10)));
+    if (!names.length) return { text: 'Όλες οι μάρκες έχουν διασταυρωθεί πρόσφατα — τίποτα δεν περιμένει.' };
+    const job = jobs.start('brandcheck-auto', `Διασταύρωση μαρκών (${names.length})`, async (j) => { const BC = require('./lib/brandcheck'); const outL = []; for (const n of names) { if (j.cancelled()) break; j.progress(outL.length, names.length, n); try { const r = await BC.check(n, { signal: j.signal, cancelled: () => j.cancelled() }); outL.push(`${n}: ${r.label}`); j.log(`${n}: ${r.label}`); } catch (e) { j.log(`${n}: ${e.message}`); } } require('./lib/brands').reset(); return { checked: outL }; });
+    return { job, started: true, names, text: 'Η διασταύρωση ξεκίνησε: ' + names.join(', ') };
   },
   'GET /api/brands/checks': () => Object.values(require('./lib/brandcheck').read()).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 200),
   // (8/12 «να πράττει») the same brand / category for many products: a preview first (dry), then only what the person kept
@@ -1314,7 +1324,7 @@ function serveReport(req, res, url) {
 let coordReady = false;
 const pairTries = new Map(); // ip -> { n, at }
 const AUDITED = {
-  'POST /api/fixes/decide': 'απόφαση για διορθώσεις', 'POST /api/work/run': 'Κέντρο εργασιών: εκτέλεση τώρα', 'POST /api/research/web-now': 'έρευνα internet τώρα (όσα μένουν)', 'POST /api/assistant/confirm': 'επιβεβαίωση οδηγίας στον βοηθό AI', 'POST /api/knowledge/adopt': 'κανόνας από τις αλλαγές του', 'POST /api/knowledge/flip': 'κοινό όνομα είδους (φορά)', 'POST /api/fixes/keep-prior': 'κράτησε την παλιά απόφαση (αντίφαση)', 'POST /api/fixes/ack': 'κράτησε τη δική του τιμή (νέο εύρημα)', 'POST /api/fixes/reason': 'λόγος απόρριψης', 'POST /api/catalog-health/measure': 'μέτρηση υγείας καταλόγου', 'POST /api/fixes/take-new': 'δέχτηκε το νέο εύρημα', 'POST /api/fixes/recheck': 'έλεγχος ξανά εγκεκριμένων', 'POST /api/product/restore': 'επαναφορά τιμής από το ιστορικό', 'POST /api/fixes/manual': 'αλλαγή με το χέρι στο προϊόν', 'POST /api/fixes/manual-many': 'ίδια αλλαγή σε πολλά προϊόντα (μάρκα / κατηγορία)', 'POST /api/brands/decide': 'απόφαση μητρώου μαρκών', 'POST /api/categories/merge/decide': 'κατηγορίες: «διαφορετικές» / αναίρεση', 'POST /api/catdesc/decide': 'περιγραφή κατηγορίας (έγκριση / έγινε / αναίρεση)', 'POST /api/brands/check': 'έλεγχος μάρκας στο internet', 'POST /api/fixes/ai-desc': 'περιγραφή με AI για προϊόν', 'POST /api/learn/check': 'έλεγχος αντιστοιχίας (ίδιο / όχι)', 'POST /api/learn/ai': 'έλεγχος αντιστοιχιών από το AI', 'POST /api/learn/undo': 'αναίρεση ελέγχου αντιστοιχίας', 'POST /api/learn/photo': 'έλεγχος φωτογραφίας', 'POST /api/learn/photo-undo': 'αναίρεση ελέγχου φωτογραφίας', 'POST /api/fixes/approve-sure': 'έγκριση όλων των σίγουρων', 'POST /api/fixes/export': 'αρχείο διορθώσεων',
+  'POST /api/fixes/decide': 'απόφαση για διορθώσεις', 'POST /api/work/run': 'Κέντρο εργασιών: εκτέλεση τώρα', 'POST /api/research/web-now': 'έρευνα internet τώρα (όσα μένουν)', 'POST /api/assistant/confirm': 'επιβεβαίωση οδηγίας στον βοηθό AI', 'POST /api/knowledge/adopt': 'κανόνας από τις αλλαγές του', 'POST /api/knowledge/flip': 'κοινό όνομα είδους (φορά)', 'POST /api/fixes/keep-prior': 'κράτησε την παλιά απόφαση (αντίφαση)', 'POST /api/fixes/ack': 'κράτησε τη δική του τιμή (νέο εύρημα)', 'POST /api/fixes/reason': 'λόγος απόρριψης', 'POST /api/catalog-health/measure': 'μέτρηση υγείας καταλόγου', 'POST /api/fixes/take-new': 'δέχτηκε το νέο εύρημα', 'POST /api/fixes/recheck': 'έλεγχος ξανά εγκεκριμένων', 'POST /api/product/restore': 'επαναφορά τιμής από το ιστορικό', 'POST /api/fixes/manual': 'αλλαγή με το χέρι στο προϊόν', 'POST /api/fixes/manual-many': 'ίδια αλλαγή σε πολλά προϊόντα (μάρκα / κατηγορία)', 'POST /api/brands/decide': 'απόφαση μητρώου μαρκών', 'POST /api/categories/merge/decide': 'κατηγορίες: «διαφορετικές» / αναίρεση', 'POST /api/catdesc/decide': 'περιγραφή κατηγορίας (έγκριση / έγινε / αναίρεση)', 'POST /api/brands/check': 'έλεγχος μάρκας στο internet', 'POST /api/brands/check-next': 'διασταύρωση μαρκών στο internet', 'POST /api/fixes/ai-desc': 'περιγραφή με AI για προϊόν', 'POST /api/learn/check': 'έλεγχος αντιστοιχίας (ίδιο / όχι)', 'POST /api/learn/ai': 'έλεγχος αντιστοιχιών από το AI', 'POST /api/learn/undo': 'αναίρεση ελέγχου αντιστοιχίας', 'POST /api/learn/photo': 'έλεγχος φωτογραφίας', 'POST /api/learn/photo-undo': 'αναίρεση ελέγχου φωτογραφίας', 'POST /api/fixes/approve-sure': 'έγκριση όλων των σίγουρων', 'POST /api/fixes/export': 'αρχείο διορθώσεων',
   'POST /api/codes/find': 'αναζήτηση κωδικών στο internet', 'POST /api/codes/shop': 'έγκριση / απόρριψη καταστήματος του internet', 'POST /api/families/decide': 'οικογένεια προϊόντων (έγκριση)', 'POST /api/families/export': 'αρχεία οικογένειας προϊόντων', 'POST /api/search-keys': 'κλειδιά αναζήτησης', 'POST /api/market/export': 'αρχείο νέων τιμών', 'POST /api/market/decide': 'ίδιο / όχι ίδιο προϊόν', 'POST /api/drafts/export': 'αρχείο νέων προϊόντων',
   'POST /api/knowledge/rule': 'κανόνας λέξεων του καταστήματος', 'POST /api/knowledge/remove': 'αναίρεση κανόνα λέξεων', 'POST /api/knowledge/forget': 'αναίρεση όσων έμαθε το πρόγραμμα',
   'POST /api/settings': 'ρυθμίσεις', 'POST /api/users': 'χρήστης (νέος / αλλαγή)', 'POST /api/users/delete': 'διαγραφή χρήστη', 'POST /api/users/session-end': 'αποσύνδεση συσκευής',
@@ -2379,7 +2389,7 @@ function afterStart() {
           // (9/12) the unknown brands of the discovery, checked on the internet by themselves: 3 names every 2 hours
           if (settings.all().brandCheckAuto !== false && Date.now() - (tickErr.brandAt || 0) > 2 * 36e5 && catalog.load('sf').products.length) {
             tickErr.brandAt = Date.now();
-            const names = require('./lib/brandcheck').autoNext(3);
+            const names = require('./lib/brandview').autoNextAll(3);
             if (names.length) jobs.start('brandcheck-auto', `Έλεγχος νέων μαρκών (${names.length})`, async (job) => { const BC = require('./lib/brandcheck'); const out = []; for (const n of names) { if (job.cancelled()) break; job.progress(out.length, names.length, n); try { const r = await BC.check(n, { signal: job.signal, cancelled: () => job.cancelled() }); out.push(`${n}: ${r.label}`); job.log(`${n}: ${r.label}`); } catch (e) { job.log(`${n}: ${e.message}`); } } return { checked: out }; }, { auto: true });
           }
           return;

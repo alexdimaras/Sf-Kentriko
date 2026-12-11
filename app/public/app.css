@@ -1896,3 +1896,21 @@ details.wk-more > .panel { border: 0; box-shadow: none; padding: 8px 0 0 !import
 /* dark theme: the chosen menu item glows softly instead of a light block */
 :root[data-theme="dark"] .nav-item[aria-current="page"] { background: rgba(227,192,143,.16); color: #F4F1E6; box-shadow: inset 0 0 0 1px rgba(227,192,143,.25); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .nav-item[aria-current="page"] { background: rgba(227,192,143,.16); color: #F4F1E6; box-shadow: inset 0 0 0 1px rgba(227,192,143,.25); } }
+
+/* (10/12) Μάρκες / Κατηγορίες — screens of their own */
+.lv-bar i.lv-none { background: var(--line); }
+.bd-src { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; }
+.bd-s.strong { color: var(--ok); font-weight: 600; }
+.bd-s.against { color: var(--signal); }
+.bd-more { display: grid; gap: 4px; font-size: 13px; padding: 6px 0 2px; border-top: 1px dashed var(--line-2); }
+.bd-more p { margin: 0; }
+.ct-tree { display: grid; gap: 0; }
+.ct-row { border-bottom: 1px solid var(--line-2); }
+.ct-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 4px; cursor: pointer; border-radius: 6px; }
+.ct-line:hover, .ct-line:focus-visible { background: var(--surface-2); outline: none; }
+.ct-name { font-weight: 560; overflow-wrap: anywhere; }
+.ct-row.ct-brand .ct-name { font-weight: 500; }
+.ct-n { font-variant-numeric: tabular-nums; min-width: 2.5em; }
+.ct-more { display: grid; gap: 6px; padding: 4px 6px 10px; font-size: 13px; }
+.ct-more p { margin: 0; }
+@media (max-width: 640px) { .ct-row { padding-left: 0 !important; } }
