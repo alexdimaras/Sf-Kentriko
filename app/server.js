@@ -898,6 +898,14 @@ const routes = {
   'GET /api/work': async (_q, _r, ctx) => {
     const out = { at: Date.now(), now: [], steps: [] };
     const nz = (v) => Number(v) || 0;
+    // (11/12 «Κέντρο AI»: «δεν καταλαβαίνω αν το έχεις φτιάξει») does the program — and every computer — run the newest?
+    try {
+      const lv = require('./lib/localapp').view();
+      const rev = require('./lib/workerrev');
+      const ws = coordReady ? (await coord.workersView()).filter((w) => !w.revoked) : [];
+      out.version = { local: !!lv.local, current: lv.current || '', latest: lv.latest || '', newer: !!lv.newer, canRestart: !!lv.canRestart, worker: rev,
+        computers: ws.map((w) => { const r = String((w.caps && w.caps.rev) || w.rev || ''); return { name: w.name, online: !!w.online, rev: r, current: !r || r === rev }; }) };
+    } catch (_) { out.version = null; }
     // now: the queue's jobs (computers) and this program's own jobs
     if (coordReady) for (const j of (await coord.live()).filter((x) => x.type !== 'ai.call').slice(0, 30)) out.now.push({ label: j.label, status: j.queued ? 'στη σειρά' : 'τρέχει', worker: j.worker || '', done: nz(j.done), total: nz(j.total), msg: String(j.msg || '').slice(0, 140) });
     for (const j of jobs.running()) out.now.push({ label: j.label, status: 'τρέχει', worker: 'πρόγραμμα', done: nz(j.done), total: nz(j.total), msg: String(j.msg || '').slice(0, 140) });

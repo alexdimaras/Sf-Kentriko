@@ -38,7 +38,7 @@
       // (1/12 «όχι ένα κουμπί εδώ ένα εκεί») every research and its button: ONE place, the work centre
       const toWork = h('div', { class: 'panel', style: { padding: '10px 14px' } }, h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap', alignItems: 'center' } },
         h('div', null, h('b', null, 'Όλες οι έρευνες και τα κουμπιά τους'), h('div', { class: 'faint', style: { fontSize: '13px' } }, 'Τι μένει, τι τρέχει στον υπολογιστή, κουμπί για κάθε δουλειά — σε μία σελίδα.')),
-        btn('Κέντρο εργασιών', { cls: 'primary', icon: 'arrow' }, () => App.go('work'))));
+        btn('Κέντρο AI', { cls: 'primary', icon: 'arrow' }, () => App.go('work'))));
       main.appendChild(head); main.appendChild(toWork); main.appendChild(chat); main.appendChild(overview);
 
       // ---- the state of the AI: on / off, the models, the eyes ----

@@ -91,6 +91,7 @@ const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|κ�
         await page.goto(BASE + '/#/' + r);
         await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
         await page.waitForTimeout(500);
+        if (process.env.SFK_UI_SHOTS) await page.screenshot({ path: path.join(process.env.SFK_UI_SHOTS, `${r.replace(/[^a-z]/g, "-")}-${v.isMobile ? "phone" : "desk"}-${scheme}.png`), fullPage: false }); // (a picture of every screen, when asked)
         const info = await page.evaluate(() => {
           const W = document.documentElement.clientWidth;
           const main = document.querySelector('main');
@@ -145,7 +146,7 @@ const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|κ�
       await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
       await page.waitForTimeout(600);
       const nav = await page.evaluate(() => ({ items: [...document.querySelectorAll('#nav a.nav-item')].map((a) => a.textContent.replace(/\d+$/, '').trim()), here: (document.querySelector('#nav a[aria-current=page]') || {}).textContent || '', tabs: [...document.querySelectorAll('main .hubbar .hub-tab')].map((a) => a.textContent.replace(/\d+$/, '').trim()) }));
-      ok(nav.items.slice(0, 10).join('|') === 'Σήμερα|Εργασίες|Διορθώσεις|Προϊόντα|Κατάλογος|Μάρκες|Κατηγορίες|Τιμές αγοράς|Αντιπρόσωποι|AI' && /Εργασίες/.test(nav.here) && nav.tabs.join('|') === 'Τι τρέχει|Ροή εργασίας', 'μενού με 10 θέσεις (Μάρκες, Κατηγορίες χωριστά, 10/12)· η Ροή εργασίας είναι καρτέλα των Εργασιών', JSON.stringify(nav));
+      ok(nav.items.slice(0, 10).join('|') === 'Σήμερα|Κέντρο AI|Διορθώσεις|Προϊόντα|Κατάλογος|Μάρκες|Κατηγορίες|Τιμές αγοράς|Αντιπρόσωποι|AI' && /Κέντρο AI/.test(nav.here) && nav.tabs.join('|') === 'Κέντρο AI|Ροή εργασίας', 'μενού με 10 θέσεις (Μάρκες, Κατηγορίες χωριστά, 10/12)· η Ροή εργασίας είναι καρτέλα του Κέντρου AI (11/12)', JSON.stringify(nav));
       await page.goto(BASE + '/#/checks');
       await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
       await page.waitForTimeout(600);

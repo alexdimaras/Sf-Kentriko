@@ -1019,7 +1019,7 @@ function startSync(sites, full) {
 
 // ---------- router & shell ----------
 const NAV = [
-  ['today', 'Σήμερα', 'today'], ['work', 'Κέντρο εργασιών', 'sync'], ['flow', 'Ροή εργασίας', 'bolt'], ['fixes', 'Διορθώσεις', 'fixes'], ['products', 'Προϊόντα', 'products'], ['checks', 'Έλεγχοι καταλόγου', 'checks'], ['health', 'Υγεία καταλόγου', 'checks'], ['brands', 'Μάρκες', 'tag'], ['categories', 'Κατηγορίες', 'tree'], ['new', 'Νέα προϊόντα', 'new'],
+  ['today', 'Σήμερα', 'today'], ['work', 'Κέντρο AI', 'sync'], ['flow', 'Ροή εργασίας', 'bolt'], ['fixes', 'Διορθώσεις', 'fixes'], ['products', 'Προϊόντα', 'products'], ['checks', 'Έλεγχοι καταλόγου', 'checks'], ['health', 'Υγεία καταλόγου', 'checks'], ['brands', 'Μάρκες', 'tag'], ['categories', 'Κατηγορίες', 'tree'], ['new', 'Νέα προϊόντα', 'new'],
   ['suppliers', 'Αντιπρόσωποι', 'suppliers'], ['market', 'Τιμές αγοράς', 'market'], ['sites', 'Κατανόηση Καταστημάτων', 'search'], ['learn', 'Ακρίβεια & εκμάθηση', 'check'], ['ai', 'AI: μίλα, τι κάνει & βρίσκει', 'bolt'], ['extai', 'Εξωτερικό AI', 'copy'], ['settings', 'Ρυθμίσεις', 'settings'],
 ];
 function parseHash() {
@@ -1034,13 +1034,13 @@ function go(view, params) {
 }
 // phone: the four screens used most, at the bottom; everything else in the menu sheet (the sidebar)
 const TABS = ['today', 'work', 'fixes', 'products'];
-const SHORT = { today: 'Σήμερα', work: 'Εργασίες', fixes: 'Διορθώσεις', products: 'Προϊόντα' };
+const SHORT = { today: 'Σήμερα', work: 'Κέντρο AI', fixes: 'Διορθώσεις', products: 'Προϊόντα' };
 // (10/12 «αφαίρεσε ό,τι δεν χρειάζεται, συγχώνευσε όπου χρειάζεται») the menu = 8 places of work. Screens that answer the
 // same question live in ONE place, as tabs on top of it (HUBS): Εργασίες = τι τρέχει + ροή · Κατάλογος = έλεγχοι + υγεία ·
 // Προϊόντα = όλα + νέα · Τιμές αγοράς = τιμές + καταστήματα · AI = βοηθός + εξωτερικό + ακρίβεια. Every address still works.
 const HUBS = [
   { id: 'today', label: 'Σήμερα', icon: 'today', views: [['today', 'Σήμερα']] },
-  { id: 'work', label: 'Εργασίες', icon: 'sync', views: [['work', 'Τι τρέχει'], ['flow', 'Ροή εργασίας']] },
+  { id: 'work', label: 'Κέντρο AI', icon: 'sync', views: [['work', 'Κέντρο AI'], ['flow', 'Ροή εργασίας']] },
   { id: 'fixes', label: 'Διορθώσεις', icon: 'fixes', views: [['fixes', 'Διορθώσεις']] },
   { id: 'products', label: 'Προϊόντα', icon: 'products', views: [['products', 'Όλα τα προϊόντα'], ['new', 'Νέα προϊόντα']] },
   { id: 'catalog', label: 'Κατάλογος', icon: 'checks', views: [['checks', 'Έλεγχοι'], ['health', 'Υγεία καταλόγου']] },

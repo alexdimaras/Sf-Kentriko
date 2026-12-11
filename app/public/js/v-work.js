@@ -12,21 +12,26 @@
     h('p', null, h('b', null, 'Έρευνα internet'), ' — ψάχνει ένα-ένα τα προϊόντα με μηχανές αναζήτησης σε όποιο κατάστημα ή κατασκευαστή υπάρχει, και κρατά μόνο το ίδιο ακριβώς προϊόν. Βγάζει: κωδικό, EAN, φωτογραφίες, μάρκα, τιμές — ως προτάσεις στις Διορθώσεις. Το AI κρίνει μόνο τις αμφίβολες σελίδες.'),
     h('p', { class: 'faint' }, 'Και οι δύο συνεχίζουν από εκεί που έμειναν αν σβήσει ο υπολογιστής· τίποτα δεν αλλάζει στα sites χωρίς έγκριση.'));
   const WORKERS = () => h('div', { class: 'stack s' },
-    h('p', null, 'Ο υπολογιστής έχει πολλούς «εργάτες» (έναν ανά πυρήνα, όσους επιτρέπει το προφίλ του). Κάθε εργάτης παίρνει ', h('b', null, 'μία εργασία'), ' από τη σειρά· όταν τελειώσει, παίρνει την επόμενη.'),
+    h('p', null, 'Ο υπολογιστής έχει πολλούς «εργάτες»: όσους χωρά η μνήμη του (έως 48). Ξεκινά με 12 και προσθέτει όσο οι μηχανές αναζήτησης έχουν περιθώριο — η δουλειά είναι κυρίως αναμονή για το internet. Κάθε εργάτης παίρνει ', h('b', null, 'μία εργασία'), ' από τη σειρά· όταν τελειώσει, παίρνει την επόμενη.'),
     h('ul', { class: 'hl-list' },
       h('li', null, h('b', null, 'Έρευνα internet: '), 'τα προϊόντα που μένουν μοιράζονται σε μικρές ομάδες, όσες και οι ελεύθεροι εργάτες — όλοι δουλεύουν μαζί, και μόλις τελειώσει μία ομάδα μπαίνει η επόμενη (2″).'),
       h('li', null, h('b', null, 'Έρευνα τιμών / κατάλογοι: '), 'ένα κατάστημα = ένας εργάτης. Πολλά καταστήματα τρέχουν ταυτόχρονα σε διαφορετικούς εργάτες· το ΙΔΙΟ κατάστημα δεν διαβάζεται από δύο μαζί, επίτηδες: αλλιώς μας μπλοκάρει (ένα αίτημα κάθε ~1,2″ ανά site).'),
-      h('li', null, h('b', null, 'AI: '), 'ένα μοντέλο στην κάρτα γραφικών, μία ερώτηση τη φορά — οι εργάτες στέλνουν τις ερωτήσεις σε μία κοινή ουρά.'),
+      h('li', null, h('b', null, 'AI: '), 'ένα μοντέλο στην κάρτα γραφικών, έως 2 ερωτήσεις μαζί στο ίδιο μοντέλο — οι εργάτες στέλνουν τις ερωτήσεις σε μία κοινή ουρά.'),
       h('li', null, h('b', null, 'Αν πέσει ένας εργάτης: '), 'η εργασία του γυρίζει στη σειρά σε 90″ και τη συνεχίζει άλλος, από εκεί που έμεινε.')),
     h('p', { class: 'faint' }, 'Γι\'αυτό μπορεί να βλέπεις λίγες εργασίες να τρέχουν ενώ ο υπολογιστής έχει πολλούς εργάτες: όταν μένει μόνο ένα μεγάλο κατάστημα να διαβαστεί, το διαβάζει ένας, με τον ρυθμό που αντέχει το site.'));
 
   App.views.work = {
     async render(main) {
-      main.appendChild(pageHead('Κέντρο εργασιών', 'Όλα όσα κάνει ή περιμένει το πρόγραμμα, με τη σειρά τους. Κάθε γραμμή: τι μένει, αν γίνεται μόνο του, και κουμπί για να γίνει τώρα. Τίποτα δεν αλλάζει στα sites χωρίς την έγκρισή σου.'));
+      // (11/12 «όλα μαζί στο AI, συγχωνευμένα, κουμπί start/pause») ONE place: the switch, the version, what runs now, what
+      //  comes next in order, how fast and when it ends — the same one line of work for the AI and every research
+      main.appendChild(pageHead('Κέντρο AI', 'Όλη η δουλειά του AI και των ερευνών σε μία ουρά: τι τρέχει τώρα, τι έρχεται μετά, πόσο γρήγορα και πότε τελειώνει. Ένα κουμπί τα σταματά ή τα συνεχίζει όλα. Τίποτα δεν αλλάζει στα sites χωρίς την έγκρισή σου.'));
       // (9/12 «το PC σέρνεται… να πατάω pause, κουμπί μεγάλο στο κέντρο, ωραίο») the switch of the whole program, first
       //  and in the middle: what works now, and one press stops it all (the same switch is on the bar of every screen)
       const pzBox = h('section', { class: 'pz-hero', 'aria-label': 'Παύση / Συνέχεια όλης της δουλειάς' });
       main.appendChild(pzBox);
+      // (11/12 «δεν καταλαβαίνω αν το έχεις φτιάξει») the newest version — or what is old and one press to update it
+      const verBox = h('div', { class: 'aic-ver' });
+      main.appendChild(verBox);
       // (9/12 «να βλέπω με ωραίο UI τι κάνει όντως τώρα σε όλα και τι ρεαλιστικά απομένει») «Τώρα, ζωντανά»: four cards
       //  (internet · computers · prices · AI) — what moves now, what is left, when it ends (public/js/nowboard.js)
       const nbBox = h('div');
@@ -54,15 +59,17 @@
       // categories — Υγεία καταλόγου) and how complete the INTERNET research of each product is
       const lvBox = h('div', { class: 'panel', style: { padding: '10px 14px' } });
       const undBox = h('div', { class: 'panel und', style: { padding: '10px 14px' } });
-      main.appendChild(lvBox);
-      // (10/12) the completeness of the internet research is already the «Έρευνα internet» card above: its breakdown on a click
-      main.appendChild(h('details', { class: 'panel wk-more' }, h('summary', null, 'Έρευνα internet: ανάλυση πληρότητας'), undBox));
       const openPanels = new Set();
       const panelNodes = new Map(); // (the page refreshes every 15″: an open panel is kept as it is, not loaded again)
       const nowBox = h('div', { class: 'panel', style: { padding: '10px 14px' } });
       const stepsBox = h('div', { class: 'panel', style: { padding: '10px 14px' } });
       const oneBox = h('div', { class: 'panel', style: { padding: '10px 14px' } });
-      main.appendChild(nowBox); main.appendChild(stepsBox); main.appendChild(oneBox);
+      // (11/12) the line of work right under the switch: now, then next — the measurements of the catalog after it
+      main.appendChild(nowBox); main.appendChild(stepsBox);
+      main.appendChild(lvBox);
+      // (10/12) the completeness of the internet research is already the «Έρευνα internet» card above: its breakdown on a click
+      main.appendChild(h('details', { class: 'panel wk-more' }, h('summary', null, 'Έρευνα internet: ανάλυση πληρότητας'), undBox));
+      main.appendChild(oneBox);
 
       // (2/12 «να καταλαβαίνω οπτικά πόσα προϊόντα έχει καταλάβει πλήρως, πόσα θέλει ξανά») one bar for the whole catalog
       const PARTS = [['complete', 'Πλήρως', 'ok'], ['partial', 'Μισά (λείπει κάτι)', 'warn'], ['empty', 'Δεν βρέθηκαν στο internet', 'mute'], ['failed', 'Απέτυχαν (ξανά σύντομα)', 'crit'], ['never', 'Δεν ερευνήθηκαν ακόμα', 'none']];
@@ -95,6 +102,25 @@
         const need = NEED.filter(([k]) => miss[k]).map(([k, l]) => `${l} ${fmt.num(miss[k])}`);
         if (need.length) undBox.appendChild(line('Τι λείπει σε όσα δεν είναι πλήρη (ένα προϊόν μπορεί να θέλει πολλά):', need.join(' · ') + (u.oneShop ? ` — ${fmt.num(u.oneShop)} τα έχει ΜΟΝΟ ένα κατάστημα στο internet (για «σίγουρο» θέλει δεύτερο)` : '') + (u.dry ? ` · ${fmt.num(u.dry)} ψάχτηκαν 2+ φορές χωρίς τίποτα νέο: ξανά αραιότερα` : '') + '.'));
       };
+      const drawVer = (ver) => {
+        clear(verBox);
+        if (!ver) return;
+        const oldPcs = (ver.computers || []).filter((c) => c.online && !c.current);
+        if (ver.newer || oldPcs.length) {
+          verBox.className = 'aic-ver note warn';
+          verBox.appendChild(h('div', null, h('b', null, 'Δεν τρέχει η τελευταία έκδοση: '),
+            [ver.newer ? `πρόγραμμα ${ver.current} → υπάρχει ${ver.latest}` : '', oldPcs.length ? `${oldPcs.map((c) => c.name).join(', ')}: ${oldPcs[0].rev || '—'} → ${ver.worker}` : ''].filter(Boolean).join(' · '),
+            '. Οι τελευταίες διορθώσεις δεν ισχύουν ακόμα. Αυτόματα γίνεται τη νύχτα (02:00–05:30) όταν κανείς δεν δουλεύει στο PC.'));
+          if (ver.newer && ver.canRestart) verBox.appendChild(h('div', { style: { marginTop: '6px' } }, btn('Ενημέρωση τώρα', { cls: 'sm primary', icon: 'download' }, async (e) => {
+            if (!(await App.confirmBox('Ενημέρωση τώρα', 'Το πρόγραμμα κλείνει, ενημερώνεται και ξανανοίγει μόνο του (1–3 λεπτά). Ό,τι τρέχει συνεχίζει μετά, τίποτα δεν χάνεται.', 'Ενημέρωση τώρα'))) return;
+            e.currentTarget.disabled = true; POST('/api/system/update-now').then(() => toast('Ενημερώνεται… η σελίδα ξανασυνδέεται μόνη της.', { ms: 9000 })).catch(fail);
+          })));
+          else if (!ver.newer && oldPcs.length) verBox.appendChild(h('div', { class: 'faint', style: { fontSize: '13px', marginTop: '4px' } }, 'Οι υπολογιστές παίρνουν τη νέα έκδοση μόνοι τους στο επόμενο λεπτό· αν μείνει, κλείσε και άνοιξε τον worker.'));
+        } else {
+          verBox.className = 'aic-ver faint';
+          verBox.appendChild(h('div', { style: { fontSize: '13px' } }, `✓ Τρέχει η τελευταία έκδοση${ver.current ? ' (' + ver.current + ')' : ''}${(ver.computers || []).some((c) => c.online) ? ' · υπολογιστές ' + ver.worker : ''}`));
+        }
+      };
       drawUnd();
       const draw = async () => {
         drawUnd();
@@ -102,12 +128,13 @@
         try { v = await GET('/api/work'); } catch (e) { clear(stepsBox).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
         if (!main.isConnected) return;
         const vk = JSON.stringify(v); if (vk === lastWork) return; lastWork = vk;
+        drawVer(v.version);
         // ---- what the program understands of the products (the daily measurement of the Υγεία καταλόγου) ----
         clear(lvBox).appendChild(h('div', { class: 'row', style: { justifyContent: 'space-between', alignItems: 'baseline', gap: '6px', flexWrap: 'wrap' } },
           h('h2', { style: { margin: 0 } }, 'Κατανόηση προϊόντων'), h('a', { href: '#/health', class: 'faint' }, 'Υγεία καταλόγου →')));
         lvBox.appendChild(v.levels ? App.levelsBar(v.levels, v.levelsBefore) : h('p', { class: 'faint', style: { margin: '4px 0 0' } }, 'Μετριέται μία φορά τη μέρα (ή «Μέτρησε τώρα» παρακάτω): τι καταλαβαίνει το πρόγραμμα για κάθε προϊόν — είδος, μάρκα, μοντέλο, χωρίς αντιφάσεις.'));
         // ---- now on the computer ----
-        clear(nowBox).appendChild(h('h2', { style: { margin: '0 0 6px' } }, 'Όλες οι εργασίες που τρέχουν (λεπτομέρειες)'));
+        clear(nowBox).appendChild(h('h2', { style: { margin: '0 0 6px' } }, `Τρέχει τώρα (${v.now.filter((x) => x.status === 'τρέχει').length}) · στη σειρά (${v.now.filter((x) => x.status !== 'τρέχει').length})`));
         nowBox.classList.toggle('hidden', !v.now.length); // (10/12) nothing running: the card is not shown (the bar on top says it)
         for (const x of v.now.slice(0, 12)) {
           const pct = x.total ? Math.min(100, Math.round((100 * x.done) / x.total)) : null;
@@ -118,7 +145,7 @@
         }
         if (v.now.length > 12) nowBox.appendChild(h('p', { class: 'faint' }, `και ${v.now.length - 12} ακόμα`));
         // ---- every pending work, in order ----
-        clear(stepsBox).appendChild(h('h2', { style: { margin: '0 0 2px' } }, 'Εκκρεμότητες με σειρά'));
+        clear(stepsBox).appendChild(h('h2', { style: { margin: '0 0 2px' } }, 'Μετά, με σειρά'));
         stepsBox.appendChild(h('p', { class: 'faint', style: { margin: '0 0 6px' } }, 'Γίνονται και μόνες τους (δες «Αυτόματα»). Το κουμπί τις κάνει τώρα.'));
         v.steps.forEach((x, i) => {
           const st = App.pulse.busy(x.id) ? STATE.running : STATE[x.state] || ['', ''];

@@ -1926,3 +1926,7 @@ details.wk-more > .panel { border: 0; box-shadow: none; padding: 8px 0 0 !import
 .ct-more { display: grid; gap: 6px; padding: 4px 6px 10px; font-size: 13px; }
 .ct-more p { margin: 0; }
 @media (max-width: 640px) { .ct-row { padding-left: 0 !important; } }
+
+/* (11/12) Κέντρο AI: the line of the version under the switch */
+.aic-ver { margin: 0 0 12px; }
+.aic-ver.faint { padding: 0 4px; }

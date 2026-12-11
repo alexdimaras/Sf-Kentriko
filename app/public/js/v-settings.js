@@ -361,7 +361,7 @@
         let lastLeft = null;
         const drawLeft = () => {
           const rs = (lastW && lastW.research) || null, lf = lastLeft;
-          clear(leftBox).appendChild(h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap', alignItems: 'center' } }, h('h2', { style: { margin: 0 } }, 'Τι μένει'), btn('Κέντρο εργασιών: όλα με κουμπιά', { cls: 'sm primary', icon: 'arrow' }, () => App.go('work'))));
+          clear(leftBox).appendChild(h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap', alignItems: 'center' } }, h('h2', { style: { margin: 0 } }, 'Τι μένει'), btn('Κέντρο AI: όλα με κουμπιά', { cls: 'sm primary', icon: 'arrow' }, () => App.go('work'))));
           leftBox.appendChild(App.summaryRow({ title: 'Έρευνα internet', pill: rs ? fmt.pl(nz(rs.waiting), 'προϊόντα') : '…', pillCls: rs && !rs.waiting ? 'ok' : '',
             text: rs ? (rs.waiting ? `${nz(rs.perHour)} / ώρα · ${rs.hoursLeft != null ? 'τελειώνουν σε ~' + hours(rs.hoursLeft) : rs.perHour ? '' : 'σε αναμονή υπολογιστή'} · βρέθηκαν σε άλλα καταστήματα ${nz(rs.found)}` : `Όλα ερευνημένα · επόμενες 24 ώρες ${nz(rs.soon24h)} επανέλεγχοι`) : '',
             sub: 'Κωδικοί, EAN, φωτογραφίες, μάρκα από καταστήματα με το ίδιο προϊόν', wide: true, build: () => researchBox }));
