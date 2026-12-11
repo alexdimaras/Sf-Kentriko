@@ -15,7 +15,8 @@
 const PROFILES = {
   gentle: { label: 'Ήπια', share: 0.25, maxSlots: 2, pages: 1, domainGap: 3000, ramHigh: 70 },
   normal: { label: 'Κανονική', share: 0.5, maxSlots: 6, pages: 2, domainGap: 1500, ramHigh: 80 },
-  boost: { label: 'Ενίσχυση', share: 1, maxSlots: 24, pages: 3, domainGap: 1000, ramHigh: 88 },
+  // (11/12) «Ενίσχυση»: not tied to the cores — the memory decides (the work waits for the internet), up to 48
+  boost: { label: 'Ενίσχυση', share: 0, maxSlots: 48, pages: 3, domainGap: 1000, ramHigh: 88 },
 };
 const ORDER = ['gentle', 'normal', 'boost'];
 const RUNNER_MB = 450;       // what one runner may take at most (measured: 150–350 MB while reading pages)
@@ -43,7 +44,7 @@ function policy(m) {
   if (m && m.active && used === 'boost') { used = 'normal'; why.push('δουλεύεις στο PC (ενίσχυση ξανά όταν σταματήσεις ή τη νύχτα)'); }
   const P = PROFILES[used];
   const cpus = Math.max(1, Number(m && m.cpus) || 1);
-  let slots = Math.max(1, Math.min(P.maxSlots, Math.round(cpus * P.share)));
+  let slots = Math.max(1, Math.min(P.maxSlots, P.share ? Math.round(cpus * P.share) : P.maxSlots));
   // memory: what is left after the system and (when it has the AI) Ollama's model, one runner per RUNNER_MB
   const total = Number(m && m.ramTotalMB) || 0;
   if (total) {
@@ -76,8 +77,12 @@ function govern(state, slots, nowMs) {
   const t = nowMs || Date.now();
   const st = state;
   st.samples = (st.samples || []).filter((x) => t - x[0] <= GOV_WINDOW_MS);
-  if (!Number.isFinite(st.cap) || st.cap > slots) st.cap = slots;
-  const floor = Math.min(slots, Math.max(2, Math.ceil(slots / 2)));
+  // (11/12) a start of at most 12 (the old number) and up from there only when the engines have room: 48 processes
+  //  are never started at once just because the memory would hold them
+  const START = 12;
+  if (!Number.isFinite(st.cap)) st.cap = Math.min(slots, START);
+  if (st.cap > slots) st.cap = slots;
+  const floor = Math.min(slots, Math.max(2, Math.ceil(Math.min(slots, START) / 2)));
   if (st.cap < floor) st.cap = floor;
   if (t - (st.movedAt || 0) < GOV_WINDOW_MS) return { cap: st.cap };
   const used = st.samples.filter((x) => x[2] > 0);
@@ -88,7 +93,9 @@ function govern(state, slots, nowMs) {
   const deep = busy.length > 0 && busy.every((k) => used.filter((x) => ((x[3] || {})[k] || 0) >= 2).length >= used.length * GOV_DEEP);
   const empty = st.share <= GOV_LOW || busy.some((k) => used.filter((x) => !((x[3] || {})[k] > 0) && x[2] >= st.cap).length >= used.length * GOV_EMPTY);
   if (deep && st.cap > floor) { st.cap--; st.movedAt = t; st.samples = []; return { cap: st.cap, why: `σε κάθε μηχανή αναζήτησης περιμένουν πάντα ≥2 εργάτες (${busy.join(', ')}): ένας λιγότερος (ίδια ταχύτητα, λιγότερη μνήμη)` }; }
-  if (empty && st.cap < slots) { st.cap++; st.movedAt = t; st.samples = []; return { cap: st.cap, why: `οι μηχανές αναζήτησης έχουν περιθώριο (αναμονή ${st.share}%): ένας εργάτης ακόμα` }; }
+  // (11/12) up faster than down (additive increase by a quarter, one at a time down): room in the engines is filled
+  //  within minutes, not one runner every 2 minutes
+  if (empty && st.cap < slots) { const add = Math.max(1, Math.round(st.cap / 4)); st.cap = Math.min(slots, st.cap + add); st.movedAt = t; st.samples = []; return { cap: st.cap, why: `οι μηχανές αναζήτησης έχουν περιθώριο (αναμονή ${st.share}%): ${add === 1 ? 'ένας εργάτης' : add + ' εργάτες'} ακόμα` }; }
   return { cap: st.cap };
 }
 

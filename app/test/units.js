@@ -806,7 +806,9 @@ const section = (t) => console.log('\n' + t);
     for (let k = 0; k < 20; k++) { push(30, 5, 6, { bing: 3, ddg: 2 }); perf.govern(st, 12, t); }
     ok(st.cap === 6, 'never below half the profile\'s number', String(st.cap));
     push(30, 1, 6, { bing: 1, ddg: 0 });
-    ok(perf.govern(st, 12, t).cap === 7, 'an engine with nobody in line while all runners work: one more');
+    ok(perf.govern(st, 12, t).cap === 8, 'an engine with nobody in line while all runners work: a quarter more (6 → 8, 11/12: up faster than down)');
+    const bigCap = { cap: Infinity, samples: [] };
+    ok(perf.govern(bigCap, 30, 1).cap === 12, '30 allowed by the memory: it starts with 12, never 30 processes at once');
     const quiet = { cap: Infinity, samples: [[1, 0, 0], [2, 0, 0]] };
     ok(perf.govern(quiet, 4, 1e6).cap === 4, 'little seen: the profile\'s number, unchanged');
     const ps = require(APP + '/lib/perfstats');

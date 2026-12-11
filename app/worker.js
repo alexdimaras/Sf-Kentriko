@@ -167,12 +167,13 @@ function startOllama() {
   } catch (_) { /* the AI waits; the research goes on */ }
 }
 function slotsOf() {
-  if (Number(process.env.SFK_SLOTS) > 0) return Math.min(32, Math.floor(Number(process.env.SFK_SLOTS)));
+  if (Number(process.env.SFK_SLOTS) > 0) return Math.min(64, Math.floor(Number(process.env.SFK_SLOTS)));
   const cpus = (os.cpus() || []).length || 1;
   const ramGB = os.totalmem() / 1073741824;
-  // every core (the work is mostly waiting for the internet; the runners have low priority, the person comes first),
-  // about 1 GB of memory each, at most 24
-  return Math.max(1, Math.min(cpus, Math.floor(ramGB / 1.0) || 1, 24));
+  // (11/12 «δεν γουστάρω που σε όλα είναι μέχρι 12») not the cores: the work is waiting for the internet (2% CPU,
+  //  measured) — as many as the memory holds (~0,5 GB each after Windows and the AI's model), at most 48. How many of
+  //  them work at a time is decided all the time by what is useful (lib/perf.js govern), not by a fixed number.
+  return Math.max(1, Math.min(48, Math.max(cpus, Math.floor((ramGB * 1024 - 2500 - 5500) / 450)) || 1));
 }
 function canRead() { try { require('./lib/extract'); return true; } catch (_) { return false; } }
 let batteryAt = 0, batteryVal = false;
@@ -467,21 +468,28 @@ async function supervise() {
   let stopping = false, paused = false, dormant = false;
   // one question to this computer's Ollama at a time, whichever runner asks (it is one program, one memory)
   const aiQueue = [];
+  // (11/12 «τα πάντα στο AI να τρέχουν, να μη μένει τίποτα στάσιμο») up to AI_PAR questions at once to this computer's
+  //  Ollama — only of the model loaded now (two models at once would not fit a 6 GB card); Ollama answers them together
+  //  when its OLLAMA_NUM_PARALLEL allows, else it keeps them in its own line (nothing breaks, nothing is lost)
+  const AI_PAR = Math.max(1, Math.min(8, Number(process.env.SFK_AI_PARALLEL) || 2));
+  const aiHeld = new Map(); // runner → model
   let aiBusy = false, aiOwner = null, aiAway = 0;
   presence.start();
   // (30/11) the model loaded now goes first: on a 6 GB card a change of model = unload + load (seconds); nobody waits
   // more than 15″ for that (lib/aimodels.js nextIndex)
   let aiLoaded = '', aiSwaps = 0, aiGiven = 0;
   const nextAi = () => {
-    while (!aiBusy && aiQueue.length) {
+    while (aiHeld.size < AI_PAR && aiQueue.length) {
       const k = require('./lib/aimodels').nextIndex(aiQueue.map((x) => ({ model: x[2], at: x[3], first: !!x[4] })), aiLoaded);
+      // another model while one is answering: it waits until the AI is free (no second model in memory)
+      if (aiHeld.size && aiQueue[Math.max(0, k)][2] && aiLoaded && aiQueue[Math.max(0, k)][2] !== aiLoaded) break;
       const [p, id, model, asked] = aiQueue.splice(Math.max(0, k), 1)[0];
-      if (p.connected === false) continue;
+      if (p.connected === false || aiHeld.has(p)) { if (p.connected !== false) aiQueue.push([p, id, model, asked]); if (aiHeld.has(p)) break; continue; }
       waits.add('ai', Date.now() - (asked || Date.now()));
       if (model && aiLoaded && model !== aiLoaded) aiSwaps++;
       if (model) aiLoaded = model;
       aiGiven++;
-      aiBusy = true; aiOwner = p; try { p.send({ t: 'ailock', id }); } catch (_) { aiBusy = false; aiOwner = null; }
+      aiHeld.set(p, model); aiBusy = true; aiOwner = p; try { p.send({ t: 'ailock', id }); } catch (_) { aiHeld.delete(p); aiBusy = aiHeld.size > 0; }
     }
   };
   // The permits of one engine / one shop, in line: each at its own time, the same pace for the whole computer. The
@@ -549,7 +557,7 @@ async function supervise() {
       // (29/11 the owner: the AI of the research only when nobody works on the PC, or at night — asked by a person: always)
       else if (m.t === 'ailock') { if (!lane && !presence.aiAllowed()) { aiAway++; try { p.send({ t: 'ailock', id: m.id, skip: true }); } catch (_) { /* gone */ } return; } aiQueue.push([p, m.id, String(m.model || ''), Date.now(), !!lane]); nextAi(); }
       else if (m.t === 'aicancel') { const k = aiQueue.findIndex(([q, id]) => q === p && id === m.id); if (k >= 0) aiQueue.splice(k, 1); }
-      else if (m.t === 'aiunlock') { if (aiOwner === p) { aiBusy = false; aiOwner = null; } nextAi(); }
+      else if (m.t === 'aiunlock') { if (aiHeld.delete(p)) { aiBusy = aiHeld.size > 0; if (aiOwner === p) aiOwner = null; } nextAi(); }
       else if (m.t === 'permit' && String(m.eng).startsWith('site:')) {
         // one page of the same shop at a time for the whole computer, at the profile's pace (polite to the shops)
         grant(p, m.id, m.eng, P.domainGap, lane === QUICK_LANE);
@@ -573,7 +581,7 @@ async function supervise() {
     });
     p.on('exit', (code) => {
       runners.delete(i);
-      if (aiOwner === p) { aiBusy = false; aiOwner = null; nextAi(); } // (a runner that ends while holding the AI gives it back)
+      if (aiHeld.delete(p)) { aiBusy = aiHeld.size > 0; if (aiOwner === p) aiOwner = null; nextAi(); } // (a runner that ends while holding the AI gives it back)
       if (stopping || (dormant && !lane)) return; // stopped on purpose (the mode of this computer)
       if (r.retired || (!lane && i >= wanted() && !r.job)) return; // (7/12) not needed by the profile now: started again when it is
       if (code === 3 || code === 2) { stopping = true; for (const x of runners.values()) x.p.kill(); log('ο υπολογιστής δεν αναγνωρίζεται πια: τέλος'); process.exit(code); }
