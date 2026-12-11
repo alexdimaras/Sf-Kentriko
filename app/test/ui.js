@@ -156,13 +156,21 @@ const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|κ�
       await page.waitForTimeout(600);
       const today = await page.evaluate(() => document.querySelector('main').innerText);
       ok(!/ένα κλικ για όλες/.test(today) && /έγκριση μία-μία/.test(today), 'Σήμερα: οι σίγουρες τιμές δεν λέγονται «ένα κλικ για όλες»', (today.match(/.{0,60}σίγουρ.{0,80}/) || [''])[0]);
-      // the save sign and the bar on top never cover each other on a computer
-      const cover = await page.evaluate(() => {
-        const s = document.querySelector('.savepill'); const p = document.querySelector('.pulse-in'); if (!s || !p) return null;
-        const sb = s.getBoundingClientRect();
-        return [...p.querySelectorAll('button, .pl')].filter((e) => { const b = e.getBoundingClientRect(); return b.width && b.right > sb.left && b.left < sb.right && b.bottom > sb.top && b.top < sb.bottom; }).length;
+      // (11/12) the save sign sits quietly at the foot of the menu, never floats over the page, never says «Αποθηκεύεται» by itself
+      const sign = await page.evaluate(() => { const s = document.querySelector('.savepill'); return s ? { inFoot: !!s.closest('.side-foot'), pos: getComputedStyle(s).position, text: s.textContent } : null; });
+      ok(sign && sign.inFoot && sign.pos !== 'fixed' && !/Αποθηκεύεται/.test(sign.text), 'η αποθήκευση: ήσυχη γραμμή στο μενού, όχι «Αποθηκεύεται» συνέχεια', JSON.stringify(sign));
+      // (11/12 «με πετάει πάνω πάνω») the same screen drawn again (a button, a job that ended) keeps the reader's place
+      await page.goto(BASE + '/#/products');
+      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      const place = await page.evaluate(async () => {
+        const max = document.documentElement.scrollHeight - innerHeight; if (max < 400) return { skip: true };
+        window.scrollTo(0, Math.min(900, max)); await new Promise((r) => setTimeout(r, 100));
+        const y0 = scrollY; await App.route(); await new Promise((r) => setTimeout(r, 300));
+        const y1 = scrollY; App.redrawSoon(); await new Promise((r) => setTimeout(r, 300));
+        return { y0, y1, y2: scrollY, bar: !!document.querySelector('.livebar') };
       });
-      ok(cover === 0 || cover === null, 'η ένδειξη αποθήκευσης δεν σκεπάζει τη γραμμή «Παύση» / PC / AI', String(cover));
+      ok(place.skip || (Math.abs(place.y1 - place.y0) < 80 && Math.abs(place.y2 - place.y0) < 80 && place.bar), 'η ίδια οθόνη ξανά: η θέση μένει, όχι πέταγμα στην κορυφή', JSON.stringify(place));
       await ctx.close();
     }
   } finally {

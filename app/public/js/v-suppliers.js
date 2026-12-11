@@ -57,7 +57,7 @@
     const filter = p.f || 'found';
     const runBtn = (label, body, cls) => btn(label, { cls: cls || 'sm', icon: 'search' }, () => POST('/api/supplierfind/run', body || {}).then((job) => {
       toast('Η αναζήτηση ξεκίνησε· συνεχίζει στο παρασκήνιο, μπορείς να δουλεύεις κανονικά.');
-      watchJob(job, { done: (r) => { toast(r ? `Αναζήτηση αντιπροσώπων: ${fmt.pl(r.searched, 'μάρκες')}, βρέθηκαν προτάσεις για ${r.found}.${r.blocked ? ' ' + r.blocked.msg : ''}` : 'Ολοκληρώθηκε.', { ms: 9000 }); if (App.parseHash().view === 'suppliers') App.route(); } });
+      watchJob(job, { done: (r) => { toast(r ? `Αναζήτηση αντιπροσώπων: ${fmt.pl(r.searched, 'μάρκες')}, βρέθηκαν προτάσεις για ${r.found}.${r.blocked ? ' ' + r.blocked.msg : ''}` : 'Ολοκληρώθηκε.', { ms: 9000 }); App.redrawSoon('suppliers'); } });
     }).catch(fail));
     main.appendChild(h('div', { class: 'panel' },
       h('div', { class: 'row', style: { justifyContent: 'space-between', alignItems: 'flex-start' } },
@@ -100,7 +100,7 @@
             : btn('Δεν με ενδιαφέρει', { cls: 'sm ghost', title: 'Δεν θα ψαχτεί ξανά' }, () => POST('/api/supplierfind/dismiss', { key: b.key }).then(() => { toast(b.brand + ': δεν θα ψαχτεί ξανά.'); App.route(); }).catch(fail)),
           // the person knows who brings the brand: no search needed — pick one of the suppliers or add a new one
           b.status !== 'approved' ? btn('Τον ξέρω ήδη', { cls: 'sm', title: 'Γράψε εσύ τον αντιπρόσωπο αυτής της μάρκας (ή διάλεξέ τον από τη λίστα)' }, () => GET('/api/suppliers').then((x) => assignBrand(b.brand, x.suppliers || [])).catch(fail)) : null,
-          b.status !== 'approved' ? btn('Ξαναψάξε', { cls: 'sm', icon: 'search' }, () => POST('/api/supplierfind/run', { brands: [b.key] }).then((job) => watchJob(job, { done: () => App.route() })).catch(fail)) : null)),
+          b.status !== 'approved' ? btn('Ξαναψάξε', { cls: 'sm', icon: 'search' }, () => POST('/api/supplierfind/run', { brands: [b.key] }).then((job) => watchJob(job, { done: () => App.redrawSoon('suppliers') })).catch(fail)) : null)),
       (() => {
         const top = cands.filter((c) => c.confidence !== 'low');
         const rest = cands.filter((c) => c.confidence === 'low');

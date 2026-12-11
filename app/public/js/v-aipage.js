@@ -104,8 +104,8 @@
       await drawLive();
       // the shift's lines follow the AI as it works (the bar says it moved)
       let wasAi = '';
-      App.pulse.onChange((d) => { if (!main.isConnected) return false; const ai = (d.lanes || []).find((l) => l.id === 'ai') || {}; const k = ai.state + (ai.done || 0); if (k !== wasAi) { wasAi = k; drawShift(); } return true; });
-      const timer = setInterval(() => { if (!main.isConnected) { clearInterval(timer); return; } if (!document.hidden) { drawLive(); drawShift(); } }, 20000);
+      App.pulse.onChange((d) => { if (!main.isConnected) return false; const ai = (d.lanes || []).find((l) => l.id === 'ai') || {}; const k = ai.state + (ai.done || 0); if (k !== wasAi) { wasAi = k; App.keepPlace(drawShift); } return true; });
+      const timer = setInterval(() => { if (!main.isConnected) { clearInterval(timer); return; } if (!document.hidden) App.keepPlace(() => Promise.all([drawLive(), drawShift()])); }, 20000);
 
       // ---- results: where the AI disagrees with the program · what it costs ----
       const drawResults = async () => {
