@@ -82,6 +82,25 @@ const B = require('../lib/brands');
     ok(j2.verdict !== 'verified' && !j2.official, '9. site που ο άνθρωπος είπε «Όχι, κατάστημα»: ποτέ δικό της site', JSON.stringify(j2.official));
   }
 
+  section('Έρευνα μάρκας (11/12 «δεν βρίσκει πολλές») — καταστήματα που την ΠΟΥΛΑΝΕ, με δικό μας μοντέλο');
+  {
+    const w = BC.ourWords('MIL-TEC');
+    ok(w.model === 'ASSAULT' && w.gr === 'σακιδιο', '9β. από τους δικούς μας τίτλους: μοντέλο ASSAULT, είδος «σακιδιο»', JSON.stringify(w));
+    const qs = BC.queriesFor('MIL-TEC', 'backpack', w);
+    ok(qs.length === 5 && qs.includes('"MIL-TEC" "ASSAULT"') && qs.includes('"MIL-TEC" σακιδιο'), '9γ. 5 αναζητήσεις: όνομα, επίσημο, είδος (αγγλικά), δικό μας μοντέλο, είδος (ελληνικά)', JSON.stringify(qs));
+    const news = [{ url: 'https://www.nytimes.com/2026/01/pentagon-budget.html', title: 'PENTAGON budget grows', snippet: 'The Pentagon said' },
+      { url: 'https://www.defense.gov/News/', title: 'PENTAGON news', snippet: '' }, { url: 'https://someblog.example/article/pentagon', title: 'About PENTAGON', snippet: '' }];
+    const shopsP = [{ url: 'https://army-store.example/pentagon-achilles', title: 'PENTAGON ACHILLES boots', snippet: '' }, { url: 'https://outdoor.example/p/123', title: 'Άρβυλα PENTAGON ACHILLES', snippet: '89,00 €' }];
+    const jn = BC.judge('PENTAGON', news);
+    ok(jn.independent === 0 && jn.mentions === 3 && jn.verdict === 'notfound', '9δ. ειδήσεις / .gov / άρθρα για το όνομα ΔΕΝ είναι καταστήματα (μετρώνται χωριστά ως αναφορές)', JSON.stringify([jn.independent, jn.mentions]));
+    const js = BC.judge('PENTAGON', news.concat(shopsP), { model: 'ACHILLES' });
+    ok(js.independent === 2 && js.withModel === 2 && js.shops.every((x) => x.model) && /με δικό μας μοντέλο ACHILLES/.test(js.why.join(' ')), '9ε. καταστήματα με δικό μας μοντέλο: μετράνε και φαίνονται πρώτα', JSON.stringify(js));
+    let qn = 0;
+    const r = await BC.check('PENTAGON', { io: { search: async (q) => { qn++; return /ACHILLES/.test(q) ? [{ url: 'https://pentagon-tactical.example/', title: 'Pentagon Tactical official site', snippet: 'Pentagon' }].concat(shopsP) : news; } }, more: { model: 'ACHILLES', gr: 'αρβυλα' }, noSave: true });
+    ok(r.verdict === 'verified' && qn === 3, '9στ. η αναζήτηση με δικό μας μοντέλο βρίσκει τα καταστήματα που έλειπαν (σταματά μόλις επαληθευτεί)', JSON.stringify([r.verdict, qn, r.official]));
+    ok(BV.due({ level: 'partial', check: { verdict: 'small', at: new Date(Date.now() - 15 * 864e5).toISOString() } }) && !BV.due({ level: 'partial', check: { verdict: 'small', at: new Date(Date.now() - 5 * 864e5).toISOString() } }), '9ζ. «Λίγες πηγές» ξαναψάχνεται μετά από 14 μέρες (όχι 60)');
+  }
+
   section('Όλες οι μάρκες — μία γραμμή ανά μάρκα, ό,τι βρέθηκε');
   {
     BV.reset();

@@ -2390,9 +2390,11 @@ function afterStart() {
           // (9/12) the health of the catalog measured by itself once a day (the understanding bar, the catalog's work)
           if (settings.all().healthAuto !== false && require('./lib/cataloghealth').due(24) && catalog.load('sf').products.length && !jobs.busy('health')) jobs.start('health', 'Υγεία καταλόγου: ημερήσια μέτρηση', async () => { const r = await require('./lib/cataloghealth').runFull(); return { at: r.at, total: r.total }; }, { auto: true });
           // (9/12) the unknown brands of the discovery, checked on the internet by themselves: 3 names every 2 hours
-          if (settings.all().brandCheckAuto !== false && Date.now() - (tickErr.brandAt || 0) > 2 * 36e5 && catalog.load('sf').products.length) {
+          // (11/12 «δεν βρίσκει πολλές») 5 names every hour (was 3 every 2 hours: ~2 weeks for a few hundred brands) — the
+          //  engines keep their own pace and pauses; the searches only take their turns
+          if (settings.all().brandCheckAuto !== false && Date.now() - (tickErr.brandAt || 0) > 36e5 && catalog.load('sf').products.length && !jobs.busy('brandcheck-auto')) {
             tickErr.brandAt = Date.now();
-            const names = require('./lib/brandview').autoNextAll(3);
+            const names = require('./lib/brandview').autoNextAll(5);
             if (names.length) jobs.start('brandcheck-auto', `Έλεγχος νέων μαρκών (${names.length})`, async (job) => { const BC = require('./lib/brandcheck'); const out = []; for (const n of names) { if (job.cancelled()) break; job.progress(out.length, names.length, n); try { const r = await BC.check(n, { signal: job.signal, cancelled: () => job.cancelled() }); out.push(`${n}: ${r.label}`); job.log(`${n}: ${r.label}`); } catch (e) { job.log(`${n}: ${e.message}`); } } return { checked: out }; }, { auto: true });
           }
           return;

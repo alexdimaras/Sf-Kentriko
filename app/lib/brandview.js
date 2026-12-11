@@ -20,7 +20,7 @@ const LEVEL = {
   notbrand: ['Δεν είναι μάρκα', 'crit', 'Υλικό / χαρακτηριστικό / εταιρεία που τη φέρνει, γραμμένο στο πεδίο μάρκας.'],
   notfound: ['Δεν βρέθηκε στο internet', 'crit', 'Καμία σελίδα δεν τη γράφει: μάλλον μοντέλο ή λέξη του τίτλου.'],
   error: ['Ο έλεγχος δεν έγινε', '', 'Οι μηχανές αναζήτησης δεν απάντησαν· ξαναδοκιμάζει μόνο του.'],
-  unchecked: ['Δεν διασταυρώθηκε ακόμα', '', 'Μπαίνει στη σειρά ελέγχου (λίγες μάρκες κάθε 2 ώρες, ή «Διασταύρωσε τώρα»).'],
+  unchecked: ['Δεν διασταυρώθηκε ακόμα', '', 'Μπαίνει στη σειρά ελέγχου (5 μάρκες κάθε ώρα, ή «Διασταύρωσε τώρα»).'],
 };
 const ORDER = ['conflict', 'notbrand', 'notfound', 'partial', 'error', 'unchecked', 'person', 'verified'];
 const OLD_DAYS = 60;
@@ -108,6 +108,10 @@ function due(st) {
   if (!ck) return true;
   const age = Date.now() - Date.parse(ck.at || 0);
   if (ck.verdict === 'error') return age > 6 * 36e5;
+  // (11/12 «δεν βρίσκει πολλές») a check with too little proof is tried again sooner (the searches are better now):
+  // one source after 14 days, nothing after 30 — never left for 60 days as if it were settled
+  if (ck.verdict === 'small') return age > 14 * 864e5;
+  if (ck.verdict === 'notfound') return age > 30 * 864e5;
   return age > OLD_DAYS * 864e5;
 }
 

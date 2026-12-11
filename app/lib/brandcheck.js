@@ -17,17 +17,44 @@ const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, '').t
 const slug = (s) => U.slugify(String(s || '')).replace(/-/g, '');
 
 /** The searches for a name: the name alone, and the name with «official» (its own site comes up first). */
-function queriesFor(name, kind) {
+function queriesFor(name, kind, more) {
   const n = U.collapse(name);
-  return [`"${n}"`, `"${n}" official site`].concat(kind ? [`"${n}" ${kind}`] : []);
+  const m = more || {};
+  // (11/12 «δεν βρίσκει πολλές… μήπως δεν είναι καλή η λογική;») a name alone brings its own site and pages ABOUT it
+  // (news, Wikipedia: PENTAGON, CONDOR) — the shops that SELL it come up with one of OUR models of it, and the Greek shops
+  // with the Greek word of what it is: the two searches that find the independent shops the proof needs
+  return [`"${n}"`, `"${n}" official site`].concat(kind ? [`"${n}" ${kind}`] : [], m.model ? [`"${n}" "${m.model}"`] : [], m.gr ? [`"${n}" ${m.gr}`] : []);
+}
+
+// a page that SELLS (a shop's product / brand / category page) — not a page that only talks about the name
+const SHOPPATH = /\/(products?|p|shop|store|item|items|proion|proionta|catalog|catalogue|collections?|brands?|manufacturers?|marka|marques?|marken|kategori[ae]?|category|categories|buy|artikel|produkt|produit|prodotto|producto)(\/|[-_.]|$)/i;
+const SHOPWORD = /(shop|store|tactical|army|military|militar|outdoor|hunting|kynig|airsoft|survival|gear|equipment|knives|knife|militaria|surplus|police|security|camping|sport)/i;
+const SELLTEXT = /(€|\$|£|eur\b|τιμή|τιμη|σε απόθεμα|διαθέσιμο|καλάθι|αγορά|add to cart|in stock|buy now|kaufen|warenkorb|price|prix|prezzo|precio|cena)/i;
+const NOTSHOP = /(\.gov|\.mil|\.edu|\.ac\.[a-z]+)$|(^|\.)(news|times|post|herald|guardian|reuters|bbc|cnn|nytimes|forbes|bloomberg|magazine|blog|blogspot|wordpress|medium|forum|wiki|fandom|press|tv|radio|gazette|kathimerini|naftemporiki|protothema|iefimerida|in|newsbomb|ertnews|imdb|github|archive)\./i;
+const NOTSHOPPATH = /\/(news|blog|article|articles|forum|threads?|wiki|press|story|stories|video|watch)(\/|$)/i;
+/** Does a result look like a shop selling the name (not a page that only mentions it)? slugName: the name as in addresses. */
+function shopLike(h, slugName, strongQuery) {
+  const host = hostOf(h.url);
+  let path = '';
+  try { path = decodeURIComponent(new URL(h.url).pathname).toLowerCase(); } catch (_) { path = ''; }
+  if (NOTSHOP.test(host) || NOTSHOPPATH.test(path)) return false;
+  const text = `${h.title || ''} ${h.snippet || ''}`;
+  if (SHOPPATH.test(path) || SELLTEXT.test(text) || SHOPWORD.test(host)) return true;
+  // the name in a page's address (…/nordkap-alpha, /p/nordkap-omega) — a product page of it
+  if (slugName && slugName.length >= 3 && path.replace(/[^a-z0-9]/g, '').includes(slugName)) return true;
+  // a result of «name + our model» / «name + what it is» that writes both: a product of it
+  return !!strongQuery;
 }
 
 /**
  * The results of the searches → { verdict, label, official, shops, independent, why }. hits: [{ url, title, snippet, q }].
  * Pure: the rules alone, testable with any results.
  */
-function judge(name, hits) {
+function judge(name, hits, o) {
   const N = sq(name), S = slug(name);
+  const opt = o || {};
+  const M = opt.model ? sq(opt.model) : '';
+  const mentions = new Map(), models = new Set();
   let NEVER = /$^/, MARKET = /$^/, COMPARE = /$^/;
   try { const F = require('./supplierfind'); NEVER = F.NEVER; MARKET = F.MARKETPLACE; COMPARE = F.COMPARE; } catch (_) { /* tests without it */ }
   const byShop = new Map();
@@ -54,19 +81,28 @@ function judge(name, hits) {
     }
     if (!named || NEVER.test(host) || MARKET.test(host) || COMPARE.test(host)) continue;
     const shop = U.shopOf(host);
-    if (!shop || byShop.has(shop)) continue;
-    byShop.set(shop, { host, url: h.url, title: U.collapse(h.title || '').slice(0, 140) });
+    if (!shop) continue;
+    // (11/12) the same model of OURS on the page: the strongest sign that it sells this brand (not a namesake)
+    const hasModel = !!M && M.length >= 3 && text.includes(M);
+    const strong = hasModel || (!!opt.kindQ && h.q === opt.kindQ) || (!!opt.grQ && h.q === opt.grQ);
+    if (!shopLike(h, S, strong)) { if (!mentions.has(shop)) mentions.set(shop, { host, url: h.url, title: U.collapse(h.title || '').slice(0, 140) }); continue; }
+    if (hasModel) models.add(shop);
+    if (byShop.has(shop)) continue;
+    byShop.set(shop, { host, url: h.url, title: U.collapse(h.title || '').slice(0, 140), model: hasModel || undefined });
   }
   // (a shop whose name is the brand's — the official site's own other domain — is not a second, independent one)
   if (official) for (const [k, x] of [...byShop]) if (U.shopOf(x.host) === U.shopOf(official.host) || x.host.replace(/[.-]/g, '').includes(S)) byShop.delete(k);
-  const shops = [...byShop.values()].slice(0, 8);
+  // (shops with one of our own models first: they are the ones that show it IS this brand)
+  const shops = [...byShop.values()].sort((a, b) => (b.model ? 1 : 0) - (a.model ? 1 : 0)).slice(0, 8);
+  for (const k of byShop.keys()) mentions.delete(k);
   const why = [];
   if (official) why.push(`Δικό της site: ${official.host}`);
-  if (shops.length) why.push(`${shops.length} ανεξάρτητ${shops.length === 1 ? 'ο κατάστημα' : 'α καταστήματα'} τη γράφουν: ${shops.slice(0, 4).map((x) => x.host).join(', ')}`);
+  if (shops.length) why.push(`${shops.length} ανεξάρτητ${shops.length === 1 ? 'ο κατάστημα την πουλάει' : 'α καταστήματα την πουλούν'}: ${shops.slice(0, 4).map((x) => x.host).join(', ')}` + (models.size ? ` (${models.size} με δικό μας μοντέλο${opt.model ? ' ' + opt.model : ''})` : ''));
+  if (mentions.size) why.push(`${mentions.size} σελίδες μόνο την αναφέρουν (ειδήσεις, άρθρα, φόρουμ) — δεν μετράνε ως καταστήματα`);
   const verdict = official && shops.length >= 2 ? 'verified' : official || shops.length >= 1 ? 'small' : 'notfound';
   if (verdict === 'small') why.push(official ? 'Λιγότερα από 2 καταστήματα που την πουλούν: μικρή ή νέα μάρκα — δες το site της.' : 'Χωρίς δικό της site: μπορεί να είναι σειρά άλλης μάρκας ή μοντέλο.');
   if (verdict === 'notfound') why.push('Καμία σελίδα δεν γράφει το όνομα: μάλλον λέξη του τίτλου (μοντέλο, υλικό), όχι μάρκα.');
-  return { verdict, label: LABEL[verdict], official, shops, independent: shops.length, why };
+  return { verdict, label: LABEL[verdict], official, shops, independent: shops.length, withModel: models.size, mentions: mentions.size, why };
 }
 
 function read() { try { return require('./store').read(STORE, null) || {}; } catch (_) { return {}; } }
@@ -89,9 +125,13 @@ async function check(name, o) {
   // (11/12 «με μία αναζήτηση βρίσκω ότι αυτή είναι η official σελίδα του K25, γιατί όχι το πρόγραμμα;») a short name
   // (K25, ESP, CAT) is lost among other things of the same name: the third search says what our products of it ARE
   const kind = opt.kind || (opt.io ? '' : kindOf(n));
+  // (11/12) one of our models of it and the Greek word of what it is (from our own titles; tests give them)
+  const more = opt.more || (opt.io ? {} : ourWords(n));
+  const qs = queriesFor(n, kind, more);
+  const jo = { model: more.model || '', kindQ: kind ? `"${n}" ${kind}` : '', grQ: more.gr ? `"${n}" ${more.gr}` : '' };
   const hits = [], asked = [];
   let err = '', answered = 0;
-  for (const q of queriesFor(n, kind).slice(0, kind ? 3 : 2)) {
+  for (const q of qs) {
     if (opt.cancelled && opt.cancelled()) break;
     try {
       const list = await io.search(q);
@@ -104,11 +144,11 @@ async function check(name, o) {
       for (const h of list || []) hits.push(Object.assign({ q }, h));
     } catch (e) { err = e.message || String(e); asked.push({ q, n: 0, error: err }); }
     // enough already: its own site and two shops after the first search
-    const j = judge(n, hits);
+    const j = judge(n, hits, jo);
     if (j.verdict === 'verified') break;
   }
   // nothing heard from any engine is no verdict: never «Δεν βρέθηκε» (= «not a brand») for 60 days from a network fault
-  const r = hits.length || answered ? judge(n, hits) : { verdict: 'error', label: LABEL.error, official: null, shops: [], independent: 0, why: ['Οι μηχανές αναζήτησης δεν απάντησαν: ' + err] };
+  const r = hits.length || answered ? judge(n, hits, jo) : { verdict: 'error', label: LABEL.error, official: null, shops: [], independent: 0, why: ['Οι μηχανές αναζήτησης δεν απάντησαν: ' + err] };
   const rec = Object.assign({ name: n, key: sq(n), at: U.nowIso(), asked }, r);
   if (!opt.noSave) require('./store').update(STORE, {}, (d) => { d[rec.key] = rec; return d; });
   return rec;
@@ -130,6 +170,33 @@ function kindOf(name) {
     const top = [...n].sort((a, b) => b[1] - a[1])[0];
     return top ? top[0] : '';
   } catch (_) { return ''; }
+}
+
+/**
+ * (11/12) What our own titles say of a brand → { model, gr }: the most common model word right after the brand (not a
+ * colour / size / number / material) and the most common Greek kind word (ΣΑΚΙΔΙΟ → «σακίδιο»). Nothing invented.
+ */
+function ourWords(name) {
+  try {
+    const catalog = require('./catalog');
+    const B = require('./brands');
+    const k = B.coreKey(name);
+    const bw = new Set(U.foldKey(String(name)).split(/[^A-Z0-9]+/).filter(Boolean));
+    const COL = /^(BLACK|BLK|WHITE|OLIVE|OD|GREEN|KHAKI|COYOTE|TAN|SAND|BROWN|GREY|GRAY|NAVY|BLUE|RED|MULTICAM|WOODLAND|CAMO|BEIGE|ORANGE|YELLOW|FOLIAGE|FDE|XS|XL|XXL|XXXL|SMALL|MEDIUM|LARGE|NEW|PRO|TACTICAL)$/;
+    const models = new Map(), kinds = new Map();
+    for (const site of catalog.SITES) for (const p of catalog.load(site).products) {
+      if (p.type === 'variation' || !p.brand || B.coreKey(p.brand) !== k) continue;
+      const ws = U.stripTonos(String(p.name || '')).toLocaleUpperCase('el-GR').split(/[^A-Z0-9\u0370-\u03ff-]+/).filter(Boolean);
+      const g = ws.find((w) => /^[\u0370-\u03ff]{4,}$/.test(w));
+      if (g) kinds.set(g, (kinds.get(g) || 0) + 1);
+      const at = ws.findIndex((w) => bw.has(U.foldKey(w).replace(/[^A-Z0-9]/g, '')) || sq(w) === sq(name));
+      const m = (at >= 0 ? ws.slice(at + 1) : []).find((w) => /^[A-Z][A-Z0-9-]{2,}$/.test(w) && !COL.test(w) && !bw.has(w) && !(B.MATERIALS && B.MATERIALS.has(w)));
+      if (m) models.set(m, (models.get(m) || 0) + 1);
+    }
+    const top = (mm) => ([...mm].sort((a, b) => b[1] - a[1])[0] || [''])[0];
+    const gr = top(kinds);
+    return { model: top(models), gr: gr ? gr.toLocaleLowerCase('el-GR').replace(/σ$/, 'ς') : '' };
+  } catch (_) { return {}; }
 }
 
 /** The last check of a name (or null). */
@@ -167,4 +234,4 @@ function autoNext(max) {
   return out;
 }
 
-module.exports = { kindOf, check, judge, queriesFor, resultOf, actsOf, read, autoNext, LABEL, STORE };
+module.exports = { kindOf, check, judge, queriesFor, shopLike, ourWords, resultOf, actsOf, read, autoNext, LABEL, STORE };
