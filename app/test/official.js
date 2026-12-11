@@ -41,6 +41,18 @@ section('Η διεύθυνση: της μάρκας ή κατάστημα με �
   ok(!badNo.length, 'a shop named after the brand («shop», «store», another word) is NOT the brand\'s site', JSON.stringify(badNo));
 }
 
+section('K25 (11/12): «με μία αναζήτηση βρίσκω το official site, γιατί όχι το πρόγραμμα;»');
+{
+  ok(OS.looksOfficial('www.k25-tacticalknives.com', OS.keysOf('K25')), 'k25-tacticalknives.com: the brand + what it makes (tactical knives) = its own address');
+  ok(OS.looksOfficial('acmeprotools.com', ['acme'], { titled: true }) && !OS.looksOfficial('acmeprotools.com', ['acme']), 'other words after the name: accepted only when the page itself says «Official» / «Original»');
+  ok(!OS.looksOfficial('k25knivesshop.com', ['k25'], { titled: true }) && !OS.looksOfficial('miltec-shop.gr', OS.keysOf('MIL-TEC'), { titled: true }) && !OS.looksOfficial('fenix-store.com', ['fenix'], { titled: true }), '…never with a shop word, whatever the title says (miltec-shop.gr, fenix-store.com stay shops)');
+  const BC = require(APP + '/lib/brandcheck');
+  const j = BC.judge('K25', [{ url: 'https://www.k25-tacticalknives.com/en/', title: 'K25 Original Tactical Knives', snippet: 'In our product catalog you will find a wide variety of pocket knives' },
+    { url: 'https://www.knivesandtools.com/k25', title: 'K25 knives', snippet: 'K25 pocket knives' }, { url: 'https://k25-shop.gr/', title: 'K25 Official Store Greece', snippet: 'K25 knives' }]);
+  ok(j.official && j.official.host === 'k25-tacticalknives.com', 'the check of the brand finds it as K25\'s own site — not k25-shop.gr «Official Store»', JSON.stringify(j.official));
+  ok(BC.queriesFor('K25', 'knife').length === 3 && /official/.test(BC.queriesFor('K25')[1]), 'a short name is searched with «official site» and with what our products are');
+}
+
 section('Ταξινόμηση στην έρευνα');
 {
   ok(cf.classify('mil-tec.de', { brand: 'MIL-TEC', official: new Set(['mil-tec.de']) }) === 'official', 'the registry\'s site → «official»');
@@ -117,6 +129,14 @@ section('Τιμές: του επίσημου site δεν μετράει, του 
   ok(r && !shops.some((s) => /mil-tec\.de/.test(s)), 'the official site\'s price is left out — even when a computer called it «shop» (decided on the server)', JSON.stringify(shops));
   const likely = r && r.competitors.find((x) => /miltec\.com/.test(x.shop));
   ok(likely && likely.flag === 'newshop' && r.stats.count === 0, 'a «likely» site of the brand: a shop like any other — its price counts only after a yes (before: at once)', JSON.stringify(likely && likely.flag));
+}
+
+section('Τι είναι τα προϊόντα μας μιας μάρκας (για την αναζήτηση)');
+{
+  const BC = require(APP + '/lib/brandcheck');
+  W('catalog-sf', { syncedAt: now, source: 'api', products: [1, 2, 3].map((i) => ({ id: 10 + i, type: 'simple', name: i < 3 ? 'ΜΑΧΑΙΡΙ K25 MODEL ' + i : 'ΘΗΚΗ K25 ' + i, brand: 'K25', sku: '', price: 30, inStock: true, images: [], status: 'publish', attrs: [], cats: [], catNames: [], variations: [] })).concat([{ id: 1, type: 'simple', name: 'ΣΑΚΙΔΙΟ MIL-TEC ASSAULT 36L OLIVE', brand: 'MIL-TEC', sku: '14002201', price: 79.9, inStock: true, images: [], status: 'publish', attrs: [], cats: [], catNames: [], variations: [] }]), categories: [] });
+  try { require(APP + '/lib/catalog').invalidate(); } catch (_) { /* older */ }
+  ok(BC.kindOf('K25') === 'knife', 'K25 → «knife» (most of our K25 products are knives)', BC.kindOf('K25'));
 }
 
 section('Οθόνη Μάρκες: πιθανά επίσημα sites με «Ναι» / «Όχι»');

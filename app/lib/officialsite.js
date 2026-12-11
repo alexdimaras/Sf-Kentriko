@@ -26,10 +26,16 @@ const CORP = new Set(['tactical', 'outdoor', 'outdoors', 'gear', 'wear', 'knives
   'usa', 'us', 'eu', 'europe', 'uk', 'de', 'official', 'group', 'global', 'international', 'intl', 'inc', 'gmbh', 'ag', 'co', 'company', 'corp', 'brand', 'brands',
   'sport', 'sports', 'equipment', 'defense', 'defence', 'arms', 'industries', 'products', 'tools', 'tool', 'safety', 'protection', 'apparel', 'clothing', 'boots', 'footwear',
   'airguns', 'firearms', 'holsters', 'bags', 'packs', 'lifestyle', 'hq', 'world', 'thebrand', 'ltd', 'srl', 'spa', 'sa', 'as', 'ab', 'oy']);
-// a company word may be two of them: 511TACTICAL, FOXOUTDOOR, OPSMENUSA, PENTAGONTACTICALGEAR
+// (11/12, K25 → k25-tacticalknives.com) what a maker sells, written after its name in its own address
+const PRODUCT = new Set(['knives', 'knife', 'blades', 'blade', 'cutlery', 'axes', 'axe', 'multitools', 'multitool', 'gloves', 'glove', 'bags', 'backpacks', 'backpack',
+  'holsters', 'holster', 'scopes', 'scope', 'sights', 'optic', 'watches', 'watch', 'socks', 'uniforms', 'garments', 'pants', 'jackets', 'survival', 'hunting', 'camping',
+  'shooting', 'paintball', 'pouches', 'belts', 'helmets', 'eyewear', 'glasses', 'goggles', 'compass', 'tents', 'torch', 'torches', 'lamps', 'batteries', 'pellets', 'ammo']);
+// the words of a SHOP (never the maker's own address): a brand with one of these is someone who sells it
+const SHOP_WORD = /(shop|store|outlet|market|mart|deals|sale|discount|depot|army|military|militar|surplus|hellas|greece|eshop|buy|online|direct|center|centre|dealer|reseller|warehouse|bazaar|emporium|trade|supply|supplies)/;
+// a company word may be two of them: 511TACTICAL, FOXOUTDOOR, OPSMENUSA, PENTAGONTACTICALGEAR, K25-TACTICALKNIVES
 function corpTail(rest) {
   if (!rest) return true;
-  for (let i = 2; i <= rest.length; i++) if (CORP.has(rest.slice(0, i)) && corpTail(rest.slice(i))) return true;
+  for (let i = 2; i <= rest.length; i++) { const w = rest.slice(0, i); if ((CORP.has(w) || PRODUCT.has(w)) && corpTail(rest.slice(i))) return true; }
   return false;
 }
 // …or in front: THEFRIDGE, GETNITECORE (rare) — only «the» / «get» / «my» / «official»
@@ -51,12 +57,17 @@ function keysOf(brand) {
   return [...out];
 }
 
-/** Does the ADDRESS itself say «the site of this brand»? (no shop word; the brand alone or with company words) */
-function looksOfficial(host, keys) {
+/**
+ * Does the ADDRESS itself say «the site of this brand»? (no shop word; the brand alone or with company / product words)
+ * o.titled: the page itself says «Official» / «Original» next to the name (a search result's title): then any other
+ * words after the name are accepted too — never a shop word (K25 ORIGINAL TACTICAL KNIVES → k25-tacticalknives.com).
+ */
+function looksOfficial(host, keys, o) {
   const label = labelOf(host);
   if (label.length < 3) return false;
   for (const k of keys || []) {
     if (!k || k.length < 3) continue;
+    if (o && o.titled && label.startsWith(k) && label.length - k.length <= 24 && !SHOP_WORD.test(label.slice(k.length))) return true;
     if (label === k) return true;
     if (label.startsWith(k) && corpTail(label.slice(k.length))) return true;
     // the brand written with a company word, the address without it: MECHANIX WEAR → mechanix.com
@@ -136,4 +147,4 @@ function candidates(o) {
   return [...byKey.values()].sort((a, b) => b.exact - a.exact || b.products - a.products).slice(0, opt.limit || 100);
 }
 
-module.exports = { looksOfficial, keysOf, labelOf, corpTail, sitesOf, isOfficial, officialBrandOf, trust, candidates, CORP };
+module.exports = { SHOP_WORD, PRODUCT, looksOfficial, keysOf, labelOf, corpTail, sitesOf, isOfficial, officialBrandOf, trust, candidates, CORP };
