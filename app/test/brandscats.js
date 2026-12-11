@@ -133,6 +133,18 @@ const B = require('../lib/brands');
     ok(Object.values(ov.counts).reduce((x, y) => x + y, 0) === ov.total, '14. τα νούμερα αθροίζουν στο σύνολο', JSON.stringify(ov.counts));
     const hx = ov.items.find((x) => x.key === 'HELIKONTEX');
     ok(hx && hx.due === false && hx.level === 'verified', '15. μάρκα του μητρώου με site: δεν ξαναψάχνεται', JSON.stringify(hx && [hx.level, hx.due]));
+    // (11/12 «αυτά ήθελα: Τι βρήκε το πρόγραμμα / Τι βρήκε το internet») the two sides of each brand, and where they differ
+    ok(ov.items.every((x) => x.cmp && Array.isArray(x.cmp.prog) && Array.isArray(x.cmp.lines) && ['agree', 'disagree', 'partial', 'none'].includes(x.cmp.state)), '15β. κάθε μάρκα έχει «πρόγραμμα», «internet», σύγκριση');
+    ok(mt.cmp.prog.some((l) => /Γράφεται με 2 τρόπους/.test(l.text)) && mt.cmp.prog.some((l) => l.kind === 'field'), '15γ. «Τι βρήκε το πρόγραμμα»: πεδίο μάρκας, γραφές', JSON.stringify(mt.cmp.prog));
+    const base = { name: 'ZETATEST', key: 'ZETATEST', sf: 6, st: 0, n: 6, spellings: [{ name: 'ZETATEST', n: 6 }], sources: [], issues: [], official: [], level: 'unchecked', kinds: [{ gr: 'κιαλια', n: 4 }, { gr: 'φακος', n: 2 }] };
+    ok(BV.compare(base).state === 'none' && BV.compare(base).acts.some((a) => a.do === 'brandcheck' && a.primary), '15δ. χωρίς αναζήτηση: «Δεν ψάχτηκε ακόμα» + «Ψάξε στο internet»');
+    await BC.check('ZETATEST', { io: { search: async (q) => /κιαλια/.test(q) ? [{ url: 'https://zetatest.example/', title: 'ZETATEST official site', snippet: '' }, { url: 'https://optics-one.example/p/1', title: 'ZETATEST κιάλια 10x42', snippet: '120,00 €' }, { url: 'https://optics-two.example/p/2', title: 'ZETATEST κιάλια', snippet: '' }] : [] }, more: { gr: 'κιαλια', kinds: [{ gr: 'κιαλια', n: 4 }, { gr: 'φακος', n: 2 }] } });
+    const c2 = BV.compare(base);
+    ok(c2.web && c2.web.nShops === 2 && c2.web.byKind.find((k) => k.gr === 'κιαλια').shops.length === 2 && c2.web.asked.length >= 3, '15ε. «Τι βρήκε το internet»: καταστήματα ανά είδος, τι ρωτήθηκε', JSON.stringify(c2.web && [c2.web.nShops, c2.web.byKind]));
+    ok(c2.state === 'partial' && c2.lines.some((l) => l.ok === 'maybe' && /φακος.*κανένα κατάστημα/.test(l.text)) && c2.lines.some((l) => l.ok === 'yes' && /^κιαλια/.test(l.text)), '15στ. σύγκριση ανά είδος: κιάλια ✓, φακοί «κανένα κατάστημα ακόμα»', JSON.stringify(c2.lines));
+    const c3 = BV.compare(Object.assign({}, base, { official: ['other-site.example'] }));
+    ok(c3.state === 'disagree' && c3.lines.some((l) => l.ok === 'no' && /μητρώο λέει other-site\.example/.test(l.text)), '15ζ. μητρώο και internet λένε άλλο site → «Διαφωνούν»', JSON.stringify(c3.lines));
+    { const orig = BC.autoNext; BC.autoNext = (n) => Array.from({ length: Math.min(n, 40) }, (_, i) => 'NAME' + i); const all = BV.autoNextAll(5000), some = BV.autoNextAll(25); BC.autoNext = orig; ok(all.length === 40 && some.length === 25, '34δ. autoNextAll(όλες) = κάθε μάρκα που περιμένει (όχι κρυφό όριο 20)', JSON.stringify([all.length, some.length])); }
   }
 
   section('Σειρά ελέγχου — και οι μάρκες του πεδίου, όχι μόνο οι άγνωστες');
@@ -205,6 +217,9 @@ const B = require('../lib/brands');
     ok(/v-brands\.js/.test(rd('public/index.html')) && /v-cats\.js/.test(rd('public/index.html')) && /v-brands\.js/.test(rd('public/sw.js')), '33. φορτώνονται (και offline)');
     const srv = rd('server.js');
     ok(/'GET \/api\/brands\/overview'/.test(srv) && /'GET \/api\/categories\/overview'/.test(srv) && /'POST \/api\/brands\/check-next'/.test(srv) && (srv.match(/brandview'\)\.autoNextAll\(/g) || []).length >= 3, '34. διαδρομές + αυτόματη διασταύρωση από τη νέα σειρά');
+    // (11/12 «πατάω "Έλεγξε τις άγνωστες μάρκες" και δεν ελέγχει όλες») the person's button: ALL that wait, no hidden 5 / 10
+    ok(/id === 'brands'\) return startBrandChecks\(require\('\.\/lib\/brandview'\)\.autoNextAll\(5000\)/.test(srv) && /b && b\.all \? 5000/.test(srv) && /jobs\.busy\('brandcheck-auto'\)\) return \{ running: true/.test(srv), '34β. το κουμπί ελέγχει ΟΛΕΣ όσες περιμένουν (όχι 5 / 10)· δεύτερο πάτημα = «τρέχει ήδη»');
+    ok(/check-next', \{ all: true \}/.test(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'v-brands.js'), 'utf8')), '34γ. «Διασταύρωσε όλες τώρα» στη Μάρκες');
   }
 
   console.log(`\n${passes} ok, ${fails} failed`);

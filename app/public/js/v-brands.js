@@ -3,9 +3,10 @@
      Όλες οι μάρκες        every brand of both catalogs with HOW SURE the program is it is a brand and FROM WHERE
                            (registry checked with sources, official site, internet: own site + ≥2 independent shops,
                            supplier) — lib/brandview.js. Nothing is «Διασταυρωμένη» without outside proof.
-     Τι βρήκε το πρόγραμμα the findings of the discovery (unknown brands in titles, wrong field, spellings…) with their
-                           buttons (App.panels.brands — the same approvals as everywhere)
-     Τι βρήκε το internet  every check that was made, what each search showed (sites, shops), when
+     Τι βρήκε το πρόγραμμα per brand, what OUR catalogs and registry say (field, spellings, kinds, registry, findings),
+                           next to the internet; the findings' decisions (App.panels.brands) in a fold on top
+     Τι βρήκε το internet  per brand, what the searches showed (own site, shops per kind, what was asked) next to the
+                           program, grouped by Διαφωνούν / Μισά στοιχεία / Συμφωνούν (lib/brandview.compare)
    Nothing is registered or written to a site by itself: the person's click, the file of the Διορθώσεις. */
 'use strict';
 (function () {
@@ -25,18 +26,19 @@
       const crossNow = (ev) => {
         const b = ev && ev.currentTarget;
         if (b) b.disabled = true;
-        POST('/api/brands/check-next', { n: 10 }).then((r) => {
+        POST('/api/brands/check-next', { all: true }).then((r) => {
           if (!r.job) { toast(r.text); if (b) b.disabled = false; return; }
           toast(r.text, { ms: 9000 });
           watchJob(r.job, { done: () => { toast('Η διασταύρωση τελείωσε.'); if (b) b.disabled = false; load(); } });
         }).catch((e) => { if (b) b.disabled = false; fail(e); });
       };
-      clear(head).appendChild(pageHead('Μάρκες', 'Κάθε μάρκα των δύο καταλόγων: αν είναι πραγματικά μάρκα και ΑΠΟ ΠΟΥ το ξέρει το πρόγραμμα. «Διασταυρωμένη» μόνο με εξωτερική απόδειξη (δικό της site + ≥2 ανεξάρτητα καταστήματα, ή το μητρώο ελεγμένο με πηγές). Οι υπόλοιπες ελέγχονται στο internet μόνες τους (5 κάθε ώρα) ή με «Διασταύρωσε τώρα». Τίποτα δεν αλλάζει στα sites χωρίς το κλικ σου.',
-        [btn('Διασταύρωσε τώρα (10)', { cls: 'primary', icon: 'search', title: 'Ψάχνει στο internet τις επόμενες 10 μάρκες χωρίς απόδειξη (οι άγνωστες πρώτα, μετά όσες έχουν τα περισσότερα προϊόντα)' }, crossNow)]));
+      clear(head).appendChild(pageHead('Μάρκες', 'Κάθε μάρκα των δύο καταλόγων: αν είναι πραγματικά μάρκα και ΑΠΟ ΠΟΥ το ξέρει το πρόγραμμα. «Διασταυρωμένη» μόνο με εξωτερική απόδειξη (δικό της site + ≥2 ανεξάρτητα καταστήματα, ή το μητρώο ελεγμένο με πηγές). Οι υπόλοιπες ελέγχονται στο internet μόνες τους (5 κάθε ώρα) ή όλες μαζί με «Διασταύρωσε όλες τώρα». Τίποτα δεν αλλάζει στα sites χωρίς το κλικ σου.',
+        [btn('Διασταύρωσε όλες τώρα', { cls: 'primary', icon: 'search', title: 'Ψάχνει στο internet ΟΛΕΣ τις μάρκες χωρίς απόδειξη, μία-μία (οι άγνωστες πρώτα, μετά όσες έχουν τα περισσότερα προϊόντα)· η πρόοδος στη μπάρα, «Σταμάτα» το σταματά' }, crossNow)]));
 
       const drawTabs = () => {
         clear(tabs);
-        const badge = { all: ov ? (ov.counts.conflict + ov.counts.notbrand + ov.counts.notfound + ov.counts.partial) : 0 };
+        const badge = { all: ov ? (ov.counts.conflict + ov.counts.notbrand + ov.counts.notfound + ov.counts.partial) : 0,
+          found: ov ? ov.items.filter((x) => x.issues.length).length : 0, web: ov ? ov.items.filter((x) => x.cmp && x.cmp.state === 'disagree').length : 0 };
         for (const [k, l] of TABS) tabs.appendChild(h('button', { role: 'tab', 'aria-selected': String(tab === k), onclick: () => { tab = k; App.keep({ t: tab, l: lvl, q }); drawTabs(); show(); } }, l, badge[k] ? h('span', { class: 'badge' }, fmt.num(badge[k])) : null));
       };
       // (11/12 «πιο συγκεκριμένα, εύκολα και ευδιάκριτα») four plain groups instead of eight tiles: one bar, and the groups
@@ -44,7 +46,7 @@
       const GROUPS = [
         ['look', 'Θέλουν τη ματιά σου', 'warn', ['conflict', 'partial'], 'Μία μόνο πηγή ή πηγές που διαφωνούν: διάλεξε εσύ.'],
         ['bad', 'Μάλλον δεν είναι μάρκες', 'crit', ['notbrand', 'notfound'], 'Λέξη του τίτλου, υλικό ή μοντέλο στο πεδίο μάρκας.'],
-        ['todo', 'Δεν ελέγχθηκαν ακόμα', 'none', ['unchecked', 'error'], 'Στη σειρά ελέγχου: 5 κάθε ώρα, ή «Διασταύρωσε τώρα».'],
+        ['todo', 'Δεν ελέγχθηκαν ακόμα', 'none', ['unchecked', 'error'], 'Στη σειρά ελέγχου: 5 κάθε ώρα, ή όλες με «Διασταύρωσε όλες τώρα».'],
         ['sure', 'Με απόδειξη', 'ok', ['verified', 'person'], 'Δικό της site και ανεξάρτητα καταστήματα, το μητρώο ελεγμένο, ή δική σου απόφαση.'],
       ];
       const inLvl = (x) => !lvl || x.level === lvl || (GROUPS.find((g) => g[0] === lvl) || [, , , []])[3].includes(x.level);
@@ -94,6 +96,123 @@
         draw();
         return wrap;
       };
+      // ---- (11/12 «αυτά ήθελα: Τι βρήκε το πρόγραμμα / Τι βρήκε το internet») one brand, the two sides together ----
+      const link = (url, text) => h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(url); } }, text);
+      const OK_IC = { yes: '✓', no: '✗', maybe: '?' };
+      const STATE = { disagree: ['Διαφωνούν', 'crit'], partial: ['Μισά στοιχεία', 'warn'], agree: ['Συμφωνούν', 'ok'], none: ['Δεν ψάχτηκε ακόμα', ''] };
+      const progList = (c) => h('ul', { class: 'bc-ul bc-prog' }, c.prog.map((l) => h('li', { class: 'bc-p bc-p-' + l.kind }, (SRC_IC[l.kind] || (l.kind === 'issue' ? '⚠' : '•')) + ' ', l.url ? link(l.url, l.text) : l.text)));
+      const webList = (c) => {
+        const w = c.web;
+        if (!w) return h('p', { class: 'faint' }, 'Δεν έχει ψαχτεί ακόμα στο internet. Μπαίνει στη σειρά ελέγχου (5 κάθε ώρα) ή πάτα «Ψάξε στο internet».');
+        return h('div', { class: 'bc-web' },
+          h('div', null, h('span', { class: 'pill sm ' + (VCLS[w.verdict] || '') }, w.label), ' ', h('span', { class: 'faint' }, when(w.at) + (w.checks > 1 ? ` · ${w.checks} έλεγχοι` : ''))),
+          w.official ? h('div', null, '🏷 Δικό της site: ', link(w.official.url, w.official.host)) : h('div', { class: 'faint' }, '🏷 Δικό της site: δεν βρέθηκε'),
+          w.shops.length ? h('div', null, `🛒 ${w.nShops} ${w.nShops === 1 ? 'κατάστημα την πουλάει' : 'καταστήματα την πουλούν'}:`,
+            h('ul', { class: 'bc-ul' }, w.shops.slice(0, 8).map((sh) => h('li', null, link(sh.url, sh.host), sh.kinds.length ? h('span', { class: 'faint' }, ' · ' + sh.kinds.join(', ')) : null, sh.model ? h('span', { class: 'pill sm ok' }, 'δικό μας μοντέλο') : null, sh.earlier ? h('span', { class: 'faint' }, ' (παλιότερος έλεγχος)') : null))),
+            w.nShops > 8 ? h('div', { class: 'faint' }, `και ${w.nShops - 8} ακόμα`) : null) : h('div', { class: 'faint' }, '🛒 Κανένα ανεξάρτητο κατάστημα'),
+          w.mentions ? h('div', { class: 'faint' }, `📰 ${w.mentions} αναφορές (ειδήσεις / άρθρα — δεν μετράνε ως καταστήματα)`) : null,
+          w.asked.length ? h('details', { class: 'bc-asked' }, h('summary', { class: 'faint' }, `Τι ρωτήθηκε (${w.asked.length} αναζητήσεις)`),
+            h('ul', { class: 'bc-ul faint' }, w.asked.map((a) => h('li', null, a.q, ' → ', a.error ? 'καμία απάντηση' : `${a.n} αποτελέσματα`)))) : null);
+      };
+      const cmpBlock = (x, ctx) => {
+        const c = x.cmp;
+        return h('div', { class: 'bc' },
+          h('div', { class: 'bc-cols' },
+            h('div', { class: 'bc-col' }, h('div', { class: 'bc-h' }, '🧮 Τι βρήκε το πρόγραμμα'), progList(c)),
+            h('div', { class: 'bc-col' }, h('div', { class: 'bc-h' }, '🌐 Τι βρήκε το internet'), webList(c))),
+          c.lines.length ? h('div', { class: 'bc-lines' }, h('div', { class: 'bc-h' }, 'Σύγκριση'), c.lines.map((l) => h('div', { class: 'bc-line ' + l.ok }, h('b', { 'aria-hidden': 'true' }, OK_IC[l.ok]), ' ', l.text))) : null,
+          c.acts.length ? h('div', { class: 'bd-act' }, App.acts.bar(c.acts, ctx)) : null);
+      };
+      const cmpCard = (x, open, mode) => {
+        const ctx = { refresh: () => load() };
+        const st = STATE[x.cmp.state];
+        const more = h('div', { class: 'bd-more', hidden: !open }, cmpBlock(x, ctx));
+        const tog = () => { more.hidden = !more.hidden; };
+        return h('div', { class: 'pn-card bd-card bc-card bc-' + x.cmp.state },
+          h('div', { class: 'pn-head', role: 'button', tabindex: '0', style: { cursor: 'pointer' }, onclick: tog, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tog(); } } },
+            h('b', null, x.name), mode === 'prog' ? h('span', { class: 'pill sm ' + (x.cls || ''), title: x.why }, x.label) : h('span', { class: 'pill sm ' + st[1] }, st[0]),
+            h('span', { class: 'faint' }, [x.sf ? `SF ${fmt.num(x.sf)}` : '', x.st ? `ST ${fmt.num(x.st)}` : ''].filter(Boolean).join(' · ')),
+            // the first line that matters, readable without opening
+            mode === 'prog' ? h('span', { class: 'faint bc-first' }, [x.issues.length ? '⚠ ' + x.issues.map((i) => i.label).join(' · ') : '', (x.kinds || []).length ? 'Είδη: ' + x.kinds.map((k) => `${k.gr} ${k.n}`).join(', ') : '', x.spellings.length > 1 ? `${x.spellings.length} γραφές` : ''].filter(Boolean).join(' · '))
+            : x.cmp.lines.length ? h('span', { class: 'faint bc-first' }, (x.cmp.lines.find((l) => l.ok === 'no') || x.cmp.lines.find((l) => l.ok === 'maybe') || x.cmp.lines[0]).text) : null,
+            h('span', { class: 'bd-chev', 'aria-hidden': 'true' }, '▾')),
+          more);
+      };
+      const searchBox = (redraw) => {
+        const el = h('input', { type: 'search', class: 'bd-search', placeholder: 'Αναζήτηση μάρκας…', value: q, 'aria-label': 'Αναζήτηση μάρκας' });
+        el.addEventListener('input', App.debounce(() => { q = el.value; App.keep({ t: tab, l: lvl, q }); redraw(); }, 250));
+        return el;
+      };
+      const byQ = (x) => { const k = q.trim().toUpperCase(); return !k || x.name.includes(k) || x.spellings.some((s) => s.name.includes(k)); };
+      const groupList = (list, groups, mk) => {
+        clear(list);
+        let any = false;
+        for (const [label, why, rows, open] of groups) {
+          if (!rows.length) continue;
+          any = true;
+          const sec = h('section', { class: 'bd-sec' }, h('div', { class: 'fx-grp' }, h('b', null, label), h('span', { class: 'fx-grp-n' }, fmt.num(rows.length)), h('span', { class: 'faint' }, why)));
+          const box = h('div', { class: 'bd-list' });
+          sec.appendChild(box);
+          rows.slice(0, 40).forEach((x, i) => box.appendChild(mk(x, open && i < 3)));
+          if (rows.length > 40) sec.appendChild(btn(`Δείξε και τις υπόλοιπες ${fmt.num(rows.length - 40)}`, { cls: 'sm ghost' }, (e) => { rows.slice(40).forEach((x) => box.appendChild(mk(x, false))); e.currentTarget.remove(); }));
+          list.appendChild(sec);
+        }
+        if (!any) list.appendChild(h('div', { class: 'pn-empty' }, 'Καμία μάρκα με αυτά τα φίλτρα.'));
+      };
+
+      // ---- Τι βρήκε το πρόγραμμα: what OUR catalogs and registry say of each brand, and the findings that need a decision ----
+      const found = () => {
+        const wrap = h('div', { class: 'stack s' });
+        const list = h('div', { class: 'pn-list' });
+        const draw = () => {
+          const rows = ov.items.filter(byQ);
+          const issues = rows.filter((x) => x.issues.length);
+          const spell = rows.filter((x) => !x.issues.length && x.spellings.length > 1);
+          const rest = rows.filter((x) => !x.issues.length && x.spellings.length <= 1);
+          groupList(list, [
+            ['Με ευρήματα', 'Λάθος πεδίο, άγνωστη μάρκα στους τίτλους, ίδια μάρκα με άλλη γραφή…', issues, true],
+            ['Γράφεται με πολλούς τρόπους', 'Η ίδια μάρκα με διαφορετική γραφή στο πεδίο μάρκας.', spell, false],
+            ['Οι υπόλοιπες', 'Τι ξέρει το πρόγραμμα από τους καταλόγους και το μητρώο.', rest, false]], (x, o) => cmpCard(x, o, 'prog'));
+        };
+        wrap.append(h('p', { class: 'faint' }, 'Ό,τι ξέρει το πρόγραμμα από τους ΔΙΚΟΥΣ μας καταλόγους (πεδίο μάρκας, τίτλοι, είδη) και το μητρώο, δίπλα σε ό,τι βρήκε το internet. Άνοιξε μια μάρκα για να δεις τις δύο πλευρές και τη σύγκριση.'),
+          searchBox(draw),
+          h('details', { class: 'panel bc-tool' }, h('summary', null, h('b', null, 'Ευρήματα που θέλουν απόφαση'), h('span', { class: 'faint' }, ' — ένα κουμπί ανά απόφαση')), App.panels.brands()),
+          list);
+        draw();
+        return wrap;
+      };
+
+      // ---- Τι βρήκε το internet: per brand, what the searches showed next to the program, where they (dis)agree ----
+      const web = () => {
+        const wrap = h('div', { class: 'stack s' });
+        const list = h('div', { class: 'pn-list' });
+        const draw = () => {
+          const rows = ov.items.filter(byQ);
+          const of = (k) => rows.filter((x) => x.cmp.state === k);
+          groupList(list, [
+            ['Διαφωνούν', 'Το πρόγραμμα και το internet λένε άλλα: θέλει τη ματιά σου.', of('disagree'), true],
+            ['Μισά στοιχεία', 'Λίγες πηγές, ή κάποιο είδος μας δεν βρέθηκε ακόμα σε κατάστημα.', of('partial'), false],
+            ['Συμφωνούν', 'Δικό της site και ανεξάρτητα καταστήματα, όπως λέει και το πρόγραμμα.', of('agree'), false]], cmpCard);
+          const none = of('none').length;
+          if (none) list.appendChild(h('div', { class: 'note' }, `${fmt.pl(fmt.num(none), 'μάρκες')} δεν έχουν ψαχτεί ακόμα στο internet (5 κάθε ώρα). `, btn('Διασταύρωσε όλες τώρα', { cls: 'sm primary', icon: 'search' }, crossNow)));
+        };
+        wrap.append(h('p', { class: 'faint' }, 'Για κάθε μάρκα: τι βρήκαν οι αναζητήσεις (δικό της site, καταστήματα που την πουλάνε ανά είδος, τι ρωτήθηκε) δίπλα σε ό,τι ξέρει το πρόγραμμα. Μετράνε μόνο ανεξάρτητα καταστήματα· marketplaces, σύγκριση τιμών, ειδήσεις και τα δικά μας sites όχι.'), searchBox(draw), list);
+        draw();
+        // names checked from the titles (not in any brand field yet)
+        GET('/api/brands/checks').then((checks) => {
+          const sqk = (n) => String(n || '').toUpperCase().replace(/[^A-Z0-9\u0370-\u03ff]/g, '');
+          const known = new Set(ov.items.flatMap((x) => [x.key, sqk(x.name)].concat(x.spellings.map((sp) => sqk(sp.name)))));
+          const extra = checks.filter((r) => !known.has(r.key) && !known.has(sqk(r.name)));
+          if (!extra.length) return;
+          wrap.appendChild(h('section', { class: 'bd-sec' }, h('div', { class: 'fx-grp' }, h('b', null, 'Ελέγχθηκαν από τους τίτλους'), h('span', { class: 'fx-grp-n' }, fmt.num(extra.length)), h('span', { class: 'faint' }, 'Ονόματα που βρήκε το πρόγραμμα στους τίτλους, όχι ακόμα στο πεδίο μάρκας.')),
+            h('div', { class: 'pn-list' }, extra.slice(0, 60).map((r) => h('div', { class: 'pn-card' },
+              h('div', { class: 'pn-head' }, h('b', null, r.name), h('span', { class: 'pill sm ' + (VCLS[r.verdict] || '') }, r.label), h('span', { class: 'faint' }, when(r.at)), r.official ? link(r.official.url, '🏷 ' + r.official.host) : null),
+              h('div', { class: 'faint' }, (r.why || []).join(' · ')),
+              (r.shops || []).length ? h('div', { class: 'faint' }, 'Καταστήματα: ', r.shops.slice(0, 6).map((sh, i) => [i ? ', ' : '', link(sh.url, sh.host)])) : null)))));
+        }).catch(() => {});
+        return wrap;
+      };
+
       const card = (x) => {
         const more = h('div', { class: 'bd-more', hidden: true });
         const acts = [];
@@ -112,46 +231,21 @@
           h('div', { class: 'faint bd-src' }, x.sources.length ? x.sources.map((s) => h('span', { class: 'bd-s' + (s.strong ? ' strong' : '') + (s.against ? ' against' : '') }, (SRC_IC[s.kind] || '•') + ' ', s.url ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(s.url); } }, s.text) : s.text)) : null),
           h('div', { class: 'bd-act' }, App.acts.bar(acts, ctx)),
           more);
-        // (11/12 «να παίρνει γνώση») what all checks proved so far, and per kind of ours: which kinds still have no shop
-        const knowLine = (k) => k && (k.shops || k.kinds.length) ? h('p', { class: 'bd-know' }, h('b', null, 'Γνώση: '),
-          `${fmt.num(k.shops)} καταστήματα από ${fmt.num(k.checks)} ${k.checks === 1 ? 'έλεγχο' : 'ελέγχους'}`,
-          k.kinds.length ? [' · Ανά είδος: ', k.kinds.map((x, i) => [i ? ', ' : '', h('span', { class: x.shops ? '' : 'warn-t', title: `${x.n} δικά μας προϊόντα` }, `${x.gr} ${x.shops}`)])] : '') : null;
         // the detail: how it is written, what the internet showed, the products
         more.append(...[
           x.spellings.length > 1 ? h('p', null, h('b', null, 'Γραφές στο πεδίο μάρκας: '), x.spellings.map((s) => `${s.name} (${s.n})`).join(' · ')) : null,
           x.titleOnly ? h('p', { class: 'faint' }, `${fmt.num(x.titleOnly)} προϊόντα την έχουν μόνο από τον τίτλο (κενό πεδίο μάρκας).`) : null,
-          x.check ? h('div', { class: 'pn-check' }, h('b', null, `Internet ${when(x.check.at)}: `), h('span', { class: 'pill sm ' + (VCLS[x.check.verdict] || '') }, x.check.label), ' ', (x.check.why || []).join(' · '),
-            (x.check.shops || []).length ? h('div', { class: 'faint' }, 'Καταστήματα: ', (x.check.shops || []).map((s, i) => [i ? ', ' : '', h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(s.url); } }, s.host)])) : null) : null,
-          knowLine(x.know),
+          cmpBlock(x, ctx),
           x.issues.length ? h('p', null, h('b', null, 'Ευρήματα: '), x.issues.map((i) => i.label).join(' · ')) : null,
           h('div', { class: 'faint' }, 'Προϊόντα: ', x.examples.map((e, i) => [i ? ' · ' : '', h('a', { href: '#', onclick: (ev) => { ev.preventDefault(); App.openProduct(e.site, e.id); } }, String(e.name).slice(0, 50))]),
             ' ', h('a', { href: '#/products?site=' + (x.sf ? 'sf' : 'st') + '&brand=' + encodeURIComponent(x.spellings[0] ? x.spellings[0].name : x.name) }, 'όλα →'))].filter(Boolean));
         return el;
       };
 
-      // ---- Τι βρήκε το internet: every check, newest first ----
-      const web = () => {
-        const wrap = h('div', { class: 'stack s' }, h('div', { class: 'pn-loading' }, h('span', { class: 'spin' }), 'Φόρτωση…'));
-        GET('/api/brands/checks').then((rows) => {
-          clear(wrap);
-          wrap.appendChild(h('p', { class: 'faint' }, 'Κάθε έλεγχος στο internet: τι ρωτήθηκε, τι βρέθηκε. «Επαληθευμένη» = δικό της site ΚΑΙ ≥2 ανεξάρτητα καταστήματα· marketplaces, σύγκριση τιμών, τα δικά μας sites και δύο σελίδες του ίδιου καταστήματος δεν μετράνε.'));
-          if (!rows.length) { wrap.appendChild(h('div', { class: 'pn-empty' }, 'Κανένας έλεγχος ακόμα. Πάτα «Διασταύρωσε τώρα».')); return; }
-          wrap.appendChild(h('div', { class: 'pn-list' }, rows.slice(0, 120).map((r) => h('div', { class: 'pn-card' },
-            h('div', { class: 'pn-head' }, h('b', null, r.name), h('span', { class: 'pill sm ' + (VCLS[r.verdict] || '') }, r.label), h('span', { class: 'faint' }, when(r.at)),
-              r.official ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(r.official.url); } }, '🏷 ' + r.official.host) : null),
-            h('div', { class: 'faint' }, (r.why || []).join(' · ')),
-            (r.shops || []).length ? h('div', { class: 'faint' }, 'Καταστήματα: ', r.shops.slice(0, 6).map((s, i) => [i ? ', ' : '', h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(s.url); } }, s.host)])) : null,
-            (r.asked || []).length ? h('div', { class: 'faint' }, 'Αναζητήσεις: ', r.asked.map((a) => `${a.q} → ${a.error ? 'σφάλμα' : fmt.num(a.n)}`).join(' · ')) : null))));
-        }).catch((e) => { clear(wrap).appendChild(h('div', { class: 'note crit' }, e.message)); });
-        return wrap;
-      };
-
       const show = () => {
         clear(body);
-        if (tab === 'found') { body.appendChild(h('div', { class: 'panel' }, App.panels.brands())); return; }
-        if (tab === 'web') { body.appendChild(web()); return; }
         if (!ov) { body.appendChild(h('div', { class: 'pn-loading' }, h('span', { class: 'spin' }), 'Διαβάζω όλες τις μάρκες…')); return; }
-        body.appendChild(all());
+        body.appendChild(tab === 'found' ? found() : tab === 'web' ? web() : all());
       };
       const load = async () => {
         try { ov = await GET('/api/brands/overview'); } catch (e) { clear(body).appendChild(h('div', { class: 'note crit' }, e.message)); return; }

@@ -2068,3 +2068,31 @@ details.wk-more > .panel { border: 0; box-shadow: none; padding: 8px 0 0 !import
 .hl-zero.ok { color: var(--ok); font-weight: 600; }
 .wrap-all-numbers .panel + .panel { margin-top: 0; }
 @media (max-width: 760px) { .hl-row { grid-template-columns: minmax(0, 1fr); } .hl-row > .hl-grid, .hl-row > .hl-zero { grid-column: 1; } }
+
+/* Μάρκες: «Τι βρήκε το πρόγραμμα» δίπλα σε «Τι βρήκε το internet» (11/12) */
+.bc { display: grid; gap: 10px; margin-top: 6px; }
+.bc-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.bc-col { border: 1px solid var(--line); border-radius: var(--r-m); padding: 10px 12px; min-width: 0; }
+.bc-h { font-weight: 700; font-size: 13px; margin-bottom: 6px; }
+.bc-ul { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 3px; font-size: 13px; }
+.bc-ul li { overflow-wrap: anywhere; }
+.bc-p-issue { color: var(--amber); }
+.bc-web { display: grid; gap: 6px; font-size: 13px; }
+.bc-web .pill { margin-left: 4px; }
+.bc-lines { display: grid; gap: 4px; font-size: 13.5px; }
+.bc-line { padding: 5px 10px; border-radius: var(--r-s); }
+.bc-line b { display: inline-block; width: 1.1em; }
+.bc-line.yes { background: var(--ok-soft); }
+.bc-line.yes b { color: var(--ok); }
+.bc-line.no { background: var(--signal-soft); }
+.bc-line.no b { color: var(--signal); }
+.bc-line.maybe { background: var(--amber-soft); }
+.bc-line.maybe b { color: var(--amber); }
+.bc-first { flex: 1 1 260px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bc-card.bc-disagree { border-left: 3px solid var(--signal); }
+.bc-card.bc-partial { border-left: 3px solid var(--amber); }
+.bc-card.bc-agree { border-left: 3px solid var(--ok); }
+.bc-tool > summary { cursor: pointer; }
+.bc-asked summary { cursor: pointer; }
+@media (max-width: 720px) { .bc-cols { grid-template-columns: 1fr; } .bc-first { white-space: normal; } }
+.bc-ul.bc-prog { list-style: none; padding-left: 0; }
