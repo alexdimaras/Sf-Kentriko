@@ -965,7 +965,7 @@ const routes = {
     // (1/12 review: every open tab asked the database every 8″) one answer for 6″, shared by every screen
     if (pulseCache.v && Date.now() - pulseCache.at < 6000) return pulseCache.v;
     const live = coordReady ? await coord.live() : [];
-    if (!pulseLeft.v || Date.now() - pulseLeft.at > 60000) {
+    if (!pulseLeft.v || Date.now() - pulseLeft.at > RESEARCH_MEMO_MS) {
       const L = await routes['GET /api/research/left']().catch(() => ({}));
       let ai = [];
       try { ai = require('./lib/aishift').coverage().areas; } catch (_) { ai = []; }
@@ -1389,6 +1389,7 @@ let researchMemo = { at: 0, v: null };
  * (10/12) The forecast of the internet research from a view of researchView (+ o: running / paused / why): the work now,
  * WHEN each other product enters it (14 days, kept in the memo — never sent to a screen: thousands of times), its parts.
  */
+const RESEARCH_MEMO_MS = Number(process.env.SFK_RESEARCH_MEMO_MS) || 120000;
 function webForecast(w, o) {
   const bl = ((researchMemo.v || {}).backlog) || {};
   const entries = bl.entries || null;
@@ -1396,7 +1397,9 @@ function webForecast(w, o) {
     parts: { due: w.dueNow || 0, early: (w.ahead || 0) + (w.early || 0) } }, o || {}));
 }
 function researchView(loads, live) {
-  if (Date.now() - researchMemo.at > 30000 || !researchMemo.v) { try { const cf0 = require('./lib/codefind'); researchMemo = { at: Date.now(), v: Object.assign(cf0.status(), { backlog: cf0.backlog(), eff: cf0.efficiency(24) }) }; } catch (_) { researchMemo = { at: Date.now(), v: { looked: 0, withCode: 0, waiting: 0 } }; } }
+  // (11/12, owner's PC: /api/pulse ~1″, up to 17″ — every one of these is a pass over the whole catalog, ~17.000 products,
+  //  in the server's one thread, and while it runs the computers' hand-ins and claims wait) 2′ instead of 30″
+  if (Date.now() - researchMemo.at > RESEARCH_MEMO_MS || !researchMemo.v) { try { const cf0 = require('./lib/codefind'); researchMemo = { at: Date.now(), v: Object.assign(cf0.status(), { backlog: cf0.backlog(), eff: cf0.efficiency(24) }) }; } catch (_) { researchMemo = { at: Date.now(), v: { looked: 0, withCode: 0, waiting: 0 } }; } }
   const st = researchMemo.v;
   const perHour = loads.reduce((a, l) => a + (l.perHour.products || 0), 0);
   // (30/11) the honest picture: due now (every one, not «up to 2.000»), already in the queue / running, coming in the

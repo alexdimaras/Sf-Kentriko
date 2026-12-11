@@ -76,7 +76,7 @@
     const all = h('label', { class: 'row tight' }, h('input', { type: 'checkbox', 'aria-label': 'Επιλογή όλων', onchange: (e) => { document.querySelectorAll('.shop-pick').forEach((b) => { b.checked = e.target.checked; }); upd(); } }), ' Όλα');
     const add = btn('Στους ανταγωνιστές τα επιλεγμένα', { cls: 'sm primary', icon: 'new' }, () => POST('/api/competitors/bulk', { hosts: picked() }).then((r) => {
       toast(`Προστέθηκαν ${r.added}` + (r.skipped.length ? ` · δεν μπήκαν ${r.skipped.length} (${r.skipped[0].why})` : '') + (r.added ? ' · γίνεται έλεγχος ανάγνωσης' : ''));
-      if (r.job) watchJob(r.job, { done: () => App.route() }); else App.route();
+      if (r.job) watchJob(r.job, { done: () => App.redrawSoon('market') }); else App.route();
     }).catch(fail));
     add.disabled = true;
     setTimeout(() => document.querySelectorAll('.shop-pick').forEach((b) => b.addEventListener('change', upd)), 0);
@@ -204,7 +204,7 @@
       // (1/12) the day's research is done: the button went on with the catalogs read in part
       if (job && job.continued) { toast(job.queued ? `Η έρευνα τιμών έγινε σήμερα· συνεχίζουν οι κατάλογοι: ${job.shops.join(', ')} (μένουν ${fmt.num(job.left)} σελίδες).` : 'Η έρευνα τιμών έγινε σήμερα. ' + (job.why || '')); return; }
       toast(targets && targets.length ? 'Η έρευνα ξεκίνησε.' : 'Η έρευνα για όλα τα προϊόντα ξεκίνησε: πρώτα ενημερώνονται οι κατάλογοι των ανταγωνιστών, μετά η σύγκριση. Μπορείς να συνεχίσεις τη δουλειά σου.');
-      watchJob(job, { done: (r) => { if (r) toast(`Έρευνα τιμών: ${fmt.num(r.withData)} από ${fmt.pl(fmt.num(r.done), 'προϊόντα')} έχουν σίγουρη τιμή αγοράς · ${fmt.num(r.similar)} θέλουν επιβεβαίωση · ${fmt.pl(fmt.num(r.changes), 'αλλαγές')} τιμών.`, { ms: 9000 }); if (App.parseHash().view === 'market') App.route(); App.refreshBadges(); } });
+      watchJob(job, { done: (r) => { if (r) toast(`Έρευνα τιμών: ${fmt.num(r.withData)} από ${fmt.pl(fmt.num(r.done), 'προϊόντα')} έχουν σίγουρη τιμή αγοράς · ${fmt.num(r.similar)} θέλουν επιβεβαίωση · ${fmt.pl(fmt.num(r.changes), 'αλλαγές')} τιμών.`, { ms: 9000 }); App.redrawSoon('market'); App.refreshBadges(); } });
     }).catch(fail);
   }
 
@@ -447,7 +447,7 @@
     const name = h('input', { type: 'text', placeholder: 'Όνομα' });
     const url = h('input', { type: 'url', placeholder: 'https://κατάστημα.gr' });
     const auto = list.filter((c) => c.enabled !== false && (c.kind === 'woo' || c.kind === 'shopify' || c.kind === 'sitemap')).length;
-    main.appendChild(h('div', { class: 'panel', style: { marginBottom: '14px' } }, h('div', { class: 'row' }, url, name, btn('Προσθήκη', { cls: 'primary', icon: 'new' }, () => POST('/api/competitors', { url: url.value, name: name.value }).then(() => App.route()).catch(fail)), btn('Έλεγχος όλων', { icon: 'sync' }, () => POST('/api/competitors/detect').then((job) => watchJob(job, { done: () => { toast('Ο έλεγχος ολοκληρώθηκε.'); App.route(); } })).catch(fail))),
+    main.appendChild(h('div', { class: 'panel', style: { marginBottom: '14px' } }, h('div', { class: 'row' }, url, name, btn('Προσθήκη', { cls: 'primary', icon: 'new' }, () => POST('/api/competitors', { url: url.value, name: name.value }).then(() => App.route()).catch(fail)), btn('Έλεγχος όλων', { icon: 'sync' }, () => POST('/api/competitors/detect').then((job) => watchJob(job, { done: () => { toast('Ο έλεγχος ολοκληρώθηκε.'); App.redrawSoon('market'); } })).catch(fail))),
       h('p', { class: 'hint', style: { margin: '8px 0 0' } }, `${auto} από ${list.length} διαβάζονται αυτόματα. WooCommerce / Shopify: κατεβαίνει όλος ο κατάλογός τους. Τα υπόλοιπα («σταδιακά»): διαβάζονται από τον χάρτη του site τους, λίγες σελίδες κάθε μέρα, μόνο όσες μοιάζουν με δικά σας προϊόντα — η πρώτη φορά θέλει μέρες, μετά ανοίγουν μόνο όσες αλλάζουν. Όσα δεν διαβάζονται καθόλου ανοίγουν για χειροκίνητο έλεγχο.`)));
     // shops found on the internet selling several of our products (from the search for codes): more competition
     const cs = await GET('/api/codes').catch(() => null);
@@ -462,7 +462,7 @@
           btn('Στους ανταγωνιστές', { cls: 'sm', icon: 'new', title: 'Να διαβάζεται όλος ο κατάλογός του (WooCommerce / Shopify / χάρτης site)' }, () => POST('/api/competitors', { url: x.url, name: x.host.replace(/\.(gr|com|eu)$/, '') }).then(() => { toast('Προστέθηκε· διαβάζεται στην επόμενη έρευνα.'); App.route(); }).catch(fail)),
           btn('Όχι', { cls: 'sm ghost', title: 'Δεν είναι αξιόπιστο / σχετικό: να μην προτείνεται και οι τιμές του να μη φαίνονται' }, () => POST('/api/codes/shop', { host: x.host, answer: 'reject' }).then(() => App.route()).catch(fail))))))
         : h('p', { class: 'faint' }, 'Κανένα ακόμα.'),
-      h('div', { class: 'row', style: { marginTop: '10px' } }, btn('Ψάξε κωδικούς τώρα (25 προϊόντα)', { cls: 'sm', icon: 'search' }, () => POST('/api/codes/find', { max: 25 }).then((job) => watchJob(job, { done: () => App.route() })).catch(fail)))));
+      h('div', { class: 'row', style: { marginTop: '10px' } }, btn('Ψάξε κωδικούς τώρα (25 προϊόντα)', { cls: 'sm', icon: 'search' }, () => POST('/api/codes/find', { max: 25 }).then((job) => watchJob(job, { done: () => App.redrawSoon('market') })).catch(fail)))));
     main.appendChild(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl comps' }, h('thead', null, h('tr', null, h('th', null, ''), h('th', null, 'Κατάστημα'), h('th', null, 'Ανάγνωση'), h('th', { class: 'num' }, 'Προϊόντα'), h('th', null, ''))), tb)));
   }
 })();
