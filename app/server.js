@@ -186,6 +186,29 @@ function supplierCounts() {
 async function stateView(ctx) { return { version: VERSION, mode: MODE, user: ctx.user || null, dataDir: SERVER ? '' : store.dir(), summary: catalog.summary(), settings: settings.all(), jobs: jobs.running().concat(coordReady ? (await coord.live()).filter((j) => j.type !== 'codes.web' && j.type !== 'market.shop' && j.type !== 'ai.call').map((j) => Object.assign({}, j, { log: (j.log || []).slice(-3), result: undefined })) : []), workers: coordReady && SERVER ? await coord.stats() : null, strategies: settings.STRATEGIES, platform: process.platform, instances: SERVER ? [] : otherInstances(), cloud: cloudsave.status(), engine: engine.status() }; }
 
 // ---------- API ----------
+// (11/12 «πατάω μια εργασία πχ έλεγξε τις άγνωστες μάρκες και δεν ελέγχει όλες») a person's button checks EVERY name that
+// waits, one by one at the engines' own pace, with its progress in the bar (Σταμάτα stops it); never a hidden 5 or 10.
+function startBrandChecks(names, title) {
+  if (jobs.busy('brandcheck-auto')) return { running: true, text: 'Ο έλεγχος μαρκών τρέχει ήδη — η πρόοδος φαίνεται στη μπάρα.' };
+  if (!names.length) return { text: 'Καμία μάρκα δεν περιμένει διασταύρωση (ελέγχθηκαν όλες πρόσφατα).' };
+  const job = jobs.start('brandcheck-auto', `${title} (${names.length})`, async (j) => {
+    const BC = require('./lib/brandcheck');
+    const outL = [];
+    let i = 0;
+    for (const n of names) {
+      if (j.cancelled()) break;
+      j.progress(i++, names.length, n);
+      try { const r = await BC.check(n, { signal: j.signal, cancelled: () => j.cancelled() }); outL.push(`${n}: ${r.label}`); j.log(`${n}: ${r.label}`); } catch (e) { j.log(`${n}: ${e.message}`); }
+    }
+    j.progress(i, names.length, '');
+    require('./lib/brands').reset();
+    try { require('./lib/brandview').reset(); } catch (_) { /* none */ }
+    return { checked: outL };
+  });
+  const head = names.slice(0, 6).join(', ') + (names.length > 6 ? ` και ${names.length - 6} ακόμα` : '');
+  return { job, started: true, names, n: names.length, text: `Ο έλεγχος ξεκίνησε για ${names.length} ${names.length === 1 ? 'μάρκα' : 'μάρκες'}: ${head}. Μία-μία, στον ρυθμό των μηχανών· η πρόοδος στη μπάρα.` };
+}
+
 const routes = {
   // where the data is kept and whether everything is in: for the sign on every screen
   'GET /api/build': () => buildInfo(),
@@ -965,7 +988,7 @@ const routes = {
       const unk = disc ? ((disc.sections.find((x) => x.id === 'unknown') || {}).items || []).filter((x) => x.status === 'candidate' && (x.acts || []).length) : [];
       const checked = unk.filter((x) => x.check).length, verified = unk.filter((x) => x.check && x.check.verdict === 'verified').length;
       const findings = disc ? disc.sections.reduce((a, x) => a + (['compat', 'titleOnly'].includes(x.id) ? 0 : x.items.filter((i) => i.status === 'candidate' && (i.acts || []).length).length), 0) : 0;
-      out.steps.push({ id: 'brands', title: 'Μάρκες: νέες, άγνωστες, άλλες γραφές (για απόφαση)', left: findings ? `${findings.toLocaleString('el-GR')} ευρήματα` : '', note: unk.length ? `Άγνωστες μάρκες: ${unk.length} · ελέγχθηκαν στο internet ${checked} (επαληθευμένες ${verified})` : 'Καμία άγνωστη μάρκα με ≥2 προϊόντα.', auto: 'ο έλεγχος στο internet γίνεται μόνος του (3 μάρκες / 2 ώρες)· η απόφαση είναι δική σου', state: [...jobs.running()].some((j) => /^brandcheck/.test(j.type)) ? 'running' : findings ? 'todo' : 'done', button: 'Έλεγξε τις άγνωστες τώρα', panel: 'brands' });
+      out.steps.push({ id: 'brands', title: 'Μάρκες: νέες, άγνωστες, άλλες γραφές (για απόφαση)', left: findings ? `${findings.toLocaleString('el-GR')} ευρήματα` : '', note: unk.length ? `Άγνωστες μάρκες: ${unk.length} · ελέγχθηκαν στο internet ${checked} (επαληθευμένες ${verified})` : 'Καμία άγνωστη μάρκα με ≥2 προϊόντα.', auto: 'ο έλεγχος στο internet γίνεται μόνος του (5 μάρκες / ώρα)· το κουμπί τις ελέγχει ΟΛΕΣ τώρα· η απόφαση είναι δική σου', state: [...jobs.running()].some((j) => /^brandcheck/.test(j.type)) ? 'running' : findings ? 'todo' : 'done', button: 'Έλεγξε όλες τις μάρκες τώρα', panel: 'brands' });
       const M = require('./lib/catmerge');
       const ms = M.summary('sf');
       out.steps.push({ id: 'cat-merge', title: 'Κατηγορίες: ίδιες ή παρόμοιες (SpecialForces)', left: ms.todo ? `${ms.todo} ομάδες · ${ms.products} προϊόντα προς μετακίνηση` : '', note: `${ms.sure} σίγουρες${ms.waiting ? ` · ${ms.waiting} εγκρίθηκαν και περιμένουν το αρχείο` : ''} · μόνο από τα δικά σας δεδομένα`, auto: 'βρίσκονται μόνες τους· η μετακίνηση θέλει την έγκρισή σου', state: ms.todo ? 'todo' : 'done', panel: 'merge' });
@@ -1028,12 +1051,7 @@ const routes = {
     if (id === 'web') { const r = await routes['POST /api/research/web-now'](); return { text: r.why ? r.why : r.added ? `Μπήκαν ${r.added} ομάδες στη σειρά του υπολογιστή.` : 'Ήδη στη σειρά: ο υπολογιστής δουλεύει όσα μένουν.', error: !!r.why }; }
     // (2/12) the button does the WHOLE work, to the end (Σταμάτα: POST /api/ai/stop)
     if (id === 'health') return { job: await routes['POST /api/catalog-health/measure'](), text: 'Η μέτρηση ξεκίνησε.' };
-    if (id === 'brands') {
-      const names = require('./lib/brandview').autoNextAll(5);
-      if (!names.length) return { text: 'Καμία μάρκα δεν περιμένει διασταύρωση (ελέγχθηκαν όλες πρόσφατα).' };
-      const job = jobs.start('brandcheck-auto', `Έλεγχος νέων μαρκών (${names.length})`, async (j) => { const BC = require('./lib/brandcheck'); const outL = []; for (const n of names) { if (j.cancelled()) break; j.progress(outL.length, names.length, n); try { const r = await BC.check(n, { signal: j.signal, cancelled: () => j.cancelled() }); outL.push(`${n}: ${r.label}`); j.log(`${n}: ${r.label}`); } catch (e) { j.log(`${n}: ${e.message}`); } } return { checked: outL }; });
-      return { job, started: true, text: 'Ο έλεγχος ξεκίνησε: ' + names.join(', ') };
-    }
+    if (id === 'brands') return startBrandChecks(require('./lib/brandview').autoNextAll(5000), 'Έλεγχος μαρκών');
     if (/^ai-(photos|review|matches)$/.test(id)) { const r = require('./lib/aishift').startAll(id.slice(3)); pulseCache.at = 0; return { text: r.text, error: !!r.error, running: !!(r.started || r.running || r.queued), queued: !!r.queued }; }
     throw new Error('Άγνωστη εργασία.');
   },
@@ -1110,12 +1128,7 @@ const routes = {
   'GET /api/brands/overview': () => require('./lib/brandview').overview(),
   'GET /api/categories/overview': (q) => require('./lib/catview').overview(q.site === 'st' ? 'st' : 'sf'),
   // «Διασταύρωσε τώρα»: the next names without outside proof, checked on the internet one after the other (calm pace)
-  'POST /api/brands/check-next': (b) => {
-    const names = require('./lib/brandview').autoNextAll(Math.min(20, Math.max(1, Number(b && b.n) || 10)));
-    if (!names.length) return { text: 'Όλες οι μάρκες έχουν διασταυρωθεί πρόσφατα — τίποτα δεν περιμένει.' };
-    const job = jobs.start('brandcheck-auto', `Διασταύρωση μαρκών (${names.length})`, async (j) => { const BC = require('./lib/brandcheck'); const outL = []; for (const n of names) { if (j.cancelled()) break; j.progress(outL.length, names.length, n); try { const r = await BC.check(n, { signal: j.signal, cancelled: () => j.cancelled() }); outL.push(`${n}: ${r.label}`); j.log(`${n}: ${r.label}`); } catch (e) { j.log(`${n}: ${e.message}`); } } require('./lib/brands').reset(); return { checked: outL }; });
-    return { job, started: true, names, text: 'Η διασταύρωση ξεκίνησε: ' + names.join(', ') };
-  },
+  'POST /api/brands/check-next': (b) => startBrandChecks(require('./lib/brandview').autoNextAll(b && b.all ? 5000 : Math.min(20, Math.max(1, Number(b && b.n) || 10))), 'Διασταύρωση μαρκών'),
   'GET /api/brands/checks': () => Object.values(require('./lib/brandcheck').read()).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 200),
   // (8/12 «να πράττει») the same brand / category for many products: a preview first (dry), then only what the person kept
   'POST /api/fixes/manual-many': (b, _, ctx) => fixes.setManualMany(b.items || [], String(b.field || ''), b.value, ctx.user ? ctx.user.name : '', { dry: !!b.dry, via: b.via }),

@@ -122,6 +122,76 @@ function due(st) {
   return age > OLD_DAYS * 864e5;
 }
 
+// ---------- (11/12 «αυτά ήθελα: Τι βρήκε το πρόγραμμα / Τι βρήκε το internet») the two sides of each brand ----------
+function sameStem(a, b) { try { return require('./kinds').sameStem(a, b); } catch (_) { return false; } }
+/** The Greek kind word of a title (ΚΙΑΛΙΑ BRAUN 10X42 → ΚΙΑΛΙΑ): the first Greek word of ≥4 letters. */
+function kindWord(title) {
+  const ws = U.stripTonos(String(title || '')).toLocaleUpperCase('el-GR').split(/[^A-Z0-9Ͱ-Ͽ-]+/).filter(Boolean);
+  return ws.find((w) => /^[Ͱ-Ͽ]{4,}$/.test(w)) || '';
+}
+const lowGr = (w) => String(w).toLocaleLowerCase('el-GR').replace(/σ$/, 'ς');
+
+/**
+ * One brand, side by side → { prog: [{ text, kind }], web: { verdict, label, at, official, shops, byKind, mentions,
+ * withModel, asked, checks } | null, lines: [{ ok: 'yes'|'no'|'maybe', text }], state: 'agree'|'disagree'|'partial'|'none',
+ * acts }. «prog» = what the program knows from OUR catalogs and registry; «web» = what the searches showed; «lines» = where
+ * the two agree, disagree, or the internet has not said yet. Pure reading.
+ */
+function compare(x) {
+  const BC = require('./brandcheck');
+  const B = require('./brands');
+  const prog = [];
+  prog.push({ kind: 'field', text: `Στο πεδίο μάρκας σε ${[x.sf ? `${x.sf} προϊόντα SF` : '', x.st ? `${x.st} προϊόντα ST` : ''].filter(Boolean).join(' και ') || 'κανένα προϊόν'}` });
+  if ((x.spellings || []).length > 1) prog.push({ kind: 'spell', text: `Γράφεται με ${x.spellings.length} τρόπους: ${x.spellings.slice(0, 4).map((s) => `${s.name} (${s.n})`).join(', ')}` });
+  if (x.titleOnly) prog.push({ kind: 'title', text: `${x.titleOnly} προϊόντα την έχουν μόνο από τον τίτλο` });
+  if ((x.kinds || []).length) prog.push({ kind: 'kinds', text: 'Είδη μας: ' + x.kinds.map((k) => `${k.gr} ${k.n}`).join(', ') });
+  for (const s of x.sources || []) if (s.kind !== 'internet') prog.push({ kind: s.kind, text: s.text, url: s.url || '' });
+  for (const i of x.issues || []) prog.push({ kind: 'issue', text: 'Εύρημα: ' + i.label });
+
+  // the check / knowledge under the registry name or any spelling of the field (MECHANIX → MECHANIX WEAR)
+  const names = [x.name].concat((x.spellings || []).map((sp) => sp.name));
+  const ck = names.map((nm) => BC.resultOf(nm)).find(Boolean) || null;
+  const kn = BC.knowledgeOf ? names.map((nm) => BC.knowledgeOf(nm)).find(Boolean) || null : null;
+  const lines = [];
+  const regSites = x.official || [];
+  let web = null;
+  if (ck || kn) {
+    // shops: this check's and what earlier checks proved (knowledge), one per shop
+    const shops = new Map();
+    for (const s of (ck && ck.shops) || []) shops.set(s.host, { host: s.host, url: s.url, kinds: s.kinds || [], model: !!s.model, earlier: !!s.earlier });
+    for (const s of (kn && kn.shops) || []) if (!shops.has(s.host)) shops.set(s.host, { host: s.host, url: s.url, kinds: s.kinds || [], model: !!s.model, earlier: true });
+    const list = [...shops.values()].sort((a, b) => (b.model - a.model) || (a.earlier - b.earlier));
+    const byKind = (x.kinds || []).map((k) => ({ gr: k.gr, n: k.n, shops: list.filter((s) => s.kinds.some((w) => w === k.gr || sameStem(w, k.gr))).map((s) => s.host) }));
+    let refused = new Set();
+    try { refused = new Set([...B.officialRejected()].filter((k) => k.startsWith(B.sq(x.name) + '|')).map((k) => k.split('|')[1])); } catch (_) { /* none */ }
+    const ok = (o) => o && !refused.has(U.siteOf ? U.siteOf(o.host) : o.host) && !refused.has(o.host);
+    const official = [ck && ck.official, kn && kn.official].find(ok) || null;
+    web = { verdict: ck ? ck.verdict : '', label: ck ? ck.label : 'Γνώση από παλιότερους ελέγχους', at: ck ? ck.at : (kn && kn.lastAt) || '', official: official ? { host: official.host, url: official.url || 'https://' + official.host } : null,
+      shops: list.slice(0, 16), nShops: list.length, byKind, mentions: (ck && ck.mentions) || 0, withModel: list.filter((s) => s.model).length,
+      asked: ((ck && ck.asked) || []).map((a) => ({ q: a.q, n: a.n, error: a.error || '' })), checks: (kn && kn.checks) || (ck ? 1 : 0), why: (ck && ck.why) || [] };
+    // is it a brand?
+    const n = x.n || 0;
+    if (x.level === 'notbrand') lines.push(web.verdict === 'verified' ? { ok: 'no', text: 'Το πρόγραμμα λέει ότι ΔΕΝ είναι μάρκα, το internet τη βρήκε ως μάρκα με δικό της site και καταστήματα.' } : { ok: 'yes', text: 'Ούτε το internet τη βρήκε ως μάρκα.' });
+    else if (web.verdict === 'verified') lines.push({ ok: 'yes', text: `Είναι μάρκα: τη βρήκε δικό της site και ${web.nShops} ανεξάρτητα καταστήματα.` });
+    else if (web.verdict === 'small' || (!ck && web.nShops)) lines.push({ ok: 'maybe', text: `Λίγες πηγές στο internet (${web.nShops} ${web.nShops === 1 ? 'κατάστημα' : 'καταστήματα'}${web.official ? ', δικό της site' : ''}) — θέλει κι άλλη αναζήτηση ή τη δική σου ματιά.` });
+    else if (web.verdict === 'notfound') lines.push({ ok: 'no', text: `Το πρόγραμμα την έχει σε ${n} προϊόντα, το internet δεν βρήκε κανένα κατάστημα — ίσως λάθος γραφή ή λέξη του τίτλου.` });
+    else if (web.verdict === 'error') lines.push({ ok: 'maybe', text: 'Οι μηχανές αναζήτησης δεν απάντησαν — ξαναδοκιμάζει σε 6 ώρες.' });
+    // its own site
+    const regHit = web.official && regSites.some((s) => U.shopOf(s) === U.shopOf(web.official.host));
+    if (web.official && regSites.length) lines.push(regHit ? { ok: 'yes', text: `Δικό της site: το μητρώο και το internet λένε το ίδιο (${web.official.host}).` } : { ok: 'no', text: `Δικό της site: το μητρώο λέει ${regSites.join(', ')}, το internet βρήκε ${web.official.host}.` });
+    else if (web.official) lines.push({ ok: 'maybe', text: `Το internet βρήκε δικό της site ${web.official.host} — δεν είναι ακόμα στο μητρώο.` });
+    else if (regSites.length && ck && ck.verdict !== 'error') lines.push({ ok: 'maybe', text: `Το μητρώο ξέρει το site ${regSites.join(', ')}, η αναζήτηση δεν το έφερε.` });
+    // per kind of ours
+    for (const k of byKind) lines.push(k.shops.length ? { ok: 'yes', text: `${k.gr} (${k.n} δικά μας): ${k.shops.length} ${k.shops.length === 1 ? 'κατάστημα' : 'καταστήματα'} — ${k.shops.slice(0, 3).join(', ')}` } : { ok: 'maybe', text: `${k.gr} (${k.n} δικά μας): κανένα κατάστημα ακόμα — το ψάχνει στον επόμενο έλεγχο.` });
+    if (web.withModel) lines.push({ ok: 'yes', text: `${web.withModel} ${web.withModel === 1 ? 'κατάστημα έχει' : 'καταστήματα έχουν'} και δικό μας μοντέλο.` });
+  }
+  const state = !web ? 'none' : lines.some((l) => l.ok === 'no') ? 'disagree' : lines[0] && lines[0].ok === 'yes' && !lines.some((l) => l.ok === 'maybe') ? 'agree' : 'partial';
+  const acts = [];
+  if (web && web.official && !regSites.length && x.level !== 'notbrand') acts.push({ do: 'brand', body: { verdict: 'official', names: [x.name], site: web.official.host }, label: `Επίσημο site: ${web.official.host}`, done: `Καταγράφηκε: ${web.official.host} = επίσημο site της ${x.name}.` });
+  if (state !== 'agree' && x.level !== 'notbrand') acts.push({ do: 'brandcheck', name: x.name, label: web ? 'Ψάξε ξανά' : 'Ψάξε στο internet', primary: state === 'none' || state === 'disagree' });
+  return { prog, web, lines, state, acts };
+}
+
 let memo = null;
 /**
  * Every brand of both catalogs → { at, counts: { level → n }, total, items: [{ key, name, spellings, sf, st, titleOnly,
@@ -149,6 +219,8 @@ function overview(o) {
     if (p.brandSource === 'title') x.titleOnly++;
     x.spellings.set(raw, (x.spellings.get(raw) || 0) + 1);
     if (x.examples.length < 4) x.examples.push({ site, id: p.id, name: p.name });
+    const kw = kindWord(p.name);
+    if (kw) { x.kinds = x.kinds || new Map(); const same = [...x.kinds.keys()].find((w) => w === kw || sameStem(w, kw)); x.kinds.set(same || kw, (x.kinds.get(same || kw) || 0) + 1); }
   }
   // the findings of the discovery, on the brand they concern (what the program found that needs a person)
   const issues = new Map();
@@ -168,8 +240,9 @@ function overview(o) {
     const spellings = [...x.spellings.entries()].sort((a, b) => b[1] - a[1]).map(([n, k]) => ({ name: n, n: k }));
     return { key: x.key, name: x.name, spellings, sf: x.sf || 0, st: x.st || 0, n: (x.sf || 0) + (x.st || 0), titleOnly: x.titleOnly,
       level: s.level, label: s.label, cls: s.cls, why: s.why, sources: s.sources, check: s.check, official: s.level === 'notbrand' ? [] : B.officialSites(x.name),
-      issues: issues.get(x.key) || [], examples: x.examples, due: due(s) };
-  }).sort((a, b) => (ORDER.indexOf(a.level) - ORDER.indexOf(b.level)) || (b.n - a.n));
+      issues: issues.get(x.key) || [], examples: x.examples, due: due(s),
+      kinds: [...(x.kinds || [])].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([w, n]) => ({ gr: lowGr(w), n })) };
+  }).map((it) => Object.assign(it, { cmp: compare(it) })).sort((a, b) => (ORDER.indexOf(a.level) - ORDER.indexOf(b.level)) || (b.n - a.n));
   const counts = Object.fromEntries(Object.keys(LEVEL).map((k) => [k, 0]));
   for (const x of items) counts[x.level]++;
   const r = { at: U.nowIso(), total: items.length, products: items.reduce((a, x) => a + x.n, 0), counts, levels: Object.fromEntries(Object.entries(LEVEL).map(([k, [label, cls, why]]) => [k, { label, cls, why }])), items, due: items.filter((x) => x.due).length };
@@ -182,7 +255,8 @@ function overview(o) {
  * (the discovery), then the brands of the field without outside proof — the most products first.
  */
 function autoNextAll(max) {
-  const n = Math.max(1, Math.min(20, Number(max) || 3));
+  // (11/12 «πατάω Έλεγξε τις άγνωστες και δεν ελέγχει όλες») a person's button asks for ALL: no hidden cap of 5 / 10
+  const n = Math.max(1, Math.min(5000, Number(max) || 3));
   const BC = require('./brandcheck');
   const out = [];
   try { for (const x of BC.autoNext(n)) if (!out.includes(x)) out.push(x); } catch (_) { /* discovery not ready */ }
@@ -198,4 +272,4 @@ function autoNextAll(max) {
 
 function reset() { memo = null; }
 
-module.exports = { statusOf, overview, autoNextAll, due, reset, LEVEL, ORDER };
+module.exports = { compare, kindWord, statusOf, overview, autoNextAll, due, reset, LEVEL, ORDER };
