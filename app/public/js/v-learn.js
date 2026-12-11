@@ -66,7 +66,7 @@
       h('p', { class: ag.proven ? 'faint' : 'faint' }, s.ai.n ? 'Το AI του υπολογιστή ελέγχει σιωπηλά, κάθε 3 ώρες, 15 τυχαίες αντιστοιχίες. Ο αριθμός του μετράει μόνο όσο συμφωνεί μαζί σου· τις αποφάσεις τις παίρνεις εσύ.'
         : 'Το AI του υπολογιστή (δωρεάν, Ollama) θα ελέγχει σιωπηλά τυχαίες αντιστοιχίες κάθε 3 ώρες, όταν είναι ενεργό (Ρυθμίσεις → AI) και ο υπολογιστής ανοιχτός.'),
       h('div', { class: 'row tight', style: { flexWrap: 'wrap' } },
-        btn('Έλεγχος με AI τώρα (15)', { cls: 'sm', icon: 'bolt' }, () => POST('/api/learn/ai').then((job) => watchJob(job, { done: () => App.route() })).catch(fail)),
+        btn('Έλεγχος με AI τώρα (15)', { cls: 'sm', icon: 'bolt' }, () => POST('/api/learn/ai').then((job) => watchJob(job, { done: () => App.redrawSoon('learn') })).catch(fail)),
         s.ai.doubts ? btn(`Το AI διαφωνεί σε ${fmt.num(s.ai.doubts)}: δες τα`, { cls: 'sm primary' }, () => App.go('learn', { tab: 'sample', ai: '1' })) : null)));
     // every kind of proposal: the certainty it was given against how often it was really approved
     if (s.calibration.length) {

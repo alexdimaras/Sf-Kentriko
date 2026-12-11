@@ -120,6 +120,9 @@ function sitePill(site) { return h('span', { class: 'pill ' + site, title: siteN
 // ---------- activity (for the automatic lock) ----------
 let lastInput = Date.now();
 for (const ev of ['mousedown', 'keydown', 'wheel', 'touchstart']) document.addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true, capture: true });
+// (11/12 «τα loading που κάνει συνεχώς») a press (click, key, tap) — not the wheel: scrolling is reading, not asking
+let lastPress = 0;
+for (const ev of ['mousedown', 'keydown', 'touchstart']) document.addEventListener(ev, () => { lastPress = Date.now(); }, { passive: true, capture: true });
 // (10/12 «όταν διαβάζεις κάτι να χάνεσαι») reading = scrolling the page: a screen that is being read is not drawn again
 //  under the eyes; a small bar offers the fresh one (see live.busy)
 let lastScroll = 0;
@@ -130,7 +133,13 @@ window.addEventListener('scroll', () => { lastScroll = Date.now(); }, { passive:
  * screen, and what was open (<details>, «Γιατί;») stays open — the new screen is matched to the old one by its words.
  * `fn` draws (sync or async). Never fails because of this: at worst the scroll is as before.
  */
+let placing = 0;
 async function keepPlace(fn, root) {
+  if (placing) return fn(); // (already inside one: the outer one keeps the place)
+  placing++;
+  try { return await keepPlaceNow(fn, root); } finally { placing--; }
+}
+async function keepPlaceNow(fn, root) {
   const box = root || document.getElementById('main') || document.body;
   const sig = (el) => el.tagName + '|' + String(el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120);
   const y0 = window.scrollY;
@@ -196,13 +205,16 @@ const loadLine = {
   on() { this.n++; if (!this.el) { this.el = h('div', { class: 'loadline', role: 'progressbar', 'aria-label': 'Φορτώνει' }); document.body.appendChild(this.el); } },
   off() { this.n = Math.max(0, this.n - 1); if (!this.n && this.el) { this.el.remove(); this.el = null; } },
 };
+const BEHIND = /^\/api\/(jobs\/|save-status|state\b|now\b|events\b|pulse\b|work\/now\b)/;
 async function call(method, path, body, o) {
   await gate;
   const opt = { method, headers: { 'X-SFK': TOKEN, 'X-Client': CLIENT, 'X-Active': Date.now() - lastInput < 60000 ? '1' : '0' }, credentials: 'same-origin' };
   if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   let res;
   // a slow answer a person waits for: a thin line after 0,6″, a few words only after 12″
-  const waited = !(o && o.quiet) && (method !== 'GET' || Date.now() - lastInput < 2500 || Date.now() - kept.routeAt < 2500);
+  // (11/12) the program's own looks behind the screen (a job's progress, the save sign, the menu's numbers, the sidebar)
+  //  never show a loading line, whatever the person did a moment ago: only what the person asked for, or a screen opening
+  const waited = !(o && o.quiet) && !BEHIND.test(path) && (method !== 'GET' || Date.now() - lastPress < 2500 || Date.now() - kept.routeAt < 2500);
   let slowShown = false, lineShown = false;
   const lineTimer = waited ? setTimeout(() => { lineShown = true; loadLine.on(); }, 600) : null;
   const slowTimer = waited ? setTimeout(() => { slowShown = true; waking.slow++; if (!waking.n) waking.show('Αργεί λίγο να απαντήσει — συνεχίζει μόνο του.'); }, 12000) : null;
@@ -292,7 +304,7 @@ const kept = {
     this.mem.clear(); this.used.clear();
     try { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k.startsWith(this.pre)) localStorage.removeItem(k); } } catch (_) { /* no storage */ }
   },
-  async fetch(path) { const r = await call('GET', path); if (r.text) this.put(path, r.text); return r.data; },
+  async fetch(path, o) { const r = await call('GET', path, undefined, o); if (r.text) this.put(path, r.text); return r.data; },
   /** Ask again behind the screen; if the answer changed, the screen is drawn again (or a small bar offers it). */
   refresh(path, token) {
     const before = (this.mem.get(path) || {}).text;
@@ -322,9 +334,10 @@ const kept = {
   },
 };
 function GETPATH(p, q) { return p + (q ? '?' + new URLSearchParams(Object.entries(q).filter(([, v]) => v !== '' && v != null)).toString() : ''); }
-function GET(p, q) {
+/** o.quiet: a look behind the screen (never a loading line). */
+function GET(p, q, o) {
   const path = GETPATH(p, q).replace(/\?$/, '');
-  if (!KEEPABLE.test(p)) return api('GET', path);
+  if (!KEEPABLE.test(p)) return call('GET', path, undefined, o).then((r) => r.data);
   kept.used.add(path);
   const hit = kept.mem.get(path);
   if (hit) {
@@ -333,7 +346,7 @@ function GET(p, q) {
     if (age < 1500) return Promise.resolve(JSON.parse(hit.text));
     if (kept.opening) { kept.refresh(path, kept.opening); return Promise.resolve(JSON.parse(hit.text)); }
   }
-  return kept.fetch(path);
+  return kept.fetch(path, o);
 }
 
 // ---------- lock screen (PIN) ----------
@@ -607,30 +620,52 @@ function confirmBox(title, text, okLabel, danger) {
   });
 }
 
-// ---------- the save sign, on every screen ----------
-// «Όλα αποθηκευμένα · 12:31» (green), «Αποθηκεύεται…» (amber), «Δεν αποθηκεύτηκε» (red); a click saves now.
+// ---------- the save sign ----------
+// (11/12 «το Αποθηκεύεται που λέει συνέχεια — βάλ' το σε καλύτερη θέση») every change is on the program's disk at
+// once; the copy in the cloud follows every few minutes, so «waiting for the cloud copy» is the normal state while
+// anything works — it is NOT news. The sign lives at the foot of the menu (on phones also a dot in the top bar) and
+// speaks only when something needs the person: the cloud copy is late (amber) or failed (red). A click saves now.
+const SAVE_LATE = 15 * 60000;
 let saveSt = null, saveEl = null, saveBusy = false;
-function drawSave(flash) {
-  if (!saveEl) { saveEl = h('button', { type: 'button', class: 'savepill', onclick: saveNow }); document.body.appendChild(saveEl); }
+function saveLook() {
   const st = saveSt;
+  if (!st) return null;
+  const hm = (t) => new Date(t).toLocaleTimeString('el-GR', { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (saveBusy) return { cls: 'wait', text: 'Αποθηκεύεται…', sub: '' };
+  if (!st.enabled) return { cls: 'ok', text: 'Αποθηκευμένα', sub: 'σε αυτόν τον υπολογιστή' };
+  if (st.error || st.blocked) return { cls: 'bad', text: 'Δεν αποθηκεύτηκε', sub: '' };
+  const since = st.savedAt ? Date.now() - new Date(st.savedAt).getTime() : Infinity;
+  const ref = st.loadedAt ? Date.now() - new Date(st.loadedAt).getTime() : Infinity;
+  if (st.pending && since > SAVE_LATE && ref > SAVE_LATE) return { cls: 'late', text: 'Η φύλαξη αργεί', sub: st.savedAt ? hm(st.savedAt) : '' };
+  return { cls: 'ok', text: 'Αποθηκευμένα', sub: st.savedAt ? hm(st.savedAt) : '' };
+}
+function saveTitle() {
+  const st = saveSt;
+  if (!st || !st.enabled) return 'Τα δεδομένα είναι στον δίσκο του προγράμματος. Πάτα για αποθήκευση τώρα.';
+  const where = st.where === 'βάση δεδομένων' ? 'στη βάση δεδομένων (Supabase) και κάθε μέρα αντίγραφο στο GitHub' : 'στο ιδιωτικό GitHub';
+  return `Κάθε αλλαγή γράφεται αμέσως στο πρόγραμμα· αντίγραφο φυλάγεται ${where} κάθε λίγα λεπτά.` + (st.error ? ' Σφάλμα: ' + st.error : '') + ' Πάτα για αποθήκευση τώρα.';
+}
+function drawSave(flash) {
+  const look = saveLook();
+  const foot = document.querySelector('.side-foot');
+  if (!saveEl && foot) { saveEl = h('button', { type: 'button', class: 'savepill', onclick: saveNow }); foot.insertBefore(saveEl, foot.firstChild); }
+  const dot = document.querySelector('#mbar .msave');
+  if (dot) { dot.className = 'msave ' + (look ? look.cls : 'none'); dot.title = look ? look.text + (look.sub ? ' · ' + look.sub : '') : ''; }
+  if (!saveEl) return;
+  saveEl.hidden = !look;
+  if (!look) return;
   clear(saveEl);
-  let cls = 'ok', text = 'Όλα αποθηκευμένα', sub = '';
-  if (!st) { cls = 'wait'; text = 'Έλεγχος αποθήκευσης…'; }
-  else if (!st.enabled) { cls = 'ok'; text = 'Αποθηκευμένα'; }
-  else if (st.error || st.blocked) { cls = 'bad'; text = 'Δεν αποθηκεύτηκε'; sub = 'πάτα για ξανά'; }
-  else if (saveBusy || st.pending) { cls = 'wait'; text = 'Αποθηκεύεται…'; sub = st.savedAt ? 'τελευταία ' + fmt.ago(st.savedAt) : ''; }
-  else { sub = st.savedAt ? new Date(st.savedAt).toLocaleTimeString('el-GR', { hour: '2-digit', minute: '2-digit' }) : ''; }
-  saveEl.className = 'savepill ' + cls + (flash ? ' flash' : '');
-  saveEl.title = st && st.enabled ? `Τα δεδομένα φυλάγονται ${st.where === 'βάση δεδομένων' ? 'στη βάση δεδομένων (Supabase) και κάθε μέρα αντίγραφο στο GitHub' : 'στο ιδιωτικό GitHub'}. Πάτα για αποθήκευση τώρα.` + (st.error ? ' Σφάλμα: ' + st.error : '') : 'Πάτα για αποθήκευση τώρα.';
+  saveEl.className = 'savepill ' + look.cls + (flash ? ' flash' : '');
+  saveEl.title = saveTitle();
   saveEl.appendChild(h('span', { class: 'sp-dot', 'aria-hidden': 'true' }));
-  saveEl.appendChild(h('span', { class: 'sp-text' }, text));
-  if (sub) saveEl.appendChild(h('span', { class: 'sp-sub' }, sub));
-  saveEl.appendChild(h('span', { class: 'sp-btn' }, cls === 'bad' ? 'Ξανά' : 'Αποθήκευση'));
+  saveEl.appendChild(h('span', { class: 'sp-text' }, look.text));
+  if (look.sub) saveEl.appendChild(h('span', { class: 'sp-sub' }, look.sub));
+  if (look.cls === 'bad' || look.cls === 'late') saveEl.appendChild(h('span', { class: 'sp-btn' }, 'Ξανά'));
 }
 async function pollSave() {
   try {
     const prev = saveSt;
-    saveSt = await GET('/api/save-status');
+    saveSt = await GET('/api/save-status', null, { quiet: true });
     // a save just went through: the sign says so for a moment, wherever you are
     drawSave(!!(prev && prev.pending && !saveSt.pending && !saveSt.error && saveSt.savedAt !== prev.savedAt));
   } catch (_) { /* signed out or the program restarts: the sign stays as it was */ }
@@ -654,7 +689,7 @@ function startSaveSign() {
   if (MODE !== 'server' || startSaveSign.on) return;
   startSaveSign.on = true;
   drawSave(); pollSave();
-  setInterval(() => { if (!document.hidden) pollSave(); }, 8000);
+  setInterval(() => { if (!document.hidden) pollSave(); }, 20000);
 }
 
 /** The product's edit page in WordPress (the shop's back office): opens in a new tab. */
@@ -975,7 +1010,7 @@ function startSync(sites, full) {
         const ok = Object.entries(res || {}).filter(([, v]) => v && !v.error);
         if (ok.length) toast('Διαβάστηκαν: ' + ok.map(([s, v]) => `${siteName(s)} ${fmt.pl(fmt.num(v.count), 'προϊόντα')}`).join(', '));
         for (const [s, v] of errs) toast(`${siteName(s)}: ${v.error}`, { err: true, action: { label: 'Εισαγωγή CSV', fn: () => App.csvImport(s) } });
-        refreshState().then(() => App.route());
+        refreshState().then(() => redrawSoon());
       },
       error: (e) => { toast(e, { err: true, action: { label: 'Εισαγωγή CSV', fn: () => App.csvImport('sf') } }); refreshState(); },
     });
@@ -1067,7 +1102,10 @@ function renderNav(active) {
       h('button', { type: 'button', class: 'x', 'aria-label': 'Μενού', onclick: () => menu.toggle() }, icon('menu')),
       h('b', null, item[1]),
       running ? h('button', { type: 'button', class: 'mjob', title: 'Εργασίες σε εξέλιξη', onclick: () => menu.open() }, h('i', { class: 'spin' }), String(running)) : null,
+      // the save sign on phones: a dot only when the cloud copy is late or failed (the whole sign is in the menu)
+      MODE === 'server' ? h('button', { type: 'button', class: 'msave none', 'aria-label': 'Αποθήκευση', onclick: () => menu.open() }) : null,
       App.MODE === 'server' && App.state && App.state.user ? h('button', { type: 'button', class: 'mme', title: App.state.user.name, onclick: () => menu.open() }, (App.state.user.name || '?').trim().charAt(0).toUpperCase()) : null));
+    drawSave();
   }
 }
 // the sidebar as a sheet on phones
@@ -1128,7 +1166,7 @@ async function refreshState() {
   preparing.show(App.state.engine);
   renderSyncBox();
   renderInstanceWarning();
-  for (const j of App.state.jobs || []) watchJob(j, j.type === 'sync' ? { done: () => refreshState().then(() => App.route()) } : {});
+  for (const j of App.state.jobs || []) watchJob(j, j.type === 'sync' ? { done: () => refreshState().then(() => redrawSoon()) } : {});
   return App.state;
 }
 // after a restart the program prepares the checks for some seconds (the very first time, minutes): say what it is doing
@@ -1152,7 +1190,7 @@ function renderInstanceWarning() {
 }
 async function refreshBadges() {
   try {
-    const d = await GET('/api/dashboard');
+    const d = await GET('/api/dashboard', null, { quiet: true });
     App.badges = {};
     if (d.kpi.critical) App.badges.checks = { n: d.kpi.critical, cls: 'crit' };
     else if (d.kpi.high) App.badges.checks = { n: d.kpi.high };
@@ -1164,7 +1202,22 @@ async function refreshBadges() {
   } catch (_) { return null; }
 }
 let routeSeq = 0;
-App.route = async function (opts) {
+// (11/12 «ρεφρές ράντομ — αν είμαι κάπου, με πετάει πάνω πάνω») the SAME screen drawn again — after a button, a job
+//  that ended, fresh data — never moves the reader: the line the eyes are on stays where it is. Only another screen
+//  starts from its top.
+App.route = function (opts) {
+  const view = parseHash().view;
+  if (kept.view === view && window.scrollY > 0) return keepPlace(() => routeNow(opts));
+  return routeNow(opts);
+};
+/** A job that ended behind the screen, or data that changed: the screen is drawn again only if nobody is in the middle
+ *  of something (a window open, typing, reading further down) — then a small bar offers it. Only the screen it was for. */
+function redrawSoon(view) {
+  if (view && parseHash().view !== view) return;
+  if (live.busy()) { live.showBar(); return; }
+  App.route({ quiet: true });
+}
+async function routeNow(opts) {
   const { view, params } = parseHash();
   const v = App.views[view] || App.views.today;
   const quiet = !!(opts && opts.quiet); // the same screen drawn again with fresh data: nothing is closed
@@ -1172,7 +1225,12 @@ App.route = async function (opts) {
   renderNav(view);
   live.hideBar();
   // a fresh <main> for every screen: a screen still loading (slow call) never draws over the one opened after it
-  const main = h('main', { id: 'main', tabindex: '-1', class: 'view-' + view + (quiet ? '' : ' enter') });
+  const same = kept.view === view;
+  const main = h('main', { id: 'main', tabindex: '-1', class: 'view-' + view + (quiet || same ? '' : ' enter') });
+  // the same screen: the new one holds the height of the old one while it is drawn (the page never shrinks under the
+  //  reader and the browser never pulls the scroll up)
+  const old = $('#main');
+  if (same && old) main.style.minHeight = old.offsetHeight + 'px';
   const token = ++routeSeq;
   if (!quiet) { kept.used.clear(); kept.routeAt = Date.now(); }
   kept.routeToken = token;
@@ -1187,9 +1245,10 @@ App.route = async function (opts) {
   kept.view = view;
   if (!quiet) { if (drawer.isOpen()) drawer.close(); if (modal.isOpen()) modal.close(); } // a dialog of the previous screen never stays over the new one
   try { await v.render(main, params); } catch (e) { if (!(e && e.locked)) main.appendChild(h('div', { class: 'note crit' }, e.message)); console.error(e); }
+  main.style.minHeight = '';
   if (kept.opening === token) kept.opening = 0;
   if (main.isConnected && !quiet) main.focus({ preventScroll: true });
-};
+}
 /** The filters of a screen go into the address (without a new history step): the screen can be drawn again as it is. */
 function keep(params) {
   const { view } = parseHash();
@@ -1221,6 +1280,6 @@ function newVersion(v) {
   } else reload();
 }
 
-Object.assign(App, { keepPlace, summaryRow, startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
+Object.assign(App, { keepPlace, redrawSoon, summaryRow, startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
 // a tab seen again after it was hidden: what changed meanwhile, once
 document.addEventListener('visibilitychange', () => { if (!document.hidden && App.stale) { App.stale = false; refreshState().catch(() => {}); } });

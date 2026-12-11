@@ -935,21 +935,8 @@ ol.steps { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 6px; color:
 .wp-btn:hover { border-color: var(--ink-3); color: var(--ink); background: var(--surface-2); }
 .wp-btn svg { width: 13px; height: 13px; }
 
-/* the save sign: on every screen (top right on a computer, above the bottom bar on a phone) */
-.savepill { position: fixed; z-index: 60; top: 12px; right: 16px; display: inline-flex; align-items: center; gap: 8px; max-width: calc(100vw - 32px); padding: 7px 8px 7px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; box-shadow: 0 4px 16px rgba(0,0,0,.12); }
-.savepill .sp-dot { width: 9px; height: 9px; border-radius: 50%; background: #4f8a5b; flex: none; }
-.savepill .sp-text { font-weight: 650; white-space: nowrap; }
-.savepill .sp-sub { color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.savepill .sp-btn { padding: 4px 10px; border-radius: 999px; background: #4f8a5b; color: #fff; font-weight: 700; white-space: nowrap; }
-.savepill.wait .sp-dot { background: #c8902e; animation: pulse 1.2s ease-in-out infinite; }
-.savepill.wait .sp-btn { background: #c8902e; }
-.savepill.bad { border-color: #c0533a; }
-.savepill.bad .sp-dot, .savepill.bad .sp-btn { background: #c0533a; }
-.savepill.flash { animation: saved 1.6s ease; }
-@keyframes saved { 0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(79,138,91,.6); } 30% { transform: scale(1.06); box-shadow: 0 0 0 10px rgba(79,138,91,0); } 100% { transform: scale(1); } }
-@media (max-width: 900px) { .savepill { top: auto; bottom: calc(72px + env(safe-area-inset-bottom, 0px)); right: 12px; font-size: 12.5px; } .savepill .sp-sub { display: none; } }
-@media (prefers-reduced-motion: reduce) { .savepill.flash, .savepill.wait .sp-dot { animation: none; } }
-@media (max-width: 900px) { #main { padding-bottom: calc(150px + env(safe-area-inset-bottom, 0px)) !important; } .savepill { padding: 5px 6px 5px 10px; } }
+/* phones: room under the last line for the bottom bar */
+@media (max-width: 900px) { #main { padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px)) !important; } }
 
 /* product card: what it still needs */
 .todo-box { margin-bottom: 14px; border-left: 4px solid #c8902e; }
@@ -968,7 +955,6 @@ ol.steps { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 6px; color:
 .fx-mini .ba { margin: 6px 0; display: grid; gap: 3px; word-break: break-word; }
 .strike { text-decoration: line-through; opacity: .7; }
 /* an open window (modal / drawer) is never covered by the «Αποθήκευση» pill */
-body:has(.modal[aria-hidden="false"]) .savepill, body:has(.drawer[aria-hidden="false"]) .savepill { display: none; }
 /* the menu in four parts (Σήμερα · Εργασίες & Προϊόντα · Αγορά · Σύστημα) */
 .nav-group { margin: 12px 10px 2px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: rgba(233,237,227,.5); }
 
@@ -1778,14 +1764,9 @@ input::placeholder, textarea::placeholder { color: var(--ink-3); opacity: 1; }
 
 /* the bar on top and the save sign never cover each other (computer: room on the right for the sign and the dot) */
 @media (min-width: 901px) {
-  .pulse-in { padding-right: 196px; }
-  .savepill { right: 30px; top: 8px; }
-  .savepill.ok .sp-btn, .savepill.wait .sp-btn { display: none; } /* (the whole sign is the button; the word comes back when saving failed) */
-  .savepill.ok, .savepill.wait { padding-right: 14px; }
+  .pulse-in { padding-right: 44px; }
   .conndot { top: 18px; right: 10px; }
 }
-.savepill { box-shadow: var(--e2); transition: box-shadow .2s var(--ease); }
-.savepill:hover { box-shadow: var(--e3); }
 
 /* dialogs: they rise, the page behind softens */
 .drawer-scrim, .modal-scrim { backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
@@ -1891,12 +1872,43 @@ details.wk-more > .panel { border: 0; box-shadow: none; padding: 8px 0 0 !import
 .pill.site-n b { font-weight: 750; }
 .pill.site-n:hover { filter: brightness(.96); box-shadow: inset 0 0 0 1px currentColor; }
 .check-row[role="button"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-@media (min-width: 901px) { .pulse-in { padding-left: 28px; padding-right: 176px; gap: 5px; } .savepill { right: 28px; } }
+@media (min-width: 901px) { .pulse-in { padding-left: 28px; padding-right: 44px; gap: 5px; } }
 
 /* dark theme: the chosen menu item glows softly instead of a light block */
 :root[data-theme="dark"] .nav-item[aria-current="page"] { background: rgba(227,192,143,.16); color: #F4F1E6; box-shadow: inset 0 0 0 1px rgba(227,192,143,.25); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .nav-item[aria-current="page"] { background: rgba(227,192,143,.16); color: #F4F1E6; box-shadow: inset 0 0 0 1px rgba(227,192,143,.25); } }
 
+/* ---------------------------------------------------------------------------------------------------------------
+   (11/12) Η αποθήκευση: ήσυχη γραμμή στο κάτω μέρος του μενού (όχι πια χάπι που αιωρείται πάνω δεξιά).
+   Πράσινη τελεία = όλα φυλαγμένα · πορτοκαλί = η φύλαξη αργεί · κόκκινη = απέτυχε (με «Ξανά»).
+   Στο κινητό: τελεία στην πάνω μπάρα μόνο όταν θέλει προσοχή.
+   --------------------------------------------------------------------------------------------------------------- */
+.savepill { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 6px 10px; border: 1px solid transparent; border-radius: 10px; background: rgba(0,0,0,.14); color: rgba(233,237,227,.78); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; transition: background .2s var(--ease), border-color .2s var(--ease); }
+.savepill[hidden] { display: none; }
+.savepill:hover { background: rgba(0,0,0,.24); color: #F4F1E6; }
+.savepill:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.savepill .sp-dot { width: 8px; height: 8px; border-radius: 50%; background: #7FB08A; flex: none; box-shadow: 0 0 0 3px rgba(127,176,138,.18); }
+.savepill .sp-text { font-weight: 600; color: #F4F1E6; white-space: nowrap; }
+.savepill .sp-sub { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .75; font-variant-numeric: tabular-nums; }
+.savepill .sp-btn { margin-left: auto; padding: 2px 9px; border-radius: 999px; font-weight: 700; font-size: 12px; white-space: nowrap; }
+.savepill.wait .sp-dot { background: #E3C08F; box-shadow: 0 0 0 3px rgba(227,192,143,.2); }
+.savepill.late { border-color: rgba(227,192,143,.45); }
+.savepill.late .sp-dot { background: #E3C08F; box-shadow: 0 0 0 3px rgba(227,192,143,.22); }
+.savepill.late .sp-btn { background: #E3C08F; color: #2A2416; }
+.savepill.bad { border-color: rgba(224,122,95,.6); background: rgba(192,83,58,.22); }
+.savepill.bad .sp-dot, .savepill.bad .sp-btn { background: #E07A5F; color: #fff; }
+.savepill.bad .sp-dot { box-shadow: 0 0 0 3px rgba(224,122,95,.25); }
+.savepill.flash .sp-dot { animation: savedot 1.4s var(--ease); }
+@keyframes savedot { 0% { box-shadow: 0 0 0 0 rgba(127,176,138,.7); } 100% { box-shadow: 0 0 0 9px rgba(127,176,138,0); } }
+.mbar .msave { width: 30px; height: 30px; border: 0; border-radius: 50%; background: transparent; display: grid; place-items: center; cursor: pointer; padding: 0; }
+.mbar .msave::after { content: ''; width: 10px; height: 10px; border-radius: 50%; background: #E3C08F; box-shadow: 0 0 0 3px rgba(227,192,143,.25); }
+.mbar .msave.bad::after { background: #E07A5F; box-shadow: 0 0 0 3px rgba(224,122,95,.3); }
+.mbar .msave.ok, .mbar .msave.none, .mbar .msave.wait { display: none; }
+@media (prefers-reduced-motion: reduce) { .savepill.flash .sp-dot { animation: none; } }
+/* (11/12) the foot of the menu stays inside the menu (its lines were cut at the right edge) */
+.side-foot { grid-template-columns: minmax(0, 1fr); }
+.syncbox .site { min-width: 0; }
+.syncbox .site > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* (10/12) Μάρκες / Κατηγορίες — screens of their own */
 .lv-bar i.lv-none { background: var(--line); }
 .bd-src { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; }
