@@ -39,39 +39,57 @@
         const badge = { all: ov ? (ov.counts.conflict + ov.counts.notbrand + ov.counts.notfound + ov.counts.partial) : 0 };
         for (const [k, l] of TABS) tabs.appendChild(h('button', { role: 'tab', 'aria-selected': String(tab === k), onclick: () => { tab = k; App.keep({ t: tab, l: lvl, q }); drawTabs(); show(); } }, l, badge[k] ? h('span', { class: 'badge' }, fmt.num(badge[k])) : null));
       };
+      // (11/12 «πιο συγκεκριμένα, εύκολα και ευδιάκριτα») four plain groups instead of eight tiles: one bar, and the groups
+      //  as buttons that filter the list (only the ones that have brands)
+      const GROUPS = [
+        ['look', 'Θέλουν τη ματιά σου', 'warn', ['conflict', 'partial'], 'Μία μόνο πηγή ή πηγές που διαφωνούν: διάλεξε εσύ.'],
+        ['bad', 'Μάλλον δεν είναι μάρκες', 'crit', ['notbrand', 'notfound'], 'Λέξη του τίτλου, υλικό ή μοντέλο στο πεδίο μάρκας.'],
+        ['todo', 'Δεν ελέγχθηκαν ακόμα', 'none', ['unchecked', 'error'], 'Στη σειρά ελέγχου: 5 κάθε ώρα, ή «Διασταύρωσε τώρα».'],
+        ['sure', 'Με απόδειξη', 'ok', ['verified', 'person'], 'Δικό της site και ανεξάρτητα καταστήματα, το μητρώο ελεγμένο, ή δική σου απόφαση.'],
+      ];
+      const inLvl = (x) => !lvl || x.level === lvl || (GROUPS.find((g) => g[0] === lvl) || [, , , []])[3].includes(x.level);
+      const lvlLabel = () => { const g = GROUPS.find((x) => x[0] === lvl); return g ? g[1] : ov && ov.levels[lvl] ? ov.levels[lvl].label : lvl; };
+      const setLvl = (k) => { lvl = lvl === k ? '' : k; tab = 'all'; App.keep({ t: tab, l: lvl, q }); drawTabs(); show(); drawStats(); };
       const drawStats = () => {
         clear(stats);
         if (!ov) return;
-        const c = ov.counts, L = ov.levels;
-        const tile = (k, extra) => h('button', { type: 'button', class: 'hl-tile' + (c[k] ? '' : ' zero') + (lvl === k ? ' on' : ''), onclick: () => { lvl = lvl === k ? '' : k; tab = 'all'; App.keep({ t: tab, l: lvl, q }); drawTabs(); show(); drawStats(); }, title: L[k].why },
-          h('span', { class: 'hl-n' }, fmt.num(c[k])), h('span', { class: 'hl-l' }, h('span', { class: 'pill sm ' + (L[k].cls || '') }, L[k].label)), extra ? h('span', { class: 'hl-t' }, extra) : null);
-        const sure = c.verified + c.person, pct = ov.total ? Math.round((100 * sure) / ov.total) : 0;
-        stats.appendChild(h('div', { class: 'panel hl-hero' },
-          h('div', { class: 'lv-box' },
-            h('div', { class: 'lv-top' }, h('span', { class: 'lv-pct' }, pct + '%'), h('span', null, h('b', null, 'μάρκες με απόδειξη'), h('span', { class: 'faint' }, ` · ${fmt.num(sure)} από ${fmt.num(ov.total)} · ${fmt.pl(fmt.num(ov.products), 'προϊόντα')}`),
-              ov.due ? h('span', { class: 'pill sm' }, `${fmt.num(ov.due)} στη σειρά ελέγχου`) : null)),
-            h('div', { class: 'lv-bar', role: 'img', 'aria-label': `Με απόδειξη ${sure}, θέλουν ματιά ${c.partial + c.conflict}, χωρίς έλεγχο ${c.unchecked + c.error}, όχι μάρκα / δεν βρέθηκε ${c.notbrand + c.notfound}` },
-              [[sure, 'ok'], [c.partial + c.conflict, 'warn'], [c.unchecked + c.error, 'none'], [c.notbrand + c.notfound, 'crit']].filter(([n]) => n).map(([n, k]) => h('i', { class: 'lv-' + k, style: { flexGrow: String(n) } })))),
-          h('div', { class: 'hl-grid' }, ['verified', 'person', 'partial', 'conflict', 'unchecked', 'error', 'notfound', 'notbrand'].map((k) => tile(k)))));
+        const c = ov.counts;
+        const n = (g) => g[3].reduce((a, k) => a + (c[k] || 0), 0);
+        const sure = n(GROUPS[3]), pct = ov.total ? Math.round((100 * sure) / ov.total) : 0;
+        stats.appendChild(h('div', { class: 'panel sb-hero' },
+          h('div', { class: 'sb-top' }, h('span', { class: 'sb-pct' }, pct + '%'),
+            h('div', { class: 'sb-what' }, h('b', null, 'των μαρκών έχουν απόδειξη'), h('span', { class: 'faint' }, `${fmt.num(sure)} από ${fmt.pl(fmt.num(ov.total), 'μάρκες')} · ${fmt.pl(fmt.num(ov.products), 'προϊόντα')}` + (ov.due ? ` · ${fmt.num(ov.due)} στη σειρά ελέγχου` : '')))),
+          h('div', { class: 'sb-bar', role: 'img', 'aria-label': GROUPS.map((g) => `${g[1]} ${n(g)}`).join(', ') },
+            [GROUPS[3], GROUPS[0], GROUPS[2], GROUPS[1]].filter((g) => n(g)).map((g) => h('i', { class: 'sb-' + g[2], style: { flexGrow: String(n(g)) } }))),
+          h('div', { class: 'sb-groups' }, GROUPS.filter((g) => n(g) || lvl === g[0]).map((g) => h('button', { type: 'button', class: 'sb-g sb-g-' + g[2] + (lvl === g[0] ? ' on' : ''), 'aria-pressed': String(lvl === g[0]), title: g[4], onclick: () => setLvl(g[0]) },
+            h('i', { 'aria-hidden': 'true' }), h('span', { class: 'sb-g-l' }, g[1]), h('b', null, fmt.num(n(g))))))));
       };
 
       // ---- Όλες οι μάρκες ----
       const all = () => {
         const wrap = h('div', { class: 'stack s' });
-        const search = h('input', { type: 'search', placeholder: 'Αναζήτηση μάρκας…', value: q, 'aria-label': 'Αναζήτηση μάρκας' });
+        const search = h('input', { type: 'search', class: 'bd-search', placeholder: 'Αναζήτηση μάρκας…', value: q, 'aria-label': 'Αναζήτηση μάρκας' });
         const list = h('div', { class: 'pn-list' });
         const draw = () => {
           clear(list);
           const k = q.trim().toUpperCase();
-          const rows = ov.items.filter((x) => (!lvl || x.level === lvl) && (!k || x.name.includes(k) || x.spellings.some((s) => s.name.includes(k))));
+          const rows = ov.items.filter((x) => inLvl(x) && (!k || x.name.includes(k) || x.spellings.some((s) => s.name.includes(k))));
           if (!rows.length) { list.appendChild(h('div', { class: 'pn-empty' }, 'Καμία μάρκα με αυτά τα φίλτρα.')); return; }
-          const shown = rows.slice(0, 80);
-          for (const x of shown) list.appendChild(card(x));
-          if (rows.length > shown.length) list.appendChild(btn(`Δείξε και τις υπόλοιπες (${fmt.num(rows.length - shown.length)})`, { cls: 'sm ghost' }, (e) => { for (const x of rows.slice(80)) list.insertBefore(card(x), e.currentTarget); e.currentTarget.remove(); }));
+          // the brands in their group, the group with what it means and how many; the most products first
+          for (const g of GROUPS) {
+            const gr = rows.filter((x) => g[3].includes(x.level));
+            if (!gr.length) continue;
+            const sec = h('section', { class: 'bd-sec' }, h('div', { class: 'fx-grp' }, h('b', null, g[1]), h('span', { class: 'fx-grp-n sb-n-' + g[2] }, fmt.num(gr.length)), h('span', { class: 'faint' }, g[4])));
+            const box = h('div', { class: 'bd-list' });
+            sec.appendChild(box);
+            gr.slice(0, 60).forEach((x) => box.appendChild(card(x)));
+            if (gr.length > 60) sec.appendChild(btn(`Δείξε και τις υπόλοιπες ${fmt.num(gr.length - 60)}`, { cls: 'sm ghost' }, (e) => { gr.slice(60).forEach((x) => box.appendChild(card(x))); e.currentTarget.remove(); }));
+            list.appendChild(sec);
+          }
         };
         search.addEventListener('input', App.debounce(() => { q = search.value; App.keep({ t: tab, l: lvl, q }); draw(); }, 250));
         wrap.appendChild(h('div', { class: 'row tight', style: { flexWrap: 'wrap', gap: '8px', justifyContent: 'space-between' } }, search,
-          lvl ? h('span', null, 'Φίλτρο: ', h('span', { class: 'pill sm ' + (ov.levels[lvl].cls || '') }, ov.levels[lvl].label), ' ', btn('Όλες', { cls: 'sm ghost' }, () => { lvl = ''; App.keep({ t: tab, l: '', q }); show(); drawStats(); })) : h('span', { class: 'faint' }, 'Πρώτα όσες θέλουν ματιά· πάτα ένα πλακίδιο για φίλτρο.')));
+          lvl ? h('button', { type: 'button', class: 'fx-token', onclick: () => { lvl = ''; App.keep({ t: tab, l: '', q }); show(); drawStats(); } }, h('span', null, lvlLabel()), h('span', { class: 'fx-token-x', 'aria-hidden': 'true' }, '✕')) : null));
         wrap.appendChild(list);
         draw();
         return wrap;
@@ -79,25 +97,32 @@
       const card = (x) => {
         const more = h('div', { class: 'bd-more', hidden: true });
         const acts = [];
-        if (x.level !== 'verified' && x.level !== 'notbrand') acts.push({ do: 'brandcheck', name: x.name, label: x.check ? 'Έλεγξε ξανά στο internet' : 'Διασταύρωσε στο internet', primary: !x.check || x.check.verdict === 'error' });
+        if (x.level !== 'verified' && x.level !== 'notbrand') acts.push({ do: 'brandcheck', name: x.name, label: x.check ? 'Έλεγξε ξανά' : 'Διασταύρωσε', primary: x.level === 'partial' || x.level === 'conflict' });
         if (x.check && x.check.verdict === 'verified' && x.level !== 'person' && !x.sources.some((s) => s.kind === 'registry')) acts.push({ do: 'brand', body: { verdict: 'same', known: true, names: [x.name], canon: x.name, rel: 'alias', source: x.check.official ? x.check.official.url : '', site: x.check.official ? x.check.official.url : '' }, label: 'Καταχώρησε στο μητρώο', done: `Καταχωρήθηκε: ${x.name}.` });
         if (x.issues.length) acts.push({ do: 'go', view: 'brands', params: { t: 'found' }, label: 'Δες τα ευρήματα', ghost: true });
         const ctx = { refresh: () => load() };
         const el = h('div', { class: 'pn-card bd-card' },
           h('div', { class: 'pn-head', role: 'button', tabindex: '0', style: { cursor: 'pointer' }, onclick: () => { more.hidden = !more.hidden; }, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); more.hidden = !more.hidden; } } },
-            h('b', null, x.name), h('span', { class: 'pill sm ' + (x.cls || ''), title: x.why }, x.label),
+            // (the group heading already says «not checked yet» / «with proof»: the pill only where it adds something)
+            h('b', null, x.name), x.level === 'unchecked' || x.level === 'verified' ? null : h('span', { class: 'pill sm ' + (x.cls || ''), title: x.why }, x.label),
             h('span', { class: 'faint' }, [x.sf ? `SF ${fmt.num(x.sf)}` : '', x.st ? `ST ${fmt.num(x.st)}` : ''].filter(Boolean).join(' · ')),
             x.official.length ? h('span', { class: 'pill sm', title: 'Επίσημο site' }, '🏷 ' + x.official[0]) : null,
-            x.issues.length ? h('span', { class: 'pill sm warn', title: x.issues.map((i) => i.label).join(' · ') }, `${x.issues.length} ${x.issues.length === 1 ? 'εύρημα' : 'ευρήματα'}`) : null),
-          h('div', { class: 'faint bd-src' }, x.sources.length ? x.sources.map((s) => h('span', { class: 'bd-s' + (s.strong ? ' strong' : '') + (s.against ? ' against' : '') }, (SRC_IC[s.kind] || '•') + ' ', s.url ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(s.url); } }, s.text) : s.text)) : 'Καμία πηγή ακόμα — μόνο το πεδίο μάρκας των προϊόντων. ' + x.why),
-          more,
-          App.acts.bar(acts, ctx));
+            x.issues.length ? h('span', { class: 'pill sm warn', title: x.issues.map((i) => i.label).join(' · ') }, `${x.issues.length} ${x.issues.length === 1 ? 'εύρημα' : 'ευρήματα'}`) : null,
+            h('span', { class: 'bd-chev', 'aria-hidden': 'true' }, '▾')),
+          h('div', { class: 'faint bd-src' }, x.sources.length ? x.sources.map((s) => h('span', { class: 'bd-s' + (s.strong ? ' strong' : '') + (s.against ? ' against' : '') }, (SRC_IC[s.kind] || '•') + ' ', s.url ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(s.url); } }, s.text) : s.text)) : null),
+          h('div', { class: 'bd-act' }, App.acts.bar(acts, ctx)),
+          more);
+        // (11/12 «να παίρνει γνώση») what all checks proved so far, and per kind of ours: which kinds still have no shop
+        const knowLine = (k) => k && (k.shops || k.kinds.length) ? h('p', { class: 'bd-know' }, h('b', null, 'Γνώση: '),
+          `${fmt.num(k.shops)} καταστήματα από ${fmt.num(k.checks)} ${k.checks === 1 ? 'έλεγχο' : 'ελέγχους'}`,
+          k.kinds.length ? [' · Ανά είδος: ', k.kinds.map((x, i) => [i ? ', ' : '', h('span', { class: x.shops ? '' : 'warn-t', title: `${x.n} δικά μας προϊόντα` }, `${x.gr} ${x.shops}`)])] : '') : null;
         // the detail: how it is written, what the internet showed, the products
         more.append(...[
           x.spellings.length > 1 ? h('p', null, h('b', null, 'Γραφές στο πεδίο μάρκας: '), x.spellings.map((s) => `${s.name} (${s.n})`).join(' · ')) : null,
           x.titleOnly ? h('p', { class: 'faint' }, `${fmt.num(x.titleOnly)} προϊόντα την έχουν μόνο από τον τίτλο (κενό πεδίο μάρκας).`) : null,
           x.check ? h('div', { class: 'pn-check' }, h('b', null, `Internet ${when(x.check.at)}: `), h('span', { class: 'pill sm ' + (VCLS[x.check.verdict] || '') }, x.check.label), ' ', (x.check.why || []).join(' · '),
             (x.check.shops || []).length ? h('div', { class: 'faint' }, 'Καταστήματα: ', (x.check.shops || []).map((s, i) => [i ? ', ' : '', h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(s.url); } }, s.host)])) : null) : null,
+          knowLine(x.know),
           x.issues.length ? h('p', null, h('b', null, 'Ευρήματα: '), x.issues.map((i) => i.label).join(' · ')) : null,
           h('div', { class: 'faint' }, 'Προϊόντα: ', x.examples.map((e, i) => [i ? ' · ' : '', h('a', { href: '#', onclick: (ev) => { ev.preventDefault(); App.openProduct(e.site, e.id); } }, String(e.name).slice(0, 50))]),
             ' ', h('a', { href: '#/products?site=' + (x.sf ? 'sf' : 'st') + '&brand=' + encodeURIComponent(x.spellings[0] ? x.spellings[0].name : x.name) }, 'όλα →'))].filter(Boolean));

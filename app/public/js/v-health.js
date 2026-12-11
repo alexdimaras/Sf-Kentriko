@@ -46,15 +46,19 @@
         const wrap = h('div', { class: 'stack' });
         const byArea = new Map();
         for (const m of v.metrics) { if (!byArea.has(m.area)) byArea.set(m.area, []); byArea.get(m.area).push(m); }
-        for (const [area, ms] of byArea) {
-          wrap.appendChild(h('div', { class: 'panel' }, h('h3', { class: 'hl-area' }, v.areas[area] || area),
-            h('div', { class: 'hl-grid' }, ms.map((m) => {
+        // (11/12) only the figures that have something: the zeros as one line «✓ στο μηδέν», not tiles of 0
+        for (const [area, ms0] of byArea) {
+          const ms = ms0.filter((m) => m.n || m.n == null || (m.before && m.trend === 'better'));
+          const zero = ms0.filter((m) => !ms.includes(m));
+          wrap.appendChild(h('div', { class: 'panel hl-row' }, h('h3', { class: 'hl-area' }, v.areas[area] || area),
+            !ms.length ? h('p', { class: 'hl-zero ok', title: zero.map((m) => m.label).join(' · ') }, `✓ Όλα στο μηδέν (${zero.length} ${zero.length === 1 ? 'μέτρηση' : 'μετρήσεις'})`) : h('div', { class: 'hl-grid' }, ms.map((m) => {
               const t = TREND[m.trend] || TREND.none;
               return h('button', { type: 'button', class: 'hl-tile' + (m.n ? '' : ' zero'), onclick: () => (m.n ? showItems(m.id, m.label) : null), title: m.error ? 'Δεν μετρήθηκε: ' + m.error : 'Άνοιξε τα προϊόντα και αποφάσισε εδώ' },
                 h('span', { class: 'hl-n' }, m.n == null ? '—' : fmt.num(m.n), m.n ? h('small', null, ` · ${String(m.pct).replace('.', ',')}%`) : null),
                 h('span', { class: 'hl-l' }, m.label),
-                h('span', { class: 'hl-t ' + t[1] }, t[0] + (m.before != null && m.trend !== 'same' && m.trend !== 'none' ? ` (ήταν ${fmt.num(m.before)})` : '')));
-            }))));
+                m.trend === 'same' || m.trend === 'none' ? null : h('span', { class: 'hl-t ' + t[1] }, t[0] + (m.before != null ? ` (ήταν ${fmt.num(m.before)})` : '')));
+            })),
+            ms.length && zero.length ? h('p', { class: 'faint hl-zero', title: zero.map((m) => m.label).join(' · ') }, `✓ και ${zero.length} ${zero.length === 1 ? 'μέτρηση' : 'μετρήσεις'} στο μηδέν`) : null));
         }
         return wrap;
       };

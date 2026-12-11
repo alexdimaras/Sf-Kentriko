@@ -1912,6 +1912,7 @@ details.wk-more > .panel { border: 0; box-shadow: none; padding: 8px 0 0 !import
 /* (10/12) Μάρκες / Κατηγορίες — screens of their own */
 .lv-bar i.lv-none { background: var(--line); }
 .bd-src { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; }
+.bd-know .warn-t { color: var(--warn, #b45309); font-weight: 600; }
 .bd-s.strong { color: var(--ok); font-weight: 600; }
 .bd-s.against { color: var(--signal); }
 .bd-more { display: grid; gap: 4px; font-size: 13px; padding: 6px 0 2px; border-top: 1px dashed var(--line-2); }
@@ -1930,3 +1931,143 @@ details.wk-more > .panel { border: 0; box-shadow: none; padding: 8px 0 0 !import
 /* (11/12) Κέντρο AI: the line of the version under the switch */
 .aic-ver { margin: 0 0 12px; }
 .aic-ver.faint { padding: 0 4px; }
+/* ---------------------------------------------------------------------------------------------------------------
+   (11/12) Διορθώσεις χωρίς χάος: «Από παντού» ως μία γραμμή, βήματα λεπτά, κάρτες ανά είδος με επικεφαλίδα,
+   μία απλή αλλαγή = μία γραμμή «πριν → μετά» με ένα ζευγάρι κουμπιά, η σιγουριά ως ένα σήμα.
+   --------------------------------------------------------------------------------------------------------------- */
+.fx-rail-wrap { margin: 0 0 14px; }
+.fx-rail { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; }
+.fx-rail .fx-tile { display: inline-flex; align-items: baseline; gap: 7px; width: auto; padding: 6px 12px 6px 10px; border-radius: 999px; border: 1px solid var(--line-2); border-left-width: 1px; background: var(--surface); box-shadow: none; }
+.fx-rail .fx-tile::before { content: ''; align-self: center; width: 7px; height: 7px; border-radius: 50%; background: var(--tile, var(--coyote)); flex: none; }
+.fx-rail .fx-tile:hover { transform: none; border-color: var(--tile, var(--coyote)); }
+.fx-rail .fx-tile.on { background: color-mix(in srgb, var(--tile, var(--coyote)) 14%, var(--surface)); border-color: var(--tile, var(--coyote)); box-shadow: none; }
+.fx-rail .fx-tile-n { font-size: 15px; min-width: 0; order: 2; }
+.fx-rail .fx-tile-l { font-size: 13px; font-weight: 600; white-space: nowrap; display: inline; -webkit-line-clamp: unset; order: 1; }
+.fx-rail .fx-tile-s { display: none; }
+.fx-rail .fx-tile.none .fx-tile-n { color: var(--ink-3); }
+.fx-steps-h { display: none; }
+.fx-steps { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.fx-step { padding: 8px 12px; align-items: center; }
+.fx-step-how { display: none; }
+
+/* a group of the same kind on this page */
+.fx-grp { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 14px 2px 2px; padding-bottom: 6px; border-bottom: 1px solid var(--line-2); font-size: 13px; }
+.fx-grp:first-child { margin-top: 2px; }
+.fx-grp b { font-size: 15px; font-weight: 680; letter-spacing: -.01em; }
+.fx-grp-n { min-width: 22px; padding: 0 7px; border-radius: 999px; background: var(--coyote-soft); color: var(--coyote); font-weight: 700; font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* the kind of a change and how sure, side by side */
+.fx-c-label { font-weight: 680; font-size: 13.5px; color: var(--ink); }
+.fx-ch-head .fx-c-label { margin-right: 2px; }
+.fx-src-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.fx-src-row > .fx-src { flex: 1 1 auto; }
+.fx-card.one .fx-change { border-left-width: 3px; }
+
+/* one simple change: one line */
+.fx-card.compact { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(0, 1.7fr); gap: 4px 18px; align-items: center; padding: 10px 14px; }
+.fx-c-prod { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.fx-c-prod .thumb, .fx-c-prod .fx-zoom { flex: none; }
+.fx-c-name { min-width: 0; display: grid; gap: 3px; }
+.fx-c-name .fx-title { font-size: 13.5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.fx-c-meta { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 12px; }
+.fx-card.compact .fx-change { border: 0; background: transparent; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "what act" "inl act" "why why"; gap: 4px 12px; align-items: center; }
+.fx-c-what { grid-area: what; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.fx-inl { grid-area: inl; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-weight: 560; min-width: 0; overflow-wrap: anywhere; }
+.fx-inl del { background: var(--signal-soft); color: var(--signal); padding: 1px 6px; border-radius: 5px; font-weight: 480; }
+.fx-inl ins { background: var(--ok-soft); color: var(--ok); text-decoration: none; padding: 1px 6px; border-radius: 5px; }
+.fx-inl .fx-arrow { color: var(--ink-3); font-weight: 400; }
+.fx-inl.wdiff { display: grid; gap: 2px; font-size: 13px; }
+.fx-inl.wdiff .fx-inl-old { color: var(--ink-3); font-weight: 450; }
+.fx-inl.wdiff del, .fx-inl.wdiff ins { padding: 0 3px; }
+.fx-c-act { grid-area: act; display: flex; gap: 6px; align-items: center; }
+.fx-c-edit { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; color: var(--ink-3); }
+.fx-c-edit:hover { background: var(--surface-2); color: var(--ink); }
+.fx-c-edit svg { width: 16px; height: 16px; }
+.fx-c-why { grid-area: why; font-size: 12.5px; }
+.fx-c-why > summary { cursor: pointer; color: var(--ink-3); width: max-content; list-style: none; }
+.fx-c-why > summary::-webkit-details-marker { display: none; }
+.fx-c-why > summary::after { content: ' ▾'; font-size: 10px; }
+.fx-c-why[open] > summary::after { content: ' ▴'; }
+.fx-c-why > summary:hover { color: var(--ink); }
+.fx-c-why[open] { padding: 6px 10px 8px; margin-top: 2px; border-radius: 8px; background: var(--surface-2); display: grid; gap: 4px; }
+@media (max-width: 760px) {
+  .fx-card.compact { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px; }
+  .fx-card.compact .fx-change { grid-template-columns: minmax(0, 1fr); grid-template-areas: "what" "inl" "why" "act"; }
+  .fx-c-act .btn { flex: 1 1 0; min-height: 40px; }
+  .fx-rail { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  .fx-rail::-webkit-scrollbar { display: none; }
+  .fx-rail .fx-tile { flex: none; }
+}
+.fx-card.compact.in-grp .fx-c-what .fx-c-label { display: none; }
+.fx-c-name .fx-title { white-space: normal; }
+@media (min-width: 761px) { .fx-card.compact { grid-template-columns: minmax(240px, 1.15fr) minmax(0, 1.6fr); } }
+.fx-step-t { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.fx-step-t b { font-size: 13.5px; }
+.fx-step-n { font-size: 17px; font-weight: 740; }
+.fx-step-i { align-self: center; }
+
+/* ---------------------------------------------------------------------------------------------------------------
+   (11/12) Μάρκες · Κατηγορίες · Υγεία καταλόγου: ένα ποσοστό, μία μπάρα, λίγες ομάδες-κουμπιά αντί για 8 πλακίδια
+   (τα μηδενικά δεν φαίνονται)· λίστες ανά ομάδα με επικεφαλίδα· κάθε γραμμή: όνομα και κατάσταση αριστερά,
+   ενέργεια δεξιά, λεπτομέρειες με ένα πάτημα.
+   --------------------------------------------------------------------------------------------------------------- */
+.sb-hero { display: grid; gap: 12px; padding: 16px 18px; margin-bottom: 14px; }
+.sb-top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.sb-pct { font-size: 40px; font-weight: 760; letter-spacing: -.035em; line-height: 1; font-variant-numeric: tabular-nums; }
+.sb-what { display: grid; gap: 2px; min-width: 0; }
+.sb-what b { font-size: 15px; font-weight: 650; }
+.sb-what .faint { font-size: 13px; }
+.sb-top > .seg, .sb-top > .sb-side { margin-left: auto; }
+.sb-bar { display: flex; gap: 3px; height: 10px; border-radius: 6px; overflow: hidden; background: var(--line-2); }
+.sb-bar i { display: block; min-width: 6px; height: 100%; }
+.sb-bar .sb-ok { background: var(--ok); } .sb-bar .sb-warn { background: var(--amber); } .sb-bar .sb-crit { background: var(--signal); } .sb-bar .sb-none { background: var(--ink-3); opacity: .45; }
+.sb-groups { display: flex; flex-wrap: wrap; gap: 8px; }
+.sb-g { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--ink); font: inherit; font-size: 13.5px; cursor: pointer; transition: border-color .15s var(--ease), background .15s var(--ease); }
+.sb-g:hover { border-color: var(--ink-3); }
+.sb-g:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.sb-g i { width: 9px; height: 9px; border-radius: 3px; background: var(--ink-3); flex: none; }
+.sb-g-ok i { background: var(--ok); } .sb-g-warn i { background: var(--amber); } .sb-g-crit i { background: var(--signal); } .sb-g-none i { background: var(--ink-3); opacity: .55; }
+.sb-g b { font-variant-numeric: tabular-nums; font-size: 15px; }
+.sb-g.on { background: var(--surface); border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.sb-n-ok { background: var(--ok-soft); color: var(--ok); } .sb-n-warn { background: var(--amber-soft); color: var(--amber); } .sb-n-crit { background: var(--signal-soft); color: var(--signal); } .sb-n-none { background: var(--surface-2); color: var(--ink-2); }
+
+/* brands: one row each */
+.bd-search { flex: 1 1 260px; max-width: 420px; }
+.bd-sec { display: grid; gap: 6px; margin-bottom: 10px; }
+.bd-list { display: grid; gap: 6px; }
+.bd-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "head act" "src act" "more more"; gap: 4px 14px; align-items: center; padding: 10px 14px; }
+.bd-card > .pn-head { grid-area: head; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bd-card > .pn-head b { font-size: 15px; letter-spacing: -.01em; }
+.bd-card > .bd-src { grid-area: src; font-size: 12.5px; }
+.bd-card > .bd-act { grid-area: act; }
+.bd-card > .bd-act:empty { display: none; }
+.bd-card > .bd-more { grid-area: more; }
+.bd-chev { color: var(--ink-3); font-size: 11px; margin-left: 2px; }
+.bd-card:hover .bd-chev { color: var(--ink); }
+@media (max-width: 760px) {
+  .bd-card { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "src" "act" "more"; }
+  .sb-pct { font-size: 32px; }
+  .sb-g { flex: 1 1 calc(50% - 8px); justify-content: space-between; }
+}
+.bd-card > .bd-src:empty { display: none; }
+.sb-g-l { text-align: left; }
+.sb-lead { align-self: center; font-size: 13px; margin-right: 2px; }
+.sb-go { color: var(--ink-3); }
+/* Υγεία καταλόγου: «τι να κάνω πρώτα» ως γραμμές — αριθμός, τι είναι, γιατί, και η ενέργεια δεξιά */
+.pn-card.prio { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "head act" "why act"; gap: 4px 16px; align-items: center; }
+.pn-card.prio > .pn-head { grid-area: head; }
+.pn-card.prio > .faint { grid-area: why; padding-left: 34px; }
+.pn-card.prio > .act-bar { grid-area: act; justify-content: flex-end; }
+.hl-zero { margin: 0 0 8px; font-size: 13px; }
+@media (max-width: 760px) {
+  .pn-card.prio { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "why" "act"; }
+  .pn-card.prio > .faint { padding-left: 0; }
+  .pn-card.prio > .act-bar { justify-content: flex-start; }
+}
+.hl-row { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 6px 18px; align-items: start; }
+.hl-row > .hl-area { margin: 6px 0 0; }
+.hl-row > .hl-grid, .hl-row > .hl-zero { grid-column: 2; }
+.hl-row > .hl-zero { margin: 0; align-self: center; }
+.hl-zero.ok { color: var(--ok); font-weight: 600; }
+.wrap-all-numbers .panel + .panel { margin-top: 0; }
+@media (max-width: 760px) { .hl-row { grid-template-columns: minmax(0, 1fr); } .hl-row > .hl-grid, .hl-row > .hl-zero { grid-column: 1; } }

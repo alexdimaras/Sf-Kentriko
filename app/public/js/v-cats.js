@@ -26,29 +26,33 @@
       clear(head).appendChild(pageHead('Κατηγορίες', 'Όλο το δέντρο κατηγοριών κάθε site και τι βρήκε το πρόγραμμα για καθεμία: αν είναι κατηγορία μάρκας (και αν η μάρκα έχει διασταυρωθεί) ή είδους, πόσα προϊόντα έχει, αν έχει περιγραφή, αν υπάρχει δεύτερη ίδια, αν περιμένουν νέες υποκατηγορίες. Οι περιγραφές γράφονται ΜΟΝΟ από δικά σας κείμενα και στοιχεία, με πηγή ανά πρόταση.',
         [seg([['sf', siteName('sf')], ['st', siteName('st')]], site, (v) => { site = v; keepIt(); ov = null; load(); })]));
       let ov = null;
+      const go = (t, f) => { tab = t; if (f != null) filter = f; keepIt(); drawTabs(); show(); };
+      // (11/12 «πιο εύκολα και ευδιάκριτα») the tabs say only where you are; HOW MANY wait is said once, on the buttons
+      //  of what to do in the summary above
       const drawTabs = () => {
         clear(tabs);
-        const c = ov ? ov.counts : {};
-        const badge = { desc: (c.noDesc || 0) + (c.approved || 0), merge: c.dup || 0, newcats: c.newSubs || 0 };
-        for (const [k, l] of TABS) tabs.appendChild(h('button', { role: 'tab', 'aria-selected': String(tab === k), onclick: () => { tab = k; keepIt(); drawTabs(); show(); } }, l, badge[k] ? h('span', { class: 'badge' }, fmt.num(badge[k])) : null));
+        for (const [k, l] of TABS) tabs.appendChild(h('button', { role: 'tab', 'aria-selected': String(tab === k), onclick: () => go(k) }, l));
       };
       const drawStats = () => {
         clear(stats);
         if (!ov) return;
         const c = ov.counts;
-        const t = (n, l, cls, go) => h('button', { type: 'button', class: 'hl-tile' + (n ? '' : ' zero'), onclick: go }, h('span', { class: 'hl-n' }, fmt.num(n)), h('span', { class: 'hl-l' }, cls ? h('span', { class: 'pill sm ' + cls }, l) : l));
-        const pct = c.withProducts ? Math.round((100 * c.hasDesc) / Math.max(1, c.total)) : 0;
-        stats.appendChild(h('div', { class: 'panel hl-hero' },
-          h('div', { class: 'lv-top' }, h('span', { class: 'lv-pct' }, pct + '%'), h('span', null, h('b', null, 'κατηγορίες με περιγραφή'), h('span', { class: 'faint' }, ` · ${fmt.num(c.hasDesc)} από ${fmt.num(c.total)} στο `), sitePill(site))),
-          h('div', { class: 'hl-grid' },
-            t(c.total, 'Κατηγορίες', '', () => { filter = ''; tab = 'tree'; keepIt(); drawTabs(); show(); }),
-            t(c.kind, 'Είδους', '', () => { filter = ''; tab = 'tree'; keepIt(); drawTabs(); show(); }),
-            t(c.brand, `Μάρκας (${fmt.num(c.brandSure)} διασταυρωμένες)`, '', () => { filter = 'brand'; tab = 'tree'; keepIt(); drawTabs(); show(); }),
-            t(c.noDesc, 'Χωρίς περιγραφή', 'warn', () => { tab = 'desc'; keepIt(); drawTabs(); show(); }),
-            t(c.approved, 'Εγκρίθηκαν — για επικόλληση', 'ok', () => { tab = 'desc'; keepIt(); drawTabs(); show(); }),
-            t(c.dup, 'Ίδιες / παρόμοιες', c.dup ? 'warn' : '', () => { tab = 'merge'; keepIt(); drawTabs(); show(); }),
-            t(c.newSubs, 'Νέες υποκατηγορίες', c.newSubs ? 'warn' : '', () => { tab = 'newcats'; keepIt(); drawTabs(); show(); }),
-            t(c.empty, 'Άδειες', '', () => { filter = 'issues'; tab = 'tree'; keepIt(); drawTabs(); show(); }))));
+        const pct = c.total ? Math.round((100 * c.hasDesc) / c.total) : 0;
+        const todo = [
+          [c.noDesc, 'Χωρίς περιγραφή', 'warn', () => go('desc')],
+          [c.approved, 'Εγκρίθηκαν — για επικόλληση', 'ok', () => go('desc')],
+          [c.dup, 'Ίδιες / παρόμοιες', 'crit', () => go('merge')],
+          [c.newSubs, 'Νέες υποκατηγορίες', 'warn', () => go('newcats')],
+          [c.empty, 'Άδειες', 'none', () => go('tree', 'issues')],
+        ].filter(([n]) => n);
+        stats.appendChild(h('div', { class: 'panel sb-hero' },
+          h('div', { class: 'sb-top' }, h('span', { class: 'sb-pct' }, pct + '%'),
+            h('div', { class: 'sb-what' }, h('b', null, 'των κατηγοριών έχουν περιγραφή'),
+              h('span', { class: 'faint' }, `${fmt.num(c.hasDesc)} από ${fmt.num(c.total)} · ${fmt.num(c.kind)} είδους · ${fmt.num(c.brand)} μάρκας (${fmt.num(c.brandSure)} με διασταυρωμένη μάρκα)`))),
+          h('div', { class: 'sb-bar', role: 'img', 'aria-label': `Με περιγραφή ${c.hasDesc}, εγκρίθηκαν ${c.approved}, χωρίς ${c.noDesc}` },
+            [[c.hasDesc, 'ok'], [c.approved, 'warn'], [c.noDesc, 'none']].filter(([n]) => n).map(([n, k]) => h('i', { class: 'sb-' + k, style: { flexGrow: String(n) } }))),
+          todo.length ? h('div', { class: 'sb-groups' }, h('span', { class: 'sb-lead faint' }, 'Τι περιμένει:'), todo.map(([n, l, k, fn]) => h('button', { type: 'button', class: 'sb-g sb-g-' + k, onclick: fn }, h('i', { 'aria-hidden': 'true' }), h('span', { class: 'sb-g-l' }, l), h('b', null, fmt.num(n)), h('span', { class: 'sb-go', 'aria-hidden': 'true' }, '→'))))
+            : h('div', { class: 'faint' }, '✓ Τίποτα δεν περιμένει στις κατηγορίες αυτού του site.')));
       };
 
       // ---- the tree ----
@@ -97,7 +101,7 @@
             h('span', { class: 'ct-name' }, flat ? x.path : x.name),
             x.type === 'brand' ? h('span', { class: 'pill sm ' + (x.brandCls || ''), title: 'Μάρκα: ' + (x.brandLabel || '') }, '🏷 ' + x.brand) : null,
             h('span', { class: 'faint ct-n' }, fmt.num(x.nAll)),
-            x.desc !== 'empty' ? h('span', { class: 'pill sm ' + d[1] }, d[0]) : null,
+            x.desc !== 'empty' && !(x.desc === 'none' && ov && !ov.counts.hasDesc) ? h('span', { class: 'pill sm ' + d[1] }, d[0]) : null,
             x.flags.filter((f) => f.id !== 'empty' && f.id !== 'default').map((f) => h('span', { class: 'pill sm ' + (f.cls || '') }, f.label))),
           detail);
       };

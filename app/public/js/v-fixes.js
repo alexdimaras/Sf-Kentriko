@@ -4,7 +4,6 @@
   const { h, clear, btn, icon, fmt, GET, POST, toast, fail, modal, dlgHead, thumb, pageHead, siteName, sitePill, fileReady, watchJob, debounce } = App;
   const STATUS = [['pending', 'Περιμένουν'], ['recent', 'Πρόσφατα'], ['approved', 'Εγκρίθηκαν'], ['exported', 'Στο αρχείο'], ['rejected', 'Απορρίφθηκαν']];
   const EAN_PROOF_CLS = { supplier: 'ok', shops3: 'ok', shops2: 'ok', weak: 'warn', one: 'warn' };
-  const LEVEL = { high: ['Σίγουρο', 'ok'], medium: ['Δες το', 'warn'] };
 
   // word-level difference of two titles → the old title with what leaves marked, the new one with what comes marked
   function wordDiff(a, b) {
@@ -215,6 +214,8 @@
       let settleTimer = null, waiting = 0;
       // (asked 24/11: «not reload and jump after each approval» — the list is read again only when it runs short)
       const settle = () => { clearTimeout(settleTimer); settleTimer = setTimeout(() => { if (waiting || !main.isConnected) return; App.refreshBadges(); if (list.querySelectorAll('.fx-card').length < 4) load(); }, 900); };
+      // a group heading whose cards have all been decided goes too
+      const tidy = () => { for (const g of list.querySelectorAll('.fx-grp')) { const nx = g.nextElementSibling; if (!nx || !nx.classList.contains('fx-card')) g.remove(); } };
       const leave = (ids) => {
         const gone = new Set(ids);
         let n = 0;
@@ -225,7 +226,7 @@
           row.classList.add('leaving'); row.removeAttribute('data-id');
           const left = cardEl ? cardEl.querySelectorAll('.fx-change[data-id]').length : 1;
           if (cardEl && !left) cardEl.classList.add('leaving');
-          setTimeout(() => { row.remove(); if (cardEl && !left) cardEl.remove(); }, 170);
+          setTimeout(() => { row.remove(); if (cardEl && !left) cardEl.remove(); tidy(); }, 170);
         }
         return n;
       };
@@ -430,7 +431,7 @@
         o && o.max ? h('span', { class: 'fc-bar', 'aria-hidden': 'true' }, h('i', { style: { width: Math.max(2, Math.round((100 * (n || 0)) / o.max)) + '%' } })) : null);
       const fSec = (key, title, rows, o) => {
         if (!rows.length) return null;
-        const open = !(o && o.closed);
+        const open = !(o && o.closed) || !!(o && o.active); // (11/12) the rarer filters start closed, unless in use
         return h('details', { class: 'fc-sec', open: open ? '' : null, 'data-k': key }, h('summary', null, h('span', null, title), o && o.active ? h('button', { type: 'button', class: 'fc-clear', onclick: (e) => { e.preventDefault(); o.clear(); reset(); load(); } }, 'καθαρισμός') : null), h('div', { class: 'fc-rows' }, rows));
       };
       // a long list (brands, categories): the first 8, a box to find one, the rest one tap away
@@ -480,10 +481,10 @@
         const cmax = Object.values(F.cert || {}).reduce((m, n) => Math.max(m, n), 0);
         box.appendChild(fSec('cert', 'Σιγουριά', (v.certOrder || []).filter((k) => (F.cert || {})[k] || cert === k).map((k) => fRow(v.certs[k], F.cert[k], cert === k, () => { cert = cert === k ? '' : k; }, o({ dot: CERT_DOT[k], max: cmax }))), { active: !!cert, clear: () => { cert = ''; } }));
         // signals: what needs your eyes, said by name
-        box.appendChild(fSec('flag', 'Σήματα', FLAG_ORDER.filter((k) => (v.flags || {})[k] && ((F.flags || {})[k] || flag === k)).map((k) => fRow(v.flags[k], (F.flags || {})[k], flag === k, () => { flag = flag === k ? '' : k; state = ''; notApplied = false; }, o({ dot: k === 'stock' ? 'ok' : k === 'edited' ? 'none' : 'warn' }))), { active: !!flag, clear: () => { flag = ''; } }));
-        box.appendChild(fSec('origin', 'Προέλευση', Object.entries(v.origins || {}).filter(([k]) => (F.origins || {})[k] || origin === k).map(([k, l]) => fRow(l, F.origins[k], origin === k, () => { origin = origin === k ? '' : k; }, o({ dot: 'o-' + k }))), { active: !!origin, clear: () => { origin = ''; } }));
-        if ((F.brands || []).length) box.appendChild(fSec('brand', 'Μάρκα', [fLong(F.brands, (x) => (brand === '-' ? x.k === '-' : brand && x.k === foldKey(brand)), (x) => { const was = brand && (x.k === '-' ? brand === '-' : x.k === foldKey(brand)); brand = was ? '' : x.k === '-' ? '-' : x.label; if (after) after(); }, 'Βρες μάρκα')], { active: !!brand, clear: () => { brand = ''; }, closed: false }));
-        if ((F.cats || []).length) box.appendChild(fSec('cat', 'Κατηγορία', [fLong(F.cats, (x) => cat === x.k, (x) => { cat = cat === x.k ? '' : x.k; if (after) after(); }, 'Βρες κατηγορία')], { active: !!cat, clear: () => { cat = ''; } }));
+        box.appendChild(fSec('flag', 'Σήματα', FLAG_ORDER.filter((k) => (v.flags || {})[k] && ((F.flags || {})[k] || flag === k)).map((k) => fRow(v.flags[k], (F.flags || {})[k], flag === k, () => { flag = flag === k ? '' : k; state = ''; notApplied = false; }, o({ dot: k === 'stock' ? 'ok' : k === 'edited' ? 'none' : 'warn' }))), { active: !!flag, clear: () => { flag = ''; }, closed: true }));
+        box.appendChild(fSec('origin', 'Προέλευση', Object.entries(v.origins || {}).filter(([k]) => (F.origins || {})[k] || origin === k).map(([k, l]) => fRow(l, F.origins[k], origin === k, () => { origin = origin === k ? '' : k; }, o({ dot: 'o-' + k }))), { active: !!origin, clear: () => { origin = ''; }, closed: true }));
+        if ((F.brands || []).length) box.appendChild(fSec('brand', 'Μάρκα', [fLong(F.brands, (x) => (brand === '-' ? x.k === '-' : brand && x.k === foldKey(brand)), (x) => { const was = brand && (x.k === '-' ? brand === '-' : x.k === foldKey(brand)); brand = was ? '' : x.k === '-' ? '-' : x.label; if (after) after(); }, 'Βρες μάρκα')], { active: !!brand, clear: () => { brand = ''; }, closed: true }));
+        if ((F.cats || []).length) box.appendChild(fSec('cat', 'Κατηγορία', [fLong(F.cats, (x) => cat === x.k, (x) => { cat = cat === x.k ? '' : x.k; if (after) after(); }, 'Βρες κατηγορία')], { active: !!cat, clear: () => { cat = ''; }, closed: true }));
         return box;
       };
       // the same folding as the server (U.foldKey): upper case, no accents, one space
@@ -535,7 +536,7 @@
           h('span', { class: 'faint' }, inbox ? ` · ${fmt.num(inbox.total - ((parts.find((x) => x.id === 'products') || {}).n || 0) + (pendingN || 0))} αποφάσεις περιμένουν σε ${waiting} ${waiting === 1 ? 'σημείο' : 'σημεία'} — όλες εδώ` : ' · μετράω τι περιμένει σε όλο το πρόγραμμα…')));
         rail.appendChild(h('div', { class: 'fx-rail', role: 'tablist', 'aria-label': 'Από πού' }, parts.map((x) => {
           const n = x.id === 'products' && pendingN != null ? pendingN : x.n || 0;
-          return h('button', { type: 'button', role: 'tab', class: 'fx-tile ' + (AREA_CLS[x.area] || '') + (src === x.id ? ' on' : '') + (n ? '' : ' none'), 'aria-selected': String(src === x.id), title: x.how || '', onclick: () => pick(x) },
+          return h('button', { type: 'button', role: 'tab', class: 'fx-tile ' + (AREA_CLS[x.area] || '') + (src === x.id ? ' on' : '') + (n ? '' : ' none'), 'aria-selected': String(src === x.id), title: [x.error ? 'δεν μετρήθηκε: ' + x.error : x.sub, x.how].filter(Boolean).join(' — '), onclick: () => pick(x) },
             h('span', { class: 'fx-tile-n' }, fmt.num(n)), h('span', { class: 'fx-tile-l' }, x.label, x.go ? h('span', { class: 'fx-tile-go', 'aria-hidden': 'true' }, ' ↗') : null),
             h('span', { class: 'fx-tile-s' }, x.error ? 'δεν μετρήθηκε: ' + x.error : x.sub || ''));
         })));
@@ -635,12 +636,29 @@
         }
         const have = new Map();
         for (const el of list.querySelectorAll('.fx-card[data-sig]')) if (!el.classList.contains('leaving')) have.set(el.dataset.sig, el);
-        const nodes = [];
+        // (11/12) the cards of the page in groups of the same kind (Τιμές, Τίτλοι, Περιγραφή…), in the order of the list:
+        //  a heading says how many and how they are decided, then the cards
+        const groups = new Map();
         for (const cd of v.cards) {
-          const sig = status + '|' + cd.site + ':' + cd.pid + '|' + cd.changes.map((c) => c.id + ':' + c.hash + (c.edited ? 'e' : '')).join(',');
-          let el = have.get(sig);
-          if (!el) { el = card(cd, v); el.dataset.sig = sig; }
-          nodes.push(el);
+          const k = cd.changes.length === 1 ? cd.changes[0].field : '*';
+          if (!groups.has(k)) groups.set(k, []);
+          groups.get(k).push(cd);
+        }
+        const nodes = [];
+        for (const [k, cds] of groups) {
+          if (groups.size > 1 || cds.length > 2) {
+            const label = k === '*' ? 'Πολλές αλλαγές στο ίδιο προϊόν' : cds[0].changes[0].label;
+            const how = status !== 'pending' ? '' : k === '*' ? 'δες τις μαζί, έγκριση με ένα κουμπί' : ONE_BY_ONE.has(k) ? 'εγκρίνονται μία-μία' : cds.every((cd) => cd.changes[0].level === 'high') ? 'όλες σίγουρες' : '';
+            nodes.push(h('div', { class: 'fx-grp', role: 'heading', 'aria-level': '3' }, h('b', null, label), h('span', { class: 'fx-grp-n' }, fmt.num(cds.length)), how ? h('span', { class: 'faint' }, how) : null));
+          }
+          const under = nodes.length && nodes[nodes.length - 1].classList.contains('fx-grp');
+          for (const cd of cds) {
+            const sig = status + '|' + cd.site + ':' + cd.pid + '|' + cd.changes.map((c) => c.id + ':' + c.hash + (c.edited ? 'e' : '')).join(',');
+            let el = have.get(sig);
+            if (!el) { el = card(cd, v); el.dataset.sig = sig; }
+            el.classList.toggle('in-grp', !!under); // (the heading already says what changes: not again on every line)
+            nodes.push(el);
+          }
         }
         for (const el of [...list.children]) if (!nodes.includes(el)) el.remove();
         nodes.forEach((el, i) => { if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null); });
@@ -650,32 +668,74 @@
         if (pages > 1) pager.appendChild(h('div', { class: 'pager' }, btn('‹', { cls: 'sm', disabled: page <= 1 }, () => { page--; load(); top(); }), h('span', null, `Σελίδα ${page} από ${pages} · ${fmt.pl(fmt.num(v.total), 'προϊόντα')}`), btn('›', { cls: 'sm', disabled: page >= pages }, () => { page++; load(); top(); })));
       };
 
+      // (11/12 «στις Διορθώσεις μου φαίνεται λίγο χάος») one decision = one pair of buttons; how sure = one chip; a
+      //  simple change (price, title, brand, code, EAN, category…) = one line «πριν → μετά», the reasons one tap away
+      const SIMPLE = new Set(['price', 'name', 'brand', 'gtin', 'sku', 'cats', 'published', 'gla']);
+      const ONE_BY_ONE = new Set(['sku', 'varsku', 'gtin', 'price']);
+      const special = (c) => !!(c.prior || c.review || c.weakProof || c.aiDoubt || c.notApplied || c.oldRule);
+      const isCompact = (cd) => status === 'pending' && cd.changes.length === 1 && SIMPLE.has(cd.changes[0].field) && !special(cd.changes[0]) && !(cd.changes[0].field === 'sku' && (cd.changes[0].vars || []).length);
+      const certChip = (c) => h('span', { class: 'fx-conf ' + (c.certainty || (c.level === 'high' ? 'high' : 'medium')), title: (CERT[c.certainty] || [])[1] || SURE[c.level] || SURE.medium }, (c.confidence ? c.confidence + '%' : (c.level === 'high' ? 'Υψηλή' : 'Μέτρια')) + (CERT[c.certainty] ? ' · ' + CERT[c.certainty][0] : ''));
+      const srcLine = (c, v) => h('div', { class: 'fx-src' }, h('b', null, 'Πηγή: '), c.source && c.source.url ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(c.source.url); } }, c.source.label) : (c.source ? c.source.label : '—'),
+        (c.sources || []).map((x) => h('span', { class: 'fx-also' }, '+ ', x.url ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(x.url); } }, x.label) : x.label)),
+        c.origin && v.origins ? h('span', { class: 'faint' }, '· ' + v.origins[c.origin]) : null);
+      const editable = (c) => status !== 'exported' && (['name', 'desc', 'short'].includes(c.field) || (App.EDIT_FIELDS[c.field] && !(c.field === 'price' && c.type === 'variable')));
+      // the short form of «πριν → μετά» on one line
+      const inlineBA = (c) => {
+        const val = (x) => (x == null || x === '' ? null : typeof x === 'string' ? x : x.path || '');
+        if (c.field === 'name') { const d = wordDiff(c.from, c.to); return h('div', { class: 'fx-inl wdiff' }, h('div', { class: 'fx-inl-old' }, d.before), h('div', { class: 'fx-inl-new' }, d.after)); }
+        if (c.field === 'price') return h('div', { class: 'fx-inl' }, h('del', null, fmt.money(c.from.price)), h('span', { class: 'fx-arrow', 'aria-hidden': 'true' }, '→'), h('ins', null, fmt.money(c.to.sale > 0 ? c.to.sale : c.to.regular)), c.to.sale > 0 ? h('span', { class: 'faint' }, ` προσφορά · κανονική ${fmt.money(c.to.regular)}`) : null);
+        if (c.field === 'published') return h('div', { class: 'fx-inl' }, h('del', null, 'Δημοσιευμένο'), h('span', { class: 'fx-arrow' }, '→'), h('ins', null, 'Πρόχειρο'));
+        if (c.field === 'gla') return h('div', { class: 'fx-inl' }, h('del', null, 'Site + Google Shopping'), h('span', { class: 'fx-arrow' }, '→'), h('ins', null, 'Μόνο στο site'));
+        const f = c.field === 'cats' ? (c.from && c.from !== '—' ? c.from : null) : val(c.from);
+        const t = c.field === 'cats' ? (c.to && c.to.path) : val(c.to);
+        const keep = c.field === 'cats' && c.to && c.to.add && !(c.to.remove || []).length;
+        return h('div', { class: 'fx-inl' }, f ? h(keep ? 'span' : 'del', { class: c.field === 'gtin' || c.field === 'sku' ? 'mono' : '' }, f) : none('κενό'), h('span', { class: 'fx-arrow', 'aria-hidden': 'true' }, keep ? '+' : '→'), h('ins', { class: c.field === 'gtin' || c.field === 'sku' ? 'mono' : '' }, t || '—'),
+          c.field === 'gtin' && c.proof && App.EAN_PROOF ? h('span', { class: 'pill ' + (EAN_PROOF_CLS[c.proof] || '') }, App.EAN_PROOF[c.proof]) : null,
+          c.field === 'cats' && c.to && c.to.newCat ? h('span', { class: 'pill warn' }, 'νέα κατηγορία') : null);
+      };
+      const compactCard = (cd, v) => {
+        const c = cd.changes[0];
+        return h('div', { class: 'panel fx-card compact' },
+          h('div', { class: 'fx-c-prod' }, cd.img ? h('button', { type: 'button', class: 'fx-zoom', 'aria-label': 'Μεγέθυνση', onclick: () => App.lightbox([{ u: cd.img, title: cd.name }]) }, thumb(cd.img)) : thumb(cd.img),
+            h('div', { class: 'fx-c-name' }, h('a', { href: '#', class: 'fx-title', onclick: (e) => { e.preventDefault(); App.openProduct(cd.site, cd.pid); } }, cd.name),
+              h('div', { class: 'fx-c-meta' }, sitePill(cd.site), cd.sku ? h('span', { class: 'mono faint' }, cd.sku) : null, App.backendBtn(cd.site, cd.pid)))),
+          h('div', { class: 'fx-change ' + c.level, 'data-id': c.id },
+            h('div', { class: 'fx-c-what' }, h('span', { class: 'fx-c-label' }, c.label), certChip(c)),
+            inlineBA(c),
+            h('details', { class: 'fx-c-why' }, h('summary', null, 'Γιατί;'), h('p', { class: 'fx-why' }, c.why), srcLine(c, v)),
+            h('div', { class: 'fx-c-act' },
+              c.exportable !== false ? btn('Έγκριση', { cls: 'sm primary', icon: 'check' }, () => approve([c])) : h('span', { class: 'pill', title: 'Χρειάζεται δική σου απόφαση στο WooCommerce· δεν μπαίνει σε αρχείο' }, 'μόνο για έλεγχο'),
+              btn('Όχι', { cls: 'sm ghost' }, () => decide([c.id], 'rejected')),
+              editable(c) ? h('button', { type: 'button', class: 'x fx-c-edit', title: 'Αλλαγή της τιμής', 'aria-label': 'Αλλαγή', onclick: () => edit(c) }, icon('edit')) : h('span', { class: 'fx-c-edit', 'aria-hidden': 'true' }))));
+      };
       const card = (cd, v) => {
+        if (isCompact(cd)) return compactCard(cd, v);
         const ids = cd.changes.map((c) => c.id);
-        const el = h('div', { class: 'panel fx-card' });
+        const one = cd.changes.length === 1;
+        const el = h('div', { class: 'panel fx-card' + (one ? ' one' : '') });
         el.appendChild(h('div', { class: 'fx-card-head' }, cd.img ? h('button', { type: 'button', class: 'fx-zoom', 'aria-label': 'Μεγέθυνση', onclick: () => App.lightbox([{ u: cd.img, title: cd.name }]) }, thumb(cd.img)) : thumb(cd.img),
-          h('div', { class: 'grow', style: { minWidth: 0 } }, h('a', { href: '#', class: 'fx-title', onclick: (e) => { e.preventDefault(); App.openProduct(cd.site, cd.pid); } }, cd.name), ' ', App.backendBtn(cd.site, cd.pid),
-            h('div', { class: 'faint', style: { fontSize: '12.5px' } }, sitePill(cd.site), cd.sku ? ' · ' + cd.sku : '', ' · ', fmt.plural(cd.changes.length, 'αλλαγή', 'αλλαγές'))),
-          h('div', { class: 'row tight' },
-            status === 'pending' ? btn('Έγκριση όλων', { cls: 'sm primary', icon: 'check' }, () => approve(cd.changes.filter((c) => c.exportable !== false))) : btn('Επαναφορά', { cls: 'sm' }, () => decide(ids, 'pending')),
+          h('div', { class: 'grow fx-c-name' }, h('a', { href: '#', class: 'fx-title', onclick: (e) => { e.preventDefault(); App.openProduct(cd.site, cd.pid); } }, cd.name),
+            h('div', { class: 'fx-c-meta' }, sitePill(cd.site), cd.sku ? h('span', { class: 'mono faint' }, cd.sku) : null, one ? null : h('span', { class: 'faint' }, fmt.plural(cd.changes.length, 'αλλαγή', 'αλλαγές')), App.backendBtn(cd.site, cd.pid))),
+          // (a product with ONE change: its buttons are on the change itself — never two «Έγκριση» for the same thing)
+          one ? null : h('div', { class: 'row tight' },
+            status === 'pending' ? btn(`Έγκριση και των ${cd.changes.length}`, { cls: 'sm primary', icon: 'check' }, () => approve(cd.changes.filter((c) => c.exportable !== false))) : btn('Επαναφορά όλων', { cls: 'sm' }, () => decide(ids, 'pending')),
             status === 'approved' || status === 'exported' ? btn('Έλεγχος ξανά', { cls: 'sm ghost', icon: 'sync', title: 'Νέα έρευνα για τα πεδία αυτού του προϊόντος' }, () => recheck({ keys: [cd.site + ':' + cd.pid] }, true)) : null,
-            status === 'pending' ? btn('Όχι', { cls: 'sm ghost', icon: 'x' }, () => decide(ids, 'rejected')) : null)));
+            status === 'pending' ? btn('Όχι σε όλες', { cls: 'sm ghost', icon: 'x' }, () => decide(ids, 'rejected')) : null)));
         for (const c of cd.changes) {
-          const lv = LEVEL[c.level] || LEVEL.medium;
           el.appendChild(h('div', { class: 'fx-change ' + c.level, 'data-id': c.id },
-            h('div', { class: 'fx-ch-head' }, h('span', { class: 'pill' }, c.label), h('span', { class: 'pill ' + lv[1], title: c.level === 'high' ? 'Κανόνας ή σίγουρη πηγή' : 'Πιθανότατα σωστό — ρίξε μια ματιά' }, lv[0]),
+            h('div', { class: 'fx-ch-head' }, h('span', { class: 'fx-c-label' }, c.label), certChip(c),
               c.edited ? h('span', { class: 'pill' }, 'αλλαγμένο από εσένα') : null,
-              c.origin && v.origins ? h('span', { class: 'pill o-' + c.origin, title: 'Από πού προέρχεται' }, v.origins[c.origin]) : null,
               c.oldRule ? h('span', { class: 'pill warn', title: `Εγκρίθηκε ${String(c.oldRule).slice(0, 10)}, πριν από τους κανόνες κωδικών της 19/11: δεν μπαίνει σε αρχείο αν δεν το ξαναεγκρίνεις` }, 'εγκρίθηκε με παλιό κανόνα') : null,
               c.notApplied ? h('span', { class: 'pill warn', title: 'Είχε μπει σε αρχείο ' + fmt.ago(c.notApplied) + ', αλλά το site δεν άλλαξε' }, 'δεν μπήκε στο site') : null,
               c.exportable === false ? h('span', { class: 'pill', title: 'Χρειάζεται δική σου απόφαση στο WooCommerce· δεν μπαίνει σε αρχείο' }, 'μόνο για έλεγχο') : null, c.by ? h('span', { class: 'faint', style: { fontSize: '12px' } }, c.by + ' · ' + fmt.ago(c.at)) : null,
               h('span', { class: 'grow' }),
-              status === 'pending' && c.exportable !== false ? btn('Έγκριση', { cls: 'sm', icon: 'check' }, () => approve([c])) : null,
+              status === 'pending' && c.exportable !== false ? btn('Έγκριση', { cls: one ? 'sm primary' : 'sm', icon: 'check' }, () => approve([c])) : null,
               status === 'pending' ? btn('Όχι', { cls: 'sm ghost' }, () => decide([c.id], 'rejected')) : null,
               // (any decision can be taken back: it goes back to «waiting», as if never decided)
               status !== 'pending' ? h('span', { class: 'faint', style: { fontSize: '12px' } }, (status === 'approved' ? 'εγκρίθηκε ' : status === 'exported' ? 'σε αρχείο ' : 'απορρίφθηκε ') + (c.at ? fmt.ago(c.at) : '') + (c.by ? ' · ' + c.by : '')) : null,
               status !== 'pending' ? btn('Αναίρεση', { cls: 'sm ghost', title: 'Πίσω στις «σε αναμονή», σαν να μην αποφασίστηκε ποτέ' }, () => decide([c.id], 'pending')) : null,
-              status !== 'exported' && (['name', 'desc', 'short'].includes(c.field) || (App.EDIT_FIELDS[c.field] && !(c.field === 'price' && c.type === 'variable'))) ? btn('Αλλαγή', { cls: 'sm ghost', icon: 'edit' }, () => edit(c)) : null),
+              editable(c) ? btn('Αλλαγή', { cls: 'sm ghost', icon: 'edit' }, () => edit(c)) : null,
+              one && (status === 'approved' || status === 'exported') ? btn('Έλεγχος ξανά', { cls: 'sm ghost', icon: 'sync', title: 'Νέα έρευνα για τα πεδία αυτού του προϊόντος' }, () => recheck({ keys: [cd.site + ':' + cd.pid] }, true)) : null),
             c.prior && c.prior.status !== 'rejected' ? priorBox(c) : c.prior ? h('div', { class: 'faint', style: { fontSize: '12.5px' } }, `Είχες απορρίψει παλιότερη πρόταση για αυτό${c.prior.tv ? ' («' + c.prior.tv + '»)' : ''} στις ${fmt.date ? fmt.date(c.prior.at) : String(c.prior.at).slice(0, 10)}· αυτή είναι νέα.`) : null,
             c.review ? reviewBox(c) : null,
             // (30/11) approved on ONE independent shop (its catalog and its internet page were counted as two)
@@ -689,10 +749,7 @@
             status === 'rejected' ? reasonRow(c) : null,
             changeBody(c, status),
             h('p', { class: 'fx-why' }, h('b', null, 'Γιατί: '), c.why),
-            h('div', { class: 'fx-src' }, h('b', null, 'Πηγή: '), c.source && c.source.url ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(c.source.url); } }, c.source.label) : (c.source ? c.source.label : '—'),
-              (c.sources || []).map((x) => h('span', { class: 'fx-also' }, '+ ', x.url ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(x.url); } }, x.label) : x.label)),
-              // (1/12 §4) the % and, in words, WHAT KIND of certainty: confirmed / high / medium / low / conflicting / insufficient
-              h('span', { class: 'fx-conf ' + (c.certainty || (c.level === 'high' ? 'high' : 'medium')), title: (CERT[c.certainty] || [])[1] || SURE[c.level] || SURE.medium }, 'Σιγουριά ' + (c.confidence ? c.confidence + '%' : (c.level === 'high' ? 'υψηλή' : 'μέτρια')) + (CERT[c.certainty] ? ' · ' + CERT[c.certainty][0] : '')),
+            h('div', { class: 'fx-src-row' }, srcLine(c, v),
               c.field === 'desc' && c.english && v.ai ? btn('Μετάφραση με AI', { cls: 'sm ghost' }, () => { toast('Μετάφραση… (μπορεί να πάρει λίγο)'); POST('/api/fixes/translate', { site: cd.site, id: cd.pid }).then(() => { toast('Μεταφράστηκε: διάβασέ τη πριν την έγκριση.'); load(); }).catch(fail); }) : null,
               c.group === 'content' && status === 'pending' ? h('button', { type: 'button', class: 'linkish', onclick: () => pageSource(cd) }, 'άλλη σελίδα ως πηγή…') : null)));
         }

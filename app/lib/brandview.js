@@ -88,7 +88,7 @@ function statusOf(name, ctx) {
   else if (ck && ck.verdict === 'error') level = 'error';
   else level = 'unchecked';
   const L = LEVEL[level];
-  return { level, label: L[0], cls: L[1], why: conflict || L[2], sources, canon, check: ck ? { verdict: ck.verdict, label: ck.label, at: ck.at, why: ck.why || [], official: ck.official || null, shops: (ck.shops || []).slice(0, 5) } : null };
+  return { level, label: L[0], cls: L[1], why: conflict || L[2], sources, canon, check: ck ? { verdict: ck.verdict, label: ck.label, at: ck.at, why: ck.why || [], official: ck.official || null, shops: (ck.shops || []).slice(0, 5), kinds: ck.kinds || {} } : null, know: knowOf(BC, canon) };
 }
 
 function suppliersMap() {
@@ -100,6 +100,13 @@ function suppliersMap() {
   return m;
 }
 function supplierOf(name) { const B = require('./brands'); return suppliersMap().get(B.coreKey(name)) || ''; }
+
+/** (11/12 «να παίρνει γνώση») what all checks of it proved so far: shops, checks, shops per kind of ours → null. */
+function knowOf(BC, name) {
+  const k = BC.knowledgeOf ? BC.knowledgeOf(name) : null;
+  if (!k) return null;
+  return { shops: k.shops.length, checks: k.checks || 0, official: k.official ? k.official.host : '', kinds: Object.entries(k.kinds || {}).map(([gr, v]) => ({ gr, n: v.n, shops: v.shops })) };
+}
 
 /** Is it time to (re)check a name on the internet? Never checked, an old check, or no outside proof yet. */
 function due(st) {
@@ -126,7 +133,7 @@ function overview(o) {
   const catalog = require('./catalog');
   const st = require('./store');
   let v = '';
-  try { v = [catalog.bothVer(), st.ver(B.KEY), st.ver(require('./brandcheck').STORE), st.ver('suppliers')].join('|'); } catch (_) { v = ''; }
+  try { v = [catalog.bothVer(), st.ver(B.KEY), st.ver(require('./brandcheck').STORE), st.ver(require('./brandcheck').KNOW), st.ver('suppliers')].join('|'); } catch (_) { v = ''; }
   if (!opt.lists && memo && v && memo.v === v) return memo.r;
   const lists = opt.lists || catalog.SITES.map((site) => ({ site, products: catalog.load(site).products }));
   const rows = new Map();
