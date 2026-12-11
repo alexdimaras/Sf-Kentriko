@@ -23,7 +23,12 @@ function queriesFor(name, kind, more) {
   // (11/12 «δεν βρίσκει πολλές… μήπως δεν είναι καλή η λογική;») a name alone brings its own site and pages ABOUT it
   // (news, Wikipedia: PENTAGON, CONDOR) — the shops that SELL it come up with one of OUR models of it, and the Greek shops
   // with the Greek word of what it is: the two searches that find the independent shops the proof needs
-  return [`"${n}"`, `"${n}" official site`].concat(kind ? [`"${n}" ${kind}`] : [], m.model ? [`"${n}" "${m.model}"`] : [], m.gr ? [`"${n}" ${m.gr}`] : []);
+  // (11/12 «να καταλαβαίνει βάσει της κατηγορίας τι να ψάξει — κιάλια BRAUN κατασκευαστής — χωρίς να περιορίζεται σε ένα:
+  // μια μάρκα έχει 4–5 διαφορετικά προϊόντα») every kind of OUR products of it gets its own search, the first one also
+  // with «κατασκευαστής» (its maker / own site)
+  const kinds = (m.kinds || []).map((k) => k.gr).filter(Boolean);
+  if (!kinds.length && m.gr) kinds.push(m.gr);
+  return [`"${n}"`, `"${n}" official site`].concat(kinds.length ? [`"${n}" ${kinds[0]} κατασκευαστής`] : [], kind ? [`"${n}" ${kind}`] : [], kinds.slice(0, 5).map((g) => `"${n}" ${g}`), m.model ? [`"${n}" "${m.model}"`] : []);
 }
 
 // a page that SELLS (a shop's product / brand / category page) — not a page that only talks about the name
@@ -84,12 +89,21 @@ function judge(name, hits, o) {
     if (!shop) continue;
     // (11/12) the same model of OURS on the page: the strongest sign that it sells this brand (not a namesake)
     const hasModel = !!M && M.length >= 3 && text.includes(M);
-    const strong = hasModel || (!!opt.kindQ && h.q === opt.kindQ) || (!!opt.grQ && h.q === opt.grQ);
+    const qKind = opt.kindQs ? opt.kindQs.get(h.q) : '';
+    const strong = hasModel || !!qKind || (!!opt.kindQ && h.q === opt.kindQ) || (!!opt.grQ && h.q === opt.grQ);
     if (!shopLike(h, S, strong)) { if (!mentions.has(shop)) mentions.set(shop, { host, url: h.url, title: U.collapse(h.title || '').slice(0, 140) }); continue; }
     if (hasModel) models.add(shop);
-    if (byShop.has(shop)) continue;
-    byShop.set(shop, { host, url: h.url, title: U.collapse(h.title || '').slice(0, 140), model: hasModel || undefined });
+    if (byShop.has(shop)) { const x = byShop.get(shop); if (qKind && !x.kinds.includes(qKind)) x.kinds.push(qKind); if (hasModel) x.model = true; continue; }
+    byShop.set(shop, { host, url: h.url, title: U.collapse(h.title || '').slice(0, 140), model: hasModel || undefined, kinds: qKind ? [qKind] : [] });
   }
+  // (11/12 «να παίρνει γνώση») what earlier checks of the name already proved (lib/brandcheck knowledge, ≤180 days): the
+  // shops found then still count — each check adds to what the program knows, it does not start from nothing
+  for (const x of (opt.prior && opt.prior.shops) || []) {
+    const shop = U.shopOf(x.host);
+    if (!shop || byShop.has(shop) || refused.has(U.siteOf(x.host)) || (official && U.shopOf(official.host) === shop)) continue;
+    byShop.set(shop, Object.assign({}, x, { earlier: true }));
+  }
+  if (!official && opt.prior && opt.prior.official && !refused.has(U.siteOf(opt.prior.official.host))) official = Object.assign({ earlier: true }, opt.prior.official);
   // (a shop whose name is the brand's — the official site's own other domain — is not a second, independent one)
   if (official) for (const [k, x] of [...byShop]) if (U.shopOf(x.host) === U.shopOf(official.host) || x.host.replace(/[.-]/g, '').includes(S)) byShop.delete(k);
   // (shops with one of our own models first: they are the ones that show it IS this brand)
@@ -97,12 +111,15 @@ function judge(name, hits, o) {
   for (const k of byShop.keys()) mentions.delete(k);
   const why = [];
   if (official) why.push(`Δικό της site: ${official.host}`);
-  if (shops.length) why.push(`${shops.length} ανεξάρτητ${shops.length === 1 ? 'ο κατάστημα την πουλάει' : 'α καταστήματα την πουλούν'}: ${shops.slice(0, 4).map((x) => x.host).join(', ')}` + (models.size ? ` (${models.size} με δικό μας μοντέλο${opt.model ? ' ' + opt.model : ''})` : ''));
+  if (shops.length) why.push(`${shops.length} ανεξάρτητ${shops.length === 1 ? 'ο κατάστημα την πουλάει' : 'α καταστήματα την πουλούν'}: ${shops.slice(0, 4).map((x) => x.host).join(', ')}` + (models.size ? ` (${models.size} με δικό μας μοντέλο${opt.model ? ' ' + opt.model : ''})` : '') + (shops.some((x) => x.earlier) ? ` · ${shops.filter((x) => x.earlier).length} από προηγούμενο έλεγχο` : ''));
+  const byKind = new Map();
+  for (const x of shops) for (const k of x.kinds || []) byKind.set(k, (byKind.get(k) || 0) + 1);
+  if (byKind.size) why.push('Ανά είδος: ' + [...byKind].map(([k, c]) => `${k} ${c}`).join(' · '));
   if (mentions.size) why.push(`${mentions.size} σελίδες μόνο την αναφέρουν (ειδήσεις, άρθρα, φόρουμ) — δεν μετράνε ως καταστήματα`);
   const verdict = official && shops.length >= 2 ? 'verified' : official || shops.length >= 1 ? 'small' : 'notfound';
   if (verdict === 'small') why.push(official ? 'Λιγότερα από 2 καταστήματα που την πουλούν: μικρή ή νέα μάρκα — δες το site της.' : 'Χωρίς δικό της site: μπορεί να είναι σειρά άλλης μάρκας ή μοντέλο.');
   if (verdict === 'notfound') why.push('Καμία σελίδα δεν γράφει το όνομα: μάλλον λέξη του τίτλου (μοντέλο, υλικό), όχι μάρκα.');
-  return { verdict, label: LABEL[verdict], official, shops, independent: shops.length, withModel: models.size, mentions: mentions.size, why };
+  return { verdict, label: LABEL[verdict], official, shops, independent: shops.length, withModel: models.size, mentions: mentions.size, kinds: Object.fromEntries(byKind), why };
 }
 
 function read() { try { return require('./store').read(STORE, null) || {}; } catch (_) { return {}; } }
@@ -128,7 +145,10 @@ async function check(name, o) {
   // (11/12) one of our models of it and the Greek word of what it is (from our own titles; tests give them)
   const more = opt.more || (opt.io ? {} : ourWords(n));
   const qs = queriesFor(n, kind, more);
-  const jo = { model: more.model || '', kindQ: kind ? `"${n}" ${kind}` : '', grQ: more.gr ? `"${n}" ${more.gr}` : '' };
+  const kindQs = new Map();
+  for (const k of (more.kinds || []).slice(0, 5)) { kindQs.set(`"${n}" ${k.gr}`, k.gr); kindQs.set(`"${n}" ${k.gr} κατασκευαστής`, k.gr); }
+  const prior = opt.noKnowledge ? null : knowledgeOf(n);
+  const jo = { model: more.model || '', kindQ: kind ? `"${n}" ${kind}` : '', grQ: more.gr ? `"${n}" ${more.gr}` : '', kindQs, prior };
   const hits = [], asked = [];
   let err = '', answered = 0;
   for (const q of qs) {
@@ -143,15 +163,52 @@ async function check(name, o) {
       asked.push(Object.assign({ q, n: (list || []).length }, okAns ? {} : { error: 'καμία απάντηση' }));
       for (const h of list || []) hits.push(Object.assign({ q }, h));
     } catch (e) { err = e.message || String(e); asked.push({ q, n: 0, error: err }); }
-    // enough already: its own site and two shops after the first search
+    // enough already: its own site and two shops — once every KIND of ours was searched too (4–5 kinds = 4–5 searches)
     const j = judge(n, hits, jo);
-    if (j.verdict === 'verified') break;
+    const left = qs.slice(qs.indexOf(q) + 1);
+    if (j.verdict === 'verified' && !left.some((x) => kindQs.has(x) && !Object.prototype.hasOwnProperty.call(j.kinds || {}, kindQs.get(x)))) break;
   }
   // nothing heard from any engine is no verdict: never «Δεν βρέθηκε» (= «not a brand») for 60 days from a network fault
   const r = hits.length || answered ? judge(n, hits, jo) : { verdict: 'error', label: LABEL.error, official: null, shops: [], independent: 0, why: ['Οι μηχανές αναζήτησης δεν απάντησαν: ' + err] };
   const rec = Object.assign({ name: n, key: sq(n), at: U.nowIso(), asked }, r);
-  if (!opt.noSave) require('./store').update(STORE, {}, (d) => { d[rec.key] = rec; return d; });
+  if (!opt.noSave) {
+    require('./store').update(STORE, {}, (d) => { d[rec.key] = rec; return d; });
+    if (rec.verdict !== 'error') learn(n, rec, more);
+  }
   return rec;
+}
+
+// ---------- (11/12 «να παίρνει γνώση») what the program knows of each brand, added to by every check ----------
+const KNOW = 'brand-knowledge';
+const KEEP_DAYS = 180;
+function knowledge() { try { return require('./store').read(KNOW, null) || {}; } catch (_) { return {}; } }
+/** What earlier checks proved of a name → { official, shops: [{ host, url, kinds, model, at }], kinds, checks } · null. */
+function knowledgeOf(name) {
+  const k = knowledge()[sq(name)];
+  if (!k) return null;
+  const fresh = (t) => Date.now() - Date.parse(t || 0) < KEEP_DAYS * 864e5;
+  return Object.assign({}, k, { shops: Object.values(k.shops || {}).filter((x) => fresh(x.at)), official: k.official && fresh(k.official.at) ? k.official : null });
+}
+function learn(name, rec, more) {
+  const now = U.nowIso();
+  require('./store').update(KNOW, {}, (d) => {
+    const k = d[sq(name)] || { name, shops: {}, kinds: {}, checks: 0 };
+    k.name = name; k.checks = (k.checks || 0) + 1; k.lastAt = now; k.lastVerdict = rec.verdict;
+    if (rec.official && !rec.official.earlier) k.official = { host: rec.official.host, url: rec.official.url, at: now };
+    for (const x of rec.shops || []) {
+      if (x.earlier) continue;
+      const cur = k.shops[x.host] || { host: x.host, url: x.url, kinds: [], first: now };
+      cur.url = x.url; cur.at = now; cur.model = cur.model || !!x.model;
+      for (const kd of x.kinds || []) if (!cur.kinds.includes(kd)) cur.kinds.push(kd);
+      k.shops[x.host] = cur;
+    }
+    // our kinds of it, and how many shops each one has (what is known well, what still needs searching)
+    for (const kd of (more && more.kinds) || []) k.kinds[kd.gr] = { n: kd.n, shops: Object.values(k.shops).filter((x) => x.kinds.includes(kd.gr)).length };
+    const hosts = Object.values(k.shops).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    k.shops = Object.fromEntries(hosts.slice(0, 40).map((x) => [x.host, x]));
+    d[sq(name)] = k;
+    return d;
+  });
 }
 
 /** What our products of a brand mostly are, in English («knife» for K25): the word engines need next to a short name. */
@@ -188,14 +245,17 @@ function ourWords(name) {
       if (p.type === 'variation' || !p.brand || B.coreKey(p.brand) !== k) continue;
       const ws = U.stripTonos(String(p.name || '')).toLocaleUpperCase('el-GR').split(/[^A-Z0-9\u0370-\u03ff-]+/).filter(Boolean);
       const g = ws.find((w) => /^[\u0370-\u03ff]{4,}$/.test(w));
-      if (g) kinds.set(g, (kinds.get(g) || 0) + 1);
+      if (g) { const same = [...kinds.keys()].find((x) => x === g || require('./kinds').sameStem(x, g)); kinds.set(same || g, (kinds.get(same || g) || 0) + 1); }
       const at = ws.findIndex((w) => bw.has(U.foldKey(w).replace(/[^A-Z0-9]/g, '')) || sq(w) === sq(name));
       const m = (at >= 0 ? ws.slice(at + 1) : []).find((w) => /^[A-Z][A-Z0-9-]{2,}$/.test(w) && !COL.test(w) && !bw.has(w) && !(B.MATERIALS && B.MATERIALS.has(w)));
       if (m) models.set(m, (models.get(m) || 0) + 1);
     }
     const top = (mm) => ([...mm].sort((a, b) => b[1] - a[1])[0] || [''])[0];
+    const low = (w) => w.toLocaleLowerCase('el-GR').replace(/σ$/, 'ς');
     const gr = top(kinds);
-    return { model: top(models), gr: gr ? gr.toLocaleLowerCase('el-GR').replace(/σ$/, 'ς') : '' };
+    // every kind of our products of it (up to 5, the most products first) — not only the first one
+    const all = [...kinds].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([w, c]) => ({ gr: low(w), n: c }));
+    return { model: top(models), gr: gr ? low(gr) : '', kinds: all };
   } catch (_) { return {}; }
 }
 
@@ -234,4 +294,4 @@ function autoNext(max) {
   return out;
 }
 
-module.exports = { kindOf, check, judge, queriesFor, shopLike, ourWords, resultOf, actsOf, read, autoNext, LABEL, STORE };
+module.exports = { kindOf, check, judge, queriesFor, shopLike, ourWords, knowledgeOf, knowledge, KNOW, resultOf, actsOf, read, autoNext, LABEL, STORE };

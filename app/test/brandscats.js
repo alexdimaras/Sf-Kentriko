@@ -87,7 +87,9 @@ const B = require('../lib/brands');
     const w = BC.ourWords('MIL-TEC');
     ok(w.model === 'ASSAULT' && w.gr === 'σακιδιο', '9β. από τους δικούς μας τίτλους: μοντέλο ASSAULT, είδος «σακιδιο»', JSON.stringify(w));
     const qs = BC.queriesFor('MIL-TEC', 'backpack', w);
-    ok(qs.length === 5 && qs.includes('"MIL-TEC" "ASSAULT"') && qs.includes('"MIL-TEC" σακιδιο'), '9γ. 5 αναζητήσεις: όνομα, επίσημο, είδος (αγγλικά), δικό μας μοντέλο, είδος (ελληνικά)', JSON.stringify(qs));
+    ok(qs.includes('"MIL-TEC" "ASSAULT"') && qs.includes('"MIL-TEC" σακιδιο') && qs.includes('"MIL-TEC" σακιδιο κατασκευαστής') && qs.includes('"MIL-TEC" backpack') && new Set(qs).size === qs.length, '9γ. αναζητήσεις: όνομα, επίσημο, «είδος κατασκευαστής», είδος (αγγλικά/ελληνικά), δικό μας μοντέλο · καμία διπλή', JSON.stringify(qs));
+    const q5 = BC.queriesFor('BRAUN', '', { gr: 'κιαλια', kinds: [{ gr: 'κιαλια', n: 6 }, { gr: 'φακος', n: 4 }, { gr: 'μαχαιρι', n: 3 }, { gr: 'πυξιδα', n: 2 }, { gr: 'σκοπευτικο', n: 2 }, { gr: 'θηκη', n: 1 }] });
+    ok(q5.includes('"BRAUN" κιαλια κατασκευαστής') && ['κιαλια', 'φακος', 'μαχαιρι', 'πυξιδα', 'σκοπευτικο'].every((g) => q5.includes('"BRAUN" ' + g)) && !q5.includes('"BRAUN" θηκη'), '9γ2. μάρκα με 5 διαφορετικά είδη: ψάχνει κάθε είδος (έως 5), όχι μόνο το πρώτο («BRAUN κιάλια κατασκευαστής»)', JSON.stringify(q5));
     const news = [{ url: 'https://www.nytimes.com/2026/01/pentagon-budget.html', title: 'PENTAGON budget grows', snippet: 'The Pentagon said' },
       { url: 'https://www.defense.gov/News/', title: 'PENTAGON news', snippet: '' }, { url: 'https://someblog.example/article/pentagon', title: 'About PENTAGON', snippet: '' }];
     const shopsP = [{ url: 'https://army-store.example/pentagon-achilles', title: 'PENTAGON ACHILLES boots', snippet: '' }, { url: 'https://outdoor.example/p/123', title: 'Άρβυλα PENTAGON ACHILLES', snippet: '89,00 €' }];
@@ -97,7 +99,24 @@ const B = require('../lib/brands');
     ok(js.independent === 2 && js.withModel === 2 && js.shops.every((x) => x.model) && /με δικό μας μοντέλο ACHILLES/.test(js.why.join(' ')), '9ε. καταστήματα με δικό μας μοντέλο: μετράνε και φαίνονται πρώτα', JSON.stringify(js));
     let qn = 0;
     const r = await BC.check('PENTAGON', { io: { search: async (q) => { qn++; return /ACHILLES/.test(q) ? [{ url: 'https://pentagon-tactical.example/', title: 'Pentagon Tactical official site', snippet: 'Pentagon' }].concat(shopsP) : news; } }, more: { model: 'ACHILLES', gr: 'αρβυλα' }, noSave: true });
-    ok(r.verdict === 'verified' && qn === 3, '9στ. η αναζήτηση με δικό μας μοντέλο βρίσκει τα καταστήματα που έλειπαν (σταματά μόλις επαληθευτεί)', JSON.stringify([r.verdict, qn, r.official]));
+    ok(r.verdict === 'verified' && qn === BC.queriesFor('PENTAGON', '', { model: 'ACHILLES', gr: 'αρβυλα' }).length, '9στ. η αναζήτηση με δικό μας μοντέλο βρίσκει τα καταστήματα που έλειπαν', JSON.stringify([r.verdict, qn, r.official]));
+    // stops early once verified AND every kind of ours has its shops
+    let qe = 0;
+    const re = await BC.check('PENTAGON', { io: { search: async (q) => { qe++; return [{ url: 'https://pentagon-tactical.example/', title: 'Pentagon Tactical official site', snippet: 'Pentagon' }].concat(shopsP); } }, more: { model: 'ACHILLES', gr: 'αρβυλα', kinds: [{ gr: 'αρβυλα', n: 3 }] }, noSave: true, noKnowledge: true });
+    ok(re.verdict === 'verified' && qe === 3 && re.kinds.αρβυλα === 2, '9στ2. σταματά μόλις επαληθευτεί ΚΑΙ κάθε είδος μας έχει καταστήματα (3 αναζητήσεις, όχι όλες)', JSON.stringify([qe, re.kinds]));
+    // a kind with no shop yet is still searched after «verified»
+    const asked2 = [];
+    const r2 = await BC.check('PENTAGON', { io: { search: async (q) => { asked2.push(q); return /φακος/.test(q) ? [{ url: 'https://lights.example/p/pentagon-torch', title: 'PENTAGON φακός', snippet: '19,00 €' }] : [{ url: 'https://pentagon-tactical.example/', title: 'Pentagon Tactical official site', snippet: 'Pentagon' }].concat(shopsP); } }, more: { gr: 'αρβυλα', kinds: [{ gr: 'αρβυλα', n: 3 }, { gr: 'φακος', n: 2 }] }, noSave: true, noKnowledge: true });
+    ok(asked2.includes('"PENTAGON" φακος') && r2.kinds.φακος >= 1 && /Ανά είδος/.test(r2.why.join(' ')), '9στ3. είδος χωρίς κατάστημα ψάχνεται κι αυτό · «Ανά είδος: …» στην εξήγηση', JSON.stringify([asked2, r2.kinds, r2.why]));
+    // knowledge: a check is remembered and counts next time, even when the engines then find less
+    const KN = 'ΚΝΟΓΝΩΣΗ';
+    await BC.check(KN, { io: { search: async () => [{ url: 'https://shop-one.example/p/1', title: KN + ' σακίδιο', snippet: '45,00 €' }, { url: 'https://shop-two.example/p/2', title: KN + ' σακίδιο', snippet: '' }] }, more: { gr: 'σακιδιο', kinds: [{ gr: 'σακιδιο', n: 4 }] } });
+    const kn = BC.knowledgeOf(KN);
+    ok(kn && kn.shops.length === 2 && kn.checks === 1 && kn.kinds.σακιδιο && kn.kinds.σακιδιο.shops === 2, '9η. η έρευνα κρατά γνώση ανά μάρκα: καταστήματα, είδη, πόσα καταστήματα ανά είδος', JSON.stringify(kn));
+    const r3 = await BC.check(KN, { io: { search: async () => [{ url: 'https://shop-three.example/p/3', title: KN + ' σακίδιο', snippet: '' }] }, more: { gr: 'σακιδιο', kinds: [{ gr: 'σακιδιο', n: 4 }] } });
+    ok(r3.independent === 3 && r3.shops.filter((x) => x.earlier).length === 2 && /από προηγούμενο έλεγχο/.test(r3.why.join(' ')) && BC.knowledgeOf(KN).checks === 2 && BC.knowledgeOf(KN).shops.length === 3, '9θ. ο επόμενος έλεγχος χτίζει πάνω στα προηγούμενα (2 παλιά + 1 νέο κατάστημα)', JSON.stringify([r3.independent, r3.why]));
+    const r4 = await BC.check(KN, { io: { search: async () => [] }, more: {}, noSave: true, noKnowledge: true });
+    ok(r4.independent === 0, '9ι. χωρίς γνώση (noKnowledge) μετράει μόνο ό,τι βρέθηκε τώρα', JSON.stringify(r4.independent));
     ok(BV.due({ level: 'partial', check: { verdict: 'small', at: new Date(Date.now() - 15 * 864e5).toISOString() } }) && !BV.due({ level: 'partial', check: { verdict: 'small', at: new Date(Date.now() - 5 * 864e5).toISOString() } }), '9ζ. «Λίγες πηγές» ξαναψάχνεται μετά από 14 μέρες (όχι 60)');
   }
 
