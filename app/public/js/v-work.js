@@ -146,7 +146,7 @@
         if (v.now.length > 12) nowBox.appendChild(h('p', { class: 'faint' }, `και ${v.now.length - 12} ακόμα`));
         // ---- every pending work, in order ----
         clear(stepsBox).appendChild(h('h2', { style: { margin: '0 0 2px' } }, 'Μετά, με σειρά'));
-        stepsBox.appendChild(h('p', { class: 'faint', style: { margin: '0 0 6px' } }, 'Γίνονται και μόνες τους (δες «Αυτόματα»). Το κουμπί τις κάνει τώρα.'));
+        stepsBox.appendChild(h('p', { class: 'faint', style: { margin: '0 0 6px' } }, 'Σειρά: ό,τι πατάς εσύ περνά πρώτο (η αυτόματη δουλειά κάνει στην άκρη αμέσως)· μετά το AI διαλέγει μόνο του τα πιο χρήσιμα και γρήγορα. Γίνονται και μόνες τους· το κουμπί τις κάνει τώρα.'));
         v.steps.forEach((x, i) => {
           const st = App.pulse.busy(x.id) ? STATE.running : STATE[x.state] || ['', ''];
           const go = x.link ? btn(x.button, { cls: 'sm' + (x.state === 'todo' ? ' primary' : ''), icon: 'arrow' }, () => { location.hash = '#/' + x.link; })

@@ -144,7 +144,9 @@ let cur = null;
 // (9/12) «Παύση»: what runs at that moment stops at its next question (also a run a person started earlier); what a
 //  person starts AFTER the pause runs
 let haltAt = 0;
-const halted = () => !!(cur && haltAt && cur.startedAt <= haltAt);
+// (11/12 «ό,τι ζητάς εσύ πριν από τα αυτόματα») a button pressed while the shift's own batch runs: that batch stops at
+// its next question (what it did is kept) and the person's work starts — not after the whole batch
+const halted = () => !!(cur && ((haltAt && cur.startedAt <= haltAt) || (cur.by === 'auto' && line.length > 0)));
 /** «Παύση» pressed: every run stops now (the line too) → what was running */
 function halt() { haltAt = Date.now(); line = []; if (all) all.stop = true; return cur ? Object.assign({}, cur) : null; }
 const PAUSED = /σε παύση/i;
@@ -157,7 +159,8 @@ const RUN = {
 };
 async function runTracked(k, by) {
   cur = { kind: k.id, label: k.label, by, did: 0, of: 0, item: '', startedAt: Date.now(), stepAt: Date.now(), ...(all && all.kind === k.id ? { all: { done: all.done, total: all.total } } : {}) };
-  try { return await RUN[k.id](); } finally { cur = null; }
+  const t0 = Date.now();
+  try { const r = await RUN[k.id](); if (r && typeof r === 'object') r.ms = Date.now() - t0; return r; } finally { cur = null; }
 }
 /** What the AI does now (null = nothing): { kind, label, by, did, of, item, startedAt, stepAt } */
 function current() { return cur ? Object.assign({}, cur) : null; }
@@ -242,6 +245,22 @@ function startKind(id) {
   runKind(id).then((r) => { if (r && r.did && deps && deps.events) deps.events({ kind: id, label: k.label, r }); else if (r && r.error && !r.did) note(id, { at: U.nowIso(), did: 0, error: r.error }); }).catch((e) => note(id, { at: U.nowIso(), did: 0, error: String((e && e.message) || e) }));
   return { started: true, text: `Ξεκίνησε: ${k.label}. Η πρόοδος φαίνεται στο κουμπί και στη γραμμή πάνω.` };
 }
+/**
+ * (11/12 «έξυπνη προτεραιότητα: τα πιο χρήσιμα και γρήγορα πρώτα») the order of the shift's kinds: how useful (photos
+ * wait for your approval, matches decide prices, titles already approved last) × how fast it went last time (answers
+ * a minute, measured) + the time it has waited (none waits for ever behind a faster one). A kind never measured: by use.
+ */
+const USE = { photos: 3, matches: 2, review: 1 };
+function order(d) {
+  const now = Date.now();
+  const score = (k) => {
+    const st = ((d && d.kinds) || {})[k.id] || {};
+    const rate = st.did && st.ms ? Math.min(30, st.did / (st.ms / 60000)) : 1;
+    const waited = st.at ? (now - new Date(st.at).getTime()) / 1800000 : 6; // (+1 every 30′, no ceiling)
+    return (USE[k.id] || 1) * Math.max(0.5, Math.sqrt(rate)) + waited;
+  };
+  return KINDS.slice().sort((a, b) => score(b) - score(a));
+}
 /** One step of the shift: the first kind with work, a small batch. → what was done, or why it waits. */
 async function tick() {
   if (busy) return { skipped: 'busy' };
@@ -263,7 +282,7 @@ async function tick() {
     const d = data();
     const errs = [];
     // the first kind that is not known to have nothing left (a «nothing left» is asked again after an hour)
-    for (const k of KINDS) {
+    for (const k of order(d)) {
       if (k.id === 'photos' && s.localAI.vision === false) continue;
       const st = (d.kinds || {})[k.id] || {};
       if (st.left === 0 && st.at && Date.now() - new Date(st.at).getTime() < 3600e3) continue;
@@ -359,4 +378,4 @@ function view() {
     kinds: KINDS.map((k) => Object.assign({ id: k.id, label: k.label, what: k.what }, (d.kinds || {})[k.id] || {})) };
 }
 
-module.exports = { queued, rereadReviews, current, startKind, startAll, stopAll, halt, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };
+module.exports = { order, queued, rereadReviews, current, startKind, startAll, stopAll, halt, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };

@@ -260,6 +260,10 @@ const section = (t) => console.log('\n' + t);
       asked = 0; const r2 = await acc.aiRound(200, { judge: async () => { asked++; return { verdict: 'yes', why: '', model: 'fake' }; } });
       ok(r2.judged === r1.judged && asked > 0 && asked <= r2.judged && r2.reused === 0, 'an old misread answer is asked again (the question text is the same, but the old answer is not believed); the same question in a batch: once', JSON.stringify([r2, asked]));
       store.update('match-checks', {}, (d) => { d.ai = keep2; return d; }); }
+    { const sh = require(APP + '/lib/aishift'); const t = new Date().toISOString();
+      const o1 = sh.order({ kinds: { matches: { did: 40, ms: 60000, at: t }, photos: { did: 5, ms: 120000, at: t }, review: { did: 10, ms: 60000, at: t } } }).map((k) => k.id);
+      const o2 = sh.order({ kinds: { matches: { did: 40, ms: 60000, at: t }, photos: { did: 5, ms: 120000, at: t }, review: { did: 1, ms: 600000, at: new Date(Date.now() - 8 * 3600e3).toISOString() } } }).map((k) => k.id);
+      ok(o1[0] === 'matches' && o1.indexOf('review') > o1.indexOf('photos') && o2[0] === 'review', 'AI shift order: useful × fast first; a kind that waited hours comes first (none waits for ever)', JSON.stringify([o1, o2])); }
     { const A = require(APP + '/lib/aimodels'); const e0 = process.env.SFK_AI_PARALLEL; delete process.env.SFK_AI_PARALLEL;
       ok(A.parallelFor({ vramMB: 24000 }) === 6 && A.parallelFor({ vramMB: 12000 }) === 4 && A.parallelFor({ vramMB: 8000 }) === 3 && A.parallelFor({ vramMB: 4000 }) === 2 && A.parallelFor({ ramMB: 65536 }) === 4 && A.parallelFor({ ramMB: 16000 }) === 2, 'AI questions at once by the card / the memory: 2…6');
       process.env.SFK_AI_PARALLEL = '5'; ok(A.parallelFor({ vramMB: 4000 }) === 5, 'SFK_AI_PARALLEL wins');
