@@ -943,11 +943,21 @@ const routes = {
     try {
       const ws = coordReady ? (await coord.workersView()).filter((w) => !w.revoked) : [];
       const pcs = ws;
-      out.auto = { on: pcs.length ? pcs.every((w) => w.when && w.when.full) : !!settings.all().aiAuto, computers: pcs.length, ai: require('./lib/aishift').eta() };
+      out.auto = { on: pcs.length ? pcs.every((w) => w.when && w.when.full) : !!settings.all().aiAuto, computers: pcs.length, ai: require('./lib/aishift').eta(), aheadDays: Math.round(require('./lib/codefind').aheadMs() / 864e5) };
     } catch (_) { out.auto = null; }
     // now: the queue's jobs (computers) and this program's own jobs
     if (coordReady) for (const j of (await coord.live()).filter((x) => x.type !== 'ai.call').slice(0, 30)) out.now.push({ label: j.label, status: j.queued ? 'στη σειρά' : 'τρέχει', worker: j.worker || '', done: nz(j.done), total: nz(j.total), msg: String(j.msg || '').slice(0, 140) });
     for (const j of jobs.running()) out.now.push({ label: j.label, status: 'τρέχει', worker: 'πρόγραμμα', done: nz(j.done), total: nz(j.total), msg: String(j.msg || '').slice(0, 140) });
+    // (11/12 «όλα τα AI σε μία μεγάλη ουρά, εκεί κάτω στη σειρά») every AI work in the same line, in the order it is done
+    try {
+      const sh = require('./lib/aishift'), c = sh.current();
+      for (const r of sh.queueView()) {
+        const run = r.state === 'now' && c && c.kind === r.id;
+        const w = run && c.all ? c.all : null;
+        out.now.push({ label: 'AI · ' + r.label, status: r.state === 'now' ? 'τρέχει' : 'στη σειρά', worker: r.by === 'person' ? 'το ζήτησες' : 'αυτόματα', done: w ? nz(w.done + (c.did || 0)) : 0, total: w ? nz(w.total) : 0,
+          msg: `μένουν ${r.left.toLocaleString('el-GR')}${r.perMin ? ` · ~${String(r.perMin).replace('.', ',')}/λεπτό` : ''}${run && c.item ? ' · ' + String(c.item).slice(0, 80) : ''}` });
+      }
+    } catch (_) { /* the AI's line is not shown */ }
     const sum = catalog.summary();
     const ago = (t) => { if (!t) return 'ποτέ'; const h = (Date.now() - new Date(t).getTime()) / 36e5; return h < 1 ? `πριν ${Math.max(1, Math.round(h * 60))}′` : h < 48 ? `πριν ${Math.round(h)} ώρες` : `πριν ${Math.round(h / 24)} μέρες`; };
     const syncH = Number(settings.all().autoSyncHours) || 12;
@@ -1970,11 +1980,11 @@ async function feedWebResearch() {
   const free = Math.max(1, slots - runningJobs + Math.max(0, ws.length * 2 - queuedJobs));
   // (1/12 «1 / 12 εργάτες — δεν θα ήταν πιο χρήσιμο να δουλεύουν όλοι;») nothing due now and runners free: the re-checks
   // due in the next 48 hours are done now (they would come anyway — the free time of the computer is not lost)
-  if (items.length < free && runningJobs + queuedJobs < slots) { const seen = new Set(items.map((y) => y.k)); items = items.concat(cf.candidates(400, { ahead: 48 * 36e5 }).filter((x) => !busy.has(x.k) && !seen.has(x.k))).slice(0, Math.max(free, 1) * 5); }
+  if (items.length < free && runningJobs + queuedJobs < slots) { const seen = new Set(items.map((y) => y.k)); items = items.concat(cf.candidates(400, { ahead: cf.aheadMs() }).filter((x) => !busy.has(x.k) && !seen.has(x.k))).slice(0, Math.max(free, 1) * 5); }
   // (2/12 «δεν είμαστε σε cloud, στον υπολογιστή μου είμαστε») still free runners: the products the computer may take
   // early (something still missing, researched ≥3 days ago — the searches are asked afresh) — the computer is never idle
   // while something is missing; the engines keep their own pace (the permits of the worker)
-  if (items.length < free && runningJobs + queuedJobs < slots && settings.all().webResearchPull !== false) { const seen = new Set(items.map((y) => y.k)); items = items.concat(cf.candidates(400, { ahead: 48 * 36e5, pull: true }).filter((x) => !busy.has(x.k) && !seen.has(x.k)).map((x) => Object.assign(x, { reason: 'ελεύθερος υπολογιστής: πριν τη σειρά του' }))).slice(0, Math.max(free, 1) * 5); }
+  if (items.length < free && runningJobs + queuedJobs < slots && settings.all().webResearchPull !== false) { const seen = new Set(items.map((y) => y.k)); items = items.concat(cf.candidates(400, { ahead: cf.aheadMs(), pull: true }).filter((x) => !busy.has(x.k) && !seen.has(x.k)).map((x) => Object.assign(x, { reason: 'ελεύθερος υπολογιστής: πριν τη σειρά του' }))).slice(0, Math.max(free, 1) * 5); }
   if (!items.length) return;
   const per = Math.max(1, Math.min(20, Math.ceil(items.length / free)));
   // (7/12) the key of a group is its products (not the time — «codes.web:<first>:<ms>» was never the same twice, so the

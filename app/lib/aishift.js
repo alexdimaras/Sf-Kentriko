@@ -152,15 +152,25 @@ function halt() { haltAt = Date.now(); line = []; if (all) all.stop = true; retu
 const PAUSED = /σε παύση/i;
 const step = (i, of, item) => { if (cur) { cur.did = i; cur.of = of || cur.of; cur.item = String(item || '').slice(0, 90); cur.stepAt = Date.now(); } };
 const RUN = {
-  photos: async () => { const r = await require('./photocheck').visionRound(all ? 30 : Number(process.env.SFK_VISION_ROUND_N) || 12, { allowed: cur && cur.by === 'button' ? () => !halted() : () => !halted() && (!(deps && deps.allowed) || deps.allowed()), onStep: step }); return { did: r.looked || 0, skipped: (r.skipped || 0) + (r.errors || 0), left: r.left != null ? r.left : null /* (1/12 audit: visionRound's «left» already leaves out what it looked at) */, doubt: r.doubt || 0, error: r.error || '', model: r.model || '' }; },
+  photos: async () => { const r = await require('./photocheck').visionRound(Number(process.env.SFK_VISION_ROUND_N) || 30, { allowed: cur && cur.by === 'button' ? () => !halted() : () => !halted() && (!(deps && deps.allowed) || deps.allowed()), onStep: step }); return { did: r.looked || 0, skipped: (r.skipped || 0) + (r.errors || 0), left: r.left != null ? r.left : null /* (1/12 audit: visionRound's «left» already leaves out what it looked at) */, doubt: r.doubt || 0, error: r.error || '', model: r.model || '' }; },
   // (2/12 «να μην περιορίζεται σε τόσα τη φορά») a run to the end takes bigger batches (fewer pauses between them)
-  review: async () => { const r = await reviewRound(all ? 40 : 10, step); return { did: r.looked, unclear: r.unclear || 0, left: r.left, doubt: r.doubt, error: r.error || '', model: r.model }; },
-  matches: async () => { const r = await require('./accuracy').aiRound(all ? 120 : Number(process.env.SFK_AI_ROUND_N) || 15, { onStep: step, stop: halted }); return { did: r.judged || 0, left: r.left != null ? r.left : null, error: r.error || '', model: '' }; },
+  review: async () => { const r = await reviewRound(40, step); return { did: r.looked, unclear: r.unclear || 0, left: r.left, doubt: r.doubt, error: r.error || '', model: r.model }; },
+  matches: async () => { const r = await require('./accuracy').aiRound(Number(process.env.SFK_AI_ROUND_N) || 120, { onStep: step, stop: halted }); return { did: r.judged || 0, left: r.left != null ? r.left : null, error: r.error || '', model: '' }; },
 };
+const chain = {}; // kind → { done, total, at }: the automatic run of a kind, batch after batch
 async function runTracked(k, by) {
-  cur = { kind: k.id, label: k.label, by, did: 0, of: 0, item: '', startedAt: Date.now(), stepAt: Date.now(), ...(all && all.kind === k.id ? { all: { done: all.done, total: all.total } } : {}) };
+  // (11/12 «βλέπω περιορισμούς 40, 12 — θέλω μία μεγάλη ουρά») the automatic work shows its WHOLE progress (done / all
+  //  that was left when it began), not the small batch: «Τρέχει 340/14.000», never «12/12»
+  let whole = null;
+  if (all && all.kind === k.id) whole = { done: all.done, total: all.total };
+  else if (by === 'auto') {
+    const c = chain[k.id];
+    if (!c || Date.now() - c.at > 3600e3) { let left = 0; try { left = ((eta().kinds || []).find((x) => x.id === k.id) || {}).left || 0; } catch (_) { left = 0; } chain[k.id] = { done: 0, total: left, at: Date.now() }; }
+    whole = { done: chain[k.id].done, total: Math.max(chain[k.id].total, chain[k.id].done) };
+  }
+  cur = { kind: k.id, label: k.label, by, did: 0, of: 0, item: '', startedAt: Date.now(), stepAt: Date.now(), ...(whole && whole.total ? { all: whole } : {}) };
   const t0 = Date.now();
-  try { const r = await RUN[k.id](); if (r && typeof r === 'object') r.ms = Date.now() - t0; return r; } finally { cur = null; }
+  try { const r = await RUN[k.id](); if (r && typeof r === 'object') { r.ms = Date.now() - t0; if (by === 'auto' && chain[k.id]) { chain[k.id].done += r.did || 0; chain[k.id].at = Date.now(); if (r.left === 0) delete chain[k.id]; } } return r; } finally { cur = null; }
 }
 /** What the AI does now (null = nothing): { kind, label, by, did, of, item, startedAt, stepAt } */
 function current() { return cur ? Object.assign({}, cur) : null; }
@@ -333,6 +343,23 @@ function shiftStep() {
   }).catch((e) => { console.error('ai shift:', e.message); return null; });
 }
 function nudge() { if (!soonT && !busy) { soonT = setTimeout(() => { soonT = null; shiftStep(); }, 1000); if (soonT.unref) soonT.unref(); } }
+/**
+ * (11/12 «όλα τα AI σε μία μεγάλη ουρά, εκεί κάτω στη σειρά») EVERY AI work in ONE line, in the order it will be done:
+ * what runs now · what you pressed (first) · then the shift's own order (useful × fast + waited) — with what is left.
+ */
+function queueView() {
+  const d = data();
+  const e = eta();
+  const leftOf = (id) => ((e.kinds || []).find((x) => x.id === id) || {}).left || 0;
+  const perOf = (id) => ((e.kinds || []).find((x) => x.id === id) || {}).perMin || 0;
+  const rows = [], seen = new Set();
+  const add = (id, state, by) => { if (seen.has(id)) return; const k = KINDS.find((x) => x.id === id); if (!k) return; seen.add(id); rows.push({ id, label: k.label, what: k.what, state, by, left: leftOf(id), perMin: perOf(id) }); };
+  const c = cur || (all ? { kind: all.kind, by: 'button' } : null);
+  if (c) add(c.kind, 'now', c.by === 'auto' ? 'auto' : 'person');
+  for (const id of line) add(id, 'next', 'person');
+  for (const k of order(d)) if (leftOf(k.id)) add(k.id, rows.length ? 'line' : 'next', 'auto');
+  return rows;
+}
 /** (11/12) what is left for the AI and when it ends, from the speed MEASURED in the last batch of each kind (kept 60″). */
 let etaMemo = null;
 function eta() {
@@ -408,4 +435,4 @@ function view() {
     kinds: KINDS.map((k) => Object.assign({ id: k.id, label: k.label, what: k.what }, (d.kinds || {})[k.id] || {})) };
 }
 
-module.exports = { order, eta, nudge, shiftStep, queued, rereadReviews, current, startKind, startAll, stopAll, halt, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };
+module.exports = { queueView, order, eta, nudge, shiftStep, queued, rereadReviews, current, startKind, startAll, stopAll, halt, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };

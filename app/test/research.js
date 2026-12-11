@@ -901,6 +901,9 @@ function page(o) {
     ok(CF.pullable({ status: 'partial', at: D(4) }) && !CF.pullable({ status: 'partial', at: D(1) }), 'κάτι λείπει: μπροστά μετά από 3 μέρες (φρέσκες αναζητήσεις), όχι νωρίτερα');
     ok(CF.pullable({ status: 'not_found', at: D(6) }) && !CF.pullable({ status: 'not_found', at: D(3) }), 'τίποτα στο internet: μπροστά μετά από 5 μέρες');
     ok(!CF.pullable({ status: 'pages_failed', at: D(10) }) && !CF.pullable(null) && !CF.pullable({ status: 'complete', at: D(30) }), 'ποτέ αποτυχημένη (έχει τον δικό της ρυθμό) ή πλήρης');
+    { const ST = require(APP + '/lib/settings'); const was = !!ST.all().aiAuto; ST.save({ aiAuto: true });
+      ok(CF.pullable({ status: 'partial', at: D(2) }) && !CF.pullable({ status: 'partial', at: D(0.5) }) && CF.pullable({ status: 'not_found', at: D(3) }) && CF.aheadMs() === 7 * 864e5, '«Αυτόματα, συνεχώς»: μπροστά στο μισό χρόνο (1½ / 2½ μέρες) και οι επανέλεγχοι 7 ημερών — ποτέ ό,τι ψάχτηκε τις τελευταίες 24 ώρες (11/12)');
+      ST.save({ aiAuto: was }); ok(CF.aheadMs() === 48 * 36e5 && !CF.pullable({ status: 'partial', at: D(2) }), 'σβηστό: όπως πριν (48 ώρες, 3 / 5 μέρες)'); }
     const u = CF.understanding({ fresh: true });
     ok(u.total > 0 && u.complete + u.partial + u.empty + u.failed + u.never === u.total && u.pct >= 0 && u.pct <= 100, 'κατανόηση: κάθε προϊόν σε ΕΝΑ από πλήρως / μισά / τίποτα / απέτυχαν / όχι ακόμα', JSON.stringify(u));
     const JT = fs.readFileSync(APP + '/lib/jobtypes.js', 'utf8');
@@ -910,7 +913,7 @@ function page(o) {
     ok(R.shopsResting().has('zz'), '…και η «συνέχεια καταλόγου» το προσπερνά όσο είναι σε αναμονή');
     R.shopOk('zz');
     const SV = fs.readFileSync(APP + '/server.js', 'utf8');
-    ok(/candidates\(400, \{ ahead: 48 \* 36e5, pull: true \}\)/.test(SV), 'ο τροφοδότης: πρώτα όσα είναι η σειρά τους, μετά 48 ώρες μπροστά, μετά ό,τι λείπει ακόμα — ποτέ άδειοι εργάτες');
+    ok(/candidates\(400, \{ ahead: cf.aheadMs\(\), pull: true \}\)/.test(SV), 'ο τροφοδότης: πρώτα όσα είναι η σειρά τους, μετά 48 ώρες μπροστά (7 μέρες με «Αυτόματα, συνεχώς»), μετά ό,τι λείπει ακόμα — ποτέ άδειοι εργάτες');
   }
 
   section('(2/12 «κόλλησε στο optics-trade: διαβάζει συνεχώς και δεν αποθηκεύει») ένα κατάστημα, μία εργασία · η πρόοδος ενώνεται');

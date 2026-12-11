@@ -232,23 +232,31 @@ const oldRules = (prev) => !!(prev && prev.status && (Number(prev.rv) || 1) < RE
  * researched ≥5 days ago. Never a failed one (it has its own pace) or one researched today.
  */
 const PULL_PARTIAL_MS = 3 * 864e5, PULL_EMPTY_MS = 5 * 864e5;
+// (11/12 «η έρευνα να μη σταματάει, προγραμματίζει για τις επόμενες μέρες, γιατί δεν τα κάνει live;») with «Αυτόματα,
+// συνεχώς» on (Κέντρο AI) the free computer takes products twice as early (something missing: 1½ day · nothing found:
+// 2½ days, a dry round still doubles it) and the re-checks of the next 7 days, not 48 hours. Never one researched in the
+// last 24 hours: its searches would give the same pages again.
+function fast() { try { return !!require('./settings').all().aiAuto; } catch (_) { return false; } }
+const pullScale = () => (fast() ? 0.5 : 1);
+const aheadMs = () => (fast() ? 7 * 864e5 : 48 * 36e5);
 function pullable(prev, now) {
   if (!prev || !prev.status || FAILED.has(prev.status)) return false;
   const age = (now || Date.now()) - new Date(prev.at || 0).getTime();
   // (9/12) a round that brought nothing new doubles the wait (3 → 6 → 12 → 24 → 48 days; nothing found: 5 → 10 → 20 → 40):
   // the free computer takes first what may still change, not the same searches every 3 days
-  const dry = Math.min(4, Number(prev.dry) || 0);
-  if (prev.status === 'partial' || prev.status === 'family_only') return age >= PULL_PARTIAL_MS * Math.pow(2, dry);
-  if (prev.status === 'not_found' || prev.status === 'no_results') return age >= PULL_EMPTY_MS * Math.pow(2, Math.min(3, dry));
+  const dry = Math.min(4, Number(prev.dry) || 0), k = pullScale();
+  if (age < 864e5) return false;
+  if (prev.status === 'partial' || prev.status === 'family_only') return age >= PULL_PARTIAL_MS * k * Math.pow(2, dry);
+  if (prev.status === 'not_found' || prev.status === 'no_results') return age >= PULL_EMPTY_MS * k * Math.pow(2, Math.min(3, dry));
   return false;
 }
 /** When a product BECOMES pullable (the same rule as pullable(), as a time): Infinity when it never is. */
 function pullAt(prev) {
   if (!prev || !prev.status || FAILED.has(prev.status)) return Infinity;
   const at = new Date(prev.at || 0).getTime();
-  const dry = Math.min(4, Number(prev.dry) || 0);
-  if (prev.status === 'partial' || prev.status === 'family_only') return at + PULL_PARTIAL_MS * Math.pow(2, dry);
-  if (prev.status === 'not_found' || prev.status === 'no_results') return at + PULL_EMPTY_MS * Math.pow(2, Math.min(3, dry));
+  const dry = Math.min(4, Number(prev.dry) || 0), k = pullScale();
+  if (prev.status === 'partial' || prev.status === 'family_only') return at + Math.max(864e5, PULL_PARTIAL_MS * k * Math.pow(2, dry));
+  if (prev.status === 'not_found' || prev.status === 'no_results') return at + Math.max(864e5, PULL_EMPTY_MS * k * Math.pow(2, Math.min(3, dry)));
   return Infinity;
 }
 /**
@@ -261,10 +269,11 @@ function pullAt(prev) {
  * and how many products have nothing missing / something missing in all.
  * → { pool, due, ahead, early, later, entries: [ms], byDay: [n × 14 local days from today], complete, needing, never, total }
  */
-const AHEAD_MS = 48 * 36e5, ENTRY_DAYS = 14;
+const ENTRY_DAYS = 14;
 function workPool(o) {
   const opt = o || {};
   const now = opt.now || Date.now();
+  const AHEAD_MS = aheadMs();
   let pullOn = true;
   try { pullOn = require('./settings').all().webResearchPull !== false; } catch (_) { /* default */ }
   const catalog = require('./catalog');
@@ -1668,4 +1677,4 @@ function understanding(o) {
   undMemo = { at: Date.now(), v: out };
   return out;
 }
-module.exports = { kindEn, remergeSite, guessBrand, officialOf, sameCodeOf, understanding, pullable, pullAt, workPool, dryFactor, shopSet, listingUrl, learnHosts, hostAdvice, HOSTS_KEY, backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };
+module.exports = { aheadMs, kindEn, remergeSite, guessBrand, officialOf, sameCodeOf, understanding, pullable, pullAt, workPool, dryFactor, shopSet, listingUrl, learnHosts, hostAdvice, HOSTS_KEY, backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };

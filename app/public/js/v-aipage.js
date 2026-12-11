@@ -62,7 +62,7 @@
         clear(shift);
         const p = h('div', { class: 'panel stack s' }, h('div', { class: 'row', style: { justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' } }, h('h2', { style: { margin: 0 } }, 'Η βάρδια του AI'),
           v.current ? h('span', { class: 'pill ok' }, `Δουλεύει τώρα: ${v.current.label}${v.current.of ? ` ${v.current.did}/${v.current.of}` : ''}`) : null),
-          h('p', { class: 'faint', style: { margin: 0 } }, `Κάθε ${v.every}′, όσο επιτρέπεται (AI ανοιχτό, καμία βαριά εργασία, ο υπολογιστής ελεύθερος ή νύχτα): μία μικρή παρτίδα από την πρώτη δουλειά της σειράς που έχει κάτι. Το AI μόνο προσθέτει αμφιβολία — δεν εγκρίνει ποτέ.`));
+          h('p', { class: 'faint', style: { margin: 0 } }, `Συνεχώς, όσο υπάρχει δουλειά και επιτρέπεται (AI ανοιχτό, καμία βαριά εργασία, «Πότε στο φουλ» / «Αυτόματα, συνεχώς» στο Κέντρο AI): όλες οι δουλειές σε μία σειρά — ό,τι πατάς εσύ πρώτο, μετά τα πιο χρήσιμα και γρήγορα. Όταν δεν μένει τίποτα, ξανακοιτάζει κάθε ${v.every}′. Το AI μόνο προσθέτει αμφιβολία — δεν εγκρίνει ποτέ.`));
         if (v.waiting && v.waiting.why) p.appendChild(h('div', { class: 'note' }, '⏸ ' + v.waiting.why, h('span', { class: 'faint' }, ' · ' + fmt.ago(v.waiting.at))));
         v.kinds.forEach((k, i) => p.appendChild(h('div', { class: 'fx-mini' },
           h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap', alignItems: 'center' } }, h('b', null, `${i + 1}. ${k.label}`),
@@ -84,7 +84,7 @@
         for (const a of c.areas) p.appendChild(h('div', { class: 'fx-mini' },
           h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } }, h('b', null, a.label), h('span', { class: 'pill sm ' + (!a.total ? '' : a.pct >= 90 ? 'ok' : a.pct >= 40 ? '' : 'warn') }, a.total ? a.pct + '%' : '—')),
           h('div', { class: 'bar', style: { height: '8px', background: 'var(--line-2)', borderRadius: '4px', overflow: 'hidden', margin: '6px 0' } }, h('i', { style: { display: 'block', height: '100%', width: a.pct + '%', background: a.pct >= 90 ? 'var(--ok, #3a7)' : 'var(--accent, #b77)' } })),
-          h('div', { class: 'faint' }, (!a.total ? 'Τίποτα να ελεγχθεί αυτή τη στιγμή.' : `${fmt.num(a.done)} από ${fmt.num(a.total)} ελεγμένα · μένουν ${fmt.num(a.left)}` + (a.left ? ` → ${fmt.plural(a.batches, 'παρτίδα', 'παρτίδες')} της βάρδιας (~${a.hours < 1 ? fmt.pl(Math.max(1, Math.round(a.hours * 60)), 'λεπτά') : fmt.pl(String(a.hours).replace('.', ','), 'ώρες')} όταν το PC είναι ελεύθερο)` : ' · όλα ελεγμένα')) + (a.note ? ' · ' + a.note : ''))));
+          h('div', { class: 'faint' }, (!a.total ? 'Τίποτα να ελεγχθεί αυτή τη στιγμή.' : `${fmt.num(a.done)} από ${fmt.num(a.total)} ελεγμένα · μένουν ${fmt.num(a.left)}` + (a.left ? '' : ' · όλα ελεγμένα')) + (a.note ? ' · ' + a.note : ''))));
         const r = c.research;
         if (r) p.appendChild(h('div', { class: 'fx-mini' },
           h('div', { class: 'row', style: { justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } }, h('b', null, 'Έρευνα internet (το AI κρίνει τις αμφίβολες σελίδες της)'), h('span', { class: 'pill sm' }, r.pct + '%')),
