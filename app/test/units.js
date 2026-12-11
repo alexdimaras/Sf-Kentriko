@@ -212,7 +212,7 @@ const section = (t) => console.log('\n' + t);
     const prods = Array.from({ length: 12 }, (_, i) => catalog.fromStoreApi({ id: 100 + i, name: 'ΣΑΚΙΔΙΟ PENTAGON MODEL' + i + ' ΜΑΥΡΟ', slug: 's' + i, type: 'simple', permalink: 'https://shop.example/s' + i, sku: 'K' + (100 + i), prices: { price: '5000', regular_price: '5000', currency_minor_unit: 2 }, images: [], categories: [], is_in_stock: true }));
     store.write('catalog-sf', { syncedAt: new Date().toISOString(), source: 'api', products: prods, categories: [] });
     store.write('catalog-st', { syncedAt: new Date().toISOString(), source: 'api', products: [], categories: [] });
-    const offer = (host, i, o) => Object.assign({ shop: host, competitorId: host, url: `https://${host}/p${i}`, name: 'Pentagon Model' + i + ' Black', price: 49, inStock: true, match: 'exact', how: 'sku', ev: ['ίδιος κωδικός'], score: 1, country: 'GR', seenAt: new Date().toISOString() }, o || {});
+    const offer = (host, i, o) => Object.assign({ shop: host, competitorId: host, url: `https://${host}/p${i}`, name: 'Pentagon Model' + i + ' Black' + (host === 'bad.gr' ? ' Set' : ''), price: 49, inStock: true, match: 'exact', how: 'sku', ev: ['ίδιος κωδικός'], score: 1, country: 'GR', seenAt: new Date().toISOString() }, o || {});
     const m = {};
     for (let i = 0; i < 12; i++) m['sf:' + (100 + i)] = { at: new Date().toISOString(), competitors: [offer('good.gr', i), offer('bad.gr', i), offer('sim.gr', i, { match: 'similar', how: 'words' })] };
     store.write('market', m);
@@ -249,6 +249,21 @@ const section = (t) => console.log('\n' + t);
     let bad = 0; const ar2 = await acc.aiRound(5, { judge: async () => { if (++bad >= 2) throw new Error('Ollama off'); return { verdict: 'yes', why: '', model: 'fake' }; } });
     ok(ar2.judged === 1 && /Ollama off/.test(ar2.error), 'an AI that stops answering: the round stops at once and says why');
     store.update('match-checks', {}, (d) => { d.ai = keepAi; return d; });
+    // (11/12 «14 χιλιάδες αντιστοιχίες») same EAN both sides = no question; the same question once; all answers kept
+    ok(acc.eanProven({ ean: '5012345678900' }, { match: 'exact', how: 'ean', ean: '5012345678900' }) && !acc.eanProven({ ean: '5012345678900' }, { match: 'exact', how: 'words', ean: '5012345678900' }) && !acc.eanProven({ ean: '' }, { match: 'exact', how: 'ean', ean: '' }) && !acc.eanProven({ ean: '5012345678900' }, { match: 'exact', how: 'ean', ean: '5012345678900', conflict: 'x' }), 'same valid EAN on both sides, found by the EAN, no conflict = proven (no AI question); words / no EAN / a conflict = asked');
+    ok(acc.AI_MAX >= 50000, 'the AI\'s answers are kept for every match (5.000 made 14.000 a work that never ended)');
+    { let asked = 0; const keep2 = store.read('match-checks').ai; store.update('match-checks', {}, (d) => { d.ai = {}; return d; });
+      const r1 = await acc.aiRound(200, { judge: async () => { asked++; return { verdict: 'yes', why: '', model: 'fake' }; } });
+      const w1 = acc.aiWork();
+      ok(r1.judged > 0 && w1.pool.length === 0 && w1.done === w1.total && asked <= r1.judged, 'one big round answers all; what is left is 0 and «done» = all', JSON.stringify([r1, asked, w1.total, w1.done]));
+      store.update('match-checks', {}, (d) => { for (const a of Object.values(d.ai)) { a.verdict = 'no'; a.v = 1; } return d; }); // (stale → asked again)
+      asked = 0; const r2 = await acc.aiRound(200, { judge: async () => { asked++; return { verdict: 'yes', why: '', model: 'fake' }; } });
+      ok(r2.judged === r1.judged && asked > 0 && asked <= r2.judged && r2.reused === 0, 'an old misread answer is asked again (the question text is the same, but the old answer is not believed); the same question in a batch: once', JSON.stringify([r2, asked]));
+      store.update('match-checks', {}, (d) => { d.ai = keep2; return d; }); }
+    { const A = require(APP + '/lib/aimodels'); const e0 = process.env.SFK_AI_PARALLEL; delete process.env.SFK_AI_PARALLEL;
+      ok(A.parallelFor({ vramMB: 24000 }) === 6 && A.parallelFor({ vramMB: 12000 }) === 4 && A.parallelFor({ vramMB: 8000 }) === 3 && A.parallelFor({ vramMB: 4000 }) === 2 && A.parallelFor({ ramMB: 65536 }) === 4 && A.parallelFor({ ramMB: 16000 }) === 2, 'AI questions at once by the card / the memory: 2…6');
+      process.env.SFK_AI_PARALLEL = '5'; ok(A.parallelFor({ vramMB: 4000 }) === 5, 'SFK_AI_PARALLEL wins');
+      if (e0 == null) delete process.env.SFK_AI_PARALLEL; else process.env.SFK_AI_PARALLEL = e0; }
     // the certainty of proposals corrected by what happened: «sure» photos approved 14 of 20 → 70%, no longer sure
     const dec = {};
     for (let i = 0; i < 20; i++) dec['sf:' + i + ':images'] = { status: i < 14 ? 'approved' : 'rejected', cf: 94, fd: 'images', og: 'sources', at: new Date().toISOString() };

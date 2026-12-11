@@ -231,6 +231,7 @@ async function roles(force) {
     vision = (await visionModels().catch(() => [])).map((x) => x.name);
     hw = { ramMB: Math.round(require('os').totalmem() / 1048576), vramMB: 0 };
   }
+  try { require('./aipool').setHardware(hw); } catch (_) { /* only the number of questions at once */ }
   const A = aimodels.assign(details, vision, cfg());
   const v = Object.assign(A, { models: details.map((m) => ({ name: m.name, gb: m.size ? Math.round((m.size / 1073741824) * 10) / 10 : null, vision: vision.includes(m.name) })), hw, where: where(), recommend: aimodels.recommend(A, hw) });
   rolesMemo = { at: Date.now(), v, key };

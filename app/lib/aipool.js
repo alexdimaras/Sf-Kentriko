@@ -13,7 +13,10 @@
 const store = require('./store');
 const U = require('./util');
 
-const PARALLEL = () => Math.max(1, Math.min(4, Number(process.env.SFK_AI_PARALLEL) || 2));
+// (11/12) by the computer: the card / the memory decide (aimodels.parallelFor), 2…6; SFK_AI_PARALLEL wins
+let hwSeen = null;
+function setHardware(hw) { if (hw && (hw.vramMB || hw.ramMB)) hwSeen = { ramMB: Number(hw.ramMB) || 0, vramMB: Number(hw.vramMB) || 0 }; }
+const PARALLEL = () => require('./aimodels').parallelFor(hwSeen || { ramMB: Math.round(require('os').totalmem() / 1048576) });
 const STATS = 'ai-reuse';
 
 /**
@@ -27,7 +30,7 @@ let yieldFn = null;
 function setYield(fn) { yieldFn = typeof fn === 'function' ? fn : null; }
 async function yieldNow(maxMs) {
   if (!yieldFn) return 0;
-  const t0 = Date.now(), lim = maxMs || 120000;
+  const t0 = Date.now(), lim = maxMs || 30000; // (11/12: ≤30″ — the batches step aside, they never stand still)
   let waited = false;
   try { while (yieldFn() && Date.now() - t0 < lim) { waited = true; await new Promise((r) => setTimeout(r, 1500)); } } catch (_) { /* never stops the batch */ }
   return waited ? Date.now() - t0 : 0;
@@ -105,4 +108,4 @@ function memory() {
     text: `${out.reduce((a, x) => a + x.n, 0).toLocaleString('el-GR')} απαντήσεις του AI φυλαγμένες${db.enabled ? ' στη βάση (μένουν σε κάθε ενημέρωση)' : ' στον φάκελο του προγράμματος'} · ${saved.toLocaleString('el-GR')} ερωτήσεις γλιτώθηκαν (ίδια ερώτηση / ξαναδιάβασμα) · ${PARALLEL()} ερωτήσεις ταυτόχρονα.` };
 }
 
-module.exports = { pool, sharer, meta, count, stats, memory, setYield, yieldNow, PARALLEL, STATS };
+module.exports = { setHardware, pool, sharer, meta, count, stats, memory, setYield, yieldNow, PARALLEL, STATS };

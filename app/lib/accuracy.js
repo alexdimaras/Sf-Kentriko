@@ -256,35 +256,80 @@ async function aiJudge(r) {
 }
 /** One silent round: n random matches nobody (person or AI) judged → the AI's answers. Stops at the first AI error. */
 const AI_V = 2; // (2/12) answers read with the corrected reading
+// (11/12 «δυσκολεύεται στις αντιστοιχίες τιμών, που είναι 14 χιλιάδες») the AI's answers were kept for 5.000 matches
+// only: with 14.000 the oldest were dropped and asked AGAIN — the work could never end. Now all of them are kept.
+const AI_MAX = 60000;
+const digits = (x) => String(x || '').replace(/\D/g, '');
+/**
+ * A match the AI need not be asked about: the SAME EAN on both sides (a valid one, the program found it «exact» by the
+ * EAN and nothing contradicts it). The question to the AI itself says «yes only if the code or the EAN is the same»:
+ * asking would only repeat it. Not written as an AI answer (it is not one): counted apart, «proven by the EAN».
+ */
+function eanProven(p, c) {
+  if (!p || !c || c.match !== 'exact' || c.how !== 'ean' || c.conflict) return false;
+  const a = digits(p.ean), b = digits(c.ean || c.gtin);
+  return a.length >= 8 && a === b;
+}
+const qKey = (text) => require('crypto').createHash('sha1').update(String(text)).digest('hex').slice(0, 16);
+// the weakest proof first: words only → code → EAN (a wrong match hides among those matched by the words)
+const HOW_ORDER = { words: 0, '': 0, code: 1, sku: 1, ean: 2, confirmed: 3 };
+/** What the AI still has to look at: { pool: [{k, c, p}], total, done, proven } (proven = same EAN, no question). */
+function aiWork() {
+  const catalog = require('./catalog');
+  const d = data();
+  const ai = d.ai || {};
+  const stale = (a) => a && a.verdict === 'no' && !(a.v >= AI_V);
+  const pool = [];
+  let total = 0, done = 0, proven = 0;
+  for (const { k, c } of automatic()) {
+    total++;
+    const id = k + '|' + c.url;
+    if (d.items[id] || (ai[id] && !stale(ai[id]))) { done++; continue; }
+    const [site, pid] = k.split(':');
+    const p = catalog.byId(site).get(Number(pid));
+    if (!p) { total--; continue; }
+    if (eanProven(p, c)) { proven++; done++; continue; }
+    pool.push({ k, c, p });
+  }
+  return { pool, total, done, proven };
+}
 async function aiRound(n, opts) {
   const o = opts || {};
   const judge = o.judge || aiJudge;
-  const catalog = require('./catalog');
-  const d0 = data();
-  const ai0 = d0.ai || {};
-  // (2/12) an old «no» (read before 1/12: «not sure» / «ίδιο μοντέλο, άλλο χρώμα» were misread) is asked again
-  const stale = (a) => a && a.verdict === 'no' && !(a.v >= AI_V);
-  const pool = automatic().filter(({ k, c }) => (!ai0[k + '|' + c.url] || stale(ai0[k + '|' + c.url])) && !d0.items[k + '|' + c.url]);
+  const w = aiWork();
+  const pool = w.pool;
+  // random inside each level of proof (the order of the shops / products says nothing), the weakest level first
   for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
-  let judged = 0, error = '', fails = 0, seen = 0;
-  const batch = pool.slice(0, Math.max(1, Math.min(50, Number(n) || 15)));
+  pool.sort((a, b) => (HOW_ORDER[a.c.how || ''] || 0) - (HOW_ORDER[b.c.how || ''] || 0));
+  let judged = 0, error = '', fails = 0, seen = 0, reused = 0;
+  const batch = pool.slice(0, Math.max(1, Math.min(200, Number(n) || 15)));
   const AP = require('./aipool');
-  // (2/12 «ταχύτητα») two questions at a time to Ollama (it queues them if the card fits one)
-  await AP.pool(batch, async ({ k, c }) => {
+  // (11/12) the SAME question (same two titles, codes, EANs — e.g. one product of ours and the same listing on two
+  // domains of a shop, or a re-run) is answered ONCE: from what is kept, or shared inside the batch
+  const known = new Map();
+  for (const a of Object.values(data().ai || {})) if (a && a.q && a.v >= AI_V && a.verdict && !a.reused) known.set(a.q, a);
+  const share = AP.sharer();
+  const put = (k, c, v, q, extra) => {
+    const id2 = k + '|' + c.url;
+    // (2/12) with the role, the model and the raw answer: a better reading later re-reads it, without asking again ·
+    // (11/12) a save that may wait ≤3″: one write of the whole file per few answers, not one per answer
+    store.updateSoon(KEY, {}, (d) => { d.ai = d.ai || {}; d.ai[id2] = Object.assign(AP.meta('learn', v, AI_V), { k, url: c.url, host: U.hostOf(c.url), verdict: v.verdict, why: v.why, model: v.model, at: U.nowIso(), q, prog: { match: c.match, how: c.how || '' } }, extra || {}); const ks = Object.keys(d.ai); if (ks.length > AI_MAX) for (const x of ks.slice(0, ks.length - AI_MAX)) delete d.ai[x]; return d; });
+  };
+  // (2/12 «ταχύτητα») several questions at a time to Ollama — as many as the computer holds (aipool.PARALLEL)
+  await AP.pool(batch, async ({ k, c, p }) => {
     if (o.onStep) o.onStep(seen++, batch.length, c.name || c.url);
-    const [site, id] = k.split(':');
-    const p = catalog.byId(site).get(Number(id));
-    if (!p) return;
+    const r = view(k, p, c);
+    const q = qKey(aiPrompt(r));
+    const had = known.get(q);
+    if (had) { put(k, c, { verdict: had.verdict, why: had.why, model: had.model, text: had.text || '' }, q, { reused: true }); judged++; reused++; return; }
     let v;
     // (1/12) an unclear answer about ONE match: that one waits for a later round, the batch goes on; 3 in a row → stop
-    try { v = await judge(view(k, p, c)); fails = 0; } catch (e) { error = e.message || String(e); if (e && e.code === 'bad_json' && ++fails < 3) { error = ''; return; } e.fatal = true; throw e; }
-    const id2 = k + '|' + c.url;
-    // (2/12) with the role, the model and the raw answer: a better reading later re-reads it, without asking again
-    store.update(KEY, {}, (d) => { d.ai = d.ai || {}; d.ai[id2] = Object.assign(AP.meta('learn', v, AI_V), { k, url: c.url, host: U.hostOf(c.url), verdict: v.verdict, why: v.why, model: v.model, at: U.nowIso(), prog: { match: c.match, how: c.how || '' } }); const ks = Object.keys(d.ai); if (ks.length > MAX) for (const x of ks.slice(0, ks.length - MAX)) delete d.ai[x]; return d; });
+    try { v = await share.ask(q, () => judge(r)); fails = 0; } catch (e) { error = e.message || String(e); if (e && e.code === 'bad_json' && ++fails < 3) { error = ''; return; } e.fatal = true; throw e; }
+    put(k, c, v, q);
     judged++;
   }, { stop: o.stop }); // (9/12: «Παύση» — stops at the next question)
   changed();
-  return { judged, error, left: Math.max(0, pool.length - judged) };
+  return { judged, reused, error, left: Math.max(0, pool.length - judged), proven: w.proven };
 }
 /** For the person's check (never part of the random sample): the matches the AI said are NOT the same. */
 function aiDoubts(n) {
@@ -552,4 +597,4 @@ function recent(n) {
   });
 }
 
-module.exports = { domains, actions, nextStep, ENOUGH, DOMAINS, migrateVariants, undo, aiRound, aiJudge, aiPrompt, aiDoubts, aiAgreement, calibration, calibrationFor, CAL_MIN, KEY, record, sample, dossier, check, scoreboard, doubtShops, recent, wilson, automatic, DOUBT_MIN, DOUBT_SHARE };
+module.exports = { aiWork, eanProven, AI_MAX, domains, actions, nextStep, ENOUGH, DOMAINS, migrateVariants, undo, aiRound, aiJudge, aiPrompt, aiDoubts, aiAgreement, calibration, calibrationFor, CAL_MIN, KEY, record, sample, dossier, check, scoreboard, doubtShops, recent, wilson, automatic, DOUBT_MIN, DOUBT_SHARE };

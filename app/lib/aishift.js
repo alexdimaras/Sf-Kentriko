@@ -153,7 +153,7 @@ const RUN = {
   photos: async () => { const r = await require('./photocheck').visionRound(all ? 30 : Number(process.env.SFK_VISION_ROUND_N) || 12, { allowed: cur && cur.by === 'button' ? () => !halted() : () => !halted() && (!(deps && deps.allowed) || deps.allowed()), onStep: step }); return { did: r.looked || 0, skipped: (r.skipped || 0) + (r.errors || 0), left: r.left != null ? r.left : null /* (1/12 audit: visionRound's «left» already leaves out what it looked at) */, doubt: r.doubt || 0, error: r.error || '', model: r.model || '' }; },
   // (2/12 «να μην περιορίζεται σε τόσα τη φορά») a run to the end takes bigger batches (fewer pauses between them)
   review: async () => { const r = await reviewRound(all ? 40 : 10, step); return { did: r.looked, unclear: r.unclear || 0, left: r.left, doubt: r.doubt, error: r.error || '', model: r.model }; },
-  matches: async () => { const r = await require('./accuracy').aiRound(all ? 40 : Number(process.env.SFK_AI_ROUND_N) || 15, { onStep: step, stop: halted }); return { did: r.judged || 0, left: r.left != null ? r.left : null, error: r.error || '', model: '' }; },
+  matches: async () => { const r = await require('./accuracy').aiRound(all ? 120 : Number(process.env.SFK_AI_ROUND_N) || 15, { onStep: step, stop: halted }); return { did: r.judged || 0, left: r.left != null ? r.left : null, error: r.error || '', model: '' }; },
 };
 async function runTracked(k, by) {
   cur = { kind: k.id, label: k.label, by, did: 0, of: 0, item: '', startedAt: Date.now(), stepAt: Date.now(), ...(all && all.kind === k.id ? { all: { done: all.done, total: all.total } } : {}) };
@@ -337,11 +337,8 @@ function coverage() {
   } catch (_) { /* not measured */ }
   // 3. the price research's matches (a second opinion; the person's own checks count as looked at)
   try {
-    const acc = require('./accuracy');
-    const d = store.read(acc.KEY, null) || {};
-    const auto = acc.automatic();
-    const done = auto.filter(({ k, c }) => (d.ai || {})[k + '|' + c.url] || (d.items || {})[k + '|' + c.url]).length;
-    row('matches', 'Αντιστοιχίες έρευνας τιμών', auto.length, done, Number(process.env.SFK_AI_ROUND_N) || 15, 'Είναι το ίδιο προϊόν στο άλλο κατάστημα;');
+    const w = require('./accuracy').aiWork(); // (11/12: same EAN on both sides = proven, no question to the AI)
+    row('matches', 'Αντιστοιχίες έρευνας τιμών', w.total, w.done, Number(process.env.SFK_AI_ROUND_N) || 15, 'Είναι το ίδιο προϊόν στο άλλο κατάστημα;' + (w.proven ? ` ${w.proven} με ίδιο EAN και στις δύο πλευρές: χωρίς ερώτηση.` : ''));
   } catch (_) { /* not measured */ }
   // 4. the internet research (the search itself, the AI judges only the doubtful pages in it)
   let research = null;

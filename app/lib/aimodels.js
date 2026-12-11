@@ -141,4 +141,18 @@ function usage(log) {
   return Object.values(by).map((b) => Object.assign(b, { avgMs: b.calls ? Math.round(b.ms / b.calls) : 0 })).sort((a, b) => b.calls - a.calls);
 }
 
-module.exports = { ROLES, TASK_ROLE, CATALOG, roleOf, assign, recommend, bodyFor, nextIndex, usage, THINKS, sizeOf };
+/**
+ * (11/12 «πολλές εργασίες AI μαζί») how many questions go to one Ollama at once, from what the computer HAS: the card's
+ * memory first (each extra question needs room for its own context next to the model), else the computer's memory (CPU
+ * only). SFK_AI_PARALLEL wins. Ollama keeps in its own line what does not fit — more never breaks, it only waits.
+ * hw: { ramMB, vramMB } → 2…6
+ */
+function parallelFor(hw) {
+  const env = Number(process.env.SFK_AI_PARALLEL);
+  if (env > 0) return Math.max(1, Math.min(8, Math.floor(env)));
+  const h = hw || {};
+  const vram = Number(h.vramMB) || 0, ram = Number(h.ramMB) || 0;
+  if (vram) return vram >= 16000 ? 6 : vram >= 10000 ? 4 : vram >= 6000 ? 3 : 2;
+  return ram >= 64000 ? 4 : ram >= 32000 ? 3 : 2;
+}
+module.exports = { parallelFor, ROLES, TASK_ROLE, CATALOG, roleOf, assign, recommend, bodyFor, nextIndex, usage, THINKS, sizeOf };

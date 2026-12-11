@@ -160,7 +160,7 @@ function startOllama() {
     // «serve» is a console program: NOT detached (detached = no console → a new window for every model it loads)
     const ch = plan.how === 'app'
       ? require('child_process').spawn(plan.exe, plan.args, { detached: true, stdio: 'ignore', windowsHide: true })
-      : require('child_process').spawn(plan.exe, plan.args, { stdio: 'ignore', windowsHide: true });
+      : require('child_process').spawn(plan.exe, plan.args, { stdio: 'ignore', windowsHide: true, env: Object.assign({}, process.env, process.env.OLLAMA_NUM_PARALLEL ? {} : { OLLAMA_NUM_PARALLEL: String(require('./lib/aimodels').parallelFor({ ramMB: Math.round(os.totalmem() / 1048576), vramMB: gpu.vramMB })) }) }); // (11/12: Ollama started here answers as many at once as we send)
     ch.on('error', () => {});
     ch.unref();
     console.log('Ollama: ήταν κλειστό — ξεκίνησε από τον worker (' + plan.exe + ')');
@@ -471,7 +471,9 @@ async function supervise() {
   // (11/12 «τα πάντα στο AI να τρέχουν, να μη μένει τίποτα στάσιμο») up to AI_PAR questions at once to this computer's
   //  Ollama — only of the model loaded now (two models at once would not fit a 6 GB card); Ollama answers them together
   //  when its OLLAMA_NUM_PARALLEL allows, else it keeps them in its own line (nothing breaks, nothing is lost)
-  const AI_PAR = Math.max(1, Math.min(8, Number(process.env.SFK_AI_PARALLEL) || 2));
+  //  (11/12 «πολλές εργασίες AI μαζί») how many: by the card's / the computer's memory (aimodels.parallelFor, 2…6)
+  probeGpu();
+  const AI_PAR = require('./lib/aimodels').parallelFor({ ramMB: Math.round(os.totalmem() / 1048576), vramMB: gpu.vramMB });
   const aiHeld = new Map(); // runner → model
   let aiBusy = false, aiOwner = null, aiAway = 0;
   presence.start();
@@ -667,7 +669,7 @@ async function supervise() {
       held: [...runners.entries()].filter(([, r]) => r.job && r.job.id).map(([i, r]) => ({ id: r.job.id, attempt: r.job.attempt || 0, runner: i, lane: r.lane || '', since: r.jobAt || 0 })),
       // the runners one by one (alive = its process answers; free = no job), and the AI of this computer: busy or not
       runnerList: [...runners.entries()].map(([i, r]) => ({ i, lane: r.lane || '', job: r.job ? r.job.id : '', paused: !!r.paused, rssMB: Math.round((r.rss || 0) / 1048576) })),
-      ai: { busy: aiBusy, waiting: aiQueue.length, away: aiAway, model: aiLoaded, swaps: aiSwaps, given: aiGiven },
+      ai: { busy: aiBusy, held: aiHeld.size, par: AI_PAR, waiting: aiQueue.length, away: aiAway, model: aiLoaded, swaps: aiSwaps, given: aiGiven },
       presence: presence.view(),
       perHour: { products: per('product'), pages: per('page'), searches: per('search'), jobs: per('job'), byEngine, spanMin: Math.round(span / 60000) },
       spare: { given: spareGiven, skipped: spareSkip },
