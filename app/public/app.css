@@ -1912,6 +1912,7 @@ details.wk-more > .panel { border: 0; box-shadow: none; padding: 8px 0 0 !import
 /* (10/12) Μάρκες / Κατηγορίες — screens of their own */
 .lv-bar i.lv-none { background: var(--line); }
 .bd-src { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; }
+.bd-know .warn-t { color: var(--warn, #b45309); font-weight: 600; }
 .bd-s.strong { color: var(--ok); font-weight: 600; }
 .bd-s.against { color: var(--signal); }
 .bd-more { display: grid; gap: 4px; font-size: 13px; padding: 6px 0 2px; border-top: 1px dashed var(--line-2); }

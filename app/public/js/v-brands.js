@@ -112,12 +112,17 @@
           h('div', { class: 'faint bd-src' }, x.sources.length ? x.sources.map((s) => h('span', { class: 'bd-s' + (s.strong ? ' strong' : '') + (s.against ? ' against' : '') }, (SRC_IC[s.kind] || '•') + ' ', s.url ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(s.url); } }, s.text) : s.text)) : null),
           h('div', { class: 'bd-act' }, App.acts.bar(acts, ctx)),
           more);
+        // (11/12 «να παίρνει γνώση») what all checks proved so far, and per kind of ours: which kinds still have no shop
+        const knowLine = (k) => k && (k.shops || k.kinds.length) ? h('p', { class: 'bd-know' }, h('b', null, 'Γνώση: '),
+          `${fmt.num(k.shops)} καταστήματα από ${fmt.num(k.checks)} ${k.checks === 1 ? 'έλεγχο' : 'ελέγχους'}`,
+          k.kinds.length ? [' · Ανά είδος: ', k.kinds.map((x, i) => [i ? ', ' : '', h('span', { class: x.shops ? '' : 'warn-t', title: `${x.n} δικά μας προϊόντα` }, `${x.gr} ${x.shops}`)])] : '') : null;
         // the detail: how it is written, what the internet showed, the products
         more.append(...[
           x.spellings.length > 1 ? h('p', null, h('b', null, 'Γραφές στο πεδίο μάρκας: '), x.spellings.map((s) => `${s.name} (${s.n})`).join(' · ')) : null,
           x.titleOnly ? h('p', { class: 'faint' }, `${fmt.num(x.titleOnly)} προϊόντα την έχουν μόνο από τον τίτλο (κενό πεδίο μάρκας).`) : null,
           x.check ? h('div', { class: 'pn-check' }, h('b', null, `Internet ${when(x.check.at)}: `), h('span', { class: 'pill sm ' + (VCLS[x.check.verdict] || '') }, x.check.label), ' ', (x.check.why || []).join(' · '),
             (x.check.shops || []).length ? h('div', { class: 'faint' }, 'Καταστήματα: ', (x.check.shops || []).map((s, i) => [i ? ', ' : '', h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(s.url); } }, s.host)])) : null) : null,
+          knowLine(x.know),
           x.issues.length ? h('p', null, h('b', null, 'Ευρήματα: '), x.issues.map((i) => i.label).join(' · ')) : null,
           h('div', { class: 'faint' }, 'Προϊόντα: ', x.examples.map((e, i) => [i ? ' · ' : '', h('a', { href: '#', onclick: (ev) => { ev.preventDefault(); App.openProduct(e.site, e.id); } }, String(e.name).slice(0, 50))]),
             ' ', h('a', { href: '#/products?site=' + (x.sf ? 'sf' : 'st') + '&brand=' + encodeURIComponent(x.spellings[0] ? x.spellings[0].name : x.name) }, 'όλα →'))].filter(Boolean));
