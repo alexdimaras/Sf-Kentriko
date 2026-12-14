@@ -71,7 +71,7 @@ function web() {
   const webSrv = await web();
   const shopA = await comp(false);
   W('catalog-sf', { syncedAt: now, source: 'api', products: NAMES.map((_, i) => product(i)).concat([Object.assign(product(5), { name: 'ΘΗΚΗ 5.11 FLEX DISPOSABLE GLOVE POUCH', brand: '5.11 TACTICAL', sku: '', images: [], price: 29, regular: 29 })]), categories: [{ id: 11, name: 'Είδη', slug: 'eidi', parent: 0, count: 5, url: '' }], info: {}, lastFullAt: now, syncStartedAt: now, engine: 2, mode: 'full' });
-  W('settings', { firstRunDone: true });
+  W('settings', { firstRunDone: true, aiAuto: false }); // (14/12: «Αυτόματα, συνεχώς» on by default — these checks time single jobs)
   W('competitors', [{ id: 'cA', name: 'shop-a', url: shopA.url, kind: 'woo', enabled: true }]);
   W('competitors-meta', { seed: 99 });
   W('costs', {});

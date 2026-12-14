@@ -1237,7 +1237,7 @@ function save(results) {
   // the search engines, counted per day (what each answered: results, an error, a pause, a page that was not results)
   try { engineStats(results); } catch (_) { /* the counting never stops the saving */ }
   const traces = {};
-  const merged = {};
+  const merged = {}, mergedFam = {};
   // (9/12) what each product misses, to say what a round brought (a field closed, a new shop) — read once, before
   const needsBy = {};
   try {
@@ -1296,6 +1296,7 @@ function save(results) {
         e.runs = before.filter((x) => x.o === 'm').concat(row.o === 'm' ? [row] : []).slice(-10).concat(before.filter((x) => x.o !== 'm').concat(row.o !== 'm' ? [row] : []).slice(-3)).sort((a, b) => String(a.t).localeCompare(String(b.t)));
       } else if (prev && prev.runs) e.runs = prev.runs;
       d.products[k] = e;
+      if ((e.family || []).length) mergedFam[k] = e.family; // (14/12) the other colours' prices go to Τιμές αγοράς too
       // every site seen: what kind it is, how often, with which of our products («the same» or only met)
       const doms = (r.trace && r.trace.domains) || [];
       for (const { host, cls } of doms) {
@@ -1347,7 +1348,7 @@ function save(results) {
     }, SOON_MS, { forget: true }); // (written within a few seconds, then out of memory)
   }
   // the prices of those shops go into the price research (for the products with no price from the competitors too)
-  try { require('./market').mergeWeb(merged); } catch (e) { console.error('internet prices:', e.message); }
+  try { require('./market').mergeWeb(merged, mergedFam); } catch (e) { console.error('internet prices:', e.message); }
   // (a research a person asked for is shown at once; the automatic one, in batches — every 10 minutes at most)
   const asked = Object.values(results || {}).some((r) => r && r.trace && r.trace.mode && r.trace.mode !== 'auto');
   try { const fx = require('./fixes'); if (asked) fx.invalidate(); else fx.invalidateSoon(Number(process.env.SFK_WEB_FIXES_MS) || 10 * 60000); } catch (_) { /* not loaded */ }
@@ -1520,8 +1521,9 @@ function remergeSite(site) {
   if (!s0) return 0;
   const d = data();
   const byKey = {};
-  for (const [k, e] of Object.entries(d.products)) if ((e.hits || []).some((x) => x && x.host && U.siteOf(x.host) === s0)) byKey[k] = e.hits;
-  try { return require('./market').mergeWeb(byKey); } catch (_) { return 0; }
+  const fam = {};
+  for (const [k, e] of Object.entries(d.products)) if ((e.hits || []).concat(e.family || []).some((x) => x && x.host && U.siteOf(x.host) === s0)) { byKey[k] = e.hits || []; fam[k] = e.family || []; }
+  try { return require('./market').mergeWeb(byKey, fam); } catch (_) { return 0; }
 }
 /** A person's word about a site of the internet: approved (its prices count), rejected, or nothing. */
 function decideShop(host, answer) {
@@ -1535,8 +1537,9 @@ function decideShop(host, answer) {
   // the prices of that shop count (or stop counting) at once
   const d = data();
   const byKey = {};
-  for (const [k, e] of Object.entries(d.products)) if ((e.hits || []).some((x) => x.host === h)) byKey[k] = e.hits;
-  try { require('./market').mergeWeb(byKey); } catch (_) { /* later */ }
+  const fam = {};
+  for (const [k, e] of Object.entries(d.products)) if ((e.hits || []).concat(e.family || []).some((x) => x && x.host === h)) { byKey[k] = e.hits || []; fam[k] = e.family || []; }
+  try { require('./market').mergeWeb(byKey, fam); } catch (_) { /* later */ }
   return shopDecisions();
 }
 function shopDecisions() { const d = store.read(DECISIONS, null) || {}; return { approved: d.approved || [], rejected: d.rejected || [] }; }

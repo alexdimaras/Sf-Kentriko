@@ -1441,7 +1441,16 @@ function webOffer(h, at) {
     ...(h.rawMatch ? { rawMatch: h.rawMatch } : {}), ...(h.finalDecision ? { finalDecision: h.finalDecision } : {}),
   };
 }
-function mergeWeb(byKey) {
+/**
+ * (14/12 «οι τιμές της πλήρους αναζήτησης internet να αποθηκεύονται και να ξαναχρησιμοποιούνται στις Τιμές αγοράς») the
+ * other colours / editions of the model the research met on the way (codefind `family`, kept with their price) become
+ * offers too, as «family»: the SAME rules decide (D-2e other colour counts within 25%, same shop = 1, official never).
+ */
+function familyOffer(f, at) {
+  return Object.assign(webOffer({ host: f.host, url: f.url, name: f.name, code: f.sku, ean: f.ean, price: f.price, avail: f.avail, img: f.img, how: 'family' }, f.at || at), {
+    match: 'family', score: 0.8, why: 'άλλο χρώμα / έκδοση του ίδιου μοντέλου (internet)', ev: ['ίδιο μοντέλο, άλλο χρώμα', 'βρέθηκε στο internet'], fromFamily: true });
+}
+function mergeWeb(byKey, famByKey) {
   const catalog = require('./catalog');
   const all = results();
   const dec = decisions();
@@ -1469,6 +1478,13 @@ function mergeWeb(byKey) {
     const offers = (hits || []).filter((h) => Number(h.price) > 0 && h.host && h.cls !== 'compare' && h.cls !== 'official' && !OS.isOfficial(h.host, p.brand) && !compHosts.has(h.host) && !rejected.has(h.host) && (!h.currency || h.currency === 'EUR')).map((h) => Object.assign({
       pendingShop: needOk && !approved.has(h.host) && h.cls !== 'supplier',
     }, webOffer(h, at)));
+    // the model's other colours with a price, from the same research (never one already there as «same»)
+    const seenUrl = new Set(offers.map((o) => o.url));
+    for (const f of (famByKey && famByKey[key]) || []) {
+      if (!(Number(f.price) > 0) || !f.host || !f.url || seenUrl.has(f.url) || f.cls === 'compare' || f.cls === 'official' || OS.isOfficial(f.host, p.brand) || compHosts.has(f.host) || rejected.has(f.host)) continue;
+      seenUrl.add(f.url);
+      offers.push(Object.assign({ web: true, pendingShop: needOk && !approved.has(f.host) && f.cls !== 'supplier' }, familyOffer(f, at)));
+    }
     const prev = all[key] || null;
     if (!offers.length && !(prev && prev.competitors.some((c) => c.web))) continue;
     const list = (prev ? prev.competitors.filter((c) => !c.web) : []).concat(offers);

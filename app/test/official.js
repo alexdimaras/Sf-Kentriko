@@ -129,6 +129,18 @@ section('Τιμές: του επίσημου site δεν μετράει, του 
   ok(r && !shops.some((s) => /mil-tec\.de/.test(s)), 'the official site\'s price is left out — even when a computer called it «shop» (decided on the server)', JSON.stringify(shops));
   const likely = r && r.competitors.find((x) => /miltec\.com/.test(x.shop));
   ok(likely && likely.flag === 'newshop' && r.stats.count === 0, 'a «likely» site of the brand: a shop like any other — its price counts only after a yes (before: at once)', JSON.stringify(likely && likely.flag));
+  // (14/12 #10) the prices of the model's other colours the internet research met are kept and reused in Τιμές αγοράς,
+  // by the same rules: same shop counted once, the official site never
+  require(APP + '/lib/codefind').decideShop('a-shop.gr', 'approve'); require(APP + '/lib/codefind').decideShop('b-shop.gr', 'approve');
+  W('market', {});
+  market.mergeWeb({ 'sf:1': [{ host: 'a-shop.gr', url: 'https://a-shop.gr/1', name: 'MIL-TEC ASSAULT 36L OLIVE', price: 80, avail: 'in', how: 'code', cls: 'shop', at: now }] },
+    { 'sf:1': [{ host: 'b-shop.gr', url: 'https://b-shop.gr/black', name: 'MIL-TEC ASSAULT 36L BLACK', colour: 'BLACK', price: 79, avail: 'in', cls: 'shop', at: now },
+      { host: 'a-shop.gr', url: 'https://a-shop.gr/black', name: 'MIL-TEC ASSAULT 36L BLACK', colour: 'BLACK', price: 80, avail: 'in', cls: 'shop', at: now },
+      { host: 'www.mil-tec.de', url: 'https://www.mil-tec.de/black', name: 'MIL-TEC ASSAULT 36L BLACK', price: 45, avail: 'in', cls: 'shop', at: now }] });
+  const r2 = market.results()['sf:1'];
+  const fam = r2 ? r2.competitors.filter((x) => x.fromFamily) : [];
+  ok(fam.some((x) => x.shop === 'b-shop.gr' && x.used) && !r2.competitors.some((x) => /mil-tec\.de/.test(x.shop)) && r2.stats.shops === 2,
+    'άλλο χρώμα από την έρευνα internet μετράει στις Τιμές αγοράς (ίδιο κατάστημα μία φορά, επίσημο ποτέ)', JSON.stringify(r2 && r2.competitors.map((x) => [x.shop, x.flag, x.used]).concat([r2 && r2.stats.shops])));
 }
 
 section('Τι είναι τα προϊόντα μας μιας μάρκας (για την αναζήτηση)');
