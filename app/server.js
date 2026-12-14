@@ -957,6 +957,7 @@ const routes = {
         out.now.push({ label: 'AI · ' + r.label, status: r.state === 'now' ? 'τρέχει' : 'στη σειρά', worker: r.by === 'person' ? 'το ζήτησες' : 'αυτόματα', done: w ? nz(w.done + (c.did || 0)) : 0, total: w ? nz(w.total) : 0,
           msg: `μένουν ${r.left.toLocaleString('el-GR')}${r.perMin ? ` · ~${String(r.perMin).replace('.', ',')}/λεπτό` : ''}${run && c.item ? ' · ' + String(c.item).slice(0, 80) : ''}` });
       }
+      out.aiStop = sh.stopLine();
     } catch (_) { /* the AI's line is not shown */ }
     const sum = catalog.summary();
     const ago = (t) => { if (!t) return 'ποτέ'; const h = (Date.now() - new Date(t).getTime()) / 36e5; return h < 1 ? `πριν ${Math.max(1, Math.round(h * 60))}′` : h < 48 ? `πριν ${Math.round(h)} ώρες` : `πριν ${Math.round(h / 24)} μέρες`; };

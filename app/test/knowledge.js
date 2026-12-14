@@ -194,6 +194,15 @@ W('settings', { firstRunDone: true });
       LA.askJson = async () => { throw new Error('το μοντέλο δεν απάντησε'); };
       const u2 = await SH.tick();
       ok(u2.waiting === 'error' && /Δεν προχώρησε/.test(SH.view().waiting.why), 'όλες οι δουλειές με σφάλμα: «Δεν προχώρησε: …» με τους λόγους', JSON.stringify(SH.view().waiting));
+      // (14/12 «η ουρά δεν προχωρά μόνη της») a batch answered only «unclear» moved the work: the shift goes on (before:
+      //  «όλα ελεγμένα» and a wait of 5′ with work left)
+      store.write(SH.KEY, { kinds: {} });
+      const R0 = Object.assign({}, SH._RUN);
+      SH._RUN.photos = async () => ({ did: 0, left: 0 }); SH._RUN.matches = async () => ({ did: 0, left: 0 });
+      SH._RUN.review = async () => ({ did: 0, unclear: 6, left: 30 });
+      const u3 = await SH.tick();
+      ok(u3.kind === 'review' && u3.moved === true && !/όλα ελεγμένα/.test((SH.view().waiting || {}).why || ''), 'παρτίδα μόνο με «ασαφείς» = πρόοδος: η επόμενη ξεκινά μόνη της', JSON.stringify(u3));
+      Object.assign(SH._RUN, R0);
       LA.status = k0.st; LA.modelFor = k0.mf; LA.askJson = k0.aj;
       ST.save({ localAI: Object.assign({}, ST.all().localAI, { enabled: false }) });
       store.write(SH.KEY, { kinds: {} });

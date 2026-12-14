@@ -241,6 +241,7 @@ function startAll(id, o) {
     note(id, { at: U.nowIso(), finished: { done: all.done, total: all.total, stopped: !!all.stop, why, at: U.nowIso() } });
     all = null;
     drainLine(); // (the next one in line starts by itself)
+    if (!all && !line.length) nudge(); // (14/12) and after the last one the shift goes on by itself — not 5′ later
   })();
   return { started: true, text: `Ξεκίνησε: ${k.label} — όλα (${total}). Η πρόοδος φαίνεται στο κουμπί· τελειώνει μόνο του.` };
 }
@@ -305,7 +306,9 @@ async function tick() {
       store.update(KEY, { kinds: {} }, (x) => { x.waiting = null; return x; });
       if (r.did && deps && deps.events) deps.events({ kind: k.id, label: k.label, r });
       // (did something → that is this step's work · nothing to do here → the next kind · an error → said, the next kind)
-      if (r.did) return Object.assign({ kind: k.id }, r);
+      // (14/12 «η ουρά δεν προχωρά μόνη της») a batch that MOVED the work (answered unclearly / set aside) is work too:
+      //  before, it counted as «nothing», the shift wrote «όλα ελεγμένα» and waited 5′ although work was left
+      if (r.did || ((r.unclear || 0) + (r.skipped || 0) > 0 && r.left !== 0)) return Object.assign({ kind: k.id, moved: true }, r);
       if (r.error) errs.push(k.label + ': ' + r.error);
     }
     // an error is never «all checked»: said as it is
@@ -336,9 +339,13 @@ async function runKind(id) {
 // 3″, not in 5′: the shift goes on, batch after batch, while there is work and it is allowed (Παύση / «Πότε στο φουλ» /
 // a heavy job are asked again before every batch). Nothing left → back to a look every 5′.
 let soonT = null;
+const WAIT_SHORT = new Set(['paused', 'heavy', 'presence']);
 function shiftStep() {
   return tick().then((r) => {
-    if (r && r.kind && r.did && !soonT) { soonT = setTimeout(() => { soonT = null; shiftStep(); }, Number(process.env.SFK_AI_SHIFT_NEXT_MS) || 3000); if (soonT.unref) soonT.unref(); }
+    if (r && r.kind && (r.did || r.moved) && !soonT) { soonT = setTimeout(() => { soonT = null; shiftStep(); }, Number(process.env.SFK_AI_SHIFT_NEXT_MS) || 3000); if (soonT.unref) soonT.unref(); }
+    // (14/12) waiting for something that ends by itself (Παύση, a heavy job, you at the PC): asked again in 30″, not 5′ —
+    //  the next batch starts as soon as the reason is gone (the check is light: no question to the AI)
+    else if (r && WAIT_SHORT.has(r.waiting) && !soonT) { soonT = setTimeout(() => { soonT = null; shiftStep(); }, Number(process.env.SFK_AI_SHIFT_WAIT_MS) || 30000); if (soonT.unref) soonT.unref(); }
     return r;
   }).catch((e) => { console.error('ai shift:', e.message); return null; });
 }
@@ -359,6 +366,27 @@ function queueView() {
   for (const id of line) add(id, 'next', 'person');
   for (const k of order(d)) if (leftOf(k.id)) add(k.id, rows.length ? 'line' : 'next', 'auto');
   return rows;
+}
+/**
+ * (14/12 «αν σταματήσει, γράφει σε μία γραμμή ΓΙΑΤΙ και τι θα την ξεκινήσει») nothing runs while AI work is left →
+ * { why, start } in plain words; null when it runs or nothing is left.
+ */
+const STARTS = [
+  [/κλειστό/, 'Άνοιξε το τοπικό AI (Ρυθμίσεις → AI).'],
+  [/Παύση|παύση/, 'Πάτα «Συνέχεια» πάνω.'],
+  [/βαριά/, 'Ξεκινά μόνο του μόλις τελειώσει η βαριά εργασία.'],
+  [/Δουλεύεις/, 'Ξεκινά μόνο του όταν αφήσεις τον υπολογιστή ή τη νύχτα· ή άνοιξε «Αυτόματα, συνεχώς».'],
+  [/δεν απαντά/, 'Ξεκινά μόνο του μόλις απαντήσει το Ollama (ξαναδοκιμάζει σε 5′).'],
+  [/απέτυχε|Δεν προχώρησε/, 'Ξαναδοκιμάζει μόνο του σε 15′· ή πάτα το κουμπί της δουλειάς.'],
+];
+function stopLine() {
+  if (cur || all || busy || line.length) return null;
+  const left = eta().left || 0;
+  if (!left) return null;
+  const w = data().waiting;
+  if (!w || !w.why || /όλα ελεγμένα/.test(w.why)) return { why: `Μένουν ${left.toLocaleString('el-GR')} για το AI και δεν τρέχει τώρα.`, start: 'Η επόμενη παρτίδα ξεκινά μόνη της στον επόμενο έλεγχο (έως 5′)· ή πάτα το κουμπί της δουλειάς.' };
+  const st = STARTS.find(([re]) => re.test(w.why));
+  return { why: w.why, start: st ? st[1] : 'Ξεκινά μόνο του μόλις φύγει ο λόγος.' };
 }
 /** (11/12) what is left for the AI and when it ends, from the speed MEASURED in the last batch of each kind (kept 60″). */
 let etaMemo = null;
@@ -435,4 +463,4 @@ function view() {
     kinds: KINDS.map((k) => Object.assign({ id: k.id, label: k.label, what: k.what }, (d.kinds || {})[k.id] || {})) };
 }
 
-module.exports = { queueView, order, eta, nudge, shiftStep, queued, rereadReviews, current, startKind, startAll, stopAll, halt, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };
+module.exports = { _RUN: RUN, stopLine, queueView, order, eta, nudge, shiftStep, queued, rereadReviews, current, startKind, startAll, stopAll, halt, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };

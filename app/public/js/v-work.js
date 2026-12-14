@@ -158,7 +158,9 @@
         lvBox.appendChild(v.levels ? App.levelsBar(v.levels, v.levelsBefore) : h('p', { class: 'faint', style: { margin: '4px 0 0' } }, 'Μετριέται μία φορά τη μέρα (ή «Μέτρησε τώρα» παρακάτω): τι καταλαβαίνει το πρόγραμμα για κάθε προϊόν — είδος, μάρκα, μοντέλο, χωρίς αντιφάσεις.'));
         // ---- now on the computer ----
         clear(nowBox).appendChild(h('h2', { style: { margin: '0 0 6px' } }, `Τρέχει τώρα (${v.now.filter((x) => x.status === 'τρέχει').length}) · στη σειρά (${v.now.filter((x) => x.status !== 'τρέχει').length})`));
-        nowBox.classList.toggle('hidden', !v.now.length); // (10/12) nothing running: the card is not shown (the bar on top says it)
+        nowBox.classList.toggle('hidden', !v.now.length && !v.aiStop); // (10/12) nothing running: the card is not shown (the bar on top says it)
+        // (14/12) the AI's line stopped with work left: one line, why — and what starts it again
+        if (v.aiStop) nowBox.appendChild(h('div', { class: 'note warn', style: { margin: '0 0 8px', padding: '6px 10px' } }, h('b', null, '⏸ Σταμάτησε: '), v.aiStop.why, ' ', h('span', { class: 'faint' }, '→ ' + v.aiStop.start)));
         for (const x of v.now.slice(0, 12)) {
           const pct = x.total ? Math.min(100, Math.round((100 * x.done) / x.total)) : null;
           nowBox.appendChild(h('div', { style: { padding: '6px 0', borderTop: '1px solid var(--line-2)' } },
