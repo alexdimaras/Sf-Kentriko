@@ -1853,8 +1853,7 @@ main.enter > .hubbar { animation: none; }
 .page-head h1 { font-size: 30px; font-weight: 720; letter-spacing: -.028em; font-variation-settings: "FLAR" 40; }
 @media (max-width: 600px) { .page-head h1 { font-size: 24px; } .hubbar { margin-bottom: 14px; } .hub-tab { height: 34px; padding: 0 12px; } }
 
-/* Κέντρο εργασιών: the bar on top says the same as the cards of this page — not shown here; Pause as one compact row */
-body[data-view="work"] #pulse { display: none; }
+/* Κέντρο εργασιών: (14/12 owner «η πάνω μπάρα να φαίνεται όπως σε κάθε σελίδα») the bar shows here too; Pause as one compact row */
 @media (min-width: 760px) {
   .pz-hero { flex-direction: row; text-align: left; justify-content: flex-start; gap: 18px; padding: 14px 20px; }
   .pz-hero > * { min-width: 0; }
