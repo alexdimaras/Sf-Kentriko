@@ -117,7 +117,7 @@ const B = require('../lib/brands');
     ok(r3.independent === 3 && r3.shops.filter((x) => x.earlier).length === 2 && /από προηγούμενο έλεγχο/.test(r3.why.join(' ')) && BC.knowledgeOf(KN).checks === 2 && BC.knowledgeOf(KN).shops.length === 3, '9θ. ο επόμενος έλεγχος χτίζει πάνω στα προηγούμενα (2 παλιά + 1 νέο κατάστημα)', JSON.stringify([r3.independent, r3.why]));
     const r4 = await BC.check(KN, { io: { search: async () => [] }, more: {}, noSave: true, noKnowledge: true });
     ok(r4.independent === 0, '9ι. χωρίς γνώση (noKnowledge) μετράει μόνο ό,τι βρέθηκε τώρα', JSON.stringify(r4.independent));
-    ok(BV.due({ level: 'partial', check: { verdict: 'small', at: new Date(Date.now() - 15 * 864e5).toISOString() } }) && !BV.due({ level: 'partial', check: { verdict: 'small', at: new Date(Date.now() - 5 * 864e5).toISOString() } }), '9ζ. «Λίγες πηγές» ξαναψάχνεται μετά από 14 μέρες (όχι 60)');
+    ok(BV.due({ level: 'partial', check: { v: BC.CHECK_V, verdict: 'small', at: new Date(Date.now() - 15 * 864e5).toISOString() } }) && !BV.due({ level: 'partial', check: { v: BC.CHECK_V, verdict: 'small', at: new Date(Date.now() - 5 * 864e5).toISOString() } }), '9ζ. «Λίγες πηγές» ξαναψάχνεται μετά από 14 μέρες (όχι 60)');
   }
 
   section('Όλες οι μάρκες — μία γραμμή ανά μάρκα, ό,τι βρέθηκε');

@@ -78,7 +78,10 @@ function judge(name, hits, o) {
     // (11/12, K25) the result's own title says «Official» / «Original» next to the name: more words after the name in its
     // address are accepted (never a shop word) — K25 ORIGINAL TACTICAL KNIVES → k25-tacticalknives.com
     const titled = named && /\b(official|original|oficial|offiziell|officiel|ufficiale)\b|επίσημ/i.test(`${h.title || ''} ${h.snippet || ''}`);
-    const inHost = !refused.has(U.siteOf(host)) && (regSite || (S.length >= 3 && require('./officialsite').looksOfficial(host, [S].concat(require('./officialsite').keysOf(name)), { titled })));
+    const OS = require('./officialsite');
+    const keys = [S].concat(OS.keysOf(name));
+    // (14/12) also the brand as the first part of its group's address (kershaw.kaiusa.com)
+    const inHost = !refused.has(U.siteOf(host)) && (regSite || (S.length >= 3 && (OS.looksOfficial(host, keys, { titled }) || OS.subOfficial(host, keys))));
     // its own site: the name in the address and in the page, not a marketplace / social site / price comparison
     if (inHost && (named || regSite) && !NEVER.test(host) && !MARKET.test(host) && !COMPARE.test(host)) {
       // (14/12 VEGA: vegaholster.com of the registry lost to vega.com, a namesake with a shorter address → «Αντίφαση πηγών»)
@@ -106,6 +109,8 @@ function judge(name, hits, o) {
     if (!shop || byShop.has(shop) || refused.has(U.siteOf(x.host)) || (official && U.shopOf(official.host) === shop)) continue;
     byShop.set(shop, Object.assign({}, x, { earlier: true }));
   }
+  // (14/12) the brand's own site opened directly (brandcheck.probe): the page itself named the brand and our field
+  if (!official && opt.probed && !refused.has(U.siteOf(opt.probed.host))) official = Object.assign({ probed: true }, opt.probed);
   if (!official && opt.prior && opt.prior.official && !refused.has(U.siteOf(opt.prior.official.host))) official = Object.assign({ earlier: true }, opt.prior.official);
   // (a shop whose name is the brand's — the official site's own other domain — is not a second, independent one)
   if (official) for (const [k, x] of [...byShop]) if (U.shopOf(x.host) === U.shopOf(official.host) || x.host.replace(/[.-]/g, '').includes(S)) byShop.delete(k);
@@ -113,7 +118,7 @@ function judge(name, hits, o) {
   const shops = [...byShop.values()].sort((a, b) => (b.model ? 1 : 0) - (a.model ? 1 : 0)).slice(0, 8);
   for (const k of byShop.keys()) mentions.delete(k);
   const why = [];
-  if (official) why.push(`Δικό της site: ${official.host}`);
+  if (official) why.push(`Δικό της site: ${official.host}` + (official.probed ? ' (το άνοιξε το πρόγραμμα: ' + (official.why || 'γράφει το όνομα') + ')' : ''));
   if (shops.length) why.push(`${shops.length} ανεξάρτητ${shops.length === 1 ? 'ο κατάστημα την πουλάει' : 'α καταστήματα την πουλούν'}: ${shops.slice(0, 4).map((x) => x.host).join(', ')}` + (models.size ? ` (${models.size} με δικό μας μοντέλο${opt.model ? ' ' + opt.model : ''})` : '') + (shops.some((x) => x.earlier) ? ` · ${shops.filter((x) => x.earlier).length} από προηγούμενο έλεγχο` : ''));
   const byKind = new Map();
   for (const x of shops) for (const k of x.kinds || []) byKind.set(k, (byKind.get(k) || 0) + 1);
@@ -171,14 +176,57 @@ async function check(name, o) {
     const left = qs.slice(qs.indexOf(q) + 1);
     if (j.verdict === 'verified' && !left.some((x) => kindQs.has(x) && !Object.prototype.hasOwnProperty.call(j.kinds || {}, kindQs.get(x)))) break;
   }
+  // (14/12 «δεν γίνεται να μην βρίσκει το original site τους») the searches did not bring its own site: the program asks
+  // the likeliest addresses itself (brand.com, brand.de, brand-tex.com, brandknives.com…) and keeps the first page that
+  // names the brand and our field — no engine needed, so this works even when the engines are slow or blocked
+  let probe = null;
+  if (!opt.noProbe && (io.fetch || !opt.io) && !(opt.cancelled && opt.cancelled()) && !judge(n, hits, jo).official) {
+    probe = await findOwnSite(n, { fetch: io.fetch, kinds: [kind].concat((more.kinds || []).map((k) => k.gr)).filter(Boolean), signal: opt.signal, cancelled: opt.cancelled });
+    if (probe.found) jo.probed = probe.found;
+  }
   // nothing heard from any engine is no verdict: never «Δεν βρέθηκε» (= «not a brand») for 60 days from a network fault
-  const r = hits.length || answered ? judge(n, hits, jo) : { verdict: 'error', label: LABEL.error, official: null, shops: [], independent: 0, why: ['Οι μηχανές αναζήτησης δεν απάντησαν: ' + err] };
-  const rec = Object.assign({ name: n, key: sq(n), at: U.nowIso(), asked }, r);
+  const r = hits.length || answered || jo.probed ? judge(n, hits, jo) : { verdict: 'error', label: LABEL.error, official: null, shops: [], independent: 0, why: ['Οι μηχανές αναζήτησης δεν απάντησαν: ' + err] };
+  const rec = Object.assign({ name: n, key: sq(n), at: U.nowIso(), asked, v: CHECK_V }, r, probe ? { tried: probe.tried } : {});
   if (!opt.noSave) {
     require('./store').update(STORE, {}, (d) => { d[rec.key] = rec; return d; });
     if (rec.verdict !== 'error') learn(n, rec, more);
   }
   return rec;
+}
+
+// (14/12) a check of this version or later also asked the brand's likeliest addresses directly; older checks without
+// an own site are due again (lib/brandview.due)
+const CHECK_V = 2;
+/**
+ * The brand's own site, asked directly → { found: { host, url, title, why } | null, tried: [{ host, why }] }.
+ * o: { fetch(url) → { url (final), text } (the program's own guarded GET when left out), kinds, max, signal, cancelled }.
+ * Four addresses at a time, the likeliest first; the first that passes officialsite.judgePage wins.
+ */
+async function findOwnSite(name, o) {
+  const opt = o || {};
+  const OS = require('./officialsite');
+  let refused = new Set();
+  try { const B = require('./brands'); refused = new Set([...B.officialRejected()].filter((k) => k.startsWith(B.sq(B.canon(name)) + '|') || k.startsWith(B.sq(name) + '|')).map((k) => k.split('|')[1])); } catch (_) { /* none */ }
+  const get = opt.fetch || (async (url) => { const r = await require('./http').get(url, { timeout: 9000, retries: 0, maxBytes: 900000, signal: opt.signal }); return { url: r.url, text: r.text }; });
+  const en = (opt.kinds || []).map((k) => String(k));
+  const list = OS.guesses(name, { kinds: en, max: opt.max || 16 }).filter((h) => !refused.has(U.siteOf(h)));
+  const tried = [];
+  for (let i = 0; i < list.length; i += 4) {
+    if (opt.cancelled && opt.cancelled()) break;
+    const batch = list.slice(i, i + 4);
+    const res = await Promise.all(batch.map(async (h) => {
+      try {
+        const page = await get('https://' + h + '/');
+        const j = OS.judgePage(name, { url: page.url || 'https://' + h + '/', html: page.text }, { kinds: en });
+        if (j.ok && refused.has(U.siteOf(j.host))) return { host: h, why: 'το απέρριψες' };
+        return j.ok ? { host: h, ok: true, found: { host: j.host, url: 'https://' + j.host, title: j.title, why: j.why } } : { host: h, why: j.why };
+      } catch (e) { return { host: h, why: /Δεν βρέθηκε|ENOTFOUND/.test(e.message || '') ? 'δεν υπάρχει' : 'δεν απάντησε' }; }
+    }));
+    for (const r of res) tried.push({ host: r.host, ok: !!r.ok, why: r.why || '' });
+    const hit = res.find((r) => r.ok);
+    if (hit) return { found: hit.found, tried };
+  }
+  return { found: null, tried };
 }
 
 // ---------- (11/12 «να παίρνει γνώση») what the program knows of each brand, added to by every check ----------
@@ -297,4 +345,4 @@ function autoNext(max) {
   return out;
 }
 
-module.exports = { kindOf, check, judge, queriesFor, shopLike, ourWords, knowledgeOf, knowledge, KNOW, resultOf, actsOf, read, autoNext, LABEL, STORE };
+module.exports = { CHECK_V, findOwnSite, kindOf, check, judge, queriesFor, shopLike, ourWords, knowledgeOf, knowledge, KNOW, resultOf, actsOf, read, autoNext, LABEL, STORE };

@@ -96,7 +96,7 @@ function statusOf(name, ctx) {
   else if (ck && ck.verdict === 'error') level = 'error';
   else level = 'unchecked';
   const L = LEVEL[level];
-  return { level, label: L[0], cls: L[1], why: conflict || L[2], sources, canon, check: ck ? { verdict: ck.verdict, label: ck.label, at: ck.at, why: ck.why || [], official: ck.official || null, shops: (ck.shops || []).slice(0, 5), kinds: ck.kinds || {} } : null, know: knowOf(BC, canon) };
+  return { level, label: L[0], cls: L[1], why: conflict || L[2], sources, canon, check: ck ? { v: ck.v || 1, verdict: ck.verdict, label: ck.label, at: ck.at, why: ck.why || [], official: ck.official || null, shops: (ck.shops || []).slice(0, 5), kinds: ck.kinds || {} } : null, know: knowOf(BC, canon) };
 }
 
 function suppliersMap() {
@@ -123,6 +123,8 @@ function due(st) {
   if (!ck) return true;
   const age = Date.now() - Date.parse(ck.at || 0);
   if (ck.verdict === 'error') return age > 6 * 36e5;
+  // (14/12) a check from before the program asked the brand's own addresses directly, that found no own site: again now
+  if (!ck.official && (ck.v || 1) < require('./brandcheck').CHECK_V) return true;
   // (11/12 «δεν βρίσκει πολλές») a check with too little proof is tried again sooner (the searches are better now):
   // one source after 14 days, nothing after 30 — never left for 60 days as if it were settled
   if (ck.verdict === 'small') return age > 14 * 864e5;
