@@ -1148,6 +1148,21 @@ function doubtOf(url) { try { return require('./accuracy').doubtShops().get(U.ho
 function officialOf(host) { try { return require('./officialsite').officialBrandOf(host); } catch (_) { return ''; } }
 function ownSites() { try { const s = settings.all(); return new Set(['sf', 'st'].map((x) => U.siteOf(U.hostOf((s.sites && s.sites[x] && s.sites[x].url) || ''))).filter(Boolean)); } catch (_) { return new Set(); } }
 const MANUAL_DAYS = 14; // a competitor's price written by hand counts this long, unless «no end» was chosen
+/**
+ * (14/12 «Ανταγωνιστές: τι μετράει» — «το "προσθήκη στις τιμές" μπερδεύει») ONE clear label per competitor offer:
+ * «Μετράει στην τιμή» or «Μόνο για στοιχεία (όχι τιμή)», with the reason in a few words. → { counts, label, why }
+ */
+const ROLE_WHY = {
+  variant: 'άλλο χρώμα, ίδια τιμή', official: 'επίσημο site', own: 'δικό μας site', newshop: 'νέο κατάστημα, θέλει το «ναι» σου',
+  family: 'άλλη παραλλαγή ή μέγεθος', similar: 'όχι σίγουρα ίδιο', doubt: 'κατάστημα με λάθη, θέλει το «ναι» σου', foreign: 'κατάστημα εξωτερικού',
+  out: 'εξαντλημένο', stale: 'παλιά τιμή', unknown: 'άγνωστη διαθεσιμότητα', dup: 'ίδιο κατάστημα, μετρήθηκε ήδη', suspect: 'ύποπτη τιμή',
+  high: 'πολύ ακριβότερο από τα άλλα', ignored: 'το απέρριψες',
+};
+function priceRole(c) {
+  if (c && c.used) return { counts: true, label: 'Μετράει στην τιμή', why: c.flag === 'variant' ? ROLE_WHY.variant : c.manual ? 'τιμή με το χέρι' : c.confirmed ? 'το επιβεβαίωσες εσύ' : 'ίδιο προϊόν' };
+  const f = (c && c.flag) || (c && c.ignored ? 'ignored' : c && c.match === 'family' ? 'family' : 'similar');
+  return { counts: false, label: 'Μόνο για στοιχεία (όχι τιμή)', why: ROLE_WHY[f] || 'όχι σίγουρα ίδιο' };
+}
 function stats(list, ctx) {
   ctx = ctx || {};
   const s = settings.all();
@@ -1253,6 +1268,7 @@ function stats(list, ctx) {
     if (a.price < b.price * lim && ref && Math.abs(ref - b.price) < Math.abs(ref - a.price)) suspect(a, `${pctOf(a.price, b.price)}% φθηνότερο από το ${b.shop}: μάλλον παλιό απόθεμα ή λάθος`);
   }
   use = list.filter((c) => c.used);
+  for (const c of list) c.role = priceRole(c); // (14/12) one plain label per shop: counts in the price, or only for facts
   const prices = use.map((c) => c.price).sort((a, b) => a - b);
   const cheapest = use.reduce((m, c) => (!m || c.price < m.price ? c : m), null);
   const dearest = use.reduce((m, c) => (!m || c.price > m.price ? c : m), null);
@@ -1984,7 +2000,7 @@ function setCost(site, id, cost, source, rrp) {
   });
 }
 
-module.exports = { descEvidence, suffixRules, webOffer, clashOf: (our, cand) => { const c = candOf(cand); return knownClash(features(our), candFeatures(c)); }, titleSizes: (name) => titleSizes(tokensOf(name).map(ntok)), _id: { SIZES, WEAK, MODIFIERS, USED, WOMEN, KIDS, BUNDLE, tokensOf, ntok, colorsOf, colourOfTok, variantColours, sameBrand, brandTokens, FLAGS, EMB },  addCompetitors, variantOf, catalogCoverage, manualExpired, MANUAL_DAYS, sameBrand, MODIFIERS, setQueuedWeb, mergeWeb, WEB_DAYS, LOGIC_VERSION, ACTIONS, costInfo, decision, localDay, setCosts,
+module.exports = { priceRole, descEvidence, suffixRules, webOffer, clashOf: (our, cand) => { const c = candOf(cand); return knownClash(features(our), candFeatures(c)); }, titleSizes: (name) => titleSizes(tokensOf(name).map(ntok)), _id: { SIZES, WEAK, MODIFIERS, USED, WOMEN, KIDS, BUNDLE, tokensOf, ntok, colorsOf, colourOfTok, variantColours, sameBrand, brandTokens, FLAGS, EMB },  addCompetitors, variantOf, catalogCoverage, manualExpired, MANUAL_DAYS, sameBrand, MODIFIERS, setQueuedWeb, mergeWeb, WEB_DAYS, LOGIC_VERSION, ACTIONS, costInfo, decision, localDay, setCosts,
   quickCounts, competitors, competitorsView, saveCompetitor, removeCompetitor, detect, detectAll, searchUrlFor, run, dailyDue, addManual, decide, toggleIgnore, recompute, recomputeAsync, overview,
   candOf, wantedPages, coloursOf: (name) => colorsOf(tokensOf(name)), bestIn, indexGen, compute, decisions, PROGRESS, MATCH_VERSION, clearIndexes: () => idxCache.clear(),
   resultFor, results, suggest, stats, score, compare, features, candFeatures, codeBase, codeSame, codeClash, gtinOf, imageKey, queriesFor, keyTokens, setCost, floorFor, researchOne, targetsAll, readable,

@@ -156,6 +156,12 @@ section('Οθόνη Μάρκες: πιθανά επίσημα sites με «Να�
   ok(!OS.candidates().some((c) => c.site === 'miltec.com'), 'after «Όχι» it is not proposed again');
 }
 
+{ // (14/12 #3) one clear label per competitor: «Μετράει στην τιμή» / «Μόνο για στοιχεία (όχι τιμή)» + why
+  const M = require(APP + '/lib/market');
+  const a = M.priceRole({ used: true, flag: 'used' }), b = M.priceRole({ used: false, flag: 'official' }), c = M.priceRole({ used: false, flag: 'family' }), d = M.priceRole({ used: true, flag: 'variant' });
+  ok(a.counts && a.label === 'Μετράει στην τιμή' && !b.counts && b.label === 'Μόνο για στοιχεία (όχι τιμή)' && b.why === 'επίσημο site' && c.why === 'άλλη παραλλαγή ή μέγεθος' && d.counts && /άλλο χρώμα/.test(d.why), 'ανταγωνιστής: μία ετικέτα «Μετράει στην τιμή» ή «Μόνο για στοιχεία (όχι τιμή)» με τον λόγο', JSON.stringify([a, b, c, d]));
+}
+
 console.log(`\n${passes} ok, ${fails} failed`);
 store.flushSoon && store.flushSoon();
 setTimeout(() => process.exit(fails ? 1 : 0), 50);

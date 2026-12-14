@@ -1548,7 +1548,9 @@ function suggestedShops(min) {
   const dec = shopDecisions();
   return Object.values(data().shops).filter((s) => !have.has(s.host) && !dec.rejected.includes(s.host) && ['shop', 'maker', 'supplier', undefined].includes(s.kind) && s.kind !== 'official' && (s.products.length >= (min || 3) || (s.seen || 0) >= 10 && s.products.length >= 1))
     .sort((a, b) => b.products.length - a.products.length || (b.seen || 0) - (a.seen || 0)).slice(0, 30)
-    .map((s) => ({ host: s.host, url: s.url, count: s.products.length, seen: s.seen || 0, kind: s.kind || 'shop', label: CLASS_LABEL[s.kind || 'shop'], at: s.at, approved: dec.approved.includes(s.host) }));
+    .map((s) => ({ host: s.host, url: s.url, count: s.products.length, seen: s.seen || 0, kind: s.kind || 'shop', label: CLASS_LABEL[s.kind || 'shop'], at: s.at, approved: dec.approved.includes(s.host),
+      // (14/12) one plain label: its prices count, or it gives only facts (codes, EAN, photos) until you say «ναι»
+      role: dec.approved.includes(s.host) ? { counts: true, label: 'Μετράει στην τιμή', why: 'το ενέκρινες' } : { counts: false, label: 'Μόνο για στοιχεία (όχι τιμή)', why: s.kind === 'maker' ? 'πιθανό site κατασκευαστή' : s.kind === 'supplier' ? 'αντιπρόσωπος' : 'νέο κατάστημα, θέλει το «ναι» σου' } }));
 }
 /** Every site the research met, by kind (for the screen «Πηγές του internet»). */
 function sites(q) {
