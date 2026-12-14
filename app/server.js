@@ -1023,13 +1023,10 @@ const routes = {
     // (1/12 review: every open tab asked the database every 8″) one answer for 6″, shared by every screen
     if (pulseCache.v && Date.now() - pulseCache.at < 6000) return pulseCache.v;
     const live = coordReady ? await coord.live() : [];
-    if (!pulseLeft.v || Date.now() - pulseLeft.at > RESEARCH_MEMO_MS) {
-      const L = await routes['GET /api/research/left']().catch(() => ({}));
-      let ai = [];
-      try { ai = require('./lib/aishift').coverage().areas; } catch (_) { ai = []; }
-      let und = null; try { und = require('./lib/codefind').understanding(); } catch (_) { und = null; }
-      pulseLeft.v = { web: Object.assign({}, L.web || {}, und ? { today: und.researchedToday, complete: und.complete, total: und.total, pct: und.pct, phase: und.phase, newToday: ((und.today || {}).closed || 0) + ((und.today || {}).shops || 0) } : {}), market: L.market || {}, ai }; pulseLeft.at = Date.now();
-    }
+    // (14/12 diagnostic pack: /api/pulse 20.7″ right after the start — the heavy counts of the whole catalog were made
+    //  INSIDE the answer, by every screen that asked at once) the bar answers at once with what it knows; the counts
+    //  are made once, after the answer, by one request only (the next answer carries them)
+    if (!pulseLeft.v || Date.now() - pulseLeft.at > RESEARCH_MEMO_MS) refreshPulseLeft();
     const ws = coordReady ? (await coord.workersView()).map((w) => { const l = workerLoad.get(w.id); const fresh = l && Date.now() - l.at < 20000; return { name: w.name, online: !!w.online, active: workerActive(w), jobs: live.filter((j) => j.worker === w.name && j.status !== 'queued' && j.type !== 'ai.call').length, aiBusy: !!(fresh && l.ai && l.ai.busy) }; }) : [];
     const sh = require('./lib/aishift');
     pulseCache.v = require('./lib/pulse').build({ paused: pauseView(), live, program: jobs.running(), workers: ws, aiOn: !!(settings.all().localAI || {}).enabled, aiCurrent: sh.current(), aiLine: sh.queued ? sh.queued() : [], aiWaiting: ((sh.view().waiting) || {}).why || '', left: pulseLeft.v });
@@ -1894,6 +1891,20 @@ async function systemCheck() {
   return Object.assign(st, { checked: true, ms: Date.now() - t0, steps });
 }
 const pulseLeft = { at: 0, v: null }, pulseCache = { at: 0, v: null }, nowCache = { at: 0, v: null };
+
+// (14/12) the heavy counts of the bar, made in the background and never twice at the same time
+let pulseLeftBusy = null;
+function refreshPulseLeft() {
+  if (pulseLeftBusy) return pulseLeftBusy;
+  pulseLeftBusy = new Promise((r) => setTimeout(r, pulseLeft.v ? 0 : 1500)).then(async () => {
+    const L = await routes['GET /api/research/left']().catch(() => ({}));
+    let ai = [];
+    try { ai = require('./lib/aishift').coverage().areas; } catch (_) { ai = []; }
+    let und = null; try { und = require('./lib/codefind').understanding(); } catch (_) { und = null; }
+    pulseLeft.v = { web: Object.assign({}, L.web || {}, und ? { today: und.researchedToday, complete: und.complete, total: und.total, pct: und.pct, phase: und.phase, newToday: ((und.today || {}).closed || 0) + ((und.today || {}).shops || 0) } : {}), market: L.market || {}, ai }; pulseLeft.at = Date.now();
+  }).catch(() => null).finally(() => { pulseLeftBusy = null; pulseCache.at = 0; });
+  return pulseLeftBusy;
+}
 async function askComputerAI(pathName, body, timeout, meta) {
   if (!coordReady) throw new Error('Το πρόγραμμα ξεκινάει· δοκίμασε σε λίγο.');
   const ws = await aiWorkers();
