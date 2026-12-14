@@ -192,6 +192,9 @@ function headingClash(heading, title) {
   for (const t of onlyTitle) { const h = onlyHeading.find((x) => near(t, x)); if (h) typos.push([t, h]); }
   return { onlyHeading, onlyTitle, typos };
 }
+// (14/12 owner «δεν το κατάλαβα, είναι ακριβώς ίδια λέξη»: «… Chigan Hammer:» → «… Chigan Hammer») the heading and the
+//  title compared by their letters and numbers only: a change of a colon, comma or brackets alone is not a proposal
+const headKey = (s) => U.foldKey(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 function descHeading(html0) {
   const html = String(html0 || '');
   const m = html.match(/^(\s*<(h[1-6])\b[^>]*>\s*)([^<]{2,200}?)(\s*<\/\2>)/i) || html.match(/^(\s*<p\b[^>]*>\s*<strong>\s*)([^<]{2,200}?)(\s*<\/strong>\s*<\/p>)/i);
@@ -874,7 +877,7 @@ function followTitle(site, pid, title, nameId, dec0) {
   if (clash && clash.generic) return null;
   if (clash) { const gone = headingClash(p.name, title); const out = new Set(gone && !gone.generic ? gone.onlyHeading : []); if (clash.onlyHeading.some((w) => !out.has(w))) return null; }
   const target = U.titleCase(title, catalog.accents());
-  if (U.foldKey(hd.text) === U.foldKey(target)) return null;
+  if (headKey(hd.text) === headKey(target)) return null;
   return { site, p0: p, field: 'desc', to: manualValue(site, p, 'desc', { html: hd.before + U.escapeHtml(target) + hd.after }), via: 'ακολουθεί τον τίτλο', nameId };
 }
 /** The headings that follow their titles, written in one go (one moment: undone together in «Πρόσφατα»). */
@@ -1078,7 +1081,7 @@ function proposalsFor0(site, p, C) {
       const target = U.titleCase(goal, require('./catalog').accents());
       const clash = hd ? headingClash(hd.text, goal) : null;
       if (clash && !clash.generic) { C.headClash = C.headClash || new Map(); C.headClash.set(key, Object.assign({ heading: hd.text }, clash)); }
-      if (hd && !clash && U.foldKey(hd.text) !== U.foldKey(target) && hd.text.length < 200) {
+      if (hd && !clash && headKey(hd.text) !== headKey(target) && hd.text.length < 200) {
         const html = hd.before + U.escapeHtml(target) + hd.after;
         add(Object.assign({}, base, { field: 'desc', lazyFrom: true, to: { html, meta: seo ? metaOf(html) : '' }, headingOnly: true,
           why: `Η επικεφαλίδα της περιγραφής λέει «${hd.text}»· ακολουθεί τον τίτλο${fixedName || extTitle ? ' (όπως προτείνεται να γίνει — εγκρίνεται μαζί του)' : ''}: «${target}». Το υπόλοιπο κείμενο μένει ίδιο.`,
@@ -2067,7 +2070,7 @@ function exportGate(site, list) {
       // followed a title PROPOSAL that was never approved) the heading must say the title the product will really have
       const hd = descHeading(c.to.html);
       const title = (items.find((x) => x.pid === c.pid && x.field === 'name' && typeof x.to === 'string') || {}).to || p.name;
-      if (hd && c.headingOnly && U.foldKey(hd.text) !== U.foldKey(title)) why = `Η επικεφαλίδα λέει «${hd.text}» αλλά ο τίτλος του προϊόντος μένει «${title}»: εγκρίνεις πρώτα τον τίτλο, ή απορρίπτεις αυτή την αλλαγή.`;
+      if (hd && c.headingOnly && headKey(hd.text) !== headKey(title)) why = `Η επικεφαλίδα λέει «${hd.text}» αλλά ο τίτλος του προϊόντος μένει «${title}»: εγκρίνεις πρώτα τον τίτλο, ή απορρίπτεις αυτή την αλλαγή.`;
       else if (hd && U.foldKey(hd.text) !== U.foldKey(title) && U.foldKey(hd.text).split(' ')[0] !== U.foldKey(title).split(' ')[0]) note = `Η επικεφαλίδα («${hd.text}») δεν λέει το ίδιο είδος με τον τίτλο («${title}»).`;
     } else if (c.field === 'images') {
       const k = c.site + ':' + c.pid;
