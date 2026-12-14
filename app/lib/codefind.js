@@ -150,6 +150,24 @@ function dueAt(prev) {
   return at + Math.min(60, 10 * dryFactor(prev)) * 864e5;
 }
 /**
+ * (14/12 #13, «αποτύπωμα») What the research of a product depends on: title, description, category, brand, codes. The
+ * same fingerprint as at the last research = nothing new to look for with; a changed one = the product changed.
+ */
+function productFp(p) {
+  const x = [p.name, p.brand, p.sku, p.ean, (p.catNames || []).join('|'), String(p.desc || '').replace(/\s+/g, ' ').slice(0, 4000)].map((v) => String(v || '')).join('\u0001');
+  return require('crypto').createHash('sha1').update(x).digest('hex').slice(0, 16);
+}
+/**
+ * (14/12 perf audit + #13) «Αυτόματα, συνεχώς» took again EVERY product that misses something after 24 hours, even after
+ * rounds that found nothing (8.227 in line, the engines spent on the same searches). Now a product whose data did not
+ * change waits 24 h × 2^dry (up to 30 days) after fruitless rounds; one that changed (new title, text, codes) goes at once.
+ */
+function fillWaitMs(prev, p) {
+  const dry = Number(prev && prev.dry) || 0;
+  if (prev && prev.fp && p && prev.fp !== productFp(p)) return 0;
+  return Math.min(30, Math.pow(2, Math.min(5, dry))) * 864e5;
+}
+/**
  * (9/12 «τελείωσαν τα "δεν ερευνήθηκαν" — δεν ξέρω τι κάνει, δεν βλέπω να κατεβαίνουν τα μισά») How many rounds in a row
  * brought nothing new to a product (`dry`, written by save): 0–1 → as before; 2 → ×2; 3 → ×4; 4+ → ×6.
  */
@@ -343,6 +361,7 @@ function candidates(limit, opts) {
       const age = prev ? now - new Date(prev.at || 0).getTime() : Infinity;
       if (fill) {
         if (!prev || !prev.status || age < 864e5 || (FAILED.has(prev.status) && dueAt(prev) > now)) continue;
+        if (age < fillWaitMs(prev, p)) continue; // (14/12) fruitless rounds on an unchanged product: later and later
         out.push(Object.assign(itemOf(site, p, prev, left), { rank: Math.min(...left.map((x) => ORDER[x])), score: Math.min(365, age / 864e5) - Math.min(3, Number(prev.dry) || 0) / 2, reason: 'συνεχώς: ό,τι λείπει ακόμα, η παλιότερη έρευνα πρώτη' }));
         continue; // (all of them are looked at: the oldest are chosen, not the first in the catalog)
       }
@@ -1295,6 +1314,7 @@ function save(results) {
         const before = ((prev && prev.runs) || []).filter((x) => x.i !== row.i);
         e.runs = before.filter((x) => x.o === 'm').concat(row.o === 'm' ? [row] : []).slice(-10).concat(before.filter((x) => x.o !== 'm').concat(row.o !== 'm' ? [row] : []).slice(-3)).sort((a, b) => String(a.t).localeCompare(String(b.t)));
       } else if (prev && prev.runs) e.runs = prev.runs;
+      { const m0 = String(k).match(/^(sf|st):(\d+)$/); const p0 = m0 ? require('./catalog').byId(m0[1]).get(Number(m0[2])) : null; if (p0) e.fp = productFp(p0); else if (prev && prev.fp) e.fp = prev.fp; }
       d.products[k] = e;
       if ((e.family || []).length) mergedFam[k] = e.family; // (14/12) the other colours' prices go to Τιμές αγοράς too
       // every site seen: what kind it is, how often, with which of our products («the same» or only met)
@@ -1693,4 +1713,4 @@ function understanding(o) {
   undMemo = { at: Date.now(), v: out };
   return out;
 }
-module.exports = { aheadMs, kindEn, remergeSite, guessBrand, officialOf, sameCodeOf, understanding, pullable, pullAt, workPool, dryFactor, shopSet, listingUrl, learnHosts, hostAdvice, HOSTS_KEY, backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };
+module.exports = { productFp, fillWaitMs, aheadMs, kindEn, remergeSite, guessBrand, officialOf, sameCodeOf, understanding, pullable, pullAt, workPool, dryFactor, shopSet, listingUrl, learnHosts, hostAdvice, HOSTS_KEY, backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };

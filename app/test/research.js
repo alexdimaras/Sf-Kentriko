@@ -1018,6 +1018,15 @@ function page(o) {
     ok(ef.n === 1 && ef.searchesPerProduct === 4 && ef.requestsPerProduct === 6, 'μέτρηση στο PC: αιτήματα σε μηχανές ανά προϊόν = ό,τι απάντησαν ή απέτυχαν (όχι η μνήμη, τα καταστήματα, οι παύσεις)', JSON.stringify(ef));
   }
 
+  section('(14/12 #13) «Αυτόματα, συνεχώς»: αμετάβλητο προϊόν χωρίς νέα αναζήτηση · αλλαγμένο / κενό = στοχευμένη');
+  {
+    const pr = { name: 'ΘΗΚΗ CONDOR MA35', brand: 'CONDOR', sku: 'MA35', desc: '<p>Θήκη</p>' };
+    const fp = cf.productFp(pr);
+    ok(cf.fillWaitMs({ dry: 3, fp }, pr) === 8 * 864e5 && cf.fillWaitMs({ dry: 9, fp }, pr) === 30 * 864e5, '(14/12 α) ίδιο αποτύπωμα + άκαρποι γύροι: όλο και αραιότερα (3 άκαρποι = 8 μέρες, ταβάνι 30) — 0 αναζητήσεις στο μεταξύ');
+    ok(cf.fillWaitMs({ dry: 3, fp }, Object.assign({}, pr, { desc: '<p>Θήκη από Cordura, νέο κείμενο</p>' })) === 0, '(14/12 β) άλλαξε το προϊόν (κείμενο / κωδικός): ξανά αμέσως, μόνο για ό,τι λείπει');
+    ok(cf.fillWaitMs({ dry: 0 }, pr) === 864e5, '(14/12) χωρίς άκαρπους γύρους: όπως πριν (24 ώρες)');
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);

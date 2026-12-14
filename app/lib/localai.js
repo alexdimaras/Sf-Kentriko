@@ -496,11 +496,17 @@ const numsOf = (s) => new Set((String(s || '').match(NUM) || []).map((n) => n.re
  * Keep only what the facts support: a list line or sentence with a number that is not in the facts is taken out.
  * → { text, removed: [lines] }
  */
+// (14/12 #13.6) a material named by the text must be in the facts too (CORDURA, GORE-TEX, ΑΝΟΞΕΙΔΩΤΟ…): the same guard as
+//  the numbers — a characteristic without a source is taken out, never a second mechanism
+const MATERIALS = /(?<![\p{L}\d])(CORDURA|NYLON|POLYESTER|ΠΟΛΥΕΣΤΕΡ|GORE-?TEX|KEVLAR|ΚΕΒΛΑΡ|LEATHER|ΔΕΡΜΑ(?:ΤΙΝ\S*)?|COTTON|ΒΑΜΒΑΚ\S*|POLYCARBONATE|ΠΟΛΥΑΝΘΡΑΚ\S*|ALUMIN(?:I)?UM|ΑΛΟΥΜΙΝ\S*|STAINLESS|ΑΝΟΞΕΙΔΩΤ\S*|TITANIUM|ΤΙΤΑΝΙ\S*|G-?10|CARBON|ΑΝΘΡΑΚΟΝΗΜ\S*|NEOPRENE|ΝΕΟΠΡΕΝ\S*|MERINO|FLEECE|ΦΛΙΣ|SOFTSHELL|RIPSTOP|POLYMER|ΠΟΛΥΜΕΡ\S*|ZYTEL|MICROFIBER|ΜΙΚΡΟΙΝ\S*)(?![\p{L}\d])/giu;
+const matKey = (m) => U.stripTonos(String(m)).toUpperCase().replace(/[^A-ZΑ-Ω0-9]/g, '').slice(0, 7);
+function matsOf(s) { const out = new Set(); for (const m of U.stripTonos(String(s || '')).matchAll(MATERIALS)) out.add(matKey(m[1])); return out; }
 function guardFacts(text, facts) {
   const known = numsOf(facts);
+  const knownMat = matsOf(facts);
   const removed = [];
   const ORD = /^\s*\d{1,2}[.)]\s+/; // «1. …» a numbered list: the number is not a fact
-  const bad = (s) => [...numsOf(String(s).replace(ORD, ''))].filter((n) => !known.has(n));
+  const bad = (s) => [...numsOf(String(s).replace(ORD, ''))].filter((n) => !known.has(n)).concat([...matsOf(s)].filter((m) => !knownMat.has(m)));
   const lines = String(text || '').split('\n').map((line) => {
     if (!bad(line).length) return line;
     if (/^\s*[-*•]/.test(line) || ORD.test(line)) { removed.push(line.trim()); return null; }
