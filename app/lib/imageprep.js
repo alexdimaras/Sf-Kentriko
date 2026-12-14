@@ -266,7 +266,7 @@ async function prepare(url, opts) {
   let r;
   const t0 = Date.now();
   try {
-    r = await http.get(u, { raw: true, retries: 1, timeout: 30000 /* (14/12) 30″, was 20″: a slow shop's photo for the AI */, maxBytes: MAX_BYTES, headers: { Accept: 'image/jpeg,image/png;q=0.9,image/gif;q=0.5,image/webp;q=0.4,image/*;q=0.3' } });
+    r = await http.get(u, { raw: true, retries: 1, timeout: 20000, maxBytes: MAX_BYTES, headers: { Accept: 'image/jpeg,image/png;q=0.9,image/gif;q=0.5,image/webp;q=0.4,image/*;q=0.3' } });
   } catch (e) {
     stats.failed++;
     if (e && e.tooBig) throw err('image_too_big', 'Πολύ μεγάλη εικόνα (πάνω από 15 MB).');

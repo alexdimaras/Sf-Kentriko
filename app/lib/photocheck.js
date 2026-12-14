@@ -227,19 +227,19 @@ async function visionCompare(ourUrl, theirUrl, ctx) {
     const prompt1 = `Η εικόνα είναι υποψήφια φωτογραφία για το ΔΙΚΟ ΜΑΣ προϊόν: «${String(c.name || '').slice(0, 160)}»${c.title ? ` (από σελίδα με τίτλο «${String(c.title).slice(0, 160)}»)` : ''}.
 Κρίνε ΧΩΡΙΣΤΑ: δείχνει αυτό το μοντέλο; αυτό το χρώμα; συμφωνεί με τον τίτλο της σελίδας; ίδιο προϊόν ή μόνο ίδιο είδος; ενδείξεις άλλης έκδοσης (PRO, MK2, V2); Στο «ίδιο σχήμα» απάντησε «unsure» (δεν υπάρχει δική μας φωτογραφία).
 Και διάλεξε κατηγορία: ${Object.entries(CATS).map(([k, v]) => `${k} = ${v}`).join(' · ')}.
-Αν δεν είσαι βέβαιος, «unsure». Απάντησε JSON.`;
-    const a1 = await localai.askJson(prompt1, VISION_SCHEMA, (o) => (o && CATS[o.category] ? o : null), { model: vm.name, task: 'photo', imageSide: 896, imageUrls: [theirUrl], maxTokens: 450, timeout: PHOTO_AI_MS() });
+Αν δεν είσαι βέβαιος, «unsure». Στο why μία σύντομη φράση (έως 12 λέξεις). Απάντησε JSON.`;
+    const a1 = await localai.askJson(prompt1, VISION_SCHEMA, (o) => (o && CATS[o.category] ? o : null), { model: vm.name, task: 'photo', imageSide: 896, imageUrls: [theirUrl], maxTokens: 450, timeout: 180000 });
     return Object.assign({}, a1.data, { model: a1.model || vm.name, how: vm.how, alone: true });
   }
   const prompt = `Η πρώτη εικόνα είναι το ΔΙΚΟ ΜΑΣ προϊόν: «${String(c.name || '').slice(0, 160)}». Η δεύτερη είναι υποψήφια φωτογραφία από άλλη σελίδα${c.title ? ` με τίτλο «${String(c.title).slice(0, 160)}»` : ''}.
 Κρίνε ΧΩΡΙΣΤΑ: ίδιο μοντέλο; ίδιο χρώμα; ίδιο σχήμα και βασικά χαρακτηριστικά; συμφωνεί με τον τίτλο της σελίδας; ίδιο προϊόν ή μόνο ίδιο είδος; ενδείξεις άλλης έκδοσης (PRO, MK2, V2);
 Και διάλεξε κατηγορία: ${Object.entries(CATS).map(([k, v]) => `${k} = ${v}`).join(' · ')}.
-Αν δεν είσαι βέβαιος, «unsure». Απάντησε JSON.`;
+Αν δεν είσαι βέβαιος, «unsure». Στο why μία σύντομη φράση (έως 12 λέξεις). Απάντησε JSON.`;
   // (1/12: the model saw one small picture but answered NOTHING to the two photos at once) two at once first; empty →
   // the candidate alone against our title (and remembered for an hour: no time lost on the two-photo question)
   if (!(twoFail.model === vm.name && Date.now() - twoFail.at < 3600e3)) {
     try {
-      const a = await localai.askJson(prompt, VISION_SCHEMA, (o) => (o && CATS[o.category] ? o : null), { model: vm.name, task: 'photo', imageSide: 896, imageUrls: [ourUrl, theirUrl], maxTokens: 450, timeout: PHOTO_AI_MS() });
+      const a = await localai.askJson(prompt, VISION_SCHEMA, (o) => (o && CATS[o.category] ? o : null), { model: vm.name, task: 'photo', imageSide: 896, imageUrls: [ourUrl, theirUrl], maxTokens: 450, timeout: 180000 });
       return Object.assign({}, a.data, { model: a.model || vm.name, how: vm.how });
     } catch (e) {
       // (1/12 audit) OUR photo cannot be read (gone, not an image…): the candidate is judged alone — its own state is unknown,
@@ -256,9 +256,6 @@ async function visionCompare(ourUrl, theirUrl, ctx) {
   return Object.assign(one, { how: vm.how + ' · μία φωτογραφία (με τον τίτλο μας)' });
 }
 const twoFail = { model: '', at: 0 };
-// (14/12 owner «ανέβασε λίγο τον χρόνο σύγκρισης AI για εικόνες») how long the eyes of the AI may look at one / two photos:
-// 5′ (was 3′) — a 4B vision model on a 6 GB card with two pictures can need more; SFK_AI_PHOTO_MS to change it
-function PHOTO_AI_MS() { return Number(process.env.SFK_AI_PHOTO_MS) || 300000; }
 /** The AI's answer can only add doubt: a «right» photo stays as the rules said; anything else → «look at it». */
 function withVision(row, v) {
   if (!v) return row;
@@ -283,6 +280,8 @@ function visionAll() { const o = {}; for (const [id, x] of Object.entries(vision
  * One round: up to n photos of pending photo proposals that the AI has not looked at (and no person answered). →
  * { looked, doubt, skipped, errors, model, left, stopped }. budgetMs: stops in time (the next round goes on).
  */
+const ROW_OF = (model, v) => ({ model, at: U.nowIso(), category: v.category, same_model: v.same_model, same_colour: v.same_colour, other_version: v.other_version, kind: v.same_product_or_kind, why: String(v.why || '').slice(0, 200), alone: !!v.alone });
+const RETRY_WRITE = (write, id, model, e, prev) => { write(id, { model, at: U.nowIso(), error: 'retry', code: String((e && e.code) || 'failed').slice(0, 20), why: String((e && e.message) || '').slice(0, 160), tries: (prev.tries || 0) + 1, retryAt: new Date(Date.now() + 12 * 3600e3 * Math.min(4, (prev.tries || 0) + 1)).toISOString() }); };
 async function visionRound(n, opts) {
   const o = opts || {};
   const localai = require('./localai');
@@ -312,14 +311,17 @@ async function visionRound(n, opts) {
   const write = (id, row) => store.update(VKEY, {}, (d) => { d.items = d.items || {}; d.items[id] = row; const ks = Object.keys(d.items); if (ks.length > 6000) for (const x of ks.slice(0, ks.length - 6000)) delete d.items[x]; return d; });
   let errorsInRow = 0;
   const batch = pool.slice(0, Math.max(1, Math.min(60, Number(n) || 12)));
-  for (const x of batch) {
-    if (Date.now() - t0 > budget || (o.allowed && !o.allowed())) { out.stopped = Date.now() - t0 > budget ? 'χρόνος' : 'δουλεύεις στο PC'; break; }
+  // (14/12 owner «η σύγκριση εικόνων με AI πιο γρήγορα») two photos at a time to the same Ollama (it answers both on the
+  //  graphics card; what does not fit waits in its own line, never breaks — SFK_VISION_PARALLEL), not one after another
+  const K = Math.max(1, Math.min(4, Number(process.env.SFK_VISION_PARALLEL) || 2));
+  let next = 0, halt = false;
+  const one = async (x) => {
     if (o.onStep) o.onStep(out.looked + out.skipped, batch.length, x.name);
     // (2/12) the research waits for the same Ollama: a moment aside first (the time does not count against the batch)
     { const w = await require('./aipool').yieldNow(); if (w) t0 += w; }
     try {
       const v = await visionCompare(x.ours, x.url, { name: x.name, title: x.title });
-      const row = { model, at: U.nowIso(), category: v.category, same_model: v.same_model, same_colour: v.same_colour, other_version: v.other_version, kind: v.same_product_or_kind, why: String(v.why || '').slice(0, 200), alone: !!v.alone };
+      const row = ROW_OF(model, v);
       write(x.id, row);
       out.looked++; errorsInRow = 0;
       if (withVision({ category: 'right', why: '' }, v).category !== 'right') out.doubt++;
@@ -327,13 +329,20 @@ async function visionRound(n, opts) {
       // a photo the model cannot read (WebP, too big): written once, not asked again; anything else: tried next round
       // (1/12) an answer the model gave unclear for THIS photo (cut, repeated): set aside too — never the same first photo
       // stopping every round
-      if (e && e.code && (/^image_/.test(e.code) || e.code === 'not_vision' || e.code === 'bad_json')) { write(x.id, { model, at: U.nowIso(), error: e.code, why: String(e.message).slice(0, 160) }); out.skipped++; continue; }
+      if (e && e.code && (/^image_/.test(e.code) || e.code === 'not_vision' || e.code === 'bad_json')) { write(x.id, { model, at: U.nowIso(), error: e.code, why: String(e.message).slice(0, 160) }); out.skipped++; return; }
       out.errors++; errorsInRow++;
       const systemic = e && (e.code === 'no_vision' || e.code === 'no_worker' || e.code === 'disabled' || e.code === 'old_worker');
-      if (!systemic) { const prev = (visionData().items || {})[x.id] || {}; write(x.id, { model, at: U.nowIso(), error: 'retry', code: String((e && e.code) || 'failed').slice(0, 20), why: String((e && e.message) || '').slice(0, 160), tries: (prev.tries || 0) + 1, retryAt: new Date(Date.now() + 12 * 3600e3 * Math.min(4, (prev.tries || 0) + 1)).toISOString() }); }
-      if (systemic || errorsInRow >= 3) { out.error = e.message; break; }
+      if (!systemic) { const prev = (visionData().items || {})[x.id] || {}; RETRY_WRITE(write, x.id, model, e, prev); }
+      if (systemic || errorsInRow >= 3) { out.error = e.message; halt = true; }
     }
-  }
+  };
+  const lane = async () => {
+    while (!halt && next < batch.length) {
+      if (Date.now() - t0 > budget || (o.allowed && !o.allowed())) { out.stopped = Date.now() - t0 > budget ? 'χρόνος' : 'δουλεύεις στο PC'; halt = true; break; }
+      await one(batch[next++]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(K, batch.length) }, lane));
   out.left = Math.max(0, pool.length - out.looked - out.skipped);
   if (out.looked) { try { require('./fixes').invalidate(); } catch (_) { /* not loaded */ } }
   // (1/12 «Το μοντέλο gemma3:4b δεν έδωσε απάντηση» — again) an empty answer: WHY, asked once an hour (text? a picture?
