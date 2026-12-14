@@ -135,7 +135,7 @@ const BC = require('../lib/brandcheck');
     ok(F.kindSays.length === 1 && /μπουφάν και αδιάβροχα/.test(F.kindSays[0].text), '29. πρόταση για το είδος από τη γονική');
     ok(F.materials.includes('SOFTSHELL'), '30. υλικά μόνο όταν τα γράφουν ≥2 προϊόντα', JSON.stringify(F.materials));
     const d = CD.compose(F, st);
-    ok(d.heading === 'Μπουφάν PENTAGON' && /<h2 style="text-align: center"><img src="https:\/\/specialforces\.gr\//.test(d.html) && /Υλικά που θα συναντήσετε: SOFTSHELL\./.test(d.html) && !d.thin, '31. κείμενο στο ύφος μας: λογότυπο, «Είδος ΜΑΡΚΑ», παράγραφος στο κέντρο', d.html);
+    ok(d.heading === 'Μπουφάν PENTAGON' && /<h2 style="text-align: center"><img src="https:\/\/specialforces\.gr\//.test(d.html) && /Διαθέσιμα σε SOFTSHELL, ανάλογα με το μοντέλο\./.test(d.html) && !d.thin, '31. κείμενο στο ύφος μας: λογότυπο, «Είδος ΜΑΡΚΑ», παράγραφος στο κέντρο', d.html);
     ok(d.sources.length >= 3 && d.sources.every((x) => /δική σας|τίτλοι|το ίδιο με/.test(x.from)), '32. κάθε πρόταση με την πηγή της', JSON.stringify(d.sources));
     const thin = CD.compose({ name: 'ΧΧΧ', kind: 'ΠΑΓΟΥΡΙΑ', brand: '', brandSays: [], kindSays: [], materials: [] }, st);
     ok(thin.thin && /Δείτε όλα τα διαθέσιμα μοντέλα/.test(thin.text), '33. χωρίς στοιχεία: μία απλή πρόταση, τίποτα επινοημένο');

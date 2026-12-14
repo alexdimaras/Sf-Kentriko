@@ -126,7 +126,7 @@ function facts(site, target, input, ctx) {
   // what is inside: its own subcategories with products (the shop's own names), and — for a category of a kind — the
   // brands of the brand FIELD that ≥2 of its products carry (a title alone is not a brand)
   if (cat) {
-    // (a brand's subcategory is said by «Μάρκες που θα συναντήσετε»; the same name twice is said once)
+    // (a brand's subcategory is said by «από μάρκες όπως …»; the same name twice is said once)
     const kids = [...(S.children.get(cat.id) || [])].map((id) => idx.byId.get(id)).filter((c) => c && !S.brandOf.get(c.id) && (S.byCat.get(c.id) || []).length);
     const seenK = new Set();
     out.children = kids.sort((a, b) => (S.byCat.get(b.id) || []).length - (S.byCat.get(a.id) || []).length)
@@ -209,9 +209,15 @@ function compose(F, st) {
   const p3 = [];
   // a category's name inside a sentence: the Greek words in lower case with their accents, the Latin ones (brands) as they are
   const inSentence = (x) => U.collapse(x).split(' ').map((w) => (/[\u0370-\u03ff]/.test(w) ? U.titleCase(w, A).toLocaleLowerCase('el-GR') : w)).join(' ');
-  if ((F.children || []).length >= 1) { p3.push(`Θα βρείτε ${list3(F.children.map(inSentence))}.`); sources.push({ what: 'Τι περιέχει', from: 'οι υποκατηγορίες της, με προϊόντα' }); }
-  if ((F.brandsIn || []).length >= 1) { p3.push(F.brandsIn.length === 1 ? `Μάρκα που θα συναντήσετε: ${F.brandsIn[0]}.` : `Μάρκες που θα συναντήσετε: ${list3(F.brandsIn)}.`); sources.push({ what: 'Μάρκες', from: 'το πεδίο μάρκας ≥2 προϊόντων της κατηγορίας' }); }
-  if ((F.materials || []).length) { p3.push(`Υλικά που θα συναντήσετε: ${list3(F.materials)}.`); sources.push({ what: 'Υλικά', from: 'οι τίτλοι ≥2 προϊόντων της κατηγορίας' }); }
+  // (14/12 #9 «όχι "Μάρκες που θα συναντήσετε:", φυσικό, σύντομο, σαν κατάστημα») one flowing sentence: what is in it and
+  //  from which brands — the same facts, no list with a colon
+  const kids = (F.children || []).map(inSentence), brandsIn = (F.brandsIn || []).slice(0, 3);
+  if (kids.length) {
+    p3.push(`Εδώ θα βρείτε ${list3(kids)}${brandsIn.length ? `, από μάρκες όπως ${list3(brandsIn)}` : ''}.`);
+    sources.push({ what: 'Τι περιέχει', from: 'οι υποκατηγορίες της, με προϊόντα' });
+  } else if (brandsIn.length) p3.push(brandsIn.length === 1 ? `Διαλέξτε ανάμεσα στα μοντέλα της ${brandsIn[0]}.` : `Διαλέξτε ανάμεσα σε μοντέλα των ${list3(brandsIn)}.`);
+  if (brandsIn.length) sources.push({ what: 'Μάρκες', from: 'το πεδίο μάρκας ≥2 προϊόντων της κατηγορίας' });
+  if ((F.materials || []).length) { p3.push(`Διαθέσιμα σε ${list3(F.materials)}, ανάλογα με το μοντέλο.`); sources.push({ what: 'Υλικά', from: 'οι τίτλοι ≥2 προϊόντων της κατηγορίας' }); }
   const own = p1.length + p2.length;
   const thin = !own && !p3.length;
   // (nothing the shop has said and nothing in it to name: one plain sentence, true of any category — never a claim)
