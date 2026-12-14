@@ -702,13 +702,13 @@ async function snapshot(n) {
     what: String(what(j)).slice(0, 120), createdAt: j.createdAt, startedAt: j.startedAt ? new Date(j.startedAt).getTime() : null, beatAt: j.beatAt || null, progressAt: j.progressAt || null,
     leaseUntil: j.leaseUntil || 0, done: (j.progress || {}).done || 0, total: (j.progress || {}).total || 0, msg: (j.progress || {}).msg || '', act: j.status === 'queued' ? [] : (j.progress || {}).act || [], error: j.error || '', cancel: !!j.cancel,
     endedAt: j.completedAt ? new Date(j.completedAt).getTime() : null, auto: !!j.auto, notBefore: j.notBefore || 0 });
-  return { at, live: (await backend.live()).map(row), recent: (await backend.recent(n || 60)).map(row) };
+  return { at, live: (await backend.live()).map(row), recent: (await backend.recent(n || 60, true)).map(row) };
 }
 /** For the health check: work stuck (its lease long gone), waiting for days, failed in the last day. */
 async function healthOf() {
   const t = now();
   const live = await backend.live();
-  const failed = (await backend.recent(100)).filter((j) => j.status === 'failed' && j.completedAt && t - new Date(j.completedAt).getTime() < 864e5);
+  const failed = (await backend.recent(100, true)).filter((j) => j.status === 'failed' && j.completedAt && t - new Date(j.completedAt).getTime() < 864e5);
   return {
     queued: live.filter((j) => j.status === 'queued').length, running: live.filter((j) => j.status !== 'queued').length,
     stuck: live.filter((j) => j.status !== 'queued' && j.leaseUntil && j.leaseUntil < t - 5 * 60000).length,

@@ -135,7 +135,9 @@ function coordBackend(pool) {
       return copy(await lc.p);
     },
     async byWorker(id) { return (await pool.query(`SELECT data FROM jobs WHERE worker_id = $1 AND status IN ('assigned','running')`, [id])).rows.map(row); },
-    async recent(n) { return (await pool.query('SELECT data FROM jobs ORDER BY created_at DESC LIMIT $1', [n])).rows.map(row); },
+    // (14/12 perf audit) «light»: for the screens (state, times) — without the results and logs of finished jobs, which
+    //  made «Τι κάνει τώρα» read 80 whole research results over the internet (2,7″ on the owner's PC)
+    async recent(n, light) { return (await pool.query(light ? `SELECT data - 'result' - 'log' AS data FROM jobs ORDER BY created_at DESC LIMIT $1` : 'SELECT data FROM jobs ORDER BY created_at DESC LIMIT $1', [n])).rows.map(row); },
     /**
      * The best queued job that passes `ok`, given out atomically: the update succeeds only while the job is still
      * queued (compare-and-set), so when two computers ask at the same moment one gets it and the other moves on to
