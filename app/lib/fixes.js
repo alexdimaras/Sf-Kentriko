@@ -21,9 +21,10 @@ const PAGE_DAYS = 30;
 const FIELD = {
   name: 'Τίτλος', desc: 'Περιγραφή', short: 'Σύντομη περιγραφή', images: 'Φωτογραφίες', brand: 'Μάρκα', gtin: 'EAN / GTIN',
   price: 'Τιμή', cats: 'Κατηγορία', published: 'Δημοσίευση', gla: 'Google Shopping', sku: 'Κωδικός (SKU)', varsku: 'Κωδικοί μεγεθών / χρωμάτων',
+  tags: 'Λέξεις αναζήτησης', featured: 'Προβεβλημένο',
 };
-const GROUP = { name: 'titles', desc: 'content', short: 'content', images: 'content', brand: 'content', gtin: 'content', price: 'prices', cats: 'cats', published: 'ads', gla: 'ads', sku: 'codes', varsku: 'codes' };
-const GROUPS = { codes: 'Κωδικοί (SKU)', content: 'Περιεχόμενο', titles: 'Τίτλοι', prices: 'Τιμές', cats: 'Κατηγορίες', ads: 'Διαφημίσεις' };
+const GROUP = { name: 'titles', desc: 'content', short: 'content', images: 'content', brand: 'content', gtin: 'content', price: 'prices', cats: 'cats', published: 'ads', gla: 'ads', sku: 'codes', varsku: 'codes', tags: 'promo', featured: 'promo' };
+const GROUPS = { codes: 'Κωδικοί (SKU)', content: 'Περιεχόμενο', titles: 'Τίτλοι', prices: 'Τιμές', cats: 'Κατηγορίες', ads: 'Διαφημίσεις', promo: 'Προβολή στο site' };
 
 /** Meta description for Google: the text after the title heading, cut at ~155 characters on a word. */
 function metaOf(html) { return require('./wooexport').metaDescription(String(html || '').replace(/^\s*<(h[1-6]|p)>(?:<strong>)?[^<]*(?:<\/strong>)?<\/\1>/i, ''), ''); }
@@ -725,6 +726,18 @@ function buildCtx() {
   C.brandFix = brandFixes();
   // prices: the two sites must agree (the reference site wins)
   for (const it of (checks.raw().checks.find((c) => c.id === 'x-price') || { items: [] }).items) C.price.set(it.site + ':' + it.id, it);
+  // (14/12, owner's card «1+2») the words customers search with (tags) and the products worth showing first (featured)
+  try { C.words = require('./sitewords').context(Object.keys(C.sites), C.market); } catch (e) { C.words = {}; console.error('sitewords:', e.message); }
+  for (const site of Object.keys(C.sites)) {
+    const S = C.sites[site];
+    try {
+      const other = S.other;
+      S.featured = require('./featured').pick(site, S.cat.products, {
+        market: C.market, minShops: C.s.minShops, max: C.s.featuredMax, links: L, featured: new Set(S.cat.featured || []),
+        allowed: site === 'st' ? (p) => { const oid = S.map.get(p.id); return catalog.adStatus(site, p, oid ? S.oById.get(oid) : null, other).level !== 'banned'; } : null,
+      });
+    } catch (e) { S.featured = new Map(); console.error('featured:', e.message); }
+  }
   return C;
 }
 
@@ -1022,6 +1035,14 @@ function proposalsFor0(site, p, C) {
     }
     // ads site, Google Shopping only
     if (adLevel === 'google' && !ignoredIn('st-ads-google')) add(Object.assign({}, base, { field: 'gla', ign: ['st-ads-google'], from: 'Στο Google Shopping', to: 'dont-sync-and-show', why: `Το Google δεν το δέχεται (${adWhy}): μένει στο site, βγαίνει από το Google Shopping.`, source: { kind: 'rule', label: 'Κανόνες διαφημίσεων Google' }, level: 'high' }));
+    // (14/12) the words a customer searches with, as tags (what the product has stays; only adds)
+    if (!ignoredIn(site + '-tags') && C.words && C.words[site]) {
+      const tg = require('./sitewords').proposalFor(C.words[site], p);
+      if (tg) add(Object.assign({}, base, { field: 'tags', ign: [site + '-tags'], from: (p.tags || []).slice(), to: tg.to, added: tg.added, why: tg.why, source: tg.source, level: tg.level }));
+    }
+    // (14/12) worth showing first: the cheapest of the market, or the only shop that has it in stock
+    const fe = S.featured && S.featured.get(p.id);
+    if (fe && !ignoredIn(site + '-featured')) add(Object.assign({}, base, { field: 'featured', ign: [site + '-featured'], from: 0, to: 1, why: fe.why + ' Αξίζει να φαίνεται πρώτο (αρχική σελίδα, «Προβεβλημένα») και να μπει στη διαφήμιση.', featKind: fe.kind, source: { kind: 'rule', label: 'Έρευνα τιμών: η θέση μας στην αγορά' }, level: 'medium', conf0: 0.8 }));
     // content: description, short description, photos, brand, EAN — only from a real source
     const need = contentNeeds(p, s);
     const found = ec.products[site + ':' + p.id];
@@ -1757,7 +1778,7 @@ function view(q) {
   const by = new Map();
   for (const c of list) { const k = c.site + ':' + c.pid; if (!by.has(k)) by.set(k, { site: c.site, pid: c.pid, name: c.name, img: c.img, url: c.url, sku: c.sku, changes: [] }); by.get(k).changes.push(c); }
   // (2/12 «φέρνει τον τίτλο ως δεύτερη επιλογή») what the product IS first (title, brand), then what depends on it
-  const order = { name: 0, brand: 1, desc: 2, short: 3, images: 4, cats: 5, price: 6, published: 7, gla: 8, gtin: 9, sku: 10, varsku: 11 };
+  const order = { name: 0, brand: 1, desc: 2, short: 3, images: 4, cats: 5, price: 6, published: 7, gla: 8, gtin: 9, sku: 10, varsku: 11, tags: 12, featured: 13 };
   const cards = [...by.values()];
   for (const cd of cards) {
     cd.changes.sort((a, b) => order[a.field] - order[b.field]);
@@ -1976,7 +1997,7 @@ const ONE_BY_ONE = new Set(['sku', 'varsku', 'gtin', 'price']);
 // (asked 29/11: «για τα σίγουρα EAN να γίνουν όλα έγκριση, και οι μάρκες, και οι τίτλοι»): ONE kind at a time, chosen
 // by name, with its count shown and confirmed first — the sure EAN only (the supplier, or ≥2 independent shops with a
 // colour in our title); codes of products / variations and prices stay one by one
-const BULK_FIELDS = new Set(['gtin', 'brand', 'name']);
+const BULK_FIELDS = new Set(['gtin', 'brand', 'name', 'tags']);
 function sureOf(field, site) {
   return compute().items.filter((c) => c.status === 'pending' && c.level === 'high' && c.field === field && (!site || c.site === site) && c.exportable !== false && (field !== 'gtin' || (c.proof && c.proof !== 'one' && c.proof !== 'weak')));
 }
@@ -2063,6 +2084,13 @@ function exportGate(site, list) {
       if (c.to && c.to.newCat) { if (String(c.to.path).split(' › ').some((x) => !x.trim())) why = 'Λάθος διαδρομή νέας κατηγορίας.'; else note = `Φτιάχνει νέα κατηγορία: «${c.to.path}».`; }
     } else if (c.field === 'desc') {
       if (stripText((c.to && c.to.html) || '').length < 20) why = 'Η περιγραφή είναι σχεδόν κενή.';
+    } else if (c.field === 'tags') {
+      // (WooCommerce replaces the whole list: every tag the product has on the site must still be in it)
+      const now = (p && p.tags) || [];
+      if (!Array.isArray(c.to) || !c.to.length) why = 'Κενή λίστα λέξεων αναζήτησης.';
+      else { const keep = new Set(c.to.map((t) => U.foldKey(t))); const lost = now.filter((t) => !keep.has(U.foldKey(t))); if (lost.length) note = `Βγαίνουν ετικέτες που έχει τώρα: ${lost.join(', ')}.`; }
+    } else if (c.field === 'featured') {
+      if (p && !p.inStock) note = 'Δεν είναι πια διαθέσιμο: ίσως δεν αξίζει προβολή τώρα.';
     }
     if (why) put('blocked', c, why);
     else if (note) put('notes', c, note);
@@ -2123,6 +2151,8 @@ function exportFile(site, by, o) {
     }
     else if (c.field === 'published') set(r, 'Published', -1);
     else if (c.field === 'gla') set(r, wx.GLA, 'dont-sync-and-show');
+    else if (c.field === 'tags') set(r, 'Tags', require('./sitewords').csvValue(c.to));
+    else if (c.field === 'featured') set(r, 'Is featured?', c.to ? 1 : 0);
     else if (c.field === 'gtin') set(r, 'GTIN, UPC, EAN, or ISBN', c.to);
     else if (c.field === 'sku' || c.field === 'varsku') {
       if (c.field === 'sku') set(r, 'SKU', c.to);
