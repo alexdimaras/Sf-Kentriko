@@ -55,7 +55,8 @@
         return beforeAfter(from && from !== '—' ? h('del', null, from) : none('Χωρίς κατηγορία'), [h('ins', null, to.path), to.newCat ? [' ', h('span', { class: 'pill warn', title: 'Δεν υπάρχει ακόμα: τη φτιάχνει η εισαγωγή του αρχείου στο WooCommerce' }, 'νέα κατηγορία')] : null]);
       case 'published': return beforeAfter(h('del', null, 'Δημοσιευμένο'), h('ins', null, 'Πρόχειρο (δεν φαίνεται στο site)'));
       case 'gla': return beforeAfter(h('del', null, 'Στο site και στο Google Shopping'), h('ins', null, 'Μόνο στο site'));
-      case 'brand': return beforeAfter(from ? h('del', null, from) : none('Χωρίς μάρκα'), h('ins', null, to));
+      // (D-14a) an approval still waiting for the file: «Πριν» is what was approved, not the empty field of the site
+      case 'brand': { const was = from || (c.prior && c.prior.status !== 'rejected' ? c.prior.tv : ''); return beforeAfter(was ? h('del', null, was) : none('Χωρίς μάρκα'), h('ins', null, to)); }
       case 'gtin': return beforeAfter(from ? h('del', null, from) : none('Χωρίς EAN'), [h('ins', { class: 'mono' }, to), h('span', { class: 'faint' }, ' · σωστό ψηφίο ελέγχου'), c.proof && App.EAN_PROOF ? [' ', h('span', { class: 'pill ' + (EAN_PROOF_CLS[c.proof] || '') }, App.EAN_PROOF[c.proof])] : null, c.gs1 ? h('div', { class: 'faint', style: { fontSize: '12px' } }, c.gs1 + ' (τα πρώτα ψηφία λένε πού καταχωρήθηκε ο κωδικός, όχι πού φτιάχτηκε)') : null]);
       case 'sku': return beforeAfter(from ? h('del', null, from) : none('Χωρίς κωδικό'), [h('ins', { class: 'mono' }, to), (c.vars || []).length ? varList(c.vars) : null]);
       case 'varsku': return beforeAfter(Array.isArray(from) && from.length ? [none(`${(to || []).length - from.length ? (to || []).length - from.length + ' χωρίς κωδικό · ' : ''}${from.length} με κωδικό που δεν είναι πραγματικός:`), varList(from)] : none(`${(to || []).length} χωρίς κωδικό`), varList(to || []));
@@ -374,8 +375,10 @@
       const priorBox = (c) => {
         const p = c.prior;
         return h('div', { class: 'fx-prior' },
-          h('div', null, h('b', null, '⚠ Αντίφαση με προηγούμενη απόφαση. '), `Είχες ${p.onSite ? 'εγκρίνει (και μπήκε σε αρχείο για το site)' : 'εγκρίνει'}: `, h('b', { class: 'mono' }, p.tv || '—'), ` · ${day(p.at)}${p.by ? ' · από ' + p.by : ''}`),
-          h('div', null, h('b', null, 'Νέο εύρημα: '), 'δες «Μετά» παρακάτω', c.source ? ` · πηγή: ${c.source.label}` : '', p.newSource ? ` · αξιοπιστία της πηγής για αυτό το πεδίο: ${LVL[p.newSource.level] || p.newSource.level}${p.newSource.n ? ` (${p.newSource.n} έλεγχοι)` : ''}` : ' · η πηγή δεν έχει μετρηθεί ακόμα για αυτό το πεδίο'),
+          h('div', null, h('b', null, '⚠ Αντίφαση με προηγούμενη απόφαση')),
+          // (D-14a) two plain lines: what the person decided · what the program found now, each with its own facts
+          h('div', null, h('b', null, 'Εσύ ενέκρινες: '), h('b', { class: 'mono' }, p.tv || '—'), ` (${day(p.at).slice(0, 5)}${p.by ? ', ' + p.by : ''}, ${p.onSite ? 'μπήκε σε αρχείο για το site' : 'περιμένει αρχείο'})`),
+          h('div', null, h('b', null, 'Το πρόγραμμα βρήκε: '), h('b', { class: 'mono' }, typeof c.to === 'string' ? c.to : (c.to && (c.to.path || c.to.html && textOf(c.to.html).slice(0, 80))) || 'δες «Μετά»'), c.source ? ` · πηγή: ${c.source.label}` : '', p.newSource ? ` · αξιοπιστία της πηγής: ${LVL[p.newSource.level] || p.newSource.level}${p.newSource.n ? ` (${p.newSource.n} έλεγχοι)` : ''}` : ''),
           h('div', { class: 'faint' }, h('b', null, 'Αν το δεχτείς: '), p.consequence),
           h('div', { class: 'row tight' }, btn('Κράτα την παλιά απόφαση', { cls: 'sm', title: p.onSite ? 'Η νέα πρόταση απορρίπτεται· το site μένει όπως είναι' : 'Η παλιά τιμή μένει εγκεκριμένη (ως δική σου)' }, () => POST('/api/fixes/keep-prior', { id: c.id }).then(() => { toast('Κρατήθηκε η παλιά απόφαση.'); App.refreshBadges(); load(); }).catch(fail))));
       };

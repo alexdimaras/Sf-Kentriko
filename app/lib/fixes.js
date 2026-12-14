@@ -245,7 +245,16 @@ function brandName(raw, known) {
     if (kk.length < 2) continue;
     if (kk === k || (kk.length >= 4 && k.startsWith(kk) && k.length - kk.length <= 8)) { if (!best || kk.length > best.kk.length) best = { kk, name }; }
   }
-  return best ? { key: best.kk, name: best.name, known: true } : { key: k, name: t, known: false };
+  return best ? { key: best.kk, name: best.name, known: true } : { key: k, name: storeCase(t, known), known: false };
+}
+/**
+ * (14/12, D-14a) A brand found in small letters («Apu» at a shop) is shown and kept the way the shop writes its brands:
+ * capitals when most of its brands are in capitals (SpecialForces: all), else as found.
+ */
+function storeCase(t, known) {
+  let up = 0, n = 0;
+  for (const [, name] of known || []) { const x = String(name || ''); if (!/[A-Za-zΑ-Ωα-ωά-ώ]/.test(x)) continue; n++; if (x === x.toUpperCase()) up++; }
+  return !n || up / n >= 0.6 ? U.greekUpper(t) : t;
 }
 /** The full photo instead of a shop's small copy (WordPress «-300x300», Shopify «_200x»). */
 /**
@@ -1407,6 +1416,8 @@ function compute() {
         c.status = d.status; c.at = d.at; c.by = d.by || '';
         if (d.why) c.why0 = d.why;
         if (d.edited !== undefined) { c.edited = true; c.to = d.edited; }
+        // (D-14a) the same value written otherwise («Apu» for an approved «APU»): what was approved is what stands
+        else if (sameValue && FOLD_FIELDS.has(c.field)) c.to = d.raw !== undefined ? d.raw : d.tv;
         // in the file, but the site read AFTER it still has the old value: the import did not happen (or did not take) —
         // back to «waiting», said so (seen 24/11: old changes stood as done while nothing changed on the site)
         if (d.status === 'exported' && d.exportedAt && syncedAfter(c.site, d.exportedAt)) { c.status = 'pending'; c.notApplied = d.exportedAt; }
@@ -1455,8 +1466,18 @@ function compute() {
   memo = { at: P.at, items: out, cacheAt: P.cacheAt, P, rev: P.rev, dv, iv };
   return memo;
 }
+// (14/12 «APU» → «Apu», D-14a) a text value that differs only in capitals / small letters, spaces or accents is the SAME
+// value: never a contradiction, never a new card. Only plain-text fields (a description's wording is not folded).
+const FOLD_FIELDS = new Set(['brand', 'name', 'sku', 'gtin']);
+const foldValue = (v) => U.foldKey(String(v == null ? '' : v)).replace(/[^A-Z0-9Α-Ω]/g, '');
+function sameText(a, b) { const x = foldValue(a); return !!x && x === foldValue(b); }
 function sameDecisionValue(c, d) {
-  if (!c || !d || c.field !== 'cats' || d.edited !== undefined) return false;
+  if (!c || !d) return false;
+  if (FOLD_FIELDS.has(c.field) && typeof c.to === 'string') {
+    const prior = d.edited !== undefined ? d.edited : d.raw !== undefined ? d.raw : d.tv;
+    return typeof prior === 'string' && sameText(prior, c.to);
+  }
+  if (c.field !== 'cats' || d.edited !== undefined) return false;
   const prior = d.raw !== undefined ? d.raw : d.to;
   const current = c.to;
   if (!prior || !current || typeof prior !== 'object' || typeof current !== 'object') return false;
@@ -2327,4 +2348,4 @@ function summary() {
   } catch (e) { return { pending: 0, sure: 0, sureBulk: 0, approved: 0, exported: 0, products: 0, error: e.message }; }
 }
 
-module.exports = { headingClash, _shopTrust: shopTrust, _trustReset: () => { trustMemo = { at: 0, v: null }; rejMemo = { at: 0, v: null }; }, _rejectedBefore: rejectedBefore, planOf, weakList, srcKey, independence, exportGate, descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, setManualMany, MANY_FIELDS, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, refreshProducts, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };
+module.exports = { _sameDecisionValue: sameDecisionValue, _brandName: brandName, headingClash, _shopTrust: shopTrust, _trustReset: () => { trustMemo = { at: 0, v: null }; rejMemo = { at: 0, v: null }; }, _rejectedBefore: rejectedBefore, planOf, weakList, srcKey, independence, exportGate, descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, setManualMany, MANY_FIELDS, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, refreshProducts, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };

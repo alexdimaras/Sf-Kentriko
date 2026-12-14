@@ -289,5 +289,16 @@ section('Μοντέλο μάρκας ≠ νέα κατηγορία (πραγμα
   ok(!g2.some((x) => x.value === 'FENRAX'), 'και με το προϊόν μόνο στη γονική: η λέξη μετά τη μάρκα είναι μοντέλο', JSON.stringify(g2.map((x) => [x.parent, x.value, x.n])));
 }
 
+section('Αντίφαση μόνο για πραγματικά άλλη τιμή (ΖΑΚΕΤΑ FLEECE APU 14/12, D-14a)');
+{
+  const FX = require(APP + '/lib/fixes');
+  const appr = { status: 'approved', hash: 'old', tv: 'APU', raw: 'APU' };
+  ok(FX._sameDecisionValue({ field: 'brand', to: 'Apu' }, appr) && FX._sameDecisionValue({ field: 'brand', to: ' apu ' }, appr), '«Apu» / « apu » για εγκεκριμένο «APU» = ίδια τιμή (ούτε αντίφαση ούτε κάρτα)');
+  ok(!FX._sameDecisionValue({ field: 'brand', to: 'APEX' }, appr), 'άλλη μάρκα = αντίφαση όπως πριν');
+  ok(FX._sameDecisionValue({ field: 'name', to: 'ΖΑΚΕΤΑ FLEECE ΑPU' }, { tv: 'Ζακέτα fleece APU' }), 'τίτλος: τόνοι / μικρά / ελληνικό Α αντί για λατινικό = ίδιος');
+  const known = new Map([['PENTAGON', 'PENTAGON'], ['MILTEC', 'MIL-TEC'], ['HELIKON', 'HELIKON-TEX']]);
+  ok(FX._brandName('Apu', known).name === 'APU', 'μάρκα που βρέθηκε σε μικρά («Apu») γράφεται όπως το κατάστημα: «APU»', JSON.stringify(FX._brandName('Apu', known)));
+}
+
 console.log(`\n${passes} ok, ${fails} failed`);
 process.exit(fails ? 1 : 0);
