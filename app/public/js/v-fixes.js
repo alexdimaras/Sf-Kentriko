@@ -50,7 +50,10 @@
   function textDiff(a, b) {
     const A = textOf(a).split(' ').filter(Boolean), B = textOf(b).split(' ').filter(Boolean);
     if (!A.length || !B.length || A.length * B.length > 2500000) return null;
-    const n = A.length, m = B.length, norm = (w) => w.toLocaleLowerCase('el-GR').replace(/[.,;:!·«»"()]/g, '');
+    // (14/12 «γιατί δείχνει +0 λέξεις −0;»: 26 από 1.666 προτάσεις του πραγματικού καταλόγου — η επικεφαλίδα που ακολουθεί
+    //  τον τίτλο αλλάζει μόνο κεφαλαία / σημεία: Led → LED, 5000lm → 5000LM, «Pvs-07 NNVT» → «PVS-07: Nnvt» — και η σύγκριση
+    //  τα αγνοούσε) λέξη προς λέξη ακριβώς όπως γράφεται: ό,τι αλλάζει, ακόμα και ένα γράμμα ή ένα σημείο, φαίνεται
+    const n = A.length, m = B.length, norm = (w) => w;
     const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
     for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = norm(A[i]) === norm(B[j]) ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
     const ops = []; let i = 0, j = 0;
@@ -79,8 +82,11 @@
     if (!d) return null;
     const full = (lab, html) => h('button', { type: 'button', class: 'linkish', onclick: () => modal.open(h('div', null, dlgHead(lab), App.sandboxPreview(html), h('div', { class: 'dlg-foot' }, btn('Κλείσιμο', { cls: 'primary' }, () => modal.close())))) }, lab);
     return h('div', { class: 'fx-prev dw' },
-      h('div', { class: 'faint fx-cap' }, label, ' · ', h('span', { class: 'dw-k dw-ins' }, `+${fmt.num(d.added)} λέξεις`), ' ', h('span', { class: 'dw-k dw-del' }, `−${fmt.num(d.removed)}`)),
-      h('div', { class: 'dw-text' }, d.nodes),
+      h('div', { class: 'faint fx-cap' }, label, ' · ', ...(d.added || d.removed ? [
+        d.added ? h('span', { class: 'dw-k dw-ins' }, `+${fmt.num(d.added)} ${d.added === 1 ? 'λέξη' : 'λέξεις'}`) : null, d.added && d.removed ? ' ' : null,
+        d.removed ? h('span', { class: 'dw-k dw-del' }, `−${fmt.num(d.removed)} ${d.removed === 1 ? 'λέξη' : 'λέξεις'}`) : null]
+        : ['ίδιο κείμενο λέξη προς λέξη — αλλάζει μόνο η μορφή (επικεφαλίδες, έντονα, παράγραφοι)'])),
+      d.added || d.removed ? h('div', { class: 'dw-text' }, d.nodes) : null,
       h('div', { class: 'faint dw-full' }, 'Ολόκληρο: ', full(NOW_CAP, from), ' · ', full(NEXT_CAP, to)));
   }
 
