@@ -317,7 +317,7 @@
       bulk.appendChild(btn('Ξανά έρευνα για αυτά', { icon: 'sync' }, () => startRun([...selected].map((id) => ({ site, id })))));
       bulk.appendChild(btn('Καθαρισμός', { cls: 'ghost' }, () => { selected.clear(); load(); }));
     };
-    const load = async () => {
+    const load = () => App.keepPlace(() => load0()); /* (14/12 «χάνομαι») the reader's place kept */ const load0 = async () => {
       const ov = await GET('/api/market', { site, action: action === 'all' ? '' : action, web: action === 'nodata' ? webF : '', suspect: suspectOnly ? '1' : '', ready: readyOnly ? '1' : '', q, page, per: 100 });
       c0 = ov.counts; drawF(); // the counts follow every decision
       clear(box);

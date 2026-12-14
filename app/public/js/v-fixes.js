@@ -21,12 +21,15 @@
     if (!changed) after.push(h('span', { class: 'faint' }, ' (αλλάζουν μόνο τα κενά)'));
     return { before, after };
   }
+  // (14/12 owner «να λέει καλύτερα το πριν και μετά») the two sides said in words: what the site has NOW, what it
+  //  becomes once you approve — the same words on every card, the big and the one-line ones
+  const NOW_CAP = 'Τώρα στο site', NEXT_CAP = 'Μετά την έγκριση';
   /** «Πριν» over «Μετά», the same way for every kind of change: what is there now, what it becomes. */
   function beforeAfter(before, after, opts) {
     const o = opts || {};
     return h('div', { class: 'ba' + (o.cls ? ' ' + o.cls : '') },
-      h('div', { class: 'ba-row ba-old' }, h('span', { class: 'ba-cap' }, 'Πριν'), h('div', { class: 'ba-val' }, before)),
-      h('div', { class: 'ba-row ba-new' }, h('span', { class: 'ba-cap' }, 'Μετά'), h('div', { class: 'ba-val' }, after)));
+      h('div', { class: 'ba-row ba-old' }, h('span', { class: 'ba-cap' }, NOW_CAP), h('div', { class: 'ba-val' }, before)),
+      h('div', { class: 'ba-row ba-new' }, h('span', { class: 'ba-cap' }, NEXT_CAP), h('div', { class: 'ba-val' }, after)));
   }
   const none = (text) => h('span', { class: 'ba-none' }, text || '—');
   // plain text of a description (a space between paragraphs and list items, not "μέροςΘήκη")
@@ -78,15 +81,15 @@
     return h('div', { class: 'fx-prev dw' },
       h('div', { class: 'faint fx-cap' }, label, ' · ', h('span', { class: 'dw-k dw-ins' }, `+${fmt.num(d.added)} λέξεις`), ' ', h('span', { class: 'dw-k dw-del' }, `−${fmt.num(d.removed)}`)),
       h('div', { class: 'dw-text' }, d.nodes),
-      h('div', { class: 'faint dw-full' }, 'Ολόκληρο: ', full('Πριν', from), ' · ', full('Μετά', to)));
+      h('div', { class: 'faint dw-full' }, 'Ολόκληρο: ', full(NOW_CAP, from), ' · ', full(NEXT_CAP, to)));
   }
 
   function changeBody(c, st) {
     const to = c.to, from = c.from;
     switch (c.field) {
       case 'name': { const d = wordDiff(from, to); return beforeAfter(d.before, d.after, { cls: 'wdiff' }); }
-      case 'desc': return h('div', { class: 'fx-cmp' }, descDiff('Τι αλλάζει', from, to.html) || [preview('Πριν', from, 'Χωρίς περιγραφή'), preview('Μετά', to.html)], to.meta ? h('div', { class: 'hint fx-meta' }, h('b', null, 'Meta description (Google): '), to.meta) : null);
-      case 'short': return h('div', { class: 'fx-cmp' }, descDiff('Τι αλλάζει', from, to) || [preview('Πριν', from, 'Χωρίς σύντομη περιγραφή'), preview('Μετά', to)]);
+      case 'desc': return h('div', { class: 'fx-cmp' }, descDiff('Τι αλλάζει', from, to.html) || [preview(NOW_CAP, from, 'Χωρίς περιγραφή'), preview(NEXT_CAP, to.html)], to.meta ? h('div', { class: 'hint fx-meta' }, h('b', null, 'Meta description (Google): '), to.meta) : null);
+      case 'short': return h('div', { class: 'fx-cmp' }, descDiff('Τι αλλάζει', from, to) || [preview(NOW_CAP, from, 'Χωρίς σύντομη περιγραφή'), preview(NEXT_CAP, to)]);
       case 'images': return photoPicker(c, st);
       case 'price': return beforeAfter(h('del', null, fmt.money(from.price)), [h('ins', null, fmt.money(to.sale > 0 ? to.sale : to.regular)), to.sale > 0 ? h('span', { class: 'faint' }, ` (προσφορά· κανονική ${fmt.money(to.regular)})`) : null]);
       // (30/11) a category ADDED: the ones it has stay (not struck out), the new one with «+»; one proven wrong (another brand's) struck out
@@ -630,7 +633,7 @@
         loadInbox(true);
       };
 
-      const load = async () => {
+      const load = () => App.keepPlace(() => load0()); /* (14/12 «χάνομαι») the reader's place kept */ const load0 = async () => {
         if (src !== 'products') return;
         App.keep({ src: '', tab: status === 'pending' ? '' : status, site, group, level, origin, na: notApplied ? '1' : '', q, page: page > 1 ? page : '', field, proof, state, cert, brand, cat, flag, sort });
         let v;
@@ -741,14 +744,14 @@
       // the short form of «πριν → μετά» on one line
       const inlineBA = (c) => {
         const val = (x) => (x == null || x === '' ? null : typeof x === 'string' ? x : x.path || '');
-        if (c.field === 'name') { const d = wordDiff(c.from, c.to); return h('div', { class: 'fx-inl wdiff' }, h('div', { class: 'fx-inl-old' }, d.before), h('div', { class: 'fx-inl-new' }, d.after)); }
+        if (c.field === 'name') { const d = wordDiff(c.from, c.to); return h('div', { class: 'fx-inl wdiff' }, h('div', { class: 'fx-inl-old' }, h('span', { class: 'fx-k' }, 'Τώρα'), d.before), h('div', { class: 'fx-inl-new' }, h('span', { class: 'fx-k' }, 'Θα γίνει'), d.after)); }
         if (c.field === 'price') return h('div', { class: 'fx-inl' }, h('del', null, fmt.money(c.from.price)), h('span', { class: 'fx-arrow', 'aria-hidden': 'true' }, '→'), h('ins', null, fmt.money(c.to.sale > 0 ? c.to.sale : c.to.regular)), c.to.sale > 0 ? h('span', { class: 'faint' }, ` προσφορά · κανονική ${fmt.money(c.to.regular)}`) : null);
         if (c.field === 'published') return h('div', { class: 'fx-inl' }, h('del', null, 'Δημοσιευμένο'), h('span', { class: 'fx-arrow' }, '→'), h('ins', null, 'Πρόχειρο'));
         if (c.field === 'gla') return h('div', { class: 'fx-inl' }, h('del', null, 'Site + Google Shopping'), h('span', { class: 'fx-arrow' }, '→'), h('ins', null, 'Μόνο στο site'));
         const f = c.field === 'cats' ? (c.from && c.from !== '—' ? c.from : null) : val(c.from);
         const t = c.field === 'cats' ? (c.to && c.to.path) : val(c.to);
         const keep = c.field === 'cats' && c.to && c.to.add && !(c.to.remove || []).length;
-        return h('div', { class: 'fx-inl' }, f ? h(keep ? 'span' : 'del', { class: c.field === 'gtin' || c.field === 'sku' ? 'mono' : '' }, f) : none('κενό'), h('span', { class: 'fx-arrow', 'aria-hidden': 'true' }, keep ? '+' : '→'), h('ins', { class: c.field === 'gtin' || c.field === 'sku' ? 'mono' : '' }, t || '—'),
+        return h('div', { class: 'fx-inl' }, h('span', { class: 'fx-k' }, 'Τώρα'), f ? h(keep ? 'span' : 'del', { class: c.field === 'gtin' || c.field === 'sku' ? 'mono' : '' }, f) : none('κενό'), h('span', { class: 'fx-arrow', 'aria-hidden': 'true' }, keep ? '+' : '→'), h('span', { class: 'fx-k' }, keep ? 'Προστίθεται' : 'Θα γίνει'), h('ins', { class: c.field === 'gtin' || c.field === 'sku' ? 'mono' : '' }, t || '—'),
           c.field === 'gtin' && c.proof && App.EAN_PROOF ? h('span', { class: 'pill ' + (EAN_PROOF_CLS[c.proof] || '') }, App.EAN_PROOF[c.proof]) : null,
           c.field === 'cats' && c.to && c.to.newCat ? h('span', { class: 'pill warn' }, 'νέα κατηγορία') : null);
       };

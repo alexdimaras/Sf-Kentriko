@@ -114,7 +114,7 @@
         else if (!ov) body.appendChild(h('div', { class: 'pn-loading' }, h('span', { class: 'spin' }), 'Διαβάζω το δέντρο κατηγοριών…'));
         else body.appendChild(tree());
       };
-      const load = async () => {
+      const load = () => App.keepPlace(() => load0()); /* (14/12 «χάνομαι») the reader's place kept */ const load0 = async () => {
         drawTabs(); show();
         try { ov = await GET('/api/categories/overview', { site }); } catch (e) { clear(body).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
         drawStats(); drawTabs(); if (tab === 'tree') show();

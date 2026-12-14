@@ -853,7 +853,7 @@ main:focus-visible { outline: none; }
 
 /* ---- before → after, the same for every kind of change ---- */
 .ba { display: grid; gap: 4px; }
-.ba-row { display: grid; grid-template-columns: 46px 1fr; gap: 10px; align-items: start; background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r-s); padding: 7px 10px; }
+.ba-row { display: grid; grid-template-columns: 118px 1fr; gap: 10px; align-items: start; background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r-s); padding: 7px 10px; }
 .ba-cap { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-3); padding-top: 2px; }
 .ba-new { border-color: color-mix(in srgb, var(--ok) 45%, var(--line-2)); }
 .ba-new .ba-cap { color: var(--ok); }
@@ -2112,3 +2112,9 @@ del.dw-del, .dw-k.dw-del { background: var(--signal-soft); color: var(--ink-3); 
 .dw-k { font-size: 11.5px; font-weight: 600; }
 .dw-gap { color: var(--ink-3); letter-spacing: .1em; padding: 0 2px; }
 .dw-full { margin-top: 6px; font-size: 12.5px; }
+
+/* (14/12) «Τώρα στο site» / «Μετά την έγκριση» said in words on every card; small captions on the one-line cards */
+.fx-k { font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); margin-right: 4px; white-space: nowrap; }
+.fx-inl-new .fx-k { color: var(--ok); }
+.fx-inl.wdiff .fx-inl-old, .fx-inl.wdiff .fx-inl-new { display: flex; gap: 4px; align-items: baseline; flex-wrap: wrap; }
+@media (max-width: 600px) { .ba-row { grid-template-columns: 1fr; gap: 2px; } }

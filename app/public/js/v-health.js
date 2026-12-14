@@ -94,7 +94,7 @@
         else if (tab === 'all') body.appendChild(all());
         else body.appendChild(trust());
       };
-      const load = async () => {
+      const load = () => App.keepPlace(() => load0()); /* (14/12 «χάνομαι») the reader's place kept */ const load0 = async () => {
         try { v = await GET('/api/catalog-health'); } catch (e) { clear(body).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
         clear(head).appendChild(pageHead('Υγεία καταλόγου', 'Τι καταλαβαίνει το πρόγραμμα για κάθε προϊόν, τι είναι λάθος και τι λείπει — και στα δύο sites. Κάθε εύρημα έχει το κουμπί του εδώ: ό,τι εγκρίνεις περιμένει στις Διορθώσεις το αρχείο για το site.', [
           btn('Νέα μέτρηση', { cls: 'primary', icon: 'sync' }, measure)]));

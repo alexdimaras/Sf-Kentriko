@@ -35,7 +35,7 @@
       bar.appendChild(search);
       main.appendChild(steps); main.appendChild(note); main.appendChild(bar); main.appendChild(box);
 
-      const load = async () => {
+      const load = () => App.keepPlace(() => load0()); /* (14/12 «χάνομαι») the reader's place kept */ const load0 = async () => {
         App.keep({ stage: stage || '', site, q });
         const v = await GET('/api/flow', { stage: stage || '', site, q });
         if (!main.isConnected) return;

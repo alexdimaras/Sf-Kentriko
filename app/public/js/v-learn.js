@@ -173,7 +173,7 @@
     const head = h('div', { class: 'note' }, 'Τυχαίες αντιστοιχίες που το πρόγραμμα μετράει ως «ίδιο προϊόν» χωρίς να τις έχεις δει. Πες αν είναι πράγματι το ίδιο (ίδιο μοντέλο, χρώμα, μέγεθος / ποσότητα). Τυχαίες επίτηδες: έτσι ο αριθμός της «Μέτρησης» ισχύει για όλες.');
     const bar = h('div', { class: 'toolbar' }, App.seg([['', 'Και τα δύο'], ['sf', siteName('sf')], ['st', siteName('st')]], site, (v) => { site = v; load(); }), btn('Άλλες 10', { cls: 'sm', icon: 'sync' }, () => load()));
     box.appendChild(head); box.appendChild(bar); box.appendChild(list);
-    const load = async () => {
+    const load = () => App.keepPlace(() => load0()); /* (14/12 «χάνομαι») the reader's place kept */ const load0 = async () => {
       clear(list).appendChild(h('span', { class: 'muted' }, 'Επιλογή…'));
       let r;
       try { r = await GET('/api/learn/sample', { n: 10, site }); } catch (e) { clear(list).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
@@ -216,7 +216,7 @@
     const list = h('div', { class: 'stack' });
     box.appendChild(h('div', { class: 'toolbar' }, btn('Άλλες 10', { cls: 'sm', icon: 'sync' }, () => load())));
     box.appendChild(list);
-    const load = async () => {
+    const load = () => App.keepPlace(() => load0()); /* (14/12 «χάνομαι») the reader's place kept */ const load0 = async () => {
       clear(list).appendChild(h('span', { class: 'muted' }, 'Επιλογή…'));
       let r;
       try { r = await GET('/api/learn/photos', { n: 10 }); } catch (e) { clear(list).appendChild(h('div', { class: 'note crit' }, e.message)); return; }

@@ -64,7 +64,8 @@
         bulk.appendChild(btn('Καθαρισμός', { cls: 'ghost' }, () => { selected.clear(); load(); }));
       }
 
-      async function load() {
+      function load() { return App.keepPlace(() => load0()); } // (14/12 «χάνομαι») the reader's place kept
+      async function load0() {
         const data = await GET('/api/products', q);
         clear(tableBox);
         if (!data.total) {
@@ -209,7 +210,7 @@
         h('div', null, h('h3', { style: { margin: '0 0 4px', fontSize: '13px', letterSpacing: '.04em' } }, 'ΑΥΤΟΜΑΤΕΣ ΕΡΕΥΝΕΣ ΤΟΥ ΣΥΣΤΗΜΑΤΟΣ'),
           auto.length ? h('ul', { class: 'todo-list' }, auto.slice(0, 5).map(row)) : h('p', { class: 'faint', style: { margin: 0 } }, 'Καμία ακόμα.')));
     };
-    const load = async () => {
+    const load = () => App.keepPlace(() => load0()); /* (14/12 «χάνομαι») the reader's place kept */ const load0 = async () => {
       try {
         const t = await GET('/api/codes/trace', { site, id, page: Math.max(pageOf.pages, pageOf.results), per: 40, run: which });
         clear(box);

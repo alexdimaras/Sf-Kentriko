@@ -306,7 +306,7 @@
     let site = 'sf';
     const list = h('div');
     const selected = new Map();
-    const load = async () => {
+    const load = () => App.keepPlace(() => load0()); /* (14/12 «χάνομαι») the reader's place kept */ const load0 = async () => {
       const data = await GET('/api/products', { site, supplier: s.id, per: 500 });
       clear(list);
       if (!data.total) { list.appendChild(h('div', { class: 'panel empty' }, h('h3', null, 'Κανένα προϊόν'), h('p', null, 'Πρόσθεσε μάρκες στον αντιπρόσωπο για να συνδεθούν τα προϊόντα.'))); return; }

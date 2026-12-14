@@ -28,7 +28,8 @@
     const site = (o && o.site) || 'sf';
     const box = h('div', { class: 'stack s' });
     const ctx = { refresh: () => load() };
-    async function load() {
+    function load() { return App.keepPlace(() => load0()); } // (14/12 «χάνομαι») the reader's place kept
+    async function load0() {
       clear(box).appendChild(loading('Συγκρίνω τις κατηγορίες…'));
       let r;
       try { r = await GET('/api/categories/merge', { site }); } catch (e) { clear(box).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
@@ -59,7 +60,8 @@
     const site = (o && o.site) || 'sf';
     const box = h('div', { class: 'stack s' });
     const ctx = { refresh: () => load() };
-    async function load() {
+    function load() { return App.keepPlace(() => load0()); } // (14/12 «χάνομαι») the reader's place kept
+    async function load0() {
       clear(box).appendChild(loading('Γράφω τα κείμενα από τις δικές σας περιγραφές…'));
       let r;
       try { r = await GET('/api/catdesc', { site }); } catch (e) { clear(box).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
@@ -92,7 +94,8 @@
   function brands() {
     const box = h('div', { class: 'stack s' });
     const ctx = { refresh: () => load() };
-    async function load() {
+    function load() { return App.keepPlace(() => load0()); } // (14/12 «χάνομαι») the reader's place kept
+    async function load0() {
       clear(box).appendChild(loading('Ψάχνω σε όλο τον κατάλογο…'));
       let r;
       try { r = await GET('/api/brands/discover'); } catch (e) { clear(box).appendChild(h('div', { class: 'faint' }, e.message)); return; }
@@ -131,7 +134,8 @@
     const sites = (o && o.sites) || ['sf', 'st'];
     const box = h('div', { class: 'stack s' });
     const ctx = { refresh: () => load() };
-    async function load() {
+    function load() { return App.keepPlace(() => load0()); } // (14/12 «χάνομαι») the reader's place kept
+    async function load0() {
       clear(box).appendChild(h('p', { class: 'faint' }, 'Με το κουμπί διαλέγεις όνομα και προϊόντα (προεπισκόπηση)· η κατηγορία φτιάχνεται ΜΟΝΟ όταν κάνεις εισαγωγή του αρχείου στο WooCommerce. Με 1 προϊόν = προσωρινή ιδέα (χωρίς κουμπί).'));
       for (const site of sites) {
         const part = h('div', { class: 'stack s' }, h('h4', { class: 'pn-sub' }, sitePill(site), ' ', h('span', { class: 'muted' }, 'φόρτωση…')));
@@ -206,7 +210,8 @@
   /** The same model as separate products, one per colour (lib/families.js): only the ones ≥2 shops confirm. */
   function families() {
     const box = h('div', { class: 'stack s' });
-    async function load() {
+    function load() { return App.keepPlace(() => load0()); } // (14/12 «χάνομαι») the reader's place kept
+    async function load0() {
       clear(box).appendChild(loading('Φέρνω τις οικογένειες…'));
       let r;
       try { r = await GET('/api/families/pending', { n: 80 }); } catch (e) { clear(box).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
@@ -241,7 +246,8 @@
   /** The shops the research met on the internet, selling ≥3 of our products (lib/codefind.suggestedShops). */
   function shops() {
     const box = h('div', { class: 'stack s' });
-    async function load() {
+    function load() { return App.keepPlace(() => load0()); } // (14/12 «χάνομαι») the reader's place kept
+    async function load0() {
       clear(box).appendChild(loading('Φέρνω τα καταστήματα…'));
       let r;
       try { r = await GET('/api/codes'); } catch (e) { clear(box).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
@@ -275,7 +281,8 @@
   const SCONF = { high: ['Σίγουρη', 'ok'], medium: ['Πιθανή', 'warn'], low: ['Αδύναμη', ''] };
   function suppliers() {
     const box = h('div', { class: 'stack s' });
-    async function load() {
+    function load() { return App.keepPlace(() => load0()); } // (14/12 «χάνομαι») the reader's place kept
+    async function load0() {
       clear(box).appendChild(loading('Φέρνω τους αντιπροσώπους που βρέθηκαν…'));
       let r;
       try { r = await GET('/api/supplierfind'); } catch (e) { clear(box).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
@@ -308,7 +315,8 @@
   /** What the catalog check found, the most urgent first (lib/cataloghealth.priority), each list with Ναι / Όχι. */
   function health(o) {
     const box = h('div', { class: 'stack s' });
-    async function load() {
+    function load() { return App.keepPlace(() => load0()); } // (14/12 «χάνομαι») the reader's place kept
+    async function load0() {
       clear(box).appendChild(loading('Φέρνω τα ευρήματα…'));
       let v;
       try { v = await GET('/api/catalog-health'); } catch (e) { clear(box).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
