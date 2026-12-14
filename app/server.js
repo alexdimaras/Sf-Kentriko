@@ -2330,6 +2330,16 @@ async function heldWhile(fn) {
 
 function afterStart() {
   cloudsave.start();
+  // (14/12 owner «όταν κλείνει το ταμπ να κλείνουν τα πάντα», D-14e) the program from the «SF Kentro» icon closes by itself
+  //  1 minute after its last screen went away — server, this PC's workers, Ollama; at its next start Ollama comes back
+  if (process.env.SFK_LOCAL === '1' && process.env.SFK_CLOSE_WITH_TAB !== '0') {
+    const AC = require('./lib/appclose');
+    try { if (AC.startOllama()) console.log('Ollama: ξεκίνησε ξανά (το είχε σταματήσει το πρόγραμμα στο κλείσιμο)'); } catch (_) { /* by hand */ }
+    AC.tabWatch({
+      open: () => !!closing || [...streams].some((st) => alive(st)) || Date.now() - lastUiAt < 20000,
+      close: (why) => { events.record({ severity: 'info', service: 'server', code: 'LOCAL_STOP_TAB', message: `Τερματισμός: ${why} (1′ χωρίς καμία οθόνη) — κλείνουν server, workers και Ollama.` }); closeSoon(0, why); },
+    });
+  }
   // the shared queue: in the database when there is one, else in the data folder
   (async () => {
     const pool = cloudsave.poolNow ? await cloudsave.poolNow().catch((e) => { console.error('database:', e.message); return null; }) : null;
@@ -2540,6 +2550,8 @@ async function closeNow(code, why) {
   })(), sleep(Number(process.env.SFK_CLOSE_SAVE_MS) || 4000)]));
   // (the phone's link this program started itself ends with it — kept on «Ενημέρωση», the link stays the same)
   if (code === 0) { try { const T = require('./lib/tunnel'); if (T.view().own) waits.push(T.stop()); } catch (_) { /* none */ } }
+  // (14/12, D-14e) «Τερματισμός» / last tab closed on the PC of the icon: the AI leaves the memory and Ollama stops too
+  if (code === 0 && process.env.SFK_LOCAL === '1') { try { const L = require('./lib/localai'); waits.push(require('./lib/appclose').stopOllama(L.resolveUrl(((settings.all() || {}).localAI || {}).url))); } catch (_) { /* no Ollama */ } }
   try { await Promise.all(waits.map((p) => Promise.resolve(p).catch(() => null))); } catch (_) { /* out anyway */ }
   try { if (cloudsave.flushKnown) cloudsave.flushKnown(); } catch (_) { /* the next start reads what it can */ }
   flushLocal();

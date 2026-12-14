@@ -146,6 +146,9 @@ rem ---- the worker of this computer always talks to this PC's program ----
 echo  4/5 O worker aytou tou ypologisti syndeetai edo...
 if exist "%WCONF%" powershell -NoProfile -ExecutionPolicy Bypass -Command "$f=$env:WCONF; $c=Get-Content $f -Raw | ConvertFrom-Json; if ($c.server -like 'http://127.0.0.1*') { exit 0 }; $c.server='http://127.0.0.1:' + $env:PORT; [IO.File]::WriteAllText($f, ($c | ConvertTo-Json -Depth 10)); Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*worker.js*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
 del /q "%WCONF%.cloud" >nul 2>&1
+rem (14/12, D-14e) the worker of this computer closes with the program (Termatismos / last tab): started again with it
+set "WSTART=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\SF-Kentro-Worker.vbs"
+if exist "%WSTART%" powershell -NoProfile -ExecutionPolicy Bypass -Command "if (Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*worker.js*' }) { exit 0 } else { exit 1 }" || start "" wscript.exe "%WSTART%"
 
 rem ---- the phone: a free Cloudflare link (no account) — started once, kept while the program restarts ----
 echo  5/5 Syndesi gia to kinito (Cloudflare, dorean)...

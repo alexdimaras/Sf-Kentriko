@@ -692,6 +692,13 @@ async function supervise() {
     }
     // (9/12) «Παύση» / «Τερματισμός» heard in seconds · the end of the pause (only a rest of this kind ends here; a
     //  computer stopped from Ρυθμίσεις → Υπολογιστές stays stopped)
+    // (14/12, D-14e) the program of THIS computer closes («Τερματισμός» / its last tab): the worker ends too — nothing of
+    //  it stays in memory; the «SF Kentro» icon starts it again with the program (another PC's worker only rests)
+    if (r && r.closing && /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(String(conf.server || '')) && !stopping) {
+      stopping = true; log('το πρόγραμμα αυτού του υπολογιστή κλείνει: ο worker κλείνει κι αυτός');
+      await Promise.race([stopRunners('το πρόγραμμα κλείνει'), new Promise((x) => setTimeout(x, 4000))]);
+      process.exit(3);
+    }
     if (r && r.paused && !dormant) await rest(r.closing ? 'το πρόγραμμα κλείνει' : 'Παύση από το πρόγραμμα');
     else if (r && r.paused === false && r.active !== false && dormant && restFor && askedAt > restAt) wake(restFor === 'Παύση από το πρόγραμμα' ? 'τέλος της παύσης' : 'το πρόγραμμα απαντά ξανά');
     // (10/12) switched on from Ρυθμίσεις → Υπολογιστές: at the next report (3″), not at the next hello (up to 15″)

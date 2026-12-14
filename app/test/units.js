@@ -841,6 +841,25 @@ const section = (t) => console.log('\n' + t);
     ok(wv.bing.n === 1 && wv.site.n === 2 && wv.site.avgMs === 200, 'a computer\'s waits: per engine, the shops together', JSON.stringify(wv));
   }
 
+  section('(14/12, D-14e) κλείνει η τελευταία καρτέλα: 1′ μετά κλείνουν όλα');
+  {
+    process.env.SFK_TAB_CLOSE_MS = '60000';
+    const AC = require(APP + '/lib/appclose');
+    let open = false, closed = '';
+    const w = AC.tabWatch({ open: () => open, close: (why) => { closed = why; }, every: 1e9 });
+    w.tick(); w.tick();
+    ok(!closed, 'before any screen was seen (the program starting): nothing closes');
+    open = true; w.tick(); open = false; w.tick();
+    const real = Date.now; Date.now = () => real() + 30000; w.tick();
+    ok(!closed, 'the tab closed 30″ ago: still open (a reload, a moment without a screen)');
+    open = true; w.tick(); open = false; w.tick(); Date.now = () => real() + 61000; w.tick(); w.tick();
+    ok(!closed, 'a screen came back in between: the minute starts again');
+    Date.now = () => real() + 125000; w.tick();
+    Date.now = real; w.stop();
+    ok(/τελευταία καρτέλα/.test(closed), 'one full minute with no screen: the program closes (server, workers, Ollama)', closed);
+    delete process.env.SFK_TAB_CLOSE_MS;
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);
