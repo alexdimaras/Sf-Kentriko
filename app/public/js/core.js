@@ -521,6 +521,25 @@ const live = {
   hideBar() { if (this.bar) { this.bar.remove(); this.bar = null; } },
 };
 
+// (14/12 «όταν κλείνω το ταμπ δεν κλείνουν όλα») this tab says «here» every 20″ and «gone» when it closes: the program on
+//  the PC closes 1′ after its last tab went away (D-14e) — a live connection alone may be kept open by the phone's link
+const tabBeat = {
+  t: null,
+  send(gone) {
+    try {
+      fetch('/api/tab' + (gone ? '/bye' : '') + '?id=' + encodeURIComponent(CLIENT), { method: gone ? 'POST' : 'GET', keepalive: !!gone, cache: 'no-store', credentials: 'same-origin', headers: { 'X-SFK': TOKEN, 'X-Client': CLIENT } }).catch(() => {});
+    } catch (_) { /* an old browser: the live connection still counts */ }
+  },
+  start() {
+    if (this.t) return;
+    this.send(false);
+    this.t = setInterval(() => this.send(false), 20000);
+    window.addEventListener('pagehide', () => this.send(true));
+    window.addEventListener('pageshow', (e) => { if (e.persisted) this.send(false); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) this.send(false); });
+  },
+};
+
 // back to the program (phone unlocked, tab shown again): catch up after a pause of 30 s or more, and make
 // sure the live connection is there (phones close it while asleep)
 let hiddenAt = 0;
@@ -1286,6 +1305,6 @@ function newVersion(v) {
   } else reload();
 }
 
-Object.assign(App, { liveHooks: {}, keepPlace, redrawSoon, summaryRow, startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
+Object.assign(App, { liveHooks: {}, tabBeat, keepPlace, redrawSoon, summaryRow, startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
 // a tab seen again after it was hidden: what changed meanwhile, once
 document.addEventListener('visibilitychange', () => { if (!document.hidden && App.stale) { App.stale = false; refreshState().catch(() => {}); } });

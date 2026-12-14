@@ -1230,7 +1230,7 @@ const routes = {
 const PUBLIC_ROUTES = new Set(['GET /api/session', 'POST /api/login', 'POST /api/setup', 'POST /api/logout']);
 const ADMIN_ROUTES = new Set(['GET /api/system/perf', 'POST /api/tunnel/check', 'POST /api/system/check-update', 'POST /api/system/auto-update', 'POST /api/system/stop', 'GET /api/system/log', 'POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/when', 'POST /api/work/auto', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/analysis/pack', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
 
-const OPEN_WHEN_LOCKED = new Set(['GET /api/lock', 'POST /api/unlock', 'POST /api/shutdown', 'GET /api/session']);
+const OPEN_WHEN_LOCKED = new Set(['GET /api/lock', 'POST /api/unlock', 'POST /api/shutdown', 'GET /api/session', 'GET /api/tab', 'POST /api/tab/bye']);
 function safeEq(a, b) { a = Buffer.from(String(a || '')); b = Buffer.from(String(b || '')); return a.length === b.length && crypto.timingSafeEqual(a, b); }
 
 // ---------- server mode helpers ----------
@@ -1297,7 +1297,7 @@ function serveEvents(req, res, url) {
   else if (!safeEq(url.searchParams.get('t'), TOKEN)) return send(res, 403, { error: 'Απαγορεύεται.' });
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff' });
   res.write('retry: 4000\n\n');
-  const st = { res, client: String(url.searchParams.get('c') || '').slice(0, 40), sid: SERVER ? cookieOf(req, 'sfk_sid') : '' };
+  const st = { res, client: String(url.searchParams.get('c') || '').slice(0, 40), sid: SERVER ? cookieOf(req, 'sfk_sid') : '', local: LOOPBACK.test(clientIp(req)) };
   streams.add(st);
   const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch (_) { /* closed */ } }, 25000);
   req.on('close', () => { clearInterval(ping); streams.delete(st); });
@@ -2109,7 +2109,7 @@ async function handleApi(req, res, url) {
   const key0 = req.method + ' ' + url.pathname;
   if (url.pathname.startsWith('/api/worker/')) return handleWorker(req, res, url, q, key0);
   // the program is open somewhere (a screen asks something): the computers set to «only while the program is open» work
-  if (SERVER && key0 !== 'GET /api/events') lastUiAt = Date.now();
+  if (SERVER && key0 !== 'GET /api/events' && key0 !== 'POST /api/tab/bye') lastUiAt = Date.now();
   if (key0 === 'GET /api/events') return serveEvents(req, res, url);
   if (req.method === 'GET' && url.pathname.startsWith('/api/export/')) {
     const sess = sessionOf(req, false);
@@ -2143,6 +2143,11 @@ async function handleApi(req, res, url) {
     // the lock is enforced here, for every call: without the PIN nothing can be read or changed
     if (security.isLocked() && !OPEN_WHEN_LOCKED.has(key0)) return send(res, 423, { error: 'Το πρόγραμμα είναι κλειδωμένο. Βάλε το PIN.', locked: true });
     if (req.headers['x-active'] === '1') security.touch();
+  }
+  // (14/12) a tab says «here» every 20″ / «gone» when it closes (lib/appclose.js screens): nothing else is done here
+  if (key0 === 'GET /api/tab' || key0 === 'POST /api/tab/bye') {
+    const ok = require('./lib/appclose').tabSay(tabs, q.id, LOOPBACK.test(ctx.ip), key0 !== 'GET /api/tab');
+    return send(res, 200, { ok });
   }
   if (req.method === 'GET' && url.pathname.startsWith('/api/jobs/') && url.pathname.length > 10) {
     const id = url.pathname.slice(10);
@@ -2297,6 +2302,20 @@ function listen(p, tries) {
 
 const STARTED_AT = Date.now();
 let lastUiAt = 0;
+// (14/12) the open tabs, from what each one says (lib/appclose.js tabSay/screens)
+const tabs = new Map();
+let screensWas = null;
+/** Which screens are open now; when the PC's own tab went away but another screen keeps the program open, it is said once. */
+function screensNow() {
+  const AC = require('./lib/appclose');
+  const s = AC.screens(tabs, [...streams].map((st) => ({ client: st.client, alive: alive(st), local: st.local })), Date.now());
+  if (screensWas && screensWas.local > 0 && s.local === 0 && (s.remote || s.old)) {
+    const why = [s.remote ? `${s.remote} οθόνη από άλλη συσκευή (κινητό ή άλλος υπολογιστής)` : '', s.old ? `${s.old} οθόνη με παλιά έκδοση της σελίδας` : ''].filter(Boolean).join(' και ');
+    events.record({ severity: 'info', service: 'server', code: 'LOCAL_TAB_KEPT', message: `Η καρτέλα στον υπολογιστή έκλεισε, αλλά το πρόγραμμα μένει ανοιχτό: υπάρχει ακόμη ${why}. Κλείνει 1′ αφού κλείσει κι αυτή.` });
+  }
+  screensWas = s;
+  return s;
+}
 // the newest worker (app/worker.js REV): an older one on a computer is said so in Ρυθμίσεις → Υπολογιστές
 const WORKER_REV = require('./lib/workerrev');
 // The worker's folder: the zip of exactly the source branch this PC runs.
@@ -2348,7 +2367,8 @@ function afterStart() {
     const AC = require('./lib/appclose');
     try { if (AC.startOllama()) console.log('Ollama: ξεκίνησε ξανά (το είχε σταματήσει το πρόγραμμα στο κλείσιμο)'); } catch (_) { /* by hand */ }
     AC.tabWatch({
-      open: () => !!closing || [...streams].some((st) => alive(st)) || Date.now() - lastUiAt < 20000,
+      // (14/12 «όταν κλείνω το ταμπ δεν κλείνουν όλα») what each tab says, not a live connection the phone's link may keep
+      open: () => !!closing || screensNow().open || Date.now() - lastUiAt < 20000,
       close: (why) => { events.record({ severity: 'info', service: 'server', code: 'LOCAL_STOP_TAB', message: `Τερματισμός: ${why} (1′ χωρίς καμία οθόνη) — κλείνουν server, workers και Ollama.` }); closeSoon(0, why); },
     });
   }

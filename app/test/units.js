@@ -875,6 +875,24 @@ const section = (t) => console.log('\n' + t);
     delete process.env.SFK_TAB_CLOSE_MS;
   }
 
+  section('(14/12 «όταν κλείνω το ταμπ δεν κλείνουν όλα») ανοιχτή οθόνη = ό,τι λέει η ίδια η καρτέλα');
+  {
+    const AC = require(APP + '/lib/appclose');
+    const tabs = new Map(), t0 = 1e12;
+    ok(AC.tabSay(tabs, 'pcTab01', true, false, t0) && !AC.tabSay(tabs, 'x', true, false, t0), 'a tab says «here» (a bad id is not kept)');
+    // the PC's tab + a live connection of a tab that already spoke (kept by the phone's link after it closed)
+    const streams = [{ client: 'pcTab01', alive: true, local: true }, { client: 'phoneTab1', alive: true, local: false }];
+    AC.tabSay(tabs, 'phoneTab1', false, false, t0);
+    ok(AC.screens(tabs, streams, t0 + 1000).local === 1 && AC.screens(tabs, streams, t0 + 1000).remote === 1, 'both tabs open: counted where they are');
+    AC.tabSay(tabs, 'pcTab01', true, true, t0 + 2000);
+    const s1 = AC.screens(tabs, streams, t0 + 3000);
+    ok(s1.local === 0 && s1.remote === 1 && s1.old === 0, 'the PC tab said «gone»: its live connection no longer counts', JSON.stringify(s1));
+    const s2 = AC.screens(tabs, streams, t0 + 200000);
+    ok(!s2.open, 'the phone stopped saying «here» (closed, asleep): nothing open, even with its connection still there', JSON.stringify(s2));
+    const s3 = AC.screens(tabs, [{ client: 'oldPage1', alive: true }], t0 + 200000);
+    ok(s3.open && s3.old === 1, 'a page of the older version (never says anything): its live connection still counts');
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);

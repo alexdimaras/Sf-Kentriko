@@ -33,6 +33,31 @@ function tabWatch(o) {
   return { tick, stop: () => { done = true; clearInterval(t); }, view: () => ({ seen, goneAt, done }) };
 }
 
+/**
+ * (14/12 owner «όταν κλείνω το ταμπ δεν κλείνουν όλα») Which screens of the program are open now, from what each tab
+ * itself says: «I am here» every 20″ and «I am gone» when it closes (tabs: Map id → { at, local }, at 0 = gone).
+ * A live connection counts only for a tab that never said anything (a page of an older version): a connection kept
+ * by the phone's link after its tab closed, or a tab that said «I am gone», no longer keeps the program open.
+ * streams: [{ client, alive, local }] → { open, local, remote, old }
+ */
+const TAB_ALIVE_MS = () => Number(process.env.SFK_TAB_ALIVE_MS) || 150000;
+function screens(tabs, streams, now) {
+  const t = now || Date.now(), win = TAB_ALIVE_MS();
+  let local = 0, remote = 0, old = 0;
+  for (const x of tabs.values()) if (x.at && t - x.at < win) { if (x.local) local++; else remote++; }
+  for (const st of streams || []) if (st.alive && !tabs.has(st.client)) old++;
+  return { open: local + remote + old > 0, local, remote, old };
+}
+/** A tab said «here» (gone false) or «gone»: → false for a bad id or too many tabs (nothing is kept then). */
+function tabSay(tabs, id, local, gone, now) {
+  const t = now || Date.now(), k = String(id || '');
+  if (!/^[\w-]{6,40}$/.test(k)) return false;
+  for (const [i, x] of tabs) if (t - (x.at || x.goneAt || 0) > 86400000) tabs.delete(i);
+  if (!tabs.has(k) && tabs.size >= 500) return false;
+  tabs.set(k, gone ? { at: 0, goneAt: t, local: !!local } : { at: t, local: !!local });
+  return true;
+}
+
 function markFile() {
   let dir = '';
   try { dir = require('./store').dir(); } catch (_) { dir = process.env.SFK_DATA || process.cwd(); }
@@ -93,4 +118,4 @@ function startOllama() {
   } catch (_) { return ''; }
 }
 
-module.exports = { tabWatch, unloadModels, stopOllama, startOllama, markFile, IDLE_MS };
+module.exports = { screens, tabSay, TAB_ALIVE_MS, tabWatch, unloadModels, stopOllama, startOllama, markFile, IDLE_MS };
