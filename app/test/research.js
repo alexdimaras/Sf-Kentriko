@@ -43,6 +43,7 @@ function page(o) {
 
 (async () => {
   const store = require(APP + '/lib/store'); store.init();
+  require(APP + '/lib/settings').save({ aiAuto: false }); // (14/12: «Αυτόματα, συνεχώς» on by default — the rules below are about «off» unless said)
   const cf = require(APP + '/lib/codefind');
   const extract = require(APP + '/lib/extract');
   const market = require(APP + '/lib/market');
@@ -902,12 +903,13 @@ function page(o) {
   {
     const CF = require(APP + '/lib/codefind');
     const D = (days) => new Date(Date.now() - days * 864e5).toISOString();
+    require(APP + '/lib/settings').save({ aiAuto: false }); // (14/12: on by default — these lines are about «off»)
     ok(CF.pullable({ status: 'partial', at: D(4) }) && !CF.pullable({ status: 'partial', at: D(1) }), 'κάτι λείπει: μπροστά μετά από 3 μέρες (φρέσκες αναζητήσεις), όχι νωρίτερα');
     ok(CF.pullable({ status: 'not_found', at: D(6) }) && !CF.pullable({ status: 'not_found', at: D(3) }), 'τίποτα στο internet: μπροστά μετά από 5 μέρες');
     ok(!CF.pullable({ status: 'pages_failed', at: D(10) }) && !CF.pullable(null) && !CF.pullable({ status: 'complete', at: D(30) }), 'ποτέ αποτυχημένη (έχει τον δικό της ρυθμό) ή πλήρης');
     { const ST = require(APP + '/lib/settings'); const was = !!ST.all().aiAuto; ST.save({ aiAuto: true });
       ok(CF.pullable({ status: 'partial', at: D(2) }) && !CF.pullable({ status: 'partial', at: D(0.5) }) && CF.pullable({ status: 'not_found', at: D(3) }) && CF.aheadMs() === 7 * 864e5, '«Αυτόματα, συνεχώς»: μπροστά στο μισό χρόνο (1½ / 2½ μέρες) και οι επανέλεγχοι 7 ημερών — ποτέ ό,τι ψάχτηκε τις τελευταίες 24 ώρες (11/12)');
-      ST.save({ aiAuto: was }); ok(CF.aheadMs() === 48 * 36e5 && !CF.pullable({ status: 'partial', at: D(2) }), 'σβηστό: όπως πριν (48 ώρες, 3 / 5 μέρες)'); }
+      ST.save({ aiAuto: false }); void was; ok(CF.aheadMs() === 48 * 36e5 && !CF.pullable({ status: 'partial', at: D(2) }), 'σβηστό: όπως πριν (48 ώρες, 3 / 5 μέρες)'); }
     const u = CF.understanding({ fresh: true });
     ok(u.total > 0 && u.complete + u.partial + u.empty + u.failed + u.never === u.total && u.pct >= 0 && u.pct <= 100, 'κατανόηση: κάθε προϊόν σε ΕΝΑ από πλήρως / μισά / τίποτα / απέτυχαν / όχι ακόμα', JSON.stringify(u));
     const JT = fs.readFileSync(APP + '/lib/jobtypes.js', 'utf8');

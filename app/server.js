@@ -2344,6 +2344,11 @@ function afterStart() {
     // runner got it says nothing about it)
     coord.setAliveCheck((j) => { const l = workerLoad.get(j.workerId); if (!l || !l.held || Date.now() - l.at > 20000) return null; if (l.held.some((x) => x.id === j.id && (!x.attempt || x.attempt === j.attempts))) return true; return l.at > new Date(j.startedAt || 0).getTime() + 6000 ? false : null; });
     coordReady = true;
+    // (14/12) «Αυτόματα, συνεχώς» on by default: never chosen by the owner yet (no aiAuto in the stored settings) → every
+    //  computer «στο φουλ» once, as the switch does; a choice made with the switch is never changed
+    if ((store.read('settings', {}) || {}).aiAuto === undefined) {
+      setTimeout(async () => { try { for (const w of (await coord.workersView()).filter((x) => !x.revoked)) await coord.setWhen(w.id, Object.assign({}, w.when, { full: true })); settings.save({ aiAuto: true }); } catch (e) { console.error('auto default:', e.message); } }, 60000).unref();
+    }
     setInterval(() => { coord.sweep().catch((e) => console.error('queue:', e.message)); }, 15000).unref();
     // the cloud takes a waiting job only when no computer of the shops can (one at a time, in this program)
     if (SERVER) setInterval(() => { coord.cloudTick({ canRun: () => !jobs.heavyWorking() }).catch((e) => console.error('queue (cloud):', e.message)); }, 10000).unref();

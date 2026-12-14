@@ -7,6 +7,9 @@ const DEFAULTS = {
     st: { name: 'Στρατιωτικά Είδη', url: 'https://stratiotikaeidi.gr', role: 'Μόνο ρούχα και εξοπλισμός (διαφημίσεις)' },
   },
   master: 'sf', // which site's price is the reference when the two differ
+  // (14/12, the owner on the card: «Ναι, ανοιχτό από προεπιλογή») «Αυτόματα, συνεχώς»: computers in full while open, the
+  //  AI batch after batch, research of what is still missing — one click in the Κέντρο AI turns it off
+  aiAuto: true,
   vat: 24,
   rounding: '90',
   strategy: 'median_minus',
