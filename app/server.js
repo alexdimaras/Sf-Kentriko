@@ -61,6 +61,7 @@ const bg = require('./lib/bg');
 const pause = require('./lib/pause'); // (9/12) «Παύση»: one switch for all the work the program does by itself
 // (9/12) «Τερματισμός» at once: from that moment the computers are told to stop and the queue gives nothing (closeNow)
 let closing = 0;
+let closingEnd = false;
 const U = require('./lib/util');
 const { AsyncLocalStorage } = require('async_hooks');
 const reqCtx = new AsyncLocalStorage(); // which browser tab caused a change (so it is not told about its own changes)
@@ -1547,7 +1548,7 @@ async function handleWorker(req, res, url, q, key0) {
       return send(res, 200, { ok: true });
     }
     // (9/12) the answer says «stop» at once (the computer reports every 3″): «Παύση» / «Τερματισμός» reach it in seconds
-    if (key0 === 'POST /api/worker/load') { workerLoad.set(w.id, cleanLoad(b.load)); return send(res, 200, { ok: true, paused: pause.on() || !!closing, closing: !!closing, active: workerActive(w) }); }
+    if (key0 === 'POST /api/worker/load') { workerLoad.set(w.id, cleanLoad(b.load)); return send(res, 200, { ok: true, paused: pause.on() || !!closing, closing: !!closing, ending: closingEnd || undefined, active: workerActive(w) }); }
     // a question to its AI is answered whatever the mode; other work only when it is on
     // (9/12) paused: only a question to the AI that a person asked and waits for; closing: nothing
     if (key0 === 'POST /api/worker/claim') {
@@ -2541,6 +2542,7 @@ async function workersHeard(since, ms) {
 async function closeNow(code, why) {
   if (closing) return;
   closing = Date.now();
+  closingEnd = code === 0 && process.env.SFK_LOCAL === '1'; // (D-14e) the end of the program: this PC's worker ends too
   console.log(`κλείσιμο (${why}): τα δεδομένα στον δίσκο, οι υπολογιστές σταματούν, έξοδος σε λίγα δευτερόλεπτα`);
   // (10/12) the computers waiting on the line for work are answered at once («κλείνει»)
   try { coord.kick(); } catch (_) { /* no queue */ }

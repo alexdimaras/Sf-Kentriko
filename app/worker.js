@@ -692,9 +692,9 @@ async function supervise() {
     }
     // (9/12) «Παύση» / «Τερματισμός» heard in seconds · the end of the pause (only a rest of this kind ends here; a
     //  computer stopped from Ρυθμίσεις → Υπολογιστές stays stopped)
-    // (14/12, D-14e) the program of THIS computer closes («Τερματισμός» / its last tab): the worker ends too — nothing of
-    //  it stays in memory; the «SF Kentro» icon starts it again with the program (another PC's worker only rests)
-    if (r && r.closing && /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(String(conf.server || '')) && !stopping) {
+    // (14/12, D-14e) the program of THIS computer ENDS («Τερματισμός» / its last tab — not «Ενημέρωση», a restart): the
+    //  worker ends too, nothing of it stays in memory; the «SF Kentro» icon starts it again (another PC's worker only rests)
+    if (r && r.ending && /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(String(conf.server || '')) && !stopping) {
       stopping = true; log('το πρόγραμμα αυτού του υπολογιστή κλείνει: ο worker κλείνει κι αυτός');
       await Promise.race([stopRunners('το πρόγραμμα κλείνει'), new Promise((x) => setTimeout(x, 4000))]);
       process.exit(3);
