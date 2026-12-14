@@ -325,6 +325,8 @@ const kept = {
       keepPlace(() => App.route({ quiet: true }));
     }, 80);
   },
+  /** (14/12) a decision changed products: what other screens kept is forgotten, so they open with the change (no redraw now). */
+  forget(re) { for (const k of [...this.mem.keys()]) if (re.test(k)) this.mem.delete(k); try { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith(this.pre) && re.test(k.slice(this.pre.length))) localStorage.removeItem(k); } } catch (_) { /* no storage */ } },
   /** Something changed elsewhere (another PC, a job): ask again what the open screen shows. */
   async recheck() {
     const token = this.routeToken;
@@ -504,6 +506,10 @@ const live = {
     if (keys.some((k) => /^(settings|catalog-|sync-status)/.test(k))) refreshState().catch(() => {});
     if (!keys.some((k) => re.test(k))) { this.pendingKeys.clear(); return; }
     this.pendingKeys.clear();
+    // (14/12 «μετά από κάθε Έγκριση η σελίδα ξαναφορτώνει όλη») a screen that keeps itself up to date card by card
+    //  (Διορθώσεις) is told what changed instead of being drawn again from the top
+    const hook = App.liveHooks && App.liveHooks[view];
+    if (hook && !keys.includes('*')) { try { hook(keys); } catch (_) { /* never breaks the live line */ } return; }
     kept.recheck();
   },
   showBar() {
@@ -1280,6 +1286,6 @@ function newVersion(v) {
   } else reload();
 }
 
-Object.assign(App, { keepPlace, redrawSoon, summaryRow, startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
+Object.assign(App, { liveHooks: {}, keepPlace, redrawSoon, summaryRow, startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
 // a tab seen again after it was hidden: what changed meanwhile, once
 document.addEventListener('visibilitychange', () => { if (!document.hidden && App.stale) { App.stale = false; refreshState().catch(() => {}); } });

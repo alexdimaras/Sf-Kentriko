@@ -239,13 +239,28 @@
         }
         if (from === 'pending' && App.badges.fixes) { App.badges.fixes.n = Math.max(0, App.badges.fixes.n - n); App.renderNav('fixes'); }
       };
+      // (14/12 «η αλλαγή να περνάει αμέσως σε όλη την εφαρμογή») a decision changes the product everywhere: what the other
+      //  screens kept (κατάλογος, τιμές, μάρκες, ροή) is forgotten, so they open with it — nothing is drawn again here
+      const spread = () => { App.kept.forget(/^\/api\/(products?|market|brands|categories|flow|catalog|work|dashboard|now)\b/); lastDecide = Date.now(); };
+      let lastDecide = 0;
       const decide = (ids, st, edited) => {
         if (!ids.length) return Promise.resolve();
         const n = leave(ids);
         bump(status, st, n);
-        waiting++;
-        return POST('/api/fixes/decide', { ids, status: st, edited }).then(() => { waiting--; settle(); }).catch((e) => { waiting--; fail(e); load(); });
+        waiting++; lastDecide = Date.now();
+        return POST('/api/fixes/decide', { ids, status: st, edited }).then((r) => { waiting--; spread(); settle(); return r; }).catch((e) => { waiting--; fail(e); load(); });
       };
+      // (14/12) a change elsewhere while this screen is open: never the whole list again under the reader. Right after own
+      //  decisions it is their echo (the program saving them behind the screen) → only the numbers; otherwise a small bar.
+      App.liveHooks.fixes = () => {
+        if (!main.isConnected) { delete App.liveHooks.fixes; return; }
+        if (waiting || Date.now() - lastDecide < 60000) { settle(); return; }
+        App.live.showBar();
+      };
+      // a note of one change answered («Κράτα…»): only that note goes, the card stays where it is
+      const quiet = (c) => { const row = list.querySelector(`.fx-change[data-id="${CSS.escape(c.id)}"]`); if (row) for (const b of row.querySelectorAll('.fx-prior, .note.warn')) b.remove(); lastDecide = Date.now(); };
+      // one card decided outside «Έγκριση/Όχι» (Αλλαγή, Κράτα…): it leaves the list in place, the numbers follow
+      const done1 = (c, st) => { const n = leave([c.id]); if (st) bump(status, st, n); spread(); settle(); };
 
       // approve: a photo proposal whose photos were chosen one by one goes with that choice (and alone: one choice per call)
       const approve = (cs) => {
@@ -263,7 +278,7 @@
             h('div', { class: 'dlg-foot' }, btn('Άκυρο', () => modal.close()), btn('Αποθήκευση και έγκριση', { cls: 'primary', icon: 'check' }, () => {
               const v = ed.value();
               if (v == null || v === '') { toast('Συμπλήρωσε την τιμή.', { err: true }); return; }
-              POST('/api/fixes/decide', { ids: [c.id], status: 'approved', edited: v }).then((r) => { modal.close(); toast('Αποθηκεύτηκε και εγκρίθηκε με τη δική σου τιμή.' + (r && r.headings ? ' Η επικεφαλίδα της περιγραφής ακολούθησε τον τίτλο.' : '')); load(); }).catch(fail);
+              POST('/api/fixes/decide', { ids: [c.id], status: 'approved', edited: v }).then((r) => { modal.close(); toast('Αποθηκεύτηκε και εγκρίθηκε με τη δική σου τιμή.' + (r && r.headings ? ' Η επικεφαλίδα της περιγραφής ακολούθησε τον τίτλο.' : '')); done1(c, status === 'approved' ? '' : 'approved'); }).catch(fail);
             }))), { wide: c.field === 'cats' });
           return;
         }
@@ -380,7 +395,7 @@
           h('div', null, h('b', null, 'Εσύ ενέκρινες: '), h('b', { class: 'mono' }, p.tv || '—'), ` (${day(p.at).slice(0, 5)}${p.by ? ', ' + p.by : ''}, ${p.onSite ? 'μπήκε σε αρχείο για το site' : 'περιμένει αρχείο'})`),
           h('div', null, h('b', null, 'Το πρόγραμμα βρήκε: '), h('b', { class: 'mono' }, typeof c.to === 'string' ? c.to : (c.to && (c.to.path || c.to.html && textOf(c.to.html).slice(0, 80))) || 'δες «Μετά»'), c.source ? ` · πηγή: ${c.source.label}` : '', p.newSource ? ` · αξιοπιστία της πηγής: ${LVL[p.newSource.level] || p.newSource.level}${p.newSource.n ? ` (${p.newSource.n} έλεγχοι)` : ''}` : ''),
           h('div', { class: 'faint' }, h('b', null, 'Αν το δεχτείς: '), p.consequence),
-          h('div', { class: 'row tight' }, btn('Κράτα την παλιά απόφαση', { cls: 'sm', title: p.onSite ? 'Η νέα πρόταση απορρίπτεται· το site μένει όπως είναι' : 'Η παλιά τιμή μένει εγκεκριμένη (ως δική σου)' }, () => POST('/api/fixes/keep-prior', { id: c.id }).then(() => { toast('Κρατήθηκε η παλιά απόφαση.'); App.refreshBadges(); load(); }).catch(fail))));
+          h('div', { class: 'row tight' }, btn('Κράτα την παλιά απόφαση', { cls: 'sm', title: p.onSite ? 'Η νέα πρόταση απορρίπτεται· το site μένει όπως είναι' : 'Η παλιά τιμή μένει εγκεκριμένη (ως δική σου)' }, () => POST('/api/fixes/keep-prior', { id: c.id }).then(() => { toast('Κρατήθηκε η παλιά απόφαση.'); done1(c, 'approved'); }).catch(fail))));
       };
       const reviewBox = (c) => {
         const r = c.review;
@@ -389,8 +404,8 @@
           h('div', null, h('b', null, 'ℹ Νεότερο εύρημα, διαφορετικό από τη δική σου τιμή: '), h('b', { class: 'mono' }, val(r.to))),
           h('div', { class: 'faint' }, r.why ? r.why + ' · ' : '', r.source ? 'πηγή: ' + r.source.label : '', r.confidence ? ` · σιγουριά ${r.confidence}%` : ''),
           h('div', { class: 'row tight' },
-            btn('Κράτα τη δική μου', { cls: 'sm' }, () => POST('/api/fixes/ack', { id: c.id }).then(() => { toast('Μένει η δική σου τιμή.'); load(); }).catch(fail)),
-            btn('Δέξου το νέο', { cls: 'sm ghost' }, async () => { if (!(await App.confirmBox('Δέξου το νέο;', `Η δική σου τιμή αντικαθίσταται από «${val(r.to)}». Γράφεται στο ιστορικό· αναιρείται από τα «Πρόσφατα».`, 'Δέξου το νέο'))) return; POST('/api/fixes/take-new', { id: c.id }).then(() => { toast('Πέρασε το νέο εύρημα.'); load(); }).catch(fail); })));
+            btn('Κράτα τη δική μου', { cls: 'sm' }, () => POST('/api/fixes/ack', { id: c.id }).then((r0) => { toast('Μένει η δική σου τιμή.'); quiet(c); }).catch(fail)),
+            btn('Δέξου το νέο', { cls: 'sm ghost' }, async () => { if (!(await App.confirmBox('Δέξου το νέο;', `Η δική σου τιμή αντικαθίσταται από «${val(r.to)}». Γράφεται στο ιστορικό· αναιρείται από τα «Πρόσφατα».`, 'Δέξου το νέο'))) return; POST('/api/fixes/take-new', { id: c.id }).then(() => { toast('Πέρασε το νέο εύρημα.'); quiet(c); spread(); }).catch(fail); })));
       };
       // (29/11 master §11) why it was refused: what the learning and the measure of the sources use
       const REASONS = [['wrong_product', 'Λάθος προϊόν'], ['wrong_colour', 'Λάθος χρώμα'], ['wrong_variant', 'Λάθος παραλλαγή'], ['bad_source', 'Κακή πηγή'], ['bad_quality', 'Κακή ποιότητα'], ['other', 'Άλλο']];
@@ -744,11 +759,11 @@
             // (30/11) approved on ONE independent shop (its catalog and its internet page were counted as two)
             c.weakProof ? h('div', { class: 'fx-prior' }, h('div', null, h('b', null, '⚠ Μία μόνο ανεξάρτητη πηγή'), c.weakProof.same.length ? ` (${c.weakProof.same.join(', ')} είναι το ίδιο κατάστημα)` : ''),
               h('div', { class: 'faint' }, 'Η έγκρισή σου μένει, αλλά δεν μπαίνει στο αρχείο μέχρι να βρεθεί δεύτερο κατάστημα (η έρευνα το ψάχνει πρώτα) ή να την κρατήσεις.'),
-              h('div', { class: 'row tight' }, btn('Κράτα την έγκριση', { cls: 'sm' }, () => POST('/api/fixes/ack', { id: c.id }).then(() => { toast('Κρατήθηκε: μπαίνει στο αρχείο.'); load(); }).catch(fail)))) : null,
+              h('div', { class: 'row tight' }, btn('Κράτα την έγκριση', { cls: 'sm' }, () => POST('/api/fixes/ack', { id: c.id }).then(() => { toast('Κρατήθηκε: μπαίνει στο αρχείο.'); quiet(c); }).catch(fail)))) : null,
             // (1/12) the AI's shift: the approved title says another kind / brand than the product
             c.aiDoubt ? h('div', { class: 'fx-prior' }, h('div', null, h('b', null, '🤖 Το AI διαφωνεί'), ' — ', c.aiDoubt.why || ''),
               h('div', { class: 'faint' }, `Έλεγχος εγκεκριμένων (${c.aiDoubt.model || 'AI'}): ο τίτλος δεν λέει το ίδιο είδος / μάρκα με την κατηγορία του προϊόντος. Το AI δεν αλλάζει τίποτα — δες το εσύ.`),
-              h('div', { class: 'row tight' }, btn('Είναι σωστό, κράτα το', { cls: 'sm' }, () => POST('/api/fixes/ack', { id: c.id }).then(() => { toast('Κρατήθηκε.'); load(); }).catch(fail)))) : null,
+              h('div', { class: 'row tight' }, btn('Είναι σωστό, κράτα το', { cls: 'sm' }, () => POST('/api/fixes/ack', { id: c.id }).then(() => { toast('Κρατήθηκε.'); quiet(c); }).catch(fail)))) : null,
             status === 'rejected' ? reasonRow(c) : null,
             changeBody(c, status),
             h('p', { class: 'fx-why' }, h('b', null, 'Γιατί: '), c.why),
