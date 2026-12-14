@@ -228,7 +228,7 @@ async function visionCompare(ourUrl, theirUrl, ctx) {
 Κρίνε ΧΩΡΙΣΤΑ: δείχνει αυτό το μοντέλο; αυτό το χρώμα; συμφωνεί με τον τίτλο της σελίδας; ίδιο προϊόν ή μόνο ίδιο είδος; ενδείξεις άλλης έκδοσης (PRO, MK2, V2); Στο «ίδιο σχήμα» απάντησε «unsure» (δεν υπάρχει δική μας φωτογραφία).
 Και διάλεξε κατηγορία: ${Object.entries(CATS).map(([k, v]) => `${k} = ${v}`).join(' · ')}.
 Αν δεν είσαι βέβαιος, «unsure». Απάντησε JSON.`;
-    const a1 = await localai.askJson(prompt1, VISION_SCHEMA, (o) => (o && CATS[o.category] ? o : null), { model: vm.name, task: 'photo', imageSide: 896, imageUrls: [theirUrl], maxTokens: 450, timeout: 180000 });
+    const a1 = await localai.askJson(prompt1, VISION_SCHEMA, (o) => (o && CATS[o.category] ? o : null), { model: vm.name, task: 'photo', imageSide: 896, imageUrls: [theirUrl], maxTokens: 450, timeout: PHOTO_AI_MS() });
     return Object.assign({}, a1.data, { model: a1.model || vm.name, how: vm.how, alone: true });
   }
   const prompt = `Η πρώτη εικόνα είναι το ΔΙΚΟ ΜΑΣ προϊόν: «${String(c.name || '').slice(0, 160)}». Η δεύτερη είναι υποψήφια φωτογραφία από άλλη σελίδα${c.title ? ` με τίτλο «${String(c.title).slice(0, 160)}»` : ''}.
@@ -239,7 +239,7 @@ async function visionCompare(ourUrl, theirUrl, ctx) {
   // the candidate alone against our title (and remembered for an hour: no time lost on the two-photo question)
   if (!(twoFail.model === vm.name && Date.now() - twoFail.at < 3600e3)) {
     try {
-      const a = await localai.askJson(prompt, VISION_SCHEMA, (o) => (o && CATS[o.category] ? o : null), { model: vm.name, task: 'photo', imageSide: 896, imageUrls: [ourUrl, theirUrl], maxTokens: 450, timeout: 180000 });
+      const a = await localai.askJson(prompt, VISION_SCHEMA, (o) => (o && CATS[o.category] ? o : null), { model: vm.name, task: 'photo', imageSide: 896, imageUrls: [ourUrl, theirUrl], maxTokens: 450, timeout: PHOTO_AI_MS() });
       return Object.assign({}, a.data, { model: a.model || vm.name, how: vm.how });
     } catch (e) {
       // (1/12 audit) OUR photo cannot be read (gone, not an image…): the candidate is judged alone — its own state is unknown,
@@ -256,6 +256,9 @@ async function visionCompare(ourUrl, theirUrl, ctx) {
   return Object.assign(one, { how: vm.how + ' · μία φωτογραφία (με τον τίτλο μας)' });
 }
 const twoFail = { model: '', at: 0 };
+// (14/12 owner «ανέβασε λίγο τον χρόνο σύγκρισης AI για εικόνες») how long the eyes of the AI may look at one / two photos:
+// 5′ (was 3′) — a 4B vision model on a 6 GB card with two pictures can need more; SFK_AI_PHOTO_MS to change it
+function PHOTO_AI_MS() { return Number(process.env.SFK_AI_PHOTO_MS) || 300000; }
 /** The AI's answer can only add doubt: a «right» photo stays as the rules said; anything else → «look at it». */
 function withVision(row, v) {
   if (!v) return row;
