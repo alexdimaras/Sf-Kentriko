@@ -42,12 +42,51 @@
     return box;
   }
 
+  // (14/12 #11 «να φαίνεται τι αλλάζει στην περιγραφή») ONE text, word by word: what leaves struck out, what comes with a
+  //  soft underline; long unchanged stretches shortened to a few words around each change (easy on the eye, both themes)
+  function textDiff(a, b) {
+    const A = textOf(a).split(' ').filter(Boolean), B = textOf(b).split(' ').filter(Boolean);
+    if (!A.length || !B.length || A.length * B.length > 2500000) return null;
+    const n = A.length, m = B.length, norm = (w) => w.toLocaleLowerCase('el-GR').replace(/[.,;:!·«»"()]/g, '');
+    const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = norm(A[i]) === norm(B[j]) ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    const ops = []; let i = 0, j = 0;
+    while (i < n || j < m) {
+      if (i < n && j < m && norm(A[i]) === norm(B[j])) { ops.push(['=', B[j]]); i++; j++; }
+      else if (i < n && (j >= m || L[i + 1][j] >= L[i][j + 1])) { ops.push(['-', A[i]]); i++; }
+      else { ops.push(['+', B[j]]); j++; }
+    }
+    const out = []; let added = 0, removed = 0, k = 0;
+    const CTX = 8;
+    while (k < ops.length) {
+      const t = ops[k][0];
+      let e = k; const words = [];
+      while (e < ops.length && ops[e][0] === t) { words.push(ops[e][1]); e++; }
+      const txt = words.join(' ');
+      if (t === '+') { out.push(h('ins', { class: 'dw-ins' }, txt), ' '); added += words.length; }
+      else if (t === '-') { out.push(h('del', { class: 'dw-del' }, txt), ' '); removed += words.length; }
+      else if (words.length > CTX * 2 + 3) out.push((k ? words.slice(0, CTX).join(' ') + ' ' : ''), h('span', { class: 'dw-gap', title: `${words.length - (k ? CTX : 0) - (e < ops.length ? CTX : 0)} λέξεις ίδιες` }, '…'), (e < ops.length ? ' ' + words.slice(-CTX).join(' ') : ''), ' ');
+      else out.push(txt, ' ');
+      k = e;
+    }
+    return { nodes: out, added, removed };
+  }
+  function descDiff(label, from, to, emptyText) {
+    const d = textDiff(from, to);
+    if (!d) return null;
+    const full = (lab, html) => h('button', { type: 'button', class: 'linkish', onclick: () => modal.open(h('div', null, dlgHead(lab), App.sandboxPreview(html), h('div', { class: 'dlg-foot' }, btn('Κλείσιμο', { cls: 'primary' }, () => modal.close())))) }, lab);
+    return h('div', { class: 'fx-prev dw' },
+      h('div', { class: 'faint fx-cap' }, label, ' · ', h('span', { class: 'dw-k dw-ins' }, `+${fmt.num(d.added)} λέξεις`), ' ', h('span', { class: 'dw-k dw-del' }, `−${fmt.num(d.removed)}`)),
+      h('div', { class: 'dw-text' }, d.nodes),
+      h('div', { class: 'faint dw-full' }, 'Ολόκληρο: ', full('Πριν', from), ' · ', full('Μετά', to)));
+  }
+
   function changeBody(c, st) {
     const to = c.to, from = c.from;
     switch (c.field) {
       case 'name': { const d = wordDiff(from, to); return beforeAfter(d.before, d.after, { cls: 'wdiff' }); }
-      case 'desc': return h('div', { class: 'fx-cmp' }, preview('Πριν', from, 'Χωρίς περιγραφή'), preview('Μετά', to.html), to.meta ? h('div', { class: 'hint fx-meta' }, h('b', null, 'Meta description (Google): '), to.meta) : null);
-      case 'short': return h('div', { class: 'fx-cmp' }, preview('Πριν', from, 'Χωρίς σύντομη περιγραφή'), preview('Μετά', to));
+      case 'desc': return h('div', { class: 'fx-cmp' }, descDiff('Τι αλλάζει', from, to.html) || [preview('Πριν', from, 'Χωρίς περιγραφή'), preview('Μετά', to.html)], to.meta ? h('div', { class: 'hint fx-meta' }, h('b', null, 'Meta description (Google): '), to.meta) : null);
+      case 'short': return h('div', { class: 'fx-cmp' }, descDiff('Τι αλλάζει', from, to) || [preview('Πριν', from, 'Χωρίς σύντομη περιγραφή'), preview('Μετά', to)]);
       case 'images': return photoPicker(c, st);
       case 'price': return beforeAfter(h('del', null, fmt.money(from.price)), [h('ins', null, fmt.money(to.sale > 0 ? to.sale : to.regular)), to.sale > 0 ? h('span', { class: 'faint' }, ` (προσφορά· κανονική ${fmt.money(to.regular)})`) : null]);
       // (30/11) a category ADDED: the ones it has stay (not struck out), the new one with «+»; one proven wrong (another brand's) struck out
