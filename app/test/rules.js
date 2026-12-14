@@ -621,6 +621,11 @@ function shop() {
               P2b.desc = '<h2>Winchester Super-X 27 Βολα</h2><p>Κείμενο που μένει ίδιο, με τα χαρακτηριστικά του.</p>'; fixes.refreshProduct('sf', 2);
               const dh = fixes.compute().items.find((c) => c.site === 'sf' && c.pid === 2 && c.field === 'desc');
               ok(dh && dh.headingOnly && /^<h2>Φυσιγγια Winchester Super-X 27 Βολα<\/h2><p>Κειμενο που μενει ιδιο/i.test(U.stripTonos(dh.to.html)) && /ακολουθεί τον τίτλο/.test(dh.why), 'the title changes → the heading of the description follows it (Title Case); the text after it stays', dh && dh.to.html);
+              // (14/12 «είναι ακριβώς ίδια λέξη»: «… Hammer:» → «… Hammer») only a colon apart: no proposal
+              const same = (dh.to.html.match(/^<h2>([^<]+)<\/h2>/) || [])[1] || '';
+              P2b.desc = `<h2>${same}:</h2><p>Κείμενο που μένει ίδιο.</p>`; fixes.refreshProduct('sf', 2);
+              const dh2 = fixes.compute().items.find((c) => c.site === 'sf' && c.pid === 2 && c.field === 'desc' && c.headingOnly);
+              ok(same && !dh2, 'heading = title but for a colon (or comma, brackets): no «heading follows the title» card', dh2 && dh2.why);
               P2b.desc = keepD; fixes.refreshProduct('sf', 2);
             }
             // (29/11 master §9.3) a new product that is already there: by a variation's code, the same product under
