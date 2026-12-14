@@ -1137,9 +1137,11 @@ function proposalsFor0(site, p, C) {
       const seen = C.photoVision[key] || {};
       // (1/12) a photo that is no longer on its shop (404) is not proposed: a broken image on our site helps nobody
       // (… or a «photo» address that answers with a web page — soft 404; 1/12 audit)
-      g.take = g.take.filter((r) => !(seen[r.u] && (seen[r.u].error === 'image_gone' || seen[r.u].error === 'image_not_image')));
+      // (14/12) what the AI said about the same picture under another address counts too (lib/photocheck.lookup)
+      const seenOf = (u) => PC.lookup(seen, u);
+      g.take = g.take.filter((r) => { const v = seenOf(r.u); return !(v && (v.error === 'image_gone' || v.error === 'image_not_image')); });
       for (const r of g.take) if (!extraImgs.some((x) => sameImage(x, r.u))) extraImgs.push(r.u);
-      g.take = g.take.map((r) => { const v = seen[r.u]; return v && !v.error && !r.person ? PC.withVision(r, { alone: !!v.alone, category: v.category, same_model: v.same_model, same_colour: v.same_colour, other_version: v.other_version, same_product_or_kind: v.kind, why: v.why, model: v.model }) : r; });
+      g.take = g.take.map((r) => { const v = seenOf(r.u); const r2 = v && !v.error && !r.person ? PC.withVision(r, { alone: !!v.alone, category: v.category, same_model: v.same_model, same_colour: v.same_colour, other_version: v.other_version, same_product_or_kind: v.kind, why: v.why, model: v.model }) : r; return r2.ai || r2.person ? r2 : Object.assign({}, r2, { aiNot: true }); });
       photoRows = g.take; photoLeft = g.left;
       if (g.take.some((r) => r.category !== 'right')) imgLevel = 'medium';
       // the same photo file at a shop with the same product: a second witness for the supplier's photos
@@ -1154,7 +1156,7 @@ function proposalsFor0(site, p, C) {
       add(Object.assign({}, base, { field: 'images', from: p.images || [], to: dImg.to, photos: dImg.photos || [], why: `Απορρίφθηκε ${String(dImg.at || '').slice(0, 10)}: αυτές οι φωτογραφίες δεν ξαναπροτείνονται («Αναίρεση» για να ξαναμπούν).`, source: dImg.src0 || { kind: 'web', label: 'Όπως απορρίφθηκε' }, level: 'medium' }));
     }
     if (extraImgs.length) {
-      add(Object.assign({}, base, { photos: photoRows.slice(0, 8).map((r) => Object.assign({ u: r.u, category: r.category, label: r.label, why: r.why, src: r.src, person: !!r.person }, r.ai ? { ai: r.ai } : {})), photosLeft: photoLeft.slice(0, 8).map((r) => ({ u: r.u, category: r.category, label: r.label, why: r.why, src: r.src, of: r.of || '' })), siteDups: siteDupsOf(p.images), field: 'images', from: p.images || [], to: (p.images || []).concat(extraImgs).slice(0, 6), why: ((p.images || []).length ? 'Μόνο μία φωτογραφία: περισσότερες όψεις = περισσότερες πωλήσεις.' : 'Δεν έχει φωτογραφία: χωρίς αυτή δεν πουλάει και το Google Shopping το απορρίπτει.') + imgWhy, source: imgSource, sources: imgAlso, level: imgLevel }));
+      add(Object.assign({}, base, { photos: photoRows.slice(0, 8).map((r) => Object.assign({ u: r.u, category: r.category, label: r.label, why: r.why, src: r.src, person: !!r.person }, r.ai ? { ai: r.ai } : r.aiNot ? { aiNot: true } : {})), photosLeft: photoLeft.slice(0, 8).map((r) => ({ u: r.u, category: r.category, label: r.label, why: r.why, src: r.src, of: r.of || '' })), siteDups: siteDupsOf(p.images), field: 'images', from: p.images || [], to: (p.images || []).concat(extraImgs).slice(0, 6), why: ((p.images || []).length ? 'Μόνο μία φωτογραφία: περισσότερες όψεις = περισσότερες πωλήσεις.' : 'Δεν έχει φωτογραφία: χωρίς αυτή δεν πουλάει και το Google Shopping το απορρίπτει.') + imgWhy, source: imgSource, sources: imgAlso, level: imgLevel }));
     }
     if (need.brand) {
       // votes: the supplier (its list or page) and every shop with the same product; a brand the shop already uses wins

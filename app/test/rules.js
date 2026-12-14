@@ -529,6 +529,11 @@ function shop() {
           'the same photo at two shops with other file names → proposed once; the other side of the product is kept', JSON.stringify([gB.take.map((r) => r.u), gB.left]));
         const gO = PC.gallery({ name: 'PENTAGON RUSH 8 ΜΑΥΡΟ', images: ['https://shop.example/wp-content/uploads/ours-front.jpg'] }, [Object.assign({ u: 'https://h1.example/img/IMG_1234.jpg' }, exB)]);
         ok(!gO.take.length && /ήδη το site/.test(gO.left[0].why), 'a photo the site already has (another name, another size) is not proposed', JSON.stringify(gO.left));
+        // (14/12 «μου δείχνει ξανά και ξανά τις ίδιες φωτογραφίες») a photo already answered «no» comes back under another
+        // address (another shop's name for the same picture, or a thumbnail): it is not proposed again
+        const no = { 'https://h1.example/img/IMG_1234.jpg': { verdict: 'no', category: 'rejected' } };
+        const gN = PC.gallery({ name: 'PENTAGON RUSH 8 ΜΑΥΡΟ', images: [] }, [Object.assign({ u: 'https://h3.example/img/mil-tec-36l-black.jpg' }, exB), Object.assign({ u: 'https://h1.example/img/IMG_1234-300x300.jpg' }, exB)], { checks: no });
+        ok(!gN.take.length && gN.left.every((r) => r.person), 'φωτογραφία που απορρίφθηκε δεν ξαναπροτείνεται σε άλλο URL (perceptual hash) ή άλλο μέγεθος', JSON.stringify([gN.take, gN.left]));
         // one by one: approved with some proposed photos out and one added → the choice goes to the file; what was taken
         // out does not come back; «Αναίρεση» gives it back
         setOffers([offer3('h1', 'rush8-black-a.jpg'), offer3('h2', 'rush8-black-a.jpg'), offer3('h3', 'rush8-black-b.jpg'), offer3('h4', 'rush8-black-b.jpg')]);

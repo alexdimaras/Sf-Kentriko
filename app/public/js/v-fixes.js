@@ -100,6 +100,8 @@
       return h('figure', { class: 'pp-tile ' + it.kind + (on ? ' on' : ' off') + (lb[1] ? ' t-' + lb[1] : ''), title: why(it) },
         h('button', { type: 'button', class: 'pp-view', 'aria-label': 'Μεγέθυνση', onclick: () => big(list, it) }, im, on && n ? h('span', { class: 'pp-n' }, String(n)) : null, h('span', { class: 'pp-zoom', 'aria-hidden': 'true' }, '⤢')),
         h('figcaption', null, h('span', { class: 'pp-cat ' + lb[1] }, lb[0]),
+          // (14/12) a proposed photo the AI has not looked at: said on the card (only rules and sources so far)
+          it.kind === 'new' && it.aiNot ? h('span', { class: 'pp-ai faint', title: 'Ο έλεγχος όρασης του AI δεν την έχει δει ακόμα: μόνο κανόνες και πηγές.' }, 'AI: όχι ακόμα') : null,
           pending ? h('button', { type: 'button', class: 'pp-tog', 'aria-pressed': String(!!on), onclick: () => { sel.set(it.u, !on); draw(); } }, on ? '✓ Μπαίνει' : it.kind === 'left' ? '+ Βάλ’ τη' : 'Δεν μπαίνει') : null));
     };
     const draw = () => {

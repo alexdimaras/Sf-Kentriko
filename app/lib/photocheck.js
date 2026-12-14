@@ -99,6 +99,21 @@ function classify(p, u, ctx) {
  * then the likely ones, the box last — the details are kept (they are not the main photo, they are not dropped).
  * cands: [{ u, title, proof, exact, multi, wrong, src }] → { take: [{ u, category, why, src }], left: [...] }
  */
+/**
+ * (14/12 «μου δείχνει ξανά και ξανά τις ίδιες φωτογραφίες») what was already said about THIS picture, under any address:
+ * the same address · the same file in another size / name (keyOf) · the same picture (perceptual hash, lib/photohash.js).
+ * map: url → answer (a person's, or the AI's) → the answer, or undefined.
+ */
+function lookup(map, u) {
+  if (!map) return undefined;
+  if (map[u]) return map[u];
+  const urls = Object.keys(map);
+  if (!urls.length) return undefined;
+  const k = keyOf(u);
+  if (k) { const same = urls.find((x) => keyOf(x) === k); if (same) return map[same]; }
+  const twin = PH.sameAsAny(u, urls);
+  return twin ? map[twin.of] : undefined;
+}
 function gallery(p, cands, opts) {
   const o = opts || {};
   const ourKeys = ourKeysOf(p.images);
@@ -107,7 +122,7 @@ function gallery(p, cands, opts) {
   const take = [], left = [];
   for (const x of cands) {
     const k = keyOf(x.u);
-    const person = decided[x.u];
+    const person = lookup(decided, x.u);
     let r = classify(p, x.u, Object.assign({}, x, { seen, ourKeys }));
     // the same PICTURE under another name / size (lib/photohash.js: its bytes, or what it looks like) as one of ours or
     // one already taken — whatever the file is called
@@ -272,6 +287,9 @@ async function visionRound(n, opts) {
   try { model = await localai.modelFor('photo'); } catch (e) { return { looked: 0, doubt: 0, skipped: 0, errors: 0, error: e.message, model: '' }; }
   const fixes = require('./fixes');
   const seen = visionData().items, persons = data().items;
+  const byK = (items, cut) => { const m = new Map(); for (const [id, x] of Object.entries(items)) { const i = id.indexOf('|'); const k0 = id.slice(0, i); let o2 = m.get(k0); if (!o2) m.set(k0, o2 = {}); o2[cut ? id.slice(i + 1) : x.url || id.slice(i + 1)] = x; } return m; };
+  const pk = byK(persons), vk = byK(seen, true);
+  const personsOf = (k) => pk.get(k), visionOf = (k) => vk.get(k);
   const pool = [];
   for (const c of fixes.compute().items) {
     if (c.field !== 'images' || c.status !== 'pending') continue;
@@ -280,6 +298,8 @@ async function visionRound(n, opts) {
       const id = k + '|' + ph.u;
       // (a photo the model could not answer lately waits 12 hours: never the same 3 photos stopping every round — 1/12 audit)
       if (persons[id] || (seen[id] && seen[id].model === model && !(seen[id].retryAt && Date.now() > new Date(seen[id].retryAt).getTime()))) continue;
+      // (14/12) the same picture under another address, already looked at by a person or by the AI: not again
+      if (!seen[id] && (lookup(personsOf(k), ph.u) || lookup(visionOf(k), ph.u))) continue;
       if (ph.category !== 'right' && ph.category !== 'maybe') continue; // (the rules already keep the others out)
       pool.push({ id, k, name: c.name, ours: (c.from || [])[0] || '', url: ph.u, title: '' });
     }
@@ -330,4 +350,4 @@ async function visionRound(n, opts) {
 
 const DIAG_KEY = 'ai-vision-diag';
 const DIAG_VER = 2; // (2: also two pictures at once; the photo alone when two give nothing)
-module.exports = { _resetTwo: () => { twoFail.model = ''; twoFail.at = 0; }, DIAG_KEY, VKEY, visionFor, visionAll, visionRound, ourKeysOf, recordFromFixes, forgetFromFixes, KEY, VER, CATS, NEVER, classify, gallery, keyOf, sample, check, undo, checksFor, agreement, visionCompare, withVision, VISION_SCHEMA };
+module.exports = { lookup, _resetTwo: () => { twoFail.model = ''; twoFail.at = 0; }, DIAG_KEY, VKEY, visionFor, visionAll, visionRound, ourKeysOf, recordFromFixes, forgetFromFixes, KEY, VER, CATS, NEVER, classify, gallery, keyOf, sample, check, undo, checksFor, agreement, visionCompare, withVision, VISION_SCHEMA };
