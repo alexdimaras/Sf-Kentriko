@@ -308,6 +308,31 @@ const F = (u, f) => u.fields.find((x) => x.field === f) || {};
     ok(JSON.stringify(after.products.map((p) => [p.id, p.name, p.brand, p.cats])) === JSON.stringify(JSON.parse(before).products.map((p) => [p.id, p.name, p.brand, p.cats])), '31. ο κατάλογος (= τα sites) δεν άλλαξε: όλα περιμένουν το αρχείο που ανεβάζεις εσύ');
   }
 
+  section('(14/12 #2) «Τι κατάλαβα»: τίτλος + περιγραφή μας + ανταγωνιστές με τον ίδιο κωδικό, μαζί');
+  {
+    const p = P(900, 'CZ 75 SP-01 SHADOW BLACK', 'CZ', [], { desc: '<p>Αεροβόλο πιστόλι CO2 διαμετρήματος 4,5 mm με μεταλλικό κλείστρο.</p>' });
+    const others = [{ label: 'shop-a.gr', key: 'shop-a.gr', name: 'CZ 75 SP-01 Shadow Blowback Air Pistol 4.5mm', desc: '', cat: 'Αεροβόλα πιστόλια' }];
+    const n = I.natureOf(p, 'sf', { others });
+    ok(n.kind === 'ΠΙΣΤΟΛΙ' && n.natureId === 'air' && n.indep >= 2 && !n.conflict, '36. CZ 75 SP-01 SHADOW BLACK: ο τίτλος δεν λέει τι είναι — περιγραφή + ανταγωνιστής → ΠΙΣΤΟΛΙ ΑΕΡΟΒΟΛΟ, από 2 ανεξάρτητες πηγές', JSON.stringify(n));
+    const u = I.understand(p, 'sf', { others, cats: false });
+    ok(/^Τι κατάλαβα: .*ΠΙΣΤΟΛΙ.*ΑΕΡΟΒΟΛΟ.* · από: .*περιγραφή μας.*shop-a\.gr/.test(u.understood.text), '37. μία γραμμή «Τι κατάλαβα: … · από: …»', u.understood.text);
+    const c = I.natureOf(p, 'sf', { others: others.concat([{ label: 'shop-b.gr', key: 'shop-b.gr', name: 'CZ 75 SP-01 Shadow 9x19 πυροβόλο', desc: '', cat: '' }, { label: 'shop-c.gr', key: 'shop-c.gr', name: 'CZ 75 SP-01 9x19 Parabellum', desc: '', cat: '' }]) });
+    ok(!!c.conflict, '38. πηγές που διαφωνούν (αεροβόλο ή πυροβόλο) = αντίφαση, δεν διαλέγει μόνο του', JSON.stringify(c));
+  }
+
+  section('(14/12 #13α) δεύτερη ματιά AI σε αμετάβλητο προϊόν: καμία νέα ερώτηση');
+  {
+    const localai = require('../lib/localai');
+    const real = localai.askJson;
+    let asked = 0;
+    localai.askJson = async () => { asked++; return { model: 'test', data: { kind: 'ΘΗΚΗ', brand: '', model: '', material: '', use: '', compat: '' } }; };
+    const p = Object.assign({}, catalog.byId('sf').get(1));
+    await I.aiLook(p, 'sf'); await I.aiLook(p, 'sf');
+    const kept = Object.keys((store.read('ai-look', {}).items) || {}).filter((k) => k.startsWith('sf:1:'));
+    localai.askJson = real;
+    ok(asked === 1 && kept.length === 1, '39. ίδιο κείμενο = μία ερώτηση, κρατιέται στον δίσκο (και μετά από επανεκκίνηση)', JSON.stringify({ asked, kept }));
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.log('  FAIL εξαίρεση: ' + (e.stack || e)); console.log(`\n${passes} ok, ${fails + 1} failed`); process.exit(1); });

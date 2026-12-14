@@ -371,6 +371,8 @@
       head.lastChild.replaceWith(h('div', { class: 'row tight' },
         h('span', { class: 'pill ' + (ULV[u.level] || '') }, u.levelLabel),
         h('span', { class: 'faint' }, `${u.counts.known}/${u.counts.total} γνωστά · ${u.counts.confirmed} επιβεβαιωμένα${u.counts.conflict ? ` · ${u.counts.conflict} αντιφάσεις` : ''}`)));
+      // (14/12 #2) one line: what it is (kind · nature · brand · category) and from which of our data / competitors
+      if (u.understood && u.understood.text) panel.appendChild(h('p', { class: 'u-understood' + (u.understood.conflict ? ' warn' : '') }, h('b', null, u.understood.text.split(' · από: ')[0]), u.understood.text.includes(' · από: ') ? h('span', { class: 'faint' }, ' · από: ' + u.understood.text.split(' · από: ')[1]) : null));
       panel.appendChild(h('p', { class: 'u-head' }, u.headline));
       // the fields: what is known (with its status and source), the unknown ones in one line
       const known = u.fields.filter((f) => f.value), unknown = u.fields.filter((f) => !f.value);
