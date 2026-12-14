@@ -78,6 +78,83 @@ function looksOfficial(host, keys, o) {
   return false;
 }
 
+/**
+ * (14/12 «δεν γίνεται να μην βρίσκει το original site») the brand as the FIRST part of a longer address — the maker's
+ * site under its group's domain (kershaw.kaiusa.com, flashlight.nitecore.com is already the label): the sub-name is the
+ * brand exactly, and the domain under it is no shop and no platform of many sites.
+ */
+function subOfficial(host, keys) {
+  const h = String(host || '').toLowerCase().replace(/^www\./, '');
+  const parts = h.split('.');
+  if (parts.length < 3) return false;
+  const sub = parts[0].replace(/[^a-z0-9]/g, '');
+  const dom = labelOf(h);
+  if (sub.length < 3 || SHOP_WORD.test(dom) || PLATFORM.test(U.siteOf(h))) return false;
+  return (keys || []).some((k) => k && k.length >= 3 && sub === k);
+}
+// sites where anyone has a sub-address (a blog, a shop of one seller on a marketplace): never «the maker's own» by name
+const PLATFORM = /^(blogspot|wordpress|wixsite|weebly|tumblr|github|gitlab|substack|medium|jimdo|webnode|ebay|amazon|etsy|aliexpress|business\.site|google|facebook|squarespace|webflow|netlify|vercel|herokuapp|pages)\./;
+
+// ---------- (14/12) the brand's own site asked DIRECTLY: brand.com, brand.de, brandtactical.com… ----------
+const TLDS = ['com', 'de', 'eu', 'gr', 'co.uk', 'it', 'fr', 'es', 'pl', 'cz', 'se', 'nl', 'at', 'net', 'us'];
+/**
+ * The addresses a brand's own site most likely has, the likeliest first (≤ max): every spelling of it (.com first, then
+ * the countries), the name with a dash (helikon-tex.com), then the name with a company / product word (k25knives.com).
+ * o: { kinds: English kind words of our products of it («knife» → knives) }.
+ */
+function guesses(brand, o) {
+  const opt = o || {};
+  const keys = keysOf(brand);
+  const dash = [];
+  for (const n of [brand]) { const d = U.slugify(String(n || '')); if (d.includes('-') && d.split('-').length <= 3 && d.replace(/-/g, '').length >= 3) dash.push(d); }
+  const bases = [...new Set(keys.concat(dash))].slice(0, 4);
+  const out = [];
+  const put = (h) => { if (!out.includes(h)) out.push(h); };
+  for (const b of bases) put(b + '.com');
+  const tails = ['tactical', 'outdoor', 'gear'];
+  for (const k of opt.kinds || []) { const w = String(k).toLowerCase(); if (/knife|knive|blade/.test(w)) tails.unshift('knives'); else if (/holster/.test(w)) tails.unshift('holsters'); else if (/boot/.test(w)) tails.unshift('boots'); else if (/light|torch/.test(w)) tails.unshift('lighting'); else if (/glove/.test(w)) tails.unshift('gloves'); }
+  for (const t of TLDS.slice(1, 5)) for (const b of bases.slice(0, 2)) put(b + '.' + t);
+  for (const t of [...new Set(tails)].slice(0, 3)) put(bases[0] + t + '.com');
+  for (const t of TLDS.slice(5)) put(bases[0] + '.' + t);
+  put(bases[0] + 'usa.com');
+  return out.slice(0, opt.max || 16);
+}
+// a domain for sale / parked / empty, or a host page («this site is not set up») — never a maker's site
+const PARKED = /(domain (name )?(is |may be )?for sale|buy this domain|this domain (name )?(is|has been) (parked|registered)|parked (free|domain|by)|sedoparking|sedo\.com|hugedomains|dan\.com|afternic|bodis\.com|domain has expired|account (has been )?suspended|coming soon|under construction|website is (currently )?unavailable|default (web )?page|welcome to nginx|it works!|index of \/|plesk|cpanel|godaddy\.com\/domain)/i;
+// what the field's makers write on their own pages (any of our kinds counts too)
+const FIELD = /(tactical|military|army|police|law enforcement|defen[cs]e|outdoor|hunting|airsoft|survival|camping|bushcraft|knife|knives|blades?|holsters?|boots|footwear|gloves|backpacks?|rucksacks?|flashlights?|torch(es)?|optics|binoculars?|riflescopes?|scopes|rifles?|pistols?|air ?guns?|airguns?|pellets?|uniforms?|apparel|equipment|shooting|militär|taktisch|messer|jagd|στρατιωτ|κυνήγ|κυνηγ|μαχαίρ|σακίδι)/gi;
+const strip = (html) => String(html || '').replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/\s+/g, ' ');
+const metaOf = (html, re) => { const m = String(html || '').match(re); return m ? U.decodeEntities(m[1]).trim() : ''; };
+/**
+ * Is a page we opened ourselves (guess → address) the brand's own site? Pure. → { ok, why, title, host }.
+ *   · the final address (after redirects) still LOOKS like the brand's own (not a shop, not a parking / sale page)
+ *   · the page NAMES itself with the brand: its title, its site name (og:site_name / application-name) or its © line
+ *   · and it is a maker of OUR field: one of our kinds, or ≥2 different words of the field (a namesake — another company of
+ *     the same name, vega.com — names itself too, but sells nothing of ours)
+ */
+function judgePage(brand, page, o) {
+  const opt = o || {};
+  const keys = keysOf(brand);
+  let host = '';
+  try { host = new URL(page.url).hostname.replace(/^www\./, '').toLowerCase(); } catch (_) { return { ok: false, why: 'χωρίς διεύθυνση' }; }
+  const html = String(page.html || page.text || '').slice(0, 600000);
+  const title = metaOf(html, /<title[^>]*>([\s\S]{0,300}?)<\/title>/i);
+  if (!looksOfficial(host, keys) && !subOfficial(host, keys)) return { ok: false, host, why: `η σελίδα πήγε σε άλλη διεύθυνση (${host})` };
+  const body = strip(html);
+  if (PARKED.test(title) || PARKED.test(body.slice(0, 4000))) return { ok: false, host, why: 'διεύθυνση προς πώληση / χωρίς site' };
+  if (body.length < 200) return { ok: false, host, why: 'άδεια σελίδα' };
+  const site = metaOf(html, /<meta[^>]+property=["']og:site_name["'][^>]+content=["']([^"']{1,200})["']/i) || metaOf(html, /<meta[^>]+content=["']([^"']{1,200})["'][^>]+property=["']og:site_name["']/i) || metaOf(html, /<meta[^>]+name=["']application-name["'][^>]+content=["']([^"']{1,200})["']/i);
+  const copy = (body.match(/(©|&copy;|copyright)[^.|]{0,120}/gi) || []).join(' ');
+  const N = sq(brand);
+  const names = [title, site, copy].some((t) => N.length >= 2 && sq(t).includes(N)) || keys.some((k) => [title, site, copy].some((t) => sq(t).includes(k)));
+  if (!names) return { ok: false, host, title, why: 'η σελίδα δεν γράφει το όνομα της μάρκας στον τίτλο της' };
+  const low = body.slice(0, 200000).toLowerCase();
+  const ours = (opt.kinds || []).map((k) => String(k).toLowerCase()).filter((k) => k.length >= 4 && low.includes(k));
+  const words = new Set((low.match(FIELD) || []).map((w) => w.toLowerCase().replace(/s$/, '')));
+  if (!ours.length && words.size < 2) return { ok: false, host, title, why: 'ίδιο όνομα, αλλά τίποτα από τα είδη μας στη σελίδα (μάλλον άλλη εταιρεία)' };
+  return { ok: true, host, title: U.collapse(title).slice(0, 140), why: ours.length ? `γράφει ${ours.slice(0, 2).join(', ')}` : `γράφει ${[...words].slice(0, 3).join(', ')}` };
+}
+
 // ---------- the registry's official sites (server) ----------
 /** The official sites (registrable domains: mil-tec.de) of a brand, from the brand registry. */
 function sitesOf(brand) {
@@ -147,4 +224,4 @@ function candidates(o) {
   return [...byKey.values()].sort((a, b) => b.exact - a.exact || b.products - a.products).slice(0, opt.limit || 100);
 }
 
-module.exports = { SHOP_WORD, PRODUCT, looksOfficial, keysOf, labelOf, corpTail, sitesOf, isOfficial, officialBrandOf, trust, candidates, CORP };
+module.exports = { subOfficial, guesses, judgePage, PARKED, SHOP_WORD, PRODUCT, looksOfficial, keysOf, labelOf, corpTail, sitesOf, isOfficial, officialBrandOf, trust, candidates, CORP };

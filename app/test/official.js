@@ -201,6 +201,46 @@ section('(14/12 #8α) VEGA: «Αντίφαση πηγών» vegaholster.com (μ�
   ok(a.counts && a.label === 'Μετράει στην τιμή' && !b.counts && b.label === 'Μόνο για στοιχεία (όχι τιμή)' && b.why === 'επίσημο site' && c.why === 'άλλη παραλλαγή ή μέγεθος' && d.counts && /άλλο χρώμα/.test(d.why), 'ανταγωνιστής: μία ετικέτα «Μετράει στην τιμή» ή «Μόνο για στοιχεία (όχι τιμή)» με τον λόγο', JSON.stringify([a, b, c, d]));
 }
 
-console.log(`\n${passes} ok, ${fails} failed`);
-store.flushSoon && store.flushSoon();
-setTimeout(() => process.exit(fails ? 1 : 0), 50);
+(async () => {
+  section('(14/12 «δεν γίνεται να μην βρίσκει το original site τους») το επίσημο site ανοίγοντας απευθείας τη διεύθυνση');
+  const BC = require(APP + '/lib/brandcheck');
+  const BV = require(APP + '/lib/brandview');
+  const page = (title, body, more) => `<html><head><title>${title}</title>${more || ''}</head><body>${body} ${'Lorem text of the page. '.repeat(20)}</body></html>`;
+  const g = OS.guesses('HELIKON-TEX', { kinds: ['backpack'] });
+  ok(g[0].endsWith('.com') && g.includes('helikon-tex.com') && g.includes('helikontex.de') && g.length <= 16, 'the likeliest addresses first: every spelling .com, the dashed name, then the countries', g.slice(0, 6).join(' '));
+  ok(OS.guesses('K25', { kinds: ['knife'] }).includes('k25knives.com'), 'a maker of knives is also asked as «brandknives.com»');
+  const maker = { url: 'https://www.clawgear.com/en/', html: page('Clawgear | Tactical equipment', 'Gloves, pants and tactical apparel by Clawgear', '<meta property="og:site_name" content="Clawgear">') };
+  ok(OS.judgePage('CLAWGEAR', maker).ok, 'its own page: names the brand in its title and writes our field → its own site');
+  ok(!OS.judgePage('CLAWGEAR', { url: 'https://clawgear.com/', html: page('clawgear.com is for sale', 'Buy this domain. This domain may be for sale.') }).ok, 'a domain for sale / parked is never its site');
+  ok(!OS.judgePage('VEGA', { url: 'https://vega.com/', html: page('Vega — plant-based protein', 'Vega nutrition shakes and protein powders for your day') }).ok, 'a namesake (vega.com, protein) names itself but sells nothing of our field → not its site');
+  ok(OS.judgePage('VEGA', { url: 'https://vega.com/', html: page('Vega', 'Vega shakes') }, { kinds: ['holster'] }).ok === false && OS.judgePage('VEGA', { url: 'https://vegaholster.com/', html: page('Vega Holster', 'Θήκη πιστολιού') }, { kinds: ['θήκη'] }).ok, '…and one of OUR kinds on the page is enough (θήκη)');
+  ok(!OS.judgePage('MIL-TEC', { url: 'https://www.miltec-shop.gr/', html: page('MIL-TEC', 'military tactical outdoor') }).ok, 'an address that went (redirect) to a shop of the brand is not its site');
+  ok(!OS.judgePage('BRANDIT', { url: 'https://brandit.com/', html: page('Welcome', 'military outdoor clothing, tactical gear') }).ok, 'a page that does not name the brand in its title / site name / © → not proved');
+  ok(OS.subOfficial('kershaw.kaiusa.com', OS.keysOf('KERSHAW')) && !OS.subOfficial('kershaw.blogspot.com', ['kershaw']) && !OS.subOfficial('kershaw.army-shop.gr', ['kershaw']), 'the brand as the first part of its group\'s address (kershaw.kaiusa.com) — never a blog / a shop\'s');
+  const js = BC.judge('KERSHAW', [{ url: 'https://kershaw.kaiusa.com/', title: 'Kershaw Knives', snippet: 'Kershaw pocket knives' }]);
+  ok(js.official && js.official.host === 'kershaw.kaiusa.com', 'the search result kershaw.kaiusa.com is its own site', JSON.stringify(js.official));
+
+  // the whole check: the engines bring only shops (no own site), the program opens the likeliest addresses itself
+  const shops = [{ url: 'https://army-market.gr/p/clawgear-c18', title: 'Γάντια Clawgear C18', snippet: 'Clawgear γάντια τιμή 39€' }, { url: 'https://tacticalshop.gr/clawgear-raider', title: 'Clawgear Raider pants', snippet: 'Clawgear €119 in stock' }];
+  const asked = [];
+  const fetch = async (url) => { asked.push(url); if (url === 'https://clawgear.com/') return { url: 'https://www.clawgear.com/en/', text: maker.html }; throw new Error('Δεν βρέθηκε το ' + url); };
+  const r = await BC.check('CLAWGEAR', { io: { search: async () => shops, fetch }, noSave: true, noKnowledge: true });
+  ok(r.official && r.official.host === 'clawgear.com' && r.official.probed && r.verdict === 'verified', 'searches without its site + clawgear.com opened directly → its own site, «Επαληθευμένη» (before: «Λίγες πηγές», no site)', JSON.stringify([r.verdict, r.official]));
+  ok(asked[0] === 'https://clawgear.com/' && r.why.some((w) => /το άνοιξε το πρόγραμμα/.test(w)) && r.v === BC.CHECK_V, 'the .com first; the «why» says the program opened it');
+  const asked2 = [];
+  const r2 = await BC.check('CLAWGEAR', { io: { search: async () => shops, fetch: async (u) => { asked2.push(u); return { url: u, text: page('For sale', 'This domain is for sale') }; } }, noSave: true, noKnowledge: true });
+  ok(!r2.official && r2.verdict === 'small' && asked2.length >= 12 && (r2.tried || []).length === asked2.length, 'every guess parked → no own site (never guessed), what was tried is kept', JSON.stringify([r2.verdict, asked2.length]));
+  let net = 0;
+  const H = require(APP + '/lib/http'), realGet = H.get;
+  H.get = async () => { net++; throw new Error('no network in tests'); };
+  const r3 = await BC.check('CLAWGEAR', { io: { search: async () => [{ url: 'https://www.clawgear.com/', title: 'Clawgear official', snippet: 'Clawgear' }].concat(shops), fetch }, noSave: true, noKnowledge: true });
+  await BC.check('CLAWGEAR', { io: { search: async () => shops }, noSave: true, noKnowledge: true });
+  H.get = realGet;
+  ok(net === 0 && r3.official && !r3.official.probed && !r3.tried, 'its own site already in the results → nothing opened; tests with fake engines never go to the internet');
+  const old = { level: 'partial', check: { v: 1, verdict: 'small', at: new Date().toISOString(), official: null } };
+  ok(BV.due(old) && !BV.due({ level: 'partial', check: Object.assign({}, old.check, { v: BC.CHECK_V }) }), 'an older check without its own site is due again now (not in 14 days)');
+})().catch((e) => { fails++; console.log('  FAIL ' + (e && e.stack || e)); }).then(() => {
+  console.log(`\n${passes} ok, ${fails} failed`);
+  store.flushSoon && store.flushSoon();
+  setTimeout(() => process.exit(fails ? 1 : 0), 50);
+});
