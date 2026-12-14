@@ -99,7 +99,7 @@ async function restoreOnce(o) {
     }
     if (!r) continue;
     const target = path.join(store.dir(), d.name), tmp = target + '.db-' + process.pid;
-    fs.writeFileSync(tmp, r.buf); fs.renameSync(tmp, target);
+    fs.writeFileSync(tmp, r.buf); require('./store').renameSync(tmp, target); // (14/12) a file held for a moment on Windows: tried again
     const st = await statOf(d.name);
     known.set(d.name, { version: r.version, size: st.size, mtimeMs: st.mtimeMs });
     size += r.buf.length;

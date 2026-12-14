@@ -129,6 +129,29 @@ function forgetAll() { for (const e of soon.values()) clearTimeout(e.timer); soo
 // (7/12) every whole-file save counted (how many, bytes, ms on the main thread — lib/perfstats.js)
 const { performance } = require('perf_hooks');
 function perfWrite(name, bytes, ms) { try { require('./perfstats').storeWrite(name, bytes, ms); } catch (_) { /* a counter only */ } }
+// (14/12 owner's PC: «EPERM: operation not permitted, rename '…fixes.json.tmp-15416-s24' -> '…fixes.json'», also 9/12 in
+//  derived-fixes.json) on Windows the replace of a file fails for a moment while another program has it open — the
+//  antivirus or the search indexer looking at the file just written, a backup / OneDrive — with EPERM / EBUSY / EACCES.
+//  One such moment made the whole save fail (a decision lost, the error on the screen). The move is tried again with
+//  short waits (as graceful-fs does): ~2″ on the main thread for a save, ~10″ in the background; only then the error.
+const RENAME_LOCKED = new Set(['EBUSY', 'EPERM', 'EACCES']);
+const RENAME_WAITS = [5, 10, 20, 40, 80, 120, 200, 300, 400, 500];
+function renameSync(tmp, f) {
+  for (let t = 0; ; t++) {
+    try { fs.renameSync(tmp, f); return; } catch (e) {
+      if (!RENAME_LOCKED.has(e.code) || t >= RENAME_WAITS.length) throw e;
+      try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_WAITS[t]); } catch (_) { /* no wait: try at once */ }
+    }
+  }
+}
+async function renameAsync(tmp, f) {
+  for (let t = 0; ; t++) {
+    try { fs.renameSync(tmp, f); return; } catch (e) {
+      if (!RENAME_LOCKED.has(e.code) || t >= RENAME_WAITS.length + 8) throw e;
+      await new Promise((r) => setTimeout(r, RENAME_WAITS[Math.min(t, RENAME_WAITS.length - 1)] * (t >= RENAME_WAITS.length ? 2 : 1)));
+    }
+  }
+}
 function write(name, value) {
   { const e = soon.get(name); if (e) { clearTimeout(e.timer); soon.delete(name); } } // (this save replaces a waiting one)
   cache.set(name, value);
@@ -139,7 +162,7 @@ function write(name, value) {
   try {
     let bytes = 0;
     if (isBig(value)) { writeStreamed(tmp, value); try { bytes = fs.statSync(tmp).size; } catch (_) { bytes = 0; } } else { const text = JSON.stringify(value); bytes = text.length; fs.writeFileSync(tmp, text); }
-    fs.renameSync(tmp, f);
+    renameSync(tmp, f);
     perfWrite(name, bytes, performance.now() - t0);
   } catch (e) {
     // (7/12) the disk refused (full, or the file held by another program — antivirus / backup on Windows): memory must
@@ -180,7 +203,7 @@ function writeAsync(name, value, rest) {
       busy += performance.now() - t1;
       try { perfWrite(name + ' (σε φέτες)', fs.statSync(tmp).size, busy); } catch (_) { /* a counter only */ }
       if (versions.get(name) !== mine) { fs.rmSync(tmp, { force: true }); return; } // overtaken while writing
-      fs.renameSync(tmp, f);
+      await renameAsync(tmp, f);
     } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch (_) { /* gone */ } throw e; }
     for (const fn of listeners) { try { fn(name); } catch (_) { /* a listener never breaks a save */ } }
   });
@@ -667,4 +690,4 @@ function restoreBackup(day) {
   forgetAll();
 }
 
-module.exports = { writeSoon, updateSoon, flushSoon, pendingSoon, verifyBackup, ver, stamp, loaded, dataFiles, kept, forgetAll, writeAsync, readAsync, pack, unpack, restoreFile, isPack, bundle, bundleAsync, unbundle, exists, onWrite, forget, init, dir, setDataDir, read, write, update, exportPath, backup, backupAsync, listBackups, restoreBackup, appConfigDir };
+module.exports = { renameSync, writeSoon, updateSoon, flushSoon, pendingSoon, verifyBackup, ver, stamp, loaded, dataFiles, kept, forgetAll, writeAsync, readAsync, pack, unpack, restoreFile, isPack, bundle, bundleAsync, unbundle, exists, onWrite, forget, init, dir, setDataDir, read, write, update, exportPath, backup, backupAsync, listBackups, restoreBackup, appConfigDir };

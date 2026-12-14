@@ -763,6 +763,21 @@ const section = (t) => console.log('\n' + t);
       H.probeBackup(false);
       ok(H.view().backup.level === 'crit' && /απέτυχε: EPERM/.test(H.view().backup.text), 'no copy, and why the last try failed: in the health line', H.view().backup.text);
     }
+    { // (14/12 owner's PC: «EPERM … rename fixes.json.tmp-… -> fixes.json») the save of a file held for a moment is tried again
+      const fs2 = require('fs'), path2 = require('path');
+      const keepRen = fs2.renameSync;
+      let tries = 0;
+      fs2.renameSync = function (a, b) { if (/held-(sync|async)\.json\.tmp-/.test(String(a)) && tries++ % 4 < 3) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); return keepRen.call(fs2, a, b); };
+      let err = null;
+      try { store.write('held-sync', { d: 1 }); await store.writeAsync('held-async', { d: 2 }, () => new Promise((r) => setImmediate(r))); } catch (e) { err = e; }
+      fs2.renameSync = keepRen;
+      const disk = (n) => JSON.parse(fs2.readFileSync(path2.join(store.dir(), n + '.json'), 'utf8'));
+      ok(!err && tries === 8 && disk('held-sync').d === 1 && disk('held-async').d === 2, 'a save refused 3 times (EPERM: antivirus / indexer holding the file) is tried again and reaches the disk — not an error on the screen', JSON.stringify({ err: err && err.message, tries }));
+      fs2.renameSync = function () { throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); };
+      let err2 = null; try { store.write('held-sync', { d: 3 }); } catch (e) { err2 = e; }
+      fs2.renameSync = keepRen;
+      ok(err2 && err2.code === 'EPERM' && disk('held-sync').d === 1 && store.read('held-sync').d === 1, 'held for good: the error is said and memory keeps what the disk has (as before)');
+    }
     if (keepLocal == null) delete process.env.SFK_LOCAL; else process.env.SFK_LOCAL = keepLocal;
   }
 
