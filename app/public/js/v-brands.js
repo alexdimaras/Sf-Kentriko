@@ -114,14 +114,16 @@
           w.asked.length ? h('details', { class: 'bc-asked' }, h('summary', { class: 'faint' }, `Τι ρωτήθηκε (${w.asked.length} αναζητήσεις)`),
             h('ul', { class: 'bc-ul faint' }, w.asked.map((a) => h('li', null, a.q, ' → ', a.error ? 'καμία απάντηση' : `${a.n} αποτελέσματα`)))) : null);
       };
-      const cmpBlock = (x, ctx) => {
+      const cmpBlock = (x, ctx, one) => {
         const c = x.cmp;
+        // (14/12 «ένα κουμπί έρευνας») inside a brand card the card's own «Ψάξε στο internet» is the only one
+        const cacts = one ? c.acts.filter((a) => a.do !== 'brandcheck') : c.acts;
         return h('div', { class: 'bc' },
           h('div', { class: 'bc-cols' },
             h('div', { class: 'bc-col' }, h('div', { class: 'bc-h' }, '🧮 Τι βρήκε το πρόγραμμα'), progList(c)),
             h('div', { class: 'bc-col' }, h('div', { class: 'bc-h' }, '🌐 Τι βρήκε το internet'), webList(c))),
           c.lines.length ? h('div', { class: 'bc-lines' }, h('div', { class: 'bc-h' }, 'Σύγκριση'), c.lines.map((l) => h('div', { class: 'bc-line ' + l.ok }, h('b', { 'aria-hidden': 'true' }, OK_IC[l.ok]), ' ', l.text))) : null,
-          c.acts.length ? h('div', { class: 'bd-act' }, App.acts.bar(c.acts, ctx)) : null);
+          cacts.length ? h('div', { class: 'bd-act' }, App.acts.bar(cacts, ctx)) : null);
       };
       const cmpCard = (x, open, mode) => {
         const ctx = { refresh: () => load() };
@@ -216,7 +218,8 @@
       const card = (x) => {
         const more = h('div', { class: 'bd-more', hidden: true });
         const acts = [];
-        if (x.level !== 'verified' && x.level !== 'notbrand') acts.push({ do: 'brandcheck', name: x.name, label: x.check ? 'Έλεγξε ξανά' : 'Διασταύρωσε', primary: x.level === 'partial' || x.level === 'conflict' });
+        // (14/12) ONE research button per brand (was «Διασταύρωσε» here + «Ψάξε ξανά» in the comparison, the same search)
+        if (x.level !== 'notbrand' && (x.level !== 'verified' || (x.cmp && x.cmp.state !== 'agree'))) acts.push({ do: 'brandcheck', name: x.name, label: x.check ? 'Ψάξε ξανά στο internet' : 'Ψάξε στο internet', primary: x.level === 'partial' || x.level === 'conflict' || (x.cmp && x.cmp.state === 'disagree') });
         if (x.check && x.check.verdict === 'verified' && x.level !== 'person' && !x.sources.some((s) => s.kind === 'registry')) acts.push({ do: 'brand', body: { verdict: 'same', known: true, names: [x.name], canon: x.name, rel: 'alias', source: x.check.official ? x.check.official.url : '', site: x.check.official ? x.check.official.url : '' }, label: 'Καταχώρησε στο μητρώο', done: `Καταχωρήθηκε: ${x.name}.` });
         if (x.issues.length) acts.push({ do: 'go', view: 'brands', params: { t: 'found' }, label: 'Δες τα ευρήματα', ghost: true });
         const ctx = { refresh: () => load() };
@@ -235,7 +238,7 @@
         more.append(...[
           x.spellings.length > 1 ? h('p', null, h('b', null, 'Γραφές στο πεδίο μάρκας: '), x.spellings.map((s) => `${s.name} (${s.n})`).join(' · ')) : null,
           x.titleOnly ? h('p', { class: 'faint' }, `${fmt.num(x.titleOnly)} προϊόντα την έχουν μόνο από τον τίτλο (κενό πεδίο μάρκας).`) : null,
-          cmpBlock(x, ctx),
+          cmpBlock(x, ctx, true),
           x.issues.length ? h('p', null, h('b', null, 'Ευρήματα: '), x.issues.map((i) => i.label).join(' · ')) : null,
           h('div', { class: 'faint' }, 'Προϊόντα: ', x.examples.map((e, i) => [i ? ' · ' : '', h('a', { href: '#', onclick: (ev) => { ev.preventDefault(); App.openProduct(e.site, e.id); } }, String(e.name).slice(0, 50))]),
             ' ', h('a', { href: '#/products?site=' + (x.sf ? 'sf' : 'st') + '&brand=' + encodeURIComponent(x.spellings[0] ? x.spellings[0].name : x.name) }, 'όλα →'))].filter(Boolean));

@@ -81,7 +81,10 @@ function judge(name, hits, o) {
     const inHost = !refused.has(U.siteOf(host)) && (regSite || (S.length >= 3 && require('./officialsite').looksOfficial(host, [S].concat(require('./officialsite').keysOf(name)), { titled })));
     // its own site: the name in the address and in the page, not a marketplace / social site / price comparison
     if (inHost && (named || regSite) && !NEVER.test(host) && !MARKET.test(host) && !COMPARE.test(host)) {
-      if (!official || host.split('.').length < hostOf(official.url).split('.').length) official = { host, url: (() => { try { return new URL(h.url).origin; } catch (_) { return h.url; } })(), title: U.collapse(h.title || '').slice(0, 140) };
+      // (14/12 VEGA: vegaholster.com of the registry lost to vega.com, a namesake with a shorter address → «Αντίφαση πηγών»)
+      // the registry's own site always wins over an address that only LOOKS like the name; `titled` = the page says «official»
+      const better = !official || (regSite && !official.reg) || (!!regSite === !!official.reg && host.split('.').length < hostOf(official.url).split('.').length);
+      if (better) official = { host, url: (() => { try { return new URL(h.url).origin; } catch (_) { return h.url; } })(), title: U.collapse(h.title || '').slice(0, 140), reg: regSite || undefined, titled: titled || undefined };
       continue;
     }
     if (!named || NEVER.test(host) || MARKET.test(host) || COMPARE.test(host)) continue;

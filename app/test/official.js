@@ -168,6 +168,33 @@ section('Οθόνη Μάρκες: πιθανά επίσημα sites με «Να�
   ok(!OS.candidates().some((c) => c.site === 'miltec.com'), 'after «Όχι» it is not proposed again');
 }
 
+section('(14/12 #8γ, D-14d) επίσημο site με το ίδιο προϊόν: οι φωτογραφίες του προτείνονται και όταν έχουμε ήδη αρκετές');
+{
+  const pics = ['https://shop.example/a.jpg', 'https://shop.example/b.jpg', 'https://shop.example/c.jpg'];
+  W('catalog-sf', { syncedAt: now, source: 'api', products: [{ id: 1, type: 'simple', name: 'ΣΑΚΙΔΙΟ MIL-TEC ASSAULT 36L OLIVE', brand: 'MIL-TEC', sku: '14002201', price: 79.9, inStock: true, images: pics, status: 'publish', attrs: [], cats: [], catNames: [], variations: [] }], categories: [] });
+  W('catalog-st', { syncedAt: now, source: 'api', products: [], categories: [] });
+  try { require(APP + '/lib/catalog').invalidate(); } catch (_) { /* older */ }
+  W('web-codes', { products: { 'sf:1': { at: now, status: 'found', hits: [{ host: 'www.mil-tec.de', url: 'https://www.mil-tec.de/14002201', name: 'MIL-TEC ASSAULT 36L OLIVE', how: 'code', imgHow: 'page', images: ['https://www.mil-tec.de/media/14002201_side.jpg', 'https://www.mil-tec.de/media/14002201_back.jpg'], at: now }] } }, shops: {} });
+  const F = require(APP + '/lib/fixes');
+  F.invalidate();
+  const c = F.compute().items.find((x) => x.site === 'sf' && x.pid === 1 && x.field === 'images');
+  ok(c && c.source && c.source.kind === 'official' && (c.to || []).some((u) => /14002201_side/.test(u)), 'the maker\'s views from its official site (same code) are proposed next to our 3 photos', JSON.stringify(c && [c.source, c.to]));
+  ok(!F.compute().items.some((x) => x.site === 'sf' && x.pid === 1 && x.field === 'price'), 'its price never (D-10e)');
+}
+
+section('(14/12 #8α) VEGA: «Αντίφαση πηγών» vegaholster.com (μητρώο) ή vega.com (ίδιο όνομα)');
+{
+  const BC = require(APP + '/lib/brandcheck');
+  B.decide({ verdict: 'official', names: ['VEGA'], site: 'vegaholster.com' }, 'test');
+  const hits = [{ url: 'https://vega.com/', title: 'Vega — plant-based protein', snippet: 'Vega nutrition' },
+    { url: 'https://www.vegaholster.com/en/', title: 'Vega Holster — holsters', snippet: 'Vega holsters and belts' }];
+  const j = BC.judge('VEGA', hits);
+  ok(j.official && j.official.host === 'vegaholster.com', 'the registry\'s own site wins over a shorter address that only looks like the name (before: vega.com, fewer letters)', JSON.stringify(j.official));
+  W(BC.STORE || 'brand-checks', { [B.sq('VEGA')]: { name: 'VEGA', verdict: 'verified', label: 'x', at: now, official: { host: 'vega.com', url: 'https://vega.com' }, shops: [{ host: 'a.gr', url: 'https://a.gr/v' }, { host: 'b.gr', url: 'https://b.gr/v' }], independent: 2 } });
+  const st = require(APP + '/lib/brandview').statusOf('VEGA');
+  ok(st.level !== 'conflict' && st.sources.some((x) => /vega\.com — ίδιο όνομα/.test(x.text)), 'an older check that met vega.com: a namesake noted, not «Αντίφαση πηγών»', JSON.stringify([st.level, st.why]));
+}
+
 { // (14/12 #3) one clear label per competitor: «Μετράει στην τιμή» / «Μόνο για στοιχεία (όχι τιμή)» + why
   const M = require(APP + '/lib/market');
   const a = M.priceRole({ used: true, flag: 'used' }), b = M.priceRole({ used: false, flag: 'official' }), c = M.priceRole({ used: false, flag: 'family' }), d = M.priceRole({ used: true, flag: 'variant' });

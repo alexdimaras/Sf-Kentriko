@@ -1086,21 +1086,24 @@ function proposalsFor0(site, p, C) {
     const onSite = PC.ourKeysOf(p.images);
     const stickyImg = dImg && (dImg.status === 'approved' || dImg.status === 'exported') && Array.isArray(dImg.to) && dImg.to.some((u) => !onSite.has(PC.keyOf(u)));
     if (stickyImg) add(Object.assign({}, base, { field: 'images', from: p.images || [], to: dImg.to, photos: dImg.photos || [], why: `Εγκρίθηκε ${String(dImg.at || '').slice(0, 10)}: περιμένει να μπει στο site με το αρχείο των Διορθώσεων (οι ίδιες φωτογραφίες δεν ξαναπροτείνονται).`, source: dImg.src0 || { kind: 'web', label: 'Όπως εγκρίθηκε' }, level: 'high' }));
-    if (need.images && !stickyImg) {
-      const twinMore = twin && (twin.images || []).length > (p.images || []).length;
+    // (14/12 #8γ, D-14d) the brand's OFFICIAL site confirmed (registry) with the same product by code / EAN: its photos
+    //  are proposed even when the product already has enough — the maker's own views, added next to ours
+    const offPics = !need.images && STRONG_KIND.has('official') && webHits(C, site, p).some((hh) => hh.official && (hh.how === 'code' || hh.how === 'ean') && hh.imgHow && hh.imgHow !== 'none' && (hh.images || []).length);
+    if ((need.images || offPics) && !stickyImg) {
+      const twinMore = !offPics && twin && (twin.images || []).length > (p.images || []).length;
       fromTwin = !!twinMore;
       // (a page found by the older photo research: its photos only when its title shows OUR colour — it took a whole gallery)
       const oldResearch = found && found.src && found.src.kind === 'research' && !(require('./market').coloursOf(p.name).size === 0 ? require('./market').coloursOf(found.data.name || '').size <= 1 : sameColours(p.name, found.data.name || '') && require('./market').coloursOf(found.data.name || '').size > 0);
       // (the supplier's item of ANOTHER colour of the model — its text fits, its photos do not)
       const otherVariant = found && found.data && (found.data.otherVariant || !sameColours(p.name, found.data.name || ''));
-      let cand = twinMore ? twin.images : found && found.data && !oldResearch && !otherVariant ? found.data.images || [] : [];
+      let cand = twinMore ? twin.images : !offPics && found && found.data && !oldResearch && !otherVariant ? found.data.images || [] : [];
       // (where each candidate comes from, for the photo check: its page's title, the proof, the source)
       const pctx = new Map();
       if (twinMore) for (const u of cand) pctx.set(u, { title: twin.name, proof: 'twin', exact: true, src: 'Από το ' + s.sites[other].name });
       else if (cand.length) for (const u of cand) pctx.set(u, { title: found.data.name || '', proof: found.src.level === 'high' ? 'sku' : 'words', exact: found.src.level === 'high', src: found.src.label || '' });
       if (fromTwin) { imgSource = { kind: 'twin', label: 'Από το ' + s.sites[other].name, url: twin.url }; imgLevel = 'high'; }
       else if (cand.length) { imgSource = found.src; imgLevel = found.src.level; }
-      else if ((p.images || []).length < ((s.webResearch || {}).minImages || 3)) {
+      else if ((p.images || []).length < ((s.webResearch || {}).minImages || 3) || offPics) {
         // only the photo of a shop that has the SAME product (code / EAN, or brand + model + colour), never of a look-alike
         const byKey = new Map();
         const trustOf = (url) => C.photoTrust.get(U.hostOf(url || '').replace(/^www\./, '')) || '';
@@ -1114,7 +1117,7 @@ function proposalsFor0(site, p, C) {
           const w = { shop: hh.host, url: hh.url, name: hh.name, web: true, official: !!hh.official, exact: hh.how === 'code' || hh.how === 'ean', proof: (hh.how === 'ean' ? 'ίδιο EAN' : hh.how === 'code' ? 'ίδιος κωδικός' : 'ίδιο προϊόν') + (hh.official ? ', επίσημο site της μάρκας' : ', internet') };
           const safe = safeWitness(p, w);
           if (!safe) continue;
-          for (const u0 of (hh.images || []).slice(0, 4)) {
+          for (const u0 of (hh.images || []).slice(0, hh.official && w.exact ? 8 : 4)) {
             // (a short file name has no «maker's file» key: the address itself is its key — never dropped silently)
             const u = fullImage(u0); const k = imageKey(u) || String(u).split('?')[0].toLowerCase();
             if (!u || !k || (p.images || []).some((x) => sameImage(x, u)) || otherColourPhoto(p, u)) continue;
@@ -1138,7 +1141,7 @@ function proposalsFor0(site, p, C) {
         }
         if (best) {
           // the best photo, and the other views of the same product (as surely sourced as the best one)
-          cand = [best.u].concat([...byKey.values()].filter((e) => e !== best && e.shops.length >= Math.min(2, best.shops.length) && !(e.weak && !best.weak)).sort((a1, b1) => b1.shops.length - a1.shops.length).map((e) => e.u)).slice(0, 5);
+          cand = [best.u].concat([...byKey.values()].filter((e) => e !== best && (e.shops.length >= Math.min(2, best.shops.length) || e.shops.some((w) => w.official && w.exact)) && !(e.weak && !best.weak)).sort((a1, b1) => b1.shops.length - a1.shops.length).map((e) => e.u)).slice(0, best.shops.some((w) => w.official) ? 8 : 5);
           const w0 = best.shops[0];
           const offSure = best.shops.some((w) => w.official && w.exact) && !best.weak && STRONG_KIND.has('official');
           imgSource = { kind: w0.official ? 'official' : w0.web ? 'web' : 'competitor', label: `Φωτογραφία του ίδιου προϊόντος στο ${w0.shop} (${w0.proof})`, url: w0.url };

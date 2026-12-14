@@ -63,10 +63,18 @@ function statusOf(name, ctx) {
   for (const s of official) sources.push({ kind: 'official', text: `Επίσημο site: ${s}`, url: 'https://' + s, strong: false });
   // (an official site a person approved — not the registry's own checked one — is one source more, not a proof alone)
   if (official.length && !(r && r.entry && r.entry.origin === 'seed' && r.entry.site)) weak++;
-  const ck = BC.resultOf(canon) || (U.collapse(name).toUpperCase() !== canon ? BC.resultOf(name) : null);
+  let ck = BC.resultOf(canon) || (U.collapse(name).toUpperCase() !== canon ? BC.resultOf(name) : null);
   let conflict = '';
   if (ck) {
     const when = String(ck.at || '').slice(0, 10);
+    // (14/12 VEGA) the registry knows the brand's site, the search met ANOTHER address that only looks like the name
+    // (vega.com ≠ vegaholster.com): a namesake — another company — not a second «own site» and not a conflict; a conflict
+    // only when that page itself says it is the official one
+    const other = ck.official && official.length && !official.includes(hostOf(ck.official.host)) && !official.some((s) => U.shopOf(s) === U.shopOf(ck.official.host));
+    if (other && !ck.official.titled) {
+      sources.push({ kind: 'internet', text: `Internet (${when}): βρέθηκε και το ${ck.official.host} — ίδιο όνομα, μάλλον άλλη εταιρεία· ισχύει το ${official.join(', ')} του μητρώου`, url: ck.official.url, strong: false });
+      ck = Object.assign({}, ck, { official: { host: official[0], url: 'https://' + official[0], reg: true } });
+    }
     if (ck.verdict === 'verified') { strong++; sources.push({ kind: 'internet', text: `Internet (${when}): δικό της site ${ck.official ? ck.official.host : ''} + ${ck.independent} ανεξάρτητα καταστήματα`, url: ck.official ? ck.official.url : '', strong: true }); }
     else if (ck.verdict === 'small') { weak++; sources.push({ kind: 'internet', text: `Internet (${when}): ${ck.official ? 'μόνο δικό της site ' + ck.official.host : `${ck.independent} κατάστημα, χωρίς δικό της site`}`, url: ck.official ? ck.official.url : ((ck.shops || [])[0] || {}).url || '', strong: false }); }
     else if (ck.verdict === 'notfound') sources.push({ kind: 'internet', text: `Internet (${when}): καμία σελίδα δεν τη γράφει`, strong: false, against: true });
@@ -166,7 +174,7 @@ function compare(x) {
     try { refused = new Set([...B.officialRejected()].filter((k) => k.startsWith(B.sq(x.name) + '|')).map((k) => k.split('|')[1])); } catch (_) { /* none */ }
     const ok = (o) => o && !refused.has(U.siteOf ? U.siteOf(o.host) : o.host) && !refused.has(o.host);
     const official = [ck && ck.official, kn && kn.official].find(ok) || null;
-    web = { verdict: ck ? ck.verdict : '', label: ck ? ck.label : 'Γνώση από παλιότερους ελέγχους', at: ck ? ck.at : (kn && kn.lastAt) || '', official: official ? { host: official.host, url: official.url || 'https://' + official.host } : null,
+    web = { verdict: ck ? ck.verdict : '', label: ck ? ck.label : 'Γνώση από παλιότερους ελέγχους', at: ck ? ck.at : (kn && kn.lastAt) || '', official: official ? { host: official.host, url: official.url || 'https://' + official.host, titled: !!official.titled } : null,
       shops: list.slice(0, 16), nShops: list.length, byKind, mentions: (ck && ck.mentions) || 0, withModel: list.filter((s) => s.model).length,
       asked: ((ck && ck.asked) || []).map((a) => ({ q: a.q, n: a.n, error: a.error || '' })), checks: (kn && kn.checks) || (ck ? 1 : 0), why: (ck && ck.why) || [] };
     // is it a brand?
@@ -178,7 +186,7 @@ function compare(x) {
     else if (web.verdict === 'error') lines.push({ ok: 'maybe', text: 'Οι μηχανές αναζήτησης δεν απάντησαν — ξαναδοκιμάζει σε 6 ώρες.' });
     // its own site
     const regHit = web.official && regSites.some((s) => U.shopOf(s) === U.shopOf(web.official.host));
-    if (web.official && regSites.length) lines.push(regHit ? { ok: 'yes', text: `Δικό της site: το μητρώο και το internet λένε το ίδιο (${web.official.host}).` } : { ok: 'no', text: `Δικό της site: το μητρώο λέει ${regSites.join(', ')}, το internet βρήκε ${web.official.host}.` });
+    if (web.official && regSites.length) lines.push(regHit ? { ok: 'yes', text: `Δικό της site: το μητρώο και το internet λένε το ίδιο (${web.official.host}).` } : web.official.titled ? { ok: 'no', text: `Δικό της site: το μητρώο λέει ${regSites.join(', ')}, το internet βρήκε ${web.official.host} που γράφει ότι είναι το επίσημο.` } : { ok: 'maybe', text: `Το internet βρήκε και το ${web.official.host}: ίδιο όνομα, μάλλον άλλη εταιρεία — ισχύει το ${regSites.join(', ')} του μητρώου.` });
     else if (web.official) lines.push({ ok: 'maybe', text: `Το internet βρήκε δικό της site ${web.official.host} — δεν είναι ακόμα στο μητρώο.` });
     else if (regSites.length && ck && ck.verdict !== 'error') lines.push({ ok: 'maybe', text: `Το μητρώο ξέρει το site ${regSites.join(', ')}, η αναζήτηση δεν το έφερε.` });
     // per kind of ours
