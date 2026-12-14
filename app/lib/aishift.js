@@ -419,6 +419,7 @@ function start(d) {
  * how many things there are to look at, how many the AI (or you) already looked at, %, what is left, in how many
  * batches / hours of the shift. Counted from what is kept — nothing is asked anywhere.
  */
+let resMemo = { at: 0, v: null };
 function coverage() {
   const out = [];
   const batchesOf = (left, per) => Math.ceil(left / per);
@@ -445,6 +446,10 @@ function coverage() {
     row('matches', 'Αντιστοιχίες έρευνας τιμών', w.total, w.done, Number(process.env.SFK_AI_ROUND_N) || 15, 'Είναι το ίδιο προϊόν στο άλλο κατάστημα;' + (w.proven ? ` ${w.proven} με ίδιο EAN και στις δύο πλευρές: χωρίς ερώτηση.` : ''));
   } catch (_) { /* not measured */ }
   // 4. the internet research (the search itself, the AI judges only the doubtful pages in it)
+  // (14/12 «να μη μπλοκάρει τίποτα», measured on the real catalogs: codefind.status() is a pass over the whole catalog,
+  //  ~0,3″ in which nothing else is answered — workers' reports included — at EVERY call of the Κέντρο εργασιών, the AI
+  //  page and the shift) the research's counts at most every 2′, as the other screens already take them
+  if (resMemo.v && Date.now() - resMemo.at < (Number(process.env.SFK_RESEARCH_MEMO_MS) || 120000)) return { areas: out, research: resMemo.v, everyMin: Math.round(EVERY_MS / 60000) };
   let research = null;
   try {
     const st = require('./codefind').status();
@@ -453,6 +458,7 @@ function coverage() {
     research = { looked: st.looked, withFinding: st.withCode, complete: by.complete || 0, partial: by.partial || 0, notFound: by.not_found || 0, noResults: by.no_results || 0, failed: st.failed || 0, waiting: st.waiting || 0, total: all,
       pct: all ? Math.round((100 * (by.complete || 0) + 50 * (by.partial || 0)) / all) : 0 };
   } catch (_) { research = null; }
+  if (research) resMemo = { at: Date.now(), v: research };
   return { areas: out, research, everyMin: Math.round(EVERY_MS / 60000) };
 }
 

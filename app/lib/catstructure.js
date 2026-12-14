@@ -144,9 +144,20 @@ function cached(site) {
   return S;
 }
 // (the kind as the title checks read it: capitals, Greek kept Greek — foldKey would write ΜΑΧΑΙΡΙ as MAXAIPI)
-const gwords = (s) => require('./kinds').words(s).map((w) => w.replace(/[^A-Z0-9Α-Ω]/g, '')).filter(Boolean);
-const kindWord = (p) => { const ws = gwords(p.name); const h = require('./kinds').headOf(ws); if (h) return h.kind; const w = ws.find((x) => /^[Α-Ω]{3,}$/.test(x)); return w || ''; };
-const stemSame = (a, b) => { if (!a || !b) return false; try { return require('./kinds').sameStem(a, b); } catch (_) { return a === b; } };
+let KM = null; const K = () => KM || (KM = require('./kinds')); // (looked up once: require() on every word was ~0,2″ of the walk)
+const gwords = (s) => K().words(s).map((w) => w.replace(/[^A-Z0-9Α-Ω]/g, '')).filter(Boolean);
+// (14/12 «να μη μπλοκάρει τίποτα», measured: the new subcategories asked the kind of every product of a parent again for
+//  EVERY product in it — 3,5″ on the real catalog in which nothing else was answered) once per product and title
+const kwMemo = new WeakMap();
+const kindWord = (p) => {
+  const m = kwMemo.get(p);
+  if (m && m.n === p.name) return m.k;
+  const ws = gwords(p.name); const h = K().headOf(ws);
+  const k = h ? h.kind : (ws.find((x) => /^[Α-Ω]{3,}$/.test(x)) || '');
+  if (p && typeof p === 'object') kwMemo.set(p, { n: p.name, k });
+  return k;
+};
+const stemSame = (a, b) => { if (!a || !b) return false; try { return K().sameStem(a, b); } catch (_) { return a === b; } };
 function certaintyOfNew(n, why) {
   const C = require('./certainty');
   const level = n >= 5 ? 'medium' : n >= 2 ? 'low' : 'insufficient';

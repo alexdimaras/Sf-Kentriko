@@ -2372,6 +2372,13 @@ function afterStart() {
       close: (why) => { events.record({ severity: 'info', service: 'server', code: 'LOCAL_STOP_TAB', message: `Τερματισμός: ${why} (1′ χωρίς καμία οθόνη) — κλείνουν server, workers και Ollama.` }); closeSoon(0, why); },
     });
   }
+  // (14/12 «να μη μπλοκάρει τίποτα», measured on the real catalogs: the brands found 1,8″, the new subcategories 1–3,5″ —
+  //  made inside a person's first click, and every other answer, every computer's report, waited for them) made once in
+  //  the quiet after the start, one at a time with a pause between; the screens then answer from the kept result
+  setTimeout(async () => {
+    const steps = [() => require('./lib/brands').discoverView(), () => require('./lib/catstructure').newCategories('sf'), () => require('./lib/catstructure').newCategories('st')];
+    for (const f of steps) { if (closing) return; try { await engine.ready(); f(); } catch (_) { /* the screen makes it */ } await sleep(3000); }
+  }, Number(process.env.SFK_WARM_MS) || 90000).unref();
   // the shared queue: in the database when there is one, else in the data folder
   (async () => {
     const pool = cloudsave.poolNow ? await cloudsave.poolNow().catch((e) => { console.error('database:', e.message); return null; }) : null;
