@@ -125,6 +125,18 @@ function fakeOllama(state) {
   ok(d.removed.length === 2 && d.notes.some((n) => /επινόησε/.test(n)), 'what was taken out is said (note for the person)', JSON.stringify(d.removed));
   let few = null; try { await localai.describeFull({ displayTitle: 'ΚΑΤΙ', fields: {}, specs: [], features: [] }); } catch (e) { few = e; }
   ok(few && few.code === 'few_facts', 'too few facts → no description (the AI writes nothing it was not given)');
+  { // (14/12 #13.6) a material the facts do not name is a characteristic without a source: out, like an invented number
+    const g = localai.guardFacts('Θήκη από Cordura.\n- Από ανοξείδωτο ατσάλι\nΥλικό δέρμα. Καλό.', 'Υλικό: Cordura 500D');
+    ok(/Cordura/.test(g.text) && !/ανοξείδωτο|δέρμα/.test(g.text) && g.removed.length === 2, '(14/12) a material not in the facts (stainless, leather) is taken out; Cordura of the facts stays', JSON.stringify(g));
+  }
+  { // (14/12 #4 / #130) the new description never loses what the old one stated: specs, weight, the contents of the package
+    const fx = require(APP + '/lib/fixes');
+    const old = '<p>Υλικό: Cordura 500D</p><p>Περιεχόμενα συσκευασίας: θήκη, ιμάντας ώμου</p><p>Βάρος: 180 g</p>';
+    const lost = fx.lostFacts(old, '<p>Θήκη από Cordura 500D.</p>');
+    ok(lost.includes('Βάρος: 180 g') && lost.some((x) => /Περιεχόμενα συσκευασίας/.test(x)) && !lost.some((x) => /Υλικό/.test(x)), '(14/12) old facts missing from the new text are found (weight, package contents); what the new one says is not repeated', JSON.stringify(lost));
+    const html = fx.buildDesc({ id: 1, name: 'ΘΗΚΗ', brand: '', type: 'simple', cats: [], images: [], attrs: [] }, { descHtml: '<p>Θήκη από Cordura 500D.</p>' }, false, 'ΘΗΚΗ', old);
+    ok(/Βάρος: 180 g/.test(html) && /ιμάντας ώμου/.test(html), '(14/12) …and written again in the new description', html);
+  }
   state.answer = '<think>Ο χρήστης θέλει…</think>\nΜαύρο σακίδιο.';
   ok(localai.cleanAnswer('<think>abc</think>\nΚείμενο') === 'Κείμενο', 'the reasoning of «thinking» models (<think>) never reaches the description');
 
@@ -143,6 +155,9 @@ function fakeOllama(state) {
     const r = await fixes.aiDescribe('sf', 501, 'alex');
     const pr = state.calls[0] && state.calls[0].prompt || '';
     ok(r.ok && /Cordura 500D/.test(pr) && /Χωρητικότητα: 20 L/.test(pr) && !/Χρώμα:/.test(pr), 'the facts given to the AI: the product\'s own attributes (not the colour / size: those are variations)', pr.slice(-300));
+    const n1 = state.calls.length;
+    const r2 = await fixes.aiDescribe('sf', 501, 'alex');
+    ok(r2.ok && r2.cached && state.calls.length === n1, '(14/12 #13α) unchanged product: a second «περιγραφή με AI» asks the AI nothing (fingerprint of the facts)', JSON.stringify(r2));
     fixes.invalidate();
     const c = fixes.compute().items.find((x) => x.site === 'sf' && x.pid === 501 && x.field === 'desc');
     ok(c && c.source.kind === 'ai' && c.level === 'medium' && c.origin === 'infer' && /Cordura 500D/.test(c.to.html) && !/870/.test(c.to.html) && /Ζήτησες περιγραφή με AI \(alex\)/.test(c.why) && /αφαιρέθηκαν 1/.test(c.why),

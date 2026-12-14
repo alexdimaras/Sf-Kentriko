@@ -126,7 +126,23 @@ function scrub(html, supName) {
 // ---------- the description, in the shop's style ----------
 // <h2>Title in Title Case</h2> + what the shop already wrote (kept) + the supplier's official text
 // + a list: manufacturer, code, specs, features + the shop's footer (Settings → New products).
-function buildDesc(p, data, own, fixedName) {
+/**
+ * (14/12 #4 / #13.4–5) What the OLD description states that matters — specs, materials, dimensions, weight, the contents
+ * of the package, a «Χαρακτηριστικά» list (lib/identity.specsOf, the same reading as «Κατανόηση») — and is not in the
+ * new text: written again below it. Only from the old text itself (a source): nothing is made up. → ['Κλειδί: τιμή', …]
+ */
+function lostFacts(oldHtml, newHtml) {
+  const I = require('./identity');
+  if (!String(oldHtml || '').trim()) return [];
+  const { specs, features } = I.specsOf({ desc: oldHtml, attrs: [] });
+  const have = ' ' + U.foldKey(stripText(newHtml)).replace(/[^A-Z0-9Α-Ω]+/g, ' ') + ' ';
+  const inNew = (v) => { const k = U.foldKey(v).replace(/[^A-Z0-9Α-Ω]+/g, ' ').trim(); return !k || have.includes(' ' + k + ' '); };
+  const out = [];
+  for (const sp of specs) if (!['brandk', 'code', 'model', 'colour', 'size'].includes(sp.key) && !inNew(sp.value) && !risky(sp.label + ' ' + sp.value)) out.push(`${sp.label}: ${sp.value}`);
+  for (const f of features) if (!inNew(f) && !risky(f)) out.push(f);
+  return [...new Set(out)].slice(0, 20);
+}
+function buildDesc(p, data, own, fixedName, prior) {
   const catalog = require('./catalog');
   const s = settings.all();
   const extract = require('./extract');
@@ -146,6 +162,8 @@ function buildDesc(p, data, own, fixedName) {
   if (p.sku && !have.includes(U.foldKey(p.sku))) li.push(`Κωδικός: ${U.escapeHtml(p.sku)}`);
   for (const sp of (data.specs || []).slice(0, 15)) if (!have.includes(U.foldKey(sp.v)) && !risky(sp.k + ' ' + sp.v)) li.push(`${U.escapeHtml(sp.k)}: ${U.escapeHtml(sp.v)}`);
   for (const f of (data.features || []).slice(0, 12)) if (!have.includes(U.foldKey(f).slice(0, 40)) && !risky(f)) li.push(U.escapeHtml(f));
+  // (14/12 #4) nothing important of the old description is lost: what it stated and the new one does not, below
+  if (prior !== undefined) for (const x of lostFacts(prior, html + li.join(' '))) li.push(U.escapeHtml(x));
   if (li.length) html += `<ul>${li.map((x) => `<li>${x}</li>`).join('')}</ul>`;
   if (s.newProduct.footer && !have.includes(U.foldKey(s.newProduct.footer).slice(0, 30))) html += `<p>${U.escapeHtml(s.newProduct.footer)}</p>`;
   return html;
@@ -1014,14 +1032,14 @@ function proposalsFor0(site, p, C) {
     // (once the site has the text — the AI's part of it — nothing more is proposed)
     if (aiD && aiD.html && !U.foldKey(stripText(p.desc)).includes(U.foldKey(stripText(aiD.html)).slice(0, 160))) {
       // a person asked for it: proposed even when the product has a text (it is their choice), never «sure» (a person reads it)
-      const html = buildDesc(Object.assign({}, p, { desc: '' }), { descHtml: aiD.html, brand: p.brand }, false, fixedName);
+      const html = buildDesc(Object.assign({}, p, { desc: '' }), { descHtml: aiD.html, brand: p.brand }, false, fixedName, p.desc || '');
       add(Object.assign({}, base, { field: 'desc', lazyFrom: true, to: { html, meta: seo ? metaOf(html) : '' },
         why: `Ζήτησες περιγραφή με AI (${aiD.by || 'χρήστης'}): γράφτηκε ΜΟΝΟ από τα στοιχεία του προϊόντος` + (aiD.removed ? `· αφαιρέθηκαν ${aiD.removed} φράσεις με αριθμούς που δεν υπάρχουν στα στοιχεία` : '') + '. Διάβασέ τη πριν την έγκριση.' + (aiD.notes || []).filter((x) => !/Αφαιρέθηκαν/.test(x)).map((x) => ' ' + x).join(''),
         source: { kind: 'ai', label: 'AI του υπολογιστή' + (aiD.model ? ` (${aiD.model})` : '') + ' · από τα στοιχεία του προϊόντος' }, level: 'medium' }));
     } else if (need.desc && twinDesc && !need.hasOwn) {
       add(Object.assign({}, base, { field: 'desc', lazyFrom: true, to: { html: twinDesc, meta: seo ? metaOf(twinDesc) : '' }, why: need.descWhy + `. Το ίδιο προϊόν στο ${s.sites[other].name} έχει πλήρη περιγραφή.`, source: { kind: 'twin', label: 'Από το ' + s.sites[other].name, url: twin.url }, level: 'high' }));
     } else if (need.desc && found && found.data && stripText(scrub(found.data.descHtmlEl || found.data.descHtml, found.data.supplier)).length >= 80) {
-      const html = buildDesc(p, Object.assign({}, found.data, found.data.descHtmlEl ? { descHtml: found.data.descHtmlEl } : {}), need.hasOwn, fixedName);
+      const html = buildDesc(p, Object.assign({}, found.data, found.data.descHtmlEl ? { descHtml: found.data.descHtmlEl } : {}), need.hasOwn, fixedName, p.desc || '');
       const englishSrc = !found.data.descHtmlEl && greekShare(stripText(found.data.descHtml)) < 0.3;
       add(Object.assign({}, base, { field: 'desc', lazyFrom: true, to: { html, meta: seo ? metaOf(html) : '' }, why: need.descWhy + '.' + (englishSrc ? ' Το κείμενο του αντιπροσώπου είναι στα αγγλικά: μετάφρασέ το (AI) ή κράτα το.' : '') + (found.data.descHtmlEl ? ' Μετάφραση με AI: διάβασέ τη πριν την έγκριση.' : ''), source: found.src, level: found.src.level === 'high' && !englishSrc && !found.data.descHtmlEl ? 'high' : 'medium', english: englishSrc }));
     }
@@ -2321,8 +2339,13 @@ async function aiDescribe(site, id, by) {
     variations: (sizes || []).map((x) => ({ size: x })),
     descOfficial: [data.descHtmlEl || data.descHtml || '', own ? '<p>' + U.escapeHtml(own) + '</p>' : ''].filter(Boolean).join('\n'),
   };
+  // (14/12 #13) the same facts as the last time = the same text: no second question to the AI (the fingerprint of what
+  //  it was given — title, brand, specs, features, sizes, our text and the maker's)
+  const fp = require('crypto').createHash('sha1').update(JSON.stringify(d)).digest('hex').slice(0, 16);
+  const had = (store.read(AIDESC, null) || {})[key];
+  if (had && had.fp === fp && had.html) return { ok: true, cached: true, notes: had.notes || [], model: had.model || '' };
   const r = await localai.describeFull(d);
-  store.update(AIDESC, {}, (x) => { x[key] = { html: r.html, at: U.nowIso(), by: by || '', model: r.model || '', notes: r.notes || [], removed: (r.removed || []).length }; return x; });
+  store.update(AIDESC, {}, (x) => { x[key] = { html: r.html, at: U.nowIso(), by: by || '', model: r.model || '', notes: r.notes || [], removed: (r.removed || []).length, fp }; return x; });
   refreshProduct(site, p.id);
   return { ok: true, notes: r.notes || [], model: r.model || '' };
 }
@@ -2350,4 +2373,4 @@ function summary() {
   } catch (e) { return { pending: 0, sure: 0, sureBulk: 0, approved: 0, exported: 0, products: 0, error: e.message }; }
 }
 
-module.exports = { _sameDecisionValue: sameDecisionValue, _brandName: brandName, headingClash, _shopTrust: shopTrust, _trustReset: () => { trustMemo = { at: 0, v: null }; rejMemo = { at: 0, v: null }; }, _rejectedBefore: rejectedBefore, planOf, weakList, srcKey, independence, exportGate, descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, setManualMany, MANY_FIELDS, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, refreshProducts, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };
+module.exports = { lostFacts, _sameDecisionValue: sameDecisionValue, _brandName: brandName, headingClash, _shopTrust: shopTrust, _trustReset: () => { trustMemo = { at: 0, v: null }; rejMemo = { at: 0, v: null }; }, _rejectedBefore: rejectedBefore, planOf, weakList, srcKey, independence, exportGate, descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, setManualMany, MANY_FIELDS, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, refreshProducts, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };
