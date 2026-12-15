@@ -67,13 +67,15 @@
       try { r = await GET('/api/catdesc', { site }); } catch (e) { clear(box).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
       const st = r.style || {};
       clear(box).appendChild(h('div', { class: 'note' }, h('b', null, 'Το ύφος σας '), `(από ${fmt.num(st.n)} περιγραφές κατηγοριών): ${st.logo}% με λογότυπο μάρκας, ${st.heading}% με τίτλο «Είδος ΜΑΡΚΑ», ${st.center}% στο κέντρο, ~${fmt.num(st.medianLen)} χαρακτήρες. `,
-        'Τα κείμενα γράφονται ΜΟΝΟ από ό,τι έχετε ήδη γράψει (για τη μάρκα σε άλλη κατηγορία της, για το είδος στη γονική) και από τα προϊόντα — κάθε πρόταση με την πηγή της. Το αρχείο προϊόντων δεν περνά περιγραφές κατηγοριών: εγκρίνεις, αντιγράφεις, επικολλάς (κουμπιά).'));
+        'Τα κείμενα γράφονται ΜΟΝΟ από έγκυρες πηγές: τι λέει η ίδια η μάρκα στο επίσημο site της (μόνο όταν το site είναι σίγουρα δικό της, σε 2–3 ελληνικές προτάσεις, ελεγμένες), ό,τι έχετε ήδη γράψει (για τη μάρκα σε άλλη κατηγορία της, για το είδος στη γονική) και τα προϊόντα — κάθε πρόταση με την πηγή της. Ονόματα μαρκών μέσα σε κατηγορία είδους δεν γράφονται ποτέ (θα ξεχνιόντουσαν με την επόμενη μάρκα). Το αρχείο προϊόντων δεν περνά περιγραφές κατηγοριών: εγκρίνεις, αντιγράφεις, επικολλάς (κουμπιά).'));
       if (!r.items.length) { box.appendChild(empty('Όλες οι κατηγορίες με προϊόντα έχουν περιγραφή.')); return; }
       const card = (x) => {
         const frame = h('iframe', { class: 'cd-preview sm', sandbox: '', title: 'Προεπισκόπηση', srcdoc: '<!doctype html><meta charset="utf-8"><style>body{font:13px/1.45 system-ui,sans-serif;margin:6px;color:#222}img{max-width:180px;height:auto}h2{font-size:15px;margin:4px 0}</style>' + x.html });
         return h('div', { class: 'pn-card' + (x.state === 'approved' ? ' sure' : '') },
           h('div', { class: 'pn-head' }, h('b', null, x.path), x.isNew ? h('span', { class: 'pill sm' }, 'νέα κατηγορία') : null,
             h('span', { class: 'pill sm ' + (x.state === 'approved' ? 'ok' : x.thin ? '' : 'warn') }, x.state === 'approved' ? `εγκρίθηκε${x.by ? ' (' + x.by + ')' : ''} — μένει η επικόλληση` : x.thin ? 'λίγα στοιχεία: γράψε κάτι δικό σου' : 'έτοιμο κείμενο'),
+            x.stale ? h('span', { class: 'pill sm warn', title: 'Το κείμενο που είχες εγκρίνει απαριθμούσε μάρκες: νέο κείμενο για έγκριση.' }, 'νέο κείμενο χωρίς λίστα μαρκών') : null,
+            x.about === 'yes' ? h('span', { class: 'pill sm ok' }, 'με λόγια της μάρκας από το site της') : null,
             h('span', { class: 'faint' }, `${fmt.pl(fmt.num(x.n), 'προϊόντα')}`)),
           frame,
           x.sources.length ? h('div', { class: 'faint pn-src' }, 'Πηγές: ', x.sources.map((s) => `${s.what} ← ${s.from}`).join(' · ')) : null,
