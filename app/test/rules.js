@@ -618,9 +618,20 @@ function shop() {
             // (29/11 master §7.2) the description's heading follows the title; the rest stays
             {
               const P2b = catalog.byId('sf').get(2); const keepD = P2b.desc;
+              // (15/12) a heading never loses an accent: with no accented form anywhere (the shop's or the product's own
+              // text) there is no card; the product's own text gives «Φυσίγγια», «Βόλα»
               P2b.desc = '<h2>Winchester Super-X 27 Βολα</h2><p>Κείμενο που μένει ίδιο, με τα χαρακτηριστικά του.</p>'; fixes.refreshProduct('sf', 2);
+              const dh0 = fixes.compute().items.find((c) => c.site === 'sf' && c.pid === 2 && c.field === 'desc');
+              ok(!dh0, 'a heading that would lose its accents («Φυσιγγια … Βολα») is not proposed', dh0 && dh0.to.html);
+              P2b.desc = '<h2>Winchester Super-X 27 Βολα</h2><p>Κείμενο που μένει ίδιο, με τα χαρακτηριστικά του: φυσίγγια με 27 βόλα.</p>'; fixes.refreshProduct('sf', 2);
               const dh = fixes.compute().items.find((c) => c.site === 'sf' && c.pid === 2 && c.field === 'desc');
+              ok(dh && /^<h2>Φυσίγγια Winchester Super-X 27 Βόλα<\/h2>/.test(dh.to.html), 'the accents of the product\'s own text', dh && dh.to.html);
               ok(dh && dh.headingOnly && /^<h2>Φυσιγγια Winchester Super-X 27 Βολα<\/h2><p>Κειμενο που μενει ιδιο/i.test(U.stripTonos(dh.to.html)) && /ακολουθεί τον τίτλο/.test(dh.why), 'the title changes → the heading of the description follows it (Title Case); the text after it stays', dh && dh.to.html);
+              // (14/12 «είναι ακριβώς ίδια λέξη»: «… Hammer:» → «… Hammer») only a colon apart: no proposal
+              const same = (dh.to.html.match(/^<h2>([^<]+)<\/h2>/) || [])[1] || '';
+              P2b.desc = `<h2>${same}:</h2><p>Κείμενο που μένει ίδιο.</p>`; fixes.refreshProduct('sf', 2);
+              const dh2 = fixes.compute().items.find((c) => c.site === 'sf' && c.pid === 2 && c.field === 'desc' && c.headingOnly);
+              ok(same && !dh2, 'heading = title but for a colon (or comma, brackets): no «heading follows the title» card', dh2 && dh2.why);
               P2b.desc = keepD; fixes.refreshProduct('sf', 2);
             }
             // (29/11 master §9.3) a new product that is already there: by a variation's code, the same product under

@@ -316,6 +316,33 @@ W('settings', { firstRunDone: true });
     ok(!/false/.test(mk.score({ name: 'ΓΑΝΤΙΑ MECHANIX M-PACT ΜΑΥΡΑ', brand: 'MECHANIX', price: 30 }, { name: 'Γάντια Mechanix M-Pact Black', brand: 'false', price: 30 }).why || ''), 'μάρκα «false» μιας σελίδας = καμία μάρκα, όχι αντίφαση');
   }
 
+  section('Κανόνες 15/12 (έλεγχος στους πραγματικούς καταλόγους)');
+  {
+    const CK = require(path.join(APP, 'lib/checks'));
+    ok(CK.dedupeWords('ΣΟΥΓΙΑΣ K25 G10 HANDLE HANDLE RED') === 'ΣΟΥΓΙΑΣ K25 G10 HANDLE RED' && CK.dedupeWords('ΜΠΑΤΑΡΙΕΣ 2 2 AA') === 'ΜΠΑΤΑΡΙΕΣ 2 2 AA', 'η ίδια λέξη δύο φορές στη σειρά → μία (όχι οι αριθμοί)');
+    ok(CK.foreignKind('NIGHT VISION PULSAR') && CK.foreignKind('POWER BANK NITECORE NB10000') && !CK.foreignKind('PULSAR TELOS XQ35'), 'τίτλος που λέει το είδος στα αγγλικά: καμία «λέξη είδους από παρόμοια»');
+    ok(CK.COPY_RE.test('ΔΙΟΠΤΡΑ VORTEX CROSSFIRE II (Αντιγραφή)') && !CK.COPY_RE.test('ΔΙΟΠΤΡΑ VORTEX CROSSFIRE II'), '«(Αντιγραφή)» στον τίτλο');
+    const ct = catalog.slugAgrees;
+    ok(!ct({ sku: '410507BK-R', name: 'ΘΗΚΗ ΠΙΣΤΟΛΙΟΥ BLACKHAWK SPRINGFIELD XD COMPACT' }, { sku: '415667BK-R', name: 'ΘΗΚΗ ΠΙΣΤΟΛΙΟΥ BLACKHAWK CQC GLOCK 42' }), 'ίδια διεύθυνση, άλλος κωδικός και μοντέλο = όχι το ίδιο προϊόν');
+    ok(!ct({ sku: '', name: 'ΤΣΑΝΤΑΚΙ 5.11 TACTICAL LVC6 WAIST PACK' }, { sku: '', name: 'ΤΣΑΝΤΑΚΙ 5.11 TACTICAL LV6 2.0 WAIST PACK' }), '…ούτε LVC6 ↔ LV6 2.0');
+    ok(ct({ sku: '32382', name: 'ΜΑΧΑΙΡΙ TOKISU AKECHI 19,4CM' }, { sku: '32470-1', name: 'ΜΑΧΑΙΡΙ TOKISU AKECHI 19,4CM 32382' }) && ct({ sku: '', name: 'ΜΠΑΤΑΡΙΑ NITECORE HLB1300 ΓΙΑ UT27, HA13' }, { sku: '', name: 'ΜΠΑΤΑΡΙΑ NITECORE HLB1300 ΓΙΑ ΤΟΝ UT27' }), '…αλλά ναι όταν ο ένας γράφει τον κωδικό / όλα τα μοντέλα του άλλου');
+    const AR = require(path.join(APP, 'lib/adrules'));
+    ok(AR.evaluate({ name: 'ΘΗΚΗ ΠΙΣΤΟΛΙΟΥ AMOMAX ΓΙΑ GLOCK AIRSOFT' }, []).level === 'meta18' && AR.evaluate({ name: 'ΘΗΚΗ WARRIOR TORCH SUPPRESSOR POUCH' }, []).level === 'meta18' && AR.evaluate({ name: 'ΠΙΣΤΟΛΙ AIRSOFT GLOCK 17' }, []).level === 'banned', 'διαφημίσεις: θήκη ΓΙΑ airsoft / σιγαστήρα = αξεσουάρ (Meta 18+), το ίδιο το airsoft όχι');
+    const CD = require(path.join(APP, 'lib/cleandesc'));
+    const raw = '<h2>Τίτλος</h2><div class="n6owBd awi2gc" data-hveid="CAIIDxAA">Το <span class="pFdXHe" data-sfc-root="c">Alpin</span><!--TgQPHd|||kB0Yic|[[1,2,3]]--> είναι καλό<a href="https://www.tactical-corner.gr/x.html">2</a>.</div>'
+      + '<p><a href="https://specialforces.gr/p">1</a> <a href="https://vasilikos-import.gr/x/" rel="tag">30</a> <a href="https://www.bestprice.gr/item/1">BestPrice</a></p>' + 'x'.repeat(0);
+    const r = CD.clean(raw + '<p data-start="1" data-end="400">' + 'Κείμενο '.repeat(40) + '</p>', { keepSites: new Set(['specialforces.gr']) });
+    ok(r.changed && !/data-|<!--|n6owBd|tactical-corner/.test(r.html) && /Το Alpin είναι καλό\./.test(r.html), 'καθαρή περιγραφή: φεύγει ο κρυφός κώδικας AI και ο αριθμός-σύνδεσμος, το κείμενο μένει', r.html.slice(0, 300));
+    ok(/specialforces\.gr\/p">1</.test(r.html) && /rel="tag">30</.test(r.html) && !/bestprice/.test(r.html) && /BestPrice/.test(r.html), '…μένουν οι δικοί μας σύνδεσμοι και οι τιμές πινάκων· η σύγκριση τιμών χάνει τον σύνδεσμο, όχι τη λέξη');
+    ok(!CD.clean('<h2>Τίτλος</h2><p class="lead">Καθαρό κείμενο</p>').changed, '…μια καθαρή περιγραφή μένει όπως είναι');
+    const F = require(path.join(APP, 'lib/fixes'));
+    const guess = F.finishForTest({ site: 'sf', pid: 1, field: 'name', from: 'POWER BANK X', to: 'ΦΑΚΟΣ POWER BANK X', why: 'x', source: { kind: 'rule', label: 'Από παρόμοια προϊόντα του καταστήματος (λέξη είδους — έλεγξέ το)' }, level: 'high' });
+    const fixed = F.finishForTest({ site: 'sf', pid: 1, field: 'name', from: 'Σακίδιο', to: 'ΣΑΚΙΔΙΟ', why: 'x', source: { kind: 'rule', label: 'Κανόνες τίτλων του καταστήματος' }, level: 'high' });
+    const jump = F.finishForTest({ site: 'st', pid: 1, field: 'price', from: { price: 105.9 }, to: { regular: 329, sale: 0 }, why: 'x', source: { kind: 'rule', label: 'Η τιμή του κεντρικού site' }, level: 'high' });
+    ok(guess.confidence === 65 && guess.level === 'medium' && guess.rule === 'similar' && fixed.confidence === 98 && fixed.level === 'high', 'σιγουριά ανά κανόνα: συμπέρασμα από παρόμοια 65% (ποτέ «σίγουρο»), σταθερός κανόνας 98%', JSON.stringify([guess.confidence, guess.level, fixed.confidence]));
+    ok(jump.rule === 'price-jump' && jump.level === 'medium' && jump.confidence === 75, 'τιμή του κεντρικού site που αλλάζει >30%: «δες το», όχι σίγουρη', JSON.stringify([jump.rule, jump.level, jump.confidence]));
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);

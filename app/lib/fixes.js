@@ -21,9 +21,10 @@ const PAGE_DAYS = 30;
 const FIELD = {
   name: 'Τίτλος', desc: 'Περιγραφή', short: 'Σύντομη περιγραφή', images: 'Φωτογραφίες', brand: 'Μάρκα', gtin: 'EAN / GTIN',
   price: 'Τιμή', cats: 'Κατηγορία', published: 'Δημοσίευση', gla: 'Google Shopping', sku: 'Κωδικός (SKU)', varsku: 'Κωδικοί μεγεθών / χρωμάτων',
+  tags: 'Λέξεις αναζήτησης', featured: 'Προβεβλημένο',
 };
-const GROUP = { name: 'titles', desc: 'content', short: 'content', images: 'content', brand: 'content', gtin: 'content', price: 'prices', cats: 'cats', published: 'ads', gla: 'ads', sku: 'codes', varsku: 'codes' };
-const GROUPS = { codes: 'Κωδικοί (SKU)', content: 'Περιεχόμενο', titles: 'Τίτλοι', prices: 'Τιμές', cats: 'Κατηγορίες', ads: 'Διαφημίσεις' };
+const GROUP = { name: 'titles', desc: 'content', short: 'content', images: 'content', brand: 'content', gtin: 'content', price: 'prices', cats: 'cats', published: 'ads', gla: 'ads', sku: 'codes', varsku: 'codes', tags: 'promo', featured: 'promo' };
+const GROUPS = { codes: 'Κωδικοί (SKU)', content: 'Περιεχόμενο', titles: 'Τίτλοι', prices: 'Τιμές', cats: 'Κατηγορίες', ads: 'Διαφημίσεις', promo: 'Προβολή στο site' };
 
 /** Meta description for Google: the text after the title heading, cut at ~155 characters on a word. */
 function metaOf(html) { return require('./wooexport').metaDescription(String(html || '').replace(/^\s*<(h[1-6]|p)>(?:<strong>)?[^<]*(?:<\/strong>)?<\/\1>/i, ''), ''); }
@@ -190,6 +191,43 @@ function headingClash(heading, title) {
   const typos = [];
   for (const t of onlyTitle) { const h = onlyHeading.find((x) => near(t, x)); if (h) typos.push([t, h]); }
   return { onlyHeading, onlyTitle, typos };
+}
+// (14/12 owner «δεν το κατάλαβα, είναι ακριβώς ίδια λέξη»: «… Chigan Hammer:» → «… Chigan Hammer») the heading and the
+//  title compared by their letters and numbers only: a change of a colon, comma or brackets alone is not a proposal
+const headKey = (s) => U.foldKey(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/**
+ * (15/12) The accents for a heading: the product's own text first (its description says «Ημιαυτόματη»), then the
+ * shop's map (catalog.accents). → { get(KEY) }
+ */
+function ownAccents(html) {
+  const base = require('./catalog').accents();
+  const own = U.accentMapFrom(U.learnAccents(U.stripTags(String(html || '')).slice(0, 6000)), []);
+  return { get: (k) => own.get(k) || base.get(k) };
+}
+// (Greek words of two syllables or more need an accent; ΓΙΑ / ΜΙΑ are one syllable)
+const ONE_SYLLABLE = new Set(['ΓΙΑ', 'ΜΙΑ', 'ΠΙΑ', 'ΠΙΟ', 'ΔΥΟ']);
+/** The Greek words of a text (mixed case) that have lost their accent: [word] */
+function lostAccents(t) {
+  const out = [];
+  for (const w of String(t || '').match(/[\u0370-\u03ff]{2,}/g) || []) {
+    if (/[ΆΈΉΊΌΎΏάέήίόύώΐΰ]/.test(w) || /^[\u0391-\u03a9]+$/.test(w) || ONE_SYLLABLE.has(U.greekUpper(w))) continue; // (all capitals: a code / an abbreviation, kept as it is)
+    const v = w.toLocaleLowerCase('el-GR').replace(/αι|ει|οι|ου|αυ|ευ/g, 'α').match(/[αεηιουωϊϋ]/g) || [];
+    if (v.length >= 2) out.push(w);
+  }
+  return out;
+}
+/** (15/12) The description without the hidden code of an AI answer and its citation links → cleandesc result | null. */
+function cleanOf(html, C) {
+  if (!html || !/data-|<!--|class=|<a\b|mso-/i.test(html)) return null;
+  if (!C.cleanOpt) {
+    const own = new Set(), comp = new Set();
+    try { for (const k of ['sf', 'st']) { const h = U.hostOf((C.s.sites[k] || {}).url || ''); if (h) own.add(U.siteOf(h)); } } catch (_) { /* none */ }
+    try { const ch = require('./codefind').contextHosts(); for (const h of ch.supplierHosts) own.add(U.siteOf(h)); for (const h of ch.compHosts) comp.add(U.siteOf(h)); } catch (_) { /* none */ }
+    const off = require('./officialsite');
+    C.cleanOpt = { keepSites: own, compSites: comp, isOfficial: (h) => !!off.officialBrandOf(h) };
+  }
+  const r = require('./cleandesc').clean(html, C.cleanOpt);
+  return r.changed ? r : null;
 }
 function descHeading(html0) {
   const html = String(html0 || '');
@@ -491,7 +529,36 @@ function categoryGuesser(site, isDefault) {
   const prepare = () => {
     keyed = catalog.load(site).products.filter((p) => p.type !== 'variation' && (p.cats || []).some((c) => !isDefault(c))).map((p) => ({ t: U.foldKey(p.name), b: U.foldKey(p.brand || ''), cats: p.cats.filter((c) => !isDefault(c)) }));
     catWords = idx.cats.filter((c) => !isDefault(c.id)).map((c) => ({ id: c.id, words: U.foldKey(c.name).split(/[\s\-–/,]+/) }));
+    // (15/12 audit, real catalog: 32 of 186 went into ANOTHER brand's category — CONDOR PALADIN → ΠΑΝΤΕΛΟΝΙΑ › PENTAGON,
+    // CLAWGEAR socks → 5.11, MIL-TEC boots → HAIX — against D-30s) the brand of every category: its own (catstructure,
+    // the same reading as «Δομή κατηγοριών»), or the nearest parent's
+    try {
+      const CS = require('./catstructure');
+      const brands = catalog.knownBrands();
+      const byCat = new Map();
+      for (const p of catalog.load(site).products) if (p.type !== 'variation') for (const c of p.cats || []) { let a = byCat.get(c); if (!a) byCat.set(c, a = []); a.push(p); }
+      const own = new Map();
+      for (const c of idx.cats) {
+        let b = CS.brandOfCategory(c, byCat.get(c.id) || [], brands);
+        // (a brand not in the list yet — ΚΑΛΤΣΕΣ › MUND, ΘΗΚΕΣ › LAWMAN: a Latin name under a Greek parent that most of
+        // its products write in their title)
+        const ps = byCat.get(c.id) || [], par = idx.byId.get(c.parent);
+        if (!b && par && /[\u0370-\u03ff]/.test(par.name) && /^[A-Z0-9 .&-]{3,}$/.test(U.foldKey(c.name)) && ps.length >= 2) {
+          const k = U.foldKey(c.name);
+          if (ps.filter((p) => U.foldKey(p.name).includes(k)).length / ps.length >= 0.6) b = k;
+        }
+        own.set(c.id, b);
+      }
+      catBrand = new Map();
+      for (const c of idx.cats) {
+        let x = c, b = '', guard = 0;
+        while (x && guard++ < 12 && !(b = own.get(x.id) || '')) x = idx.byId.get(x.parent);
+        if (b) catBrand.set(c.id, b);
+      }
+    } catch (_) { catBrand = new Map(); }
   };
+  let catBrand = null;
+  const sameBrand = (a, b) => { try { return require('./brands').same(a, b); } catch (_) { return U.foldKey(a).replace(/[^A-Z0-9]/g, '') === U.foldKey(b).replace(/[^A-Z0-9]/g, ''); } };
   const memo = new Map();
   return (typeRaw, brandRaw) => {
     const type = U.foldKey(typeRaw), brand = U.foldKey(brandRaw || '');
@@ -505,7 +572,7 @@ function categoryGuesser(site, isDefault) {
     }
     const word = type.split(' ')[0] || '';
     if (word.length >= 4) { const stem = word.slice(0, Math.max(4, word.length - 2)); for (const c of catWords) if (c.words.some((w) => w.startsWith(stem))) score.set(c.id, (score.get(c.id) || 0) + 3); }
-    const best = [...score.entries()].filter(([id]) => idx.byId.has(id)).sort((a, b) => b[1] - a[1] || idx.pathOf(b[0]).length - idx.pathOf(a[0]).length)[0];
+    const best = [...score.entries()].filter(([id]) => idx.byId.has(id) && (!catBrand.has(id) || (brand && sameBrand(catBrand.get(id), brand)))).sort((a, b) => b[1] - a[1] || idx.pathOf(b[0]).length - idx.pathOf(a[0]).length)[0];
     const res = best ? { id: best[0], path: idx.pathOf(best[0]).join(' › '), score: best[1] } : null;
     memo.set(mk, res);
     return res;
@@ -549,12 +616,39 @@ function isDirty() { return dirty || !prop; }
  * How sure a proposal is, in %, from where it comes and how many sources agree: a rule of the shop or our own other
  * site 97–99; a sure source 90–96 (+2 for each other source that says the same); «look at it» 60–85.
  */
+/**
+ * (15/12) Which rule made a proposal — its key for the certainty and for learning from decisions (each rule apart, not
+ * every title rule as one): similar (guessed from similar products), title-warn (a code taken out of a title whose
+ * description writes it), price-jump (our other site's price, more than 30% away), heading-guess (a description heading
+ * built from a title that is itself still a proposal).
+ */
+const RULE_CONF = { similar: 65, 'title-warn': 80, 'price-jump': 75, 'heading-guess': 70 };
+const RULE_WHY = {
+  similar: ' (Συμπέρασμα από παρόμοια προϊόντα, όχι σταθερός κανόνας — ποτέ στις «σίγουρες».)',
+  'title-warn': '',
+  'price-jump': ' (Μεγάλη αλλαγή τιμής, πάνω από 30% — δες το πριν την έγκριση.)',
+  'heading-guess': ' (Η επικεφαλίδα βγαίνει από τίτλο που ακόμα δεν έχεις εγκρίνει.)',
+};
+function ruleOf(c) {
+  const lab = String((c.source && c.source.label) || '');
+  if (/παρόμοια προϊόντα|όμοιων προϊόντων/.test(lab)) return 'similar';
+  if (c.field === 'name' && /ΠΡΟΣΟΧΗ: η περιγραφή λέει/.test(String(c.why || ''))) return 'title-warn';
+  if (c.field === 'price' && lab === 'Η τιμή του κεντρικού site') {
+    const was = Number(c.from && c.from.price) || 0, to = Number(c.to && (c.to.sale || c.to.regular)) || 0;
+    if (was > 0 && to > 0 && Math.abs(to - was) / Math.min(was, to) > 0.3) return 'price-jump';
+  }
+  if (c.headingGuess) return 'heading-guess';
+  return '';
+}
 function confidenceOf(c) {
   // (30/11) a proposal that measured its own certainty (brand registry, category patterns) says it as it is
   if (typeof c.conf0 === 'number') return Math.max(1, Math.min(99, Math.round(c.conf0 * 100)));
   const kinds = [c.source && c.source.kind].concat((c.sources || []).map((x) => x && x.kind)).filter(Boolean);
   // (30/11) independent shops, not pages: a shop's catalog and its page on the internet are one
   const n = c.indep != null ? c.indep : 1 + (c.sources || []).length;
+  // (15/12 audit, real catalogs: every rule said 98% — a guess from similar products as much as a fixed rule; «SUPER POSE →
+  // ΜΑΚΡΥΜΑΝΙΚΗ» 98%) a rule that guesses says how much it guesses: RULE_CONF by the rule's own key
+  if (c.rule && RULE_CONF[c.rule] != null) return RULE_CONF[c.rule];
   if (kinds.includes('rule') || kinds.includes('mirror')) return 98;
   if (kinds.includes('twin')) return 97;
   if (c.level === 'high') return Math.min(96, 90 + 2 * (n - 1) + (kinds.includes('supplier') ? 2 : 0));
@@ -611,6 +705,12 @@ const finish = (c) => {
     if (ind.same.length) c.sameShop = ind.same;
     // «sure» only with ≥2 independent shops (or our other site / the supplier / a rule / a person)
     if (c.level === 'high' && !ind.strong && ind.n < 2) { c.level = 'medium'; c.why = String(c.why || '') + ` (Μία ανεξάρτητη πηγή: ${ind.same.length ? ind.same.join(', ') + ' είναι το ίδιο κατάστημα' : 'ένα κατάστημα'} — όχι «σίγουρο».)`; }
+  }
+  c.rule = ruleOf(c);
+  if (c.rule && RULE_CONF[c.rule] != null && c.conf0 == null) {
+    // (a guess is never «sure»: never in «Έγκριση ανά είδος» / the bulk approval of sure ones)
+    if (c.level === 'high') c.level = 'medium';
+    if (RULE_WHY[c.rule] && !String(c.why || '').includes(RULE_WHY[c.rule].trim())) c.why = String(c.why || '') + RULE_WHY[c.rule];
   }
   c.confidence = confidenceOf(c); c.origin = originOf(c); calibrate(c); shopTrust(c);
   rejectedBefore(c);
@@ -687,7 +787,7 @@ function shopTrust(c) {
 function calibrate(c) {
   c.confidence0 = c.confidence;
   let g = null;
-  try { g = require('./accuracy').calibrationFor(c.field, c.confidence); } catch (_) { g = null; }
+  try { g = require('./accuracy').calibrationFor(c.field, c.confidence, c.rule); } catch (_) { g = null; }
   if (!g || g.p == null || g.p >= c.confidence) return;
   c.confidence = Math.max(1, Math.round(g.p));
   c.calibrated = { n: g.n, ok: g.ok, claimed: c.confidence0 };
@@ -725,6 +825,18 @@ function buildCtx() {
   C.brandFix = brandFixes();
   // prices: the two sites must agree (the reference site wins)
   for (const it of (checks.raw().checks.find((c) => c.id === 'x-price') || { items: [] }).items) C.price.set(it.site + ':' + it.id, it);
+  // (14/12, owner's card «1+2») the words customers search with (tags) and the products worth showing first (featured)
+  try { C.words = require('./sitewords').context(Object.keys(C.sites), C.market); } catch (e) { C.words = {}; console.error('sitewords:', e.message); }
+  for (const site of Object.keys(C.sites)) {
+    const S = C.sites[site];
+    try {
+      const other = S.other;
+      S.featured = require('./featured').pick(site, S.cat.products, {
+        market: C.market, minShops: C.s.minShops, max: C.s.featuredMax, links: L, featured: new Set(S.cat.featured || []),
+        allowed: site === 'st' ? (p) => { const oid = S.map.get(p.id); return catalog.adStatus(site, p, oid ? S.oById.get(oid) : null, other).level !== 'banned'; } : null,
+      });
+    } catch (e) { S.featured = new Map(); console.error('featured:', e.message); }
+  }
   return C;
 }
 
@@ -795,6 +907,11 @@ function proposalsFor(site, p, C) {
     const typo = hc.typos.length ? ` Πιθανό ορθογραφικό στον τίτλο: ${hc.typos.map(([t, h]) => `${t} → ${h}`).join(', ')} (όπως γράφει η περιγραφή).` : '';
     c.descClash = { heading: hc.heading, onlyHeading: hc.onlyHeading, onlyTitle: hc.onlyTitle, typos: hc.typos };
     c.why = String(c.why || '') + ` · ΠΡΟΣΟΧΗ: η περιγραφή λέει «${hc.heading}» — διαφέρει στα: ${[hc.onlyTitle.join(' '), hc.onlyHeading.join(' ')].filter(Boolean).join(' ⇄ ')}.${typo} Έλεγξε ποιο ισχύει πριν εγκρίνεις.`;
+    // (15/12 audit: 974 such titles, most of them «σίγουρα» 98% — and so in the bulk approval) the title and its own
+    // description disagree: never sure, the certainty of the rule that guesses
+    c.rule = 'title-warn';
+    if (c.level === 'high') c.level = 'medium';
+    if (c.confidence > RULE_CONF['title-warn']) c.confidence = RULE_CONF['title-warn'];
     c.certainty = require('./certainty').ofFix(c);
   }
   const man = (C.manual || {})[site + ':' + p.id];
@@ -861,7 +978,7 @@ function followTitle(site, pid, title, nameId, dec0) {
   if (clash && clash.generic) return null;
   if (clash) { const gone = headingClash(p.name, title); const out = new Set(gone && !gone.generic ? gone.onlyHeading : []); if (clash.onlyHeading.some((w) => !out.has(w))) return null; }
   const target = U.titleCase(title, catalog.accents());
-  if (U.foldKey(hd.text) === U.foldKey(target)) return null;
+  if (headKey(hd.text) === headKey(target)) return null;
   return { site, p0: p, field: 'desc', to: manualValue(site, p, 'desc', { html: hd.before + U.escapeHtml(target) + hd.after }), via: 'ακολουθεί τον τίτλο', nameId };
 }
 /** The headings that follow their titles, written in one go (one moment: undone together in «Πρόσφατα»). */
@@ -1022,6 +1139,14 @@ function proposalsFor0(site, p, C) {
     }
     // ads site, Google Shopping only
     if (adLevel === 'google' && !ignoredIn('st-ads-google')) add(Object.assign({}, base, { field: 'gla', ign: ['st-ads-google'], from: 'Στο Google Shopping', to: 'dont-sync-and-show', why: `Το Google δεν το δέχεται (${adWhy}): μένει στο site, βγαίνει από το Google Shopping.`, source: { kind: 'rule', label: 'Κανόνες διαφημίσεων Google' }, level: 'high' }));
+    // (14/12) the words a customer searches with, as tags (what the product has stays; only adds)
+    if (!ignoredIn(site + '-tags') && C.words && C.words[site]) {
+      const tg = require('./sitewords').proposalFor(C.words[site], p);
+      if (tg) add(Object.assign({}, base, { field: 'tags', ign: [site + '-tags'], from: (p.tags || []).slice(), to: tg.to, added: tg.added, why: tg.why, source: tg.source, level: tg.level }));
+    }
+    // (14/12) worth showing first: the cheapest of the market, or the only shop that has it in stock
+    const fe = S.featured && S.featured.get(p.id);
+    if (fe && !ignoredIn(site + '-featured')) add(Object.assign({}, base, { field: 'featured', ign: [site + '-featured'], from: 0, to: 1, why: fe.why + ' Αξίζει να φαίνεται πρώτο (αρχική σελίδα, «Προβεβλημένα») και να μπει στη διαφήμιση.', featKind: fe.kind, source: { kind: 'rule', label: 'Έρευνα τιμών: η θέση μας στην αγορά' }, level: 'medium', conf0: 0.8 }));
     // content: description, short description, photos, brand, EAN — only from a real source
     const need = contentNeeds(p, s);
     const found = ec.products[site + ':' + p.id];
@@ -1046,7 +1171,10 @@ function proposalsFor0(site, p, C) {
     // (29/11 master §7.2) the heading at the start of the description says the title (in Title Case): when the title
     // changes — or the heading says something else — the heading follows it; the rest of the description stays as it is
     if (!list.some((c) => c.field === 'desc')) {
-      const hd = descHeading(p.desc);
+      // (15/12 «Καθαρή περιγραφή», lib/cleandesc.js) the hidden code of an AI answer / Word and the AI's citation links to
+      // other shops leave first; the heading rule below works on the clean text — one card for both
+      const cd = cleanOf(p.desc, C);
+      const hd = descHeading(cd ? cd.html : p.desc);
       // (2/12, HAIX BLACK EAGLE 331018: the rule copied a WRONG title — «ATHELTIC … MID» — over a right heading «Athletic …
       // Low») the heading follows the title that is being proposed (the rules', or an external AI's checked one), and
       // only when the two say the same product: a model / variant word that differs (LOW ⇄ MID, a misspelling) is a
@@ -1054,14 +1182,25 @@ function proposalsFor0(site, p, C) {
       let extTitle = '';
       try { const ex = require('./extai').proposalsOf(site, p, new Set()).find((x) => x.field === 'name'); if (ex) extTitle = ex.to; } catch (_) { /* none */ }
       const goal = fixedName || extTitle || p.name;
-      const target = U.titleCase(goal, require('./catalog').accents());
+      // (15/12 audit, real catalogs: 124 headings came out with Greek words without accents — «Μεταχειρισμενο … Καλη
+      // Κατασταση», «Ημιαυτοματη», «Διποδας» — and 5 with a word twice) the accents of the product's OWN text first (its
+      // heading, its description), then the shop's; a heading that would still lose an accent is not proposed
+      let target = U.titleCase(goal, require('./catalog').accents());
+      let unaccented = lostAccents(target);
+      if (unaccented.length) { target = U.titleCase(goal, ownAccents(p.desc)); unaccented = lostAccents(target); }
       const clash = hd ? headingClash(hd.text, goal) : null;
       if (clash && !clash.generic) { C.headClash = C.headClash || new Map(); C.headClash.set(key, Object.assign({ heading: hd.text }, clash)); }
-      if (hd && !clash && U.foldKey(hd.text) !== U.foldKey(target) && hd.text.length < 200) {
+      if (hd && !clash && !unaccented.length && headKey(hd.text) !== headKey(target) && hd.text.length < 200) {
         const html = hd.before + U.escapeHtml(target) + hd.after;
         add(Object.assign({}, base, { field: 'desc', lazyFrom: true, to: { html, meta: seo ? metaOf(html) : '' }, headingOnly: true,
-          why: `Η επικεφαλίδα της περιγραφής λέει «${hd.text}»· ακολουθεί τον τίτλο${fixedName || extTitle ? ' (όπως προτείνεται να γίνει — εγκρίνεται μαζί του)' : ''}: «${target}». Το υπόλοιπο κείμενο μένει ίδιο.`,
-          source: { kind: 'rule', label: 'Κανόνας: η επικεφαλίδα της περιγραφής = ο τίτλος' }, level: U.foldKey(hd.text) === U.foldKey(p.name) || U.foldKey(hd.text) === U.foldKey(fixedName || '') ? 'high' : 'medium' }));
+          why: `Η επικεφαλίδα της περιγραφής λέει «${hd.text}»· ακολουθεί τον τίτλο${fixedName || extTitle ? ' (όπως προτείνεται να γίνει — εγκρίνεται μαζί του)' : ''}: «${target}». Το υπόλοιπο κείμενο μένει ίδιο.` + (cd ? ' ' + require('./cleandesc').whyOf(cd) : ''),
+          source: { kind: 'rule', label: 'Κανόνας: η επικεφαλίδα της περιγραφής = ο τίτλος' }, level: U.foldKey(hd.text) === U.foldKey(p.name) || U.foldKey(hd.text) === U.foldKey(fixedName || '') ? 'high' : 'medium',
+          // (a heading built from a title that is itself only a proposal: as sure as a guess, until the title is approved)
+          headingGuess: !!(fixedName || extTitle) && U.foldKey(goal) !== U.foldKey(p.name) }));
+      } else if (cd) {
+        add(Object.assign({}, base, { field: 'desc', lazyFrom: true, to: { html: cd.html, meta: seo ? metaOf(cd.html) : '' }, cleanOnly: true,
+          why: require('./cleandesc').whyOf(cd),
+          source: { kind: 'rule', label: 'Κανόνας: καθαρή περιγραφή (χωρίς κρυφό κώδικα AI και συνδέσμους σε άλλα καταστήματα)' }, level: cd.links.length ? 'medium' : 'high' }));
       }
     }
     if (need.short && found && found.data) {
@@ -1757,7 +1896,7 @@ function view(q) {
   const by = new Map();
   for (const c of list) { const k = c.site + ':' + c.pid; if (!by.has(k)) by.set(k, { site: c.site, pid: c.pid, name: c.name, img: c.img, url: c.url, sku: c.sku, changes: [] }); by.get(k).changes.push(c); }
   // (2/12 «φέρνει τον τίτλο ως δεύτερη επιλογή») what the product IS first (title, brand), then what depends on it
-  const order = { name: 0, brand: 1, desc: 2, short: 3, images: 4, cats: 5, price: 6, published: 7, gla: 8, gtin: 9, sku: 10, varsku: 11 };
+  const order = { name: 0, brand: 1, desc: 2, short: 3, images: 4, cats: 5, price: 6, published: 7, gla: 8, gtin: 9, sku: 10, varsku: 11, tags: 12, featured: 13 };
   const cards = [...by.values()];
   for (const cd of cards) {
     cd.changes.sort((a, b) => order[a.field] - order[b.field]);
@@ -1873,7 +2012,7 @@ function decide0(ids, status, by, edited) {
       // data the certainty is learned from). A different value written by hand is a new decision.
       if (prev.status === status && prev.hash === c.hash && (edited === undefined || edited === null || ids.length !== 1 || JSON.stringify(editedValue(c, edited)) === JSON.stringify(prev.edited))) continue;
       // (with the certainty it was given and where it came from: «we said 98% — how often was it approved?»)
-      d[id] = { status, hash: c.hash, at: U.nowIso(), by: by || '', cf: c.confidence0 || c.confidence || 0, og: c.origin || '', fd: c.field,
+      d[id] = { status, hash: c.hash, at: U.nowIso(), by: by || '', cf: c.confidence0 || c.confidence || 0, og: c.origin || '', fd: c.field, rk: c.rule || '',
         // (for «where are the mistakes»: the source's site, the kind of source, the product's category, the version of the rules)
         src: c.source && c.source.url ? U.hostOf(c.source.url) : '', sk: (c.source && c.source.kind) || '', cat: catName(c), ver: FIX_VERSION };
       if (edited !== undefined && edited !== null && ids.length === 1) d[id].edited = editedValue(c, edited);
@@ -1976,7 +2115,7 @@ const ONE_BY_ONE = new Set(['sku', 'varsku', 'gtin', 'price']);
 // (asked 29/11: «για τα σίγουρα EAN να γίνουν όλα έγκριση, και οι μάρκες, και οι τίτλοι»): ONE kind at a time, chosen
 // by name, with its count shown and confirmed first — the sure EAN only (the supplier, or ≥2 independent shops with a
 // colour in our title); codes of products / variations and prices stay one by one
-const BULK_FIELDS = new Set(['gtin', 'brand', 'name']);
+const BULK_FIELDS = new Set(['gtin', 'brand', 'name', 'tags']);
 function sureOf(field, site) {
   return compute().items.filter((c) => c.status === 'pending' && c.level === 'high' && c.field === field && (!site || c.site === site) && c.exportable !== false && (field !== 'gtin' || (c.proof && c.proof !== 'one' && c.proof !== 'weak')));
 }
@@ -2046,7 +2185,7 @@ function exportGate(site, list) {
       // followed a title PROPOSAL that was never approved) the heading must say the title the product will really have
       const hd = descHeading(c.to.html);
       const title = (items.find((x) => x.pid === c.pid && x.field === 'name' && typeof x.to === 'string') || {}).to || p.name;
-      if (hd && c.headingOnly && U.foldKey(hd.text) !== U.foldKey(title)) why = `Η επικεφαλίδα λέει «${hd.text}» αλλά ο τίτλος του προϊόντος μένει «${title}»: εγκρίνεις πρώτα τον τίτλο, ή απορρίπτεις αυτή την αλλαγή.`;
+      if (hd && c.headingOnly && headKey(hd.text) !== headKey(title)) why = `Η επικεφαλίδα λέει «${hd.text}» αλλά ο τίτλος του προϊόντος μένει «${title}»: εγκρίνεις πρώτα τον τίτλο, ή απορρίπτεις αυτή την αλλαγή.`;
       else if (hd && U.foldKey(hd.text) !== U.foldKey(title) && U.foldKey(hd.text).split(' ')[0] !== U.foldKey(title).split(' ')[0]) note = `Η επικεφαλίδα («${hd.text}») δεν λέει το ίδιο είδος με τον τίτλο («${title}»).`;
     } else if (c.field === 'images') {
       const k = c.site + ':' + c.pid;
@@ -2063,6 +2202,13 @@ function exportGate(site, list) {
       if (c.to && c.to.newCat) { if (String(c.to.path).split(' › ').some((x) => !x.trim())) why = 'Λάθος διαδρομή νέας κατηγορίας.'; else note = `Φτιάχνει νέα κατηγορία: «${c.to.path}».`; }
     } else if (c.field === 'desc') {
       if (stripText((c.to && c.to.html) || '').length < 20) why = 'Η περιγραφή είναι σχεδόν κενή.';
+    } else if (c.field === 'tags') {
+      // (WooCommerce replaces the whole list: every tag the product has on the site must still be in it)
+      const now = (p && p.tags) || [];
+      if (!Array.isArray(c.to) || !c.to.length) why = 'Κενή λίστα λέξεων αναζήτησης.';
+      else { const keep = new Set(c.to.map((t) => U.foldKey(t))); const lost = now.filter((t) => !keep.has(U.foldKey(t))); if (lost.length) note = `Βγαίνουν ετικέτες που έχει τώρα: ${lost.join(', ')}.`; }
+    } else if (c.field === 'featured') {
+      if (p && !p.inStock) note = 'Δεν είναι πια διαθέσιμο: ίσως δεν αξίζει προβολή τώρα.';
     }
     if (why) put('blocked', c, why);
     else if (note) put('notes', c, note);
@@ -2123,6 +2269,8 @@ function exportFile(site, by, o) {
     }
     else if (c.field === 'published') set(r, 'Published', -1);
     else if (c.field === 'gla') set(r, wx.GLA, 'dont-sync-and-show');
+    else if (c.field === 'tags') set(r, 'Tags', require('./sitewords').csvValue(c.to));
+    else if (c.field === 'featured') set(r, 'Is featured?', c.to ? 1 : 0);
     else if (c.field === 'gtin') set(r, 'GTIN, UPC, EAN, or ISBN', c.to);
     else if (c.field === 'sku' || c.field === 'varsku') {
       if (c.field === 'sku') set(r, 'SKU', c.to);

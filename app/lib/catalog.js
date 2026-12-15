@@ -466,8 +466,13 @@ async function syncSite(site, job, opts) {
   }
   let info = prev.info || {};
   if (full || !info.seo) { try { info = await siteInfo(base); } catch (_) { /* optional */ } }
+  // (14/12) the products the shop shows as «featured» (one light request): the program proposes others only beside them
+  let featured = prev.featured || [];
+  try { featured = (await fetchAll(base, 'products', 'featured=true&_fields=id', { cancelled, signal: job && job.signal })).items.map((x) => x.id); } catch (_) { /* optional: the last known list stays */ }
+  // (a shop whose API ignores «featured» answers with everything: not a list of featured products)
+  if (featured.length > Math.max(50, products.length * 0.5)) featured = [];
   prog.downloaded(); // from here on, what this site does is preparing and saving, not downloading
-  const res = await saveCatalogAsync(site, { source: 'api', products, categories, info, meta: { syncStartedAt: new Date(startedAt).toISOString(), lastFullAt: full ? new Date(startedAt).toISOString() : prev.lastFullAt, engine: ENGINE, mode, withVariations: !!s.syncVariations, seconds: Math.round((Date.now() - t0) / 1000) } }, (t) => prog.note(t), opts);
+  const res = await saveCatalogAsync(site, { source: 'api', products, categories, info, meta: { featured, syncStartedAt: new Date(startedAt).toISOString(), lastFullAt: full ? new Date(startedAt).toISOString() : prev.lastFullAt, engine: ENGINE, mode, withVariations: !!s.syncVariations, seconds: Math.round((Date.now() - t0) / 1000) } }, (t) => prog.note(t), opts);
   res.expected = expected; res.skipped = skipped;
   console.log(`sync ${site} ${mode}: ${res.count} products, ${res.variations} variations in ${res.seconds}s`);
   return res;
@@ -840,12 +845,34 @@ function* computeLinksGen(csf, cst, manual) {
     }
     if (!m && p.sku && bySku.has(U.normSku(p.sku))) { m = bySku.get(U.normSku(p.sku)); h = 'sku'; }
     if (!m && byName.has(U.foldKey(p.name))) { m = byName.get(U.foldKey(p.name)); h = 'name'; }
-    if (!m && p.slug && bySlug.has(p.slug)) { m = bySlug.get(p.slug); h = 'slug'; }
+    // (15/12 audit, real catalogs: 10 links by the address alone where code AND title differ, ≥7 of them other products —
+    // BLACKHAWK XD COMPACT ↔ CQC GLOCK 42, AXIL MX ↔ TRACKR (price 34 → 54 at 98%), 5.11 LVC6 ↔ LV6 2.0) the same
+    // address is the same product only when nothing says otherwise: no other code, no other model
+    if (!m && p.slug && bySlug.has(p.slug) && slugAgrees(p, bySlug.get(p.slug))) { m = bySlug.get(p.slug); h = 'slug'; }
     if (m && !stToSf.has(m.id)) { sfToSt.set(p.id, m.id); stToSf.set(m.id, p.id); how.set(p.id, h); }
   }
   return { sfToSt, stToSf, how };
 }
 
+/** (15/12) Two products found by the same address (slug): no different codes, the same model words (with digits, Latin). */
+function slugAgrees(a, b) {
+  const ka = U.normSku(a.sku || ''), kb = U.normSku(b.sku || '');
+  const flat = (t) => U.stripTonos(String(t || '')).toUpperCase().replace(/[^A-Z0-9\u0370-\u03ff]+/g, '');
+  const fa = flat(a.name), fb = flat(b.name);
+  // (a code that the other's title writes is no disagreement: «… AKECHI 19,4CM 32382»)
+  if (ka && kb && ka !== kb && !(ka.length >= 4 && fb.includes(ka)) && !(kb.length >= 4 && fa.includes(kb))) return false;
+  // (Latin words only — a Greek word folded to Latin look-alikes is no model; the model numbers must be the same, the
+  // other Latin words must share one)
+  const toks = (t) => U.collapse(U.stripTonos(String(t || '')).toUpperCase()).split(/[^A-Z0-9.\u0370-\u03ff]+/).filter((w) => w && /[A-Z0-9]/.test(w) && !/[\u0370-\u03ff]/.test(w));
+  const ta = toks(a.name), tb = toks(b.name);
+  const da = new Set(ta.filter((w) => /\d/.test(w) && /[A-Z]/.test(w) || /^\d{2,}$/.test(w))), db = new Set(tb.filter((w) => /\d/.test(w) && /[A-Z]/.test(w) || /^\d{2,}$/.test(w)));
+  // (the model words of one, all written by the other — RUSH12 = RUSH 12, HLB1300 «ΓΙΑ UT27, HA13…» ⊇ «ΓΙΑ ΤΟΝ UT27»)
+  const inB = [...da].every((w) => fb.includes(flat(w))), inA = [...db].every((w) => fa.includes(flat(w)));
+  if (da.size && db.size && !inA && !inB) return false;
+  const la = new Set(ta.filter((w) => !/\d/.test(w) && w.length >= 3)), lb = tb.filter((w) => !/\d/.test(w) && w.length >= 3);
+  if (la.size && lb.length && !lb.some((w) => la.has(w))) return false;
+  return true;
+}
 function setManualLink(sfId, stId) {
   store.update('links', {}, (l) => { if (stId === null) delete l[sfId]; else l[sfId] = Number(stId) || 0; return l; });
 }
@@ -1151,7 +1178,7 @@ function detectAttribute(site, kind) {
   return hit ? hit.name : (kind === 'brand' ? 'Κατασκευαστής' : kind === 'size' ? 'Μέγεθος' : 'Χρώμα');
 }
 
-module.exports = { fetchAll, inferBrands, catFromStoreApi,
+module.exports = { slugAgrees, fetchAll, inferBrands, catFromStoreApi,
   warmLateGen, setBanned, warmBanned, warmLearned, warmLinks, setLazy, bothVer,
   readStatus, readStarted, readEnded, closeOpenReads,
   SITES, load, siteUrl, probe, syncSite, makeProgress, fetchAll, csvDetect, csvImport, summary, productsView, productDetail, links, setManualLink,

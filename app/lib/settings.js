@@ -17,6 +17,8 @@ const DEFAULTS = {
   floorMargin: 25,
   // the price changes only when at least this many shops (in stock, not suspect) agree
   minShops: 2,
+  // (14/12) at most this many «featured» products per site (with the ones the shop has already), proposed from the market
+  featuredMax: 12,
   // sizes / colours of a product: 'suffix' = each its own code — ONLY a real one, from sources (the supplier's code of
   // that size, or the same code shown by two independent shops for that very size / colour); never made from ours
   // (no K13079-SAND, no P-B-10-XL: the owner's test plan of 19/11/2026); 'same' = no codes for sizes / colours at all.
@@ -95,6 +97,7 @@ function save(patch) {
   next.percent = clampNum(next.percent, 0, 50, 3);
   next.floorMargin = clampNum(next.floorMargin, 0, 300, 25);
   next.minShops = Math.round(clampNum(next.minShops, 2, 5, 2)); // one shop alone never moves a price (only shown)
+  next.featuredMax = Math.round(clampNum(next.featuredMax, 0, 60, 12)); // 0 = no proposals of «featured»
   next.suspectPct = clampNum(next.suspectPct, 10, 60, 30);
   next.competitorGap = clampNum(next.competitorGap, 200, 10000, 900);
   next.sitemapPages = clampNum(next.sitemapPages, 20, 3000, 300);
