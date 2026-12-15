@@ -196,7 +196,10 @@ const B = require('../lib/brands');
     const d = CD.compose(F, CD.style('sf'));
     const flat = require('../lib/util').stripTonos(d.text);
     ok(/Εδω θα βρειτε στρατιωτικα σακιδια και σακιδια ημερας(, απο μαρκες οπως [^.]+)?\./.test(flat) && !/TEX\./.test(d.text) && /Σακίδια πλάτης για κάθε απόσταση και κάθε αποστολή/.test(d.text), '26. οι υποκατηγορίες μέσα στην πρόταση με πεζά · «αποστολή στο πεδίο» δεν είναι αποστολή καταστήματος · HELIKON-TEX δεν δίνει υλικό «TEX»', d.text);
-    ok(/(μάρκες όπως|μοντέλα των|μοντέλα της) .*MIL-TEC/.test(d.text) && !/θα συναντήσετε:/.test(d.text) && d.sources.some((s) => /πεδίο μάρκας/.test(s.from)), '27. μάρκες με πηγή «το πεδίο μάρκας»', d.text);
+    // (14/12 «δεν θέλω να λέει "διάλεξε ανάμεσα στα μοντέλα των"… ούτε κάτι παρόμοιο, καθόλου») a kind's text names no brand
+    ok(!/MIL-TEC|HELIKON|NORDKAP|μάρκες όπως|μοντέλα των|μοντέλα της|Διαλέξτε|θα συναντήσετε/i.test(d.text) && !d.sources.some((s) => /πεδίο μάρκας/.test(s.from)), '27. κατηγορία είδους: ΚΑΜΙΑ λίστα μαρκών στο κείμενο (θα ξεχνιόταν με την επόμενη μάρκα)', d.text);
+    const only = CD.compose({ name: 'ΘΗΚΕΣ', kind: 'ΘΗΚΕΣ', brand: '', brandSays: [], kindSays: [], brandFacts: [], children: [], brandsIn: ['AMOMAX', 'MIL-TEC'], materials: [] }, null);
+    ok(!/AMOMAX|MIL-TEC|Διαλέξτε/.test(only.text), '27β. μόνο μάρκες μέσα και τίποτα άλλο: πάλι κανένα όνομα μάρκας', only.text);
     const A = CD.facts('sf', { id: 11 });
     const da = CD.compose(A, CD.style('sf'));
     ok(/Η AMOMAX είναι ταϊβανέζικη μάρκα\./.test(da.text) && da.sources.some((s) => /μητρώο μαρκών/.test(s.from)), '28. χώρα της μάρκας ΜΟΝΟ από το μητρώο με πηγές', da.text);
@@ -207,6 +210,53 @@ const B = require('../lib/brands');
     ok(pg.thin && pg.quality === 'thin' && !/ελληνική|γερμανική/.test(pg.text), '30. μάρκα χωρίς πηγή για χώρα: τίποτα επινοημένο', pg.text);
     const long = CD.compose({ name: 'X', kind: 'ΣΑΚΙΔΙΑ', brand: '', brandSays: [], kindSays: Array.from({ length: 6 }, (_, i) => ({ text: `Πρόταση νούμερο ${i} για τα σακίδια, αρκετά μεγάλη ώστε να μετρά στο μήκος του κειμένου μας εδώ`, from: 'ΣΑΚΙΔΙΑ' })), brandFacts: [], children: [], brandsIn: [], materials: [] }, { medianLen: 200, center: 100, logo: 0 });
     ok(long.sources.filter((s) => /είδος/.test(s.what)).length <= 2, '31. όχι τοίχος κειμένου: έως 2 προτάσεις για το είδος', String(long.sources.length));
+  }
+
+  section('Η μάρκα από το ΕΠΙΣΗΜΟ site της — 2–3 ελληνικές προτάσεις, διασταυρωμένες (14/12)');
+  {
+    const BA = require('../lib/brandabout');
+    const CD = require('../lib/catdesc');
+    ok(BA.ownSite('MILTEC') && BA.ownSite('MILTEC').host === 'mil-tec.de' && BA.ownSite('MILTEC').sure === 'registry', '35. επίσημο site από το μητρώο = σίγουρο', JSON.stringify(BA.ownSite('MILTEC')));
+    ok(!BA.ownSite('ZEPHYRA') && !BA.ownSite('NORDKAP'), '36. χωρίς δικό της site (ή site που είπες «Όχι»): τίποτα δεν διαβάζεται', JSON.stringify(BA.ownSite('NORDKAP')));
+    const home = `<html><head><meta name="description" content="MIL-TEC by Sturm: military and outdoor equipment since 1985."></head><body>
+      <nav><a href="/en/about-us/">About us</a><a href="/en/cart">Cart</a><a href="https://other.example/about">x</a></nav>
+      <p>We use cookies to improve your experience on this site, please accept them.</p>
+      <p>Free shipping on all orders over 50 € — order today and save on every product.</p></body></html>`;
+    const about = `<html><body><h1>About</h1>
+      <p>MIL-TEC is the brand of Sturm Handels GmbH, a family company founded in 1985 in Germany. The brand develops military clothing, backpacks and outdoor equipment for soldiers, hunters and outdoor enthusiasts.</p>
+      <p>Our range also includes HELIKON-TEX products from our partners all over Europe and beyond.</p>
+      <p>Quality and robust materials are at the heart of every MIL-TEC product for daily use in the field.</p></body></html>`;
+    const pages = { 'https://mil-tec.de/': home, 'https://mil-tec.de/en/about-us/': about };
+    const fetch = async (u) => { if (!pages[u]) throw new Error('404 ' + u); return { url: u, text: pages[u] }; };
+    ok(JSON.stringify(BA.aboutLinks(home, 'https://mil-tec.de/')) === JSON.stringify(['https://mil-tec.de/en/about-us/']), '37. σελίδα «About» μόνο του ίδιου site (όχι καλάθι, όχι άλλο site)', JSON.stringify(BA.aboutLinks(home, 'https://mil-tec.de/')));
+    const ss = BA.sentencesOf('MIL-TEC', about, 'u', { others: ['HELIKONTEX', 'NORDKAP'] });
+    ok(ss.length >= 2 && !ss.some((x) => /HELIKON/.test(x.text)) && /family company founded in 1985/.test(ss[0].text), '38. προτάσεις για τη μάρκα · ποτέ πρόταση που ονομάζει άλλη μάρκα του καταλόγου', JSON.stringify(ss.map((x) => x.text)));
+    ok(!BA.sentencesOf('MIL-TEC', home, 'u', {}).some((x) => /cookies|shipping/.test(x.text)), '39. cookies / αποστολές / τιμές: ποτέ');
+    let asked = '';
+    const ai = async (prompt) => { asked = prompt; return 'Η MIL-TEC είναι η μάρκα της Sturm Handels GmbH, μιας οικογενειακής εταιρείας που ιδρύθηκε το 1985. Κυκλοφορεί και μοντέλα της HELIKON-TEX. Αναπτύσσει στρατιωτικό ρουχισμό, σακίδια και εξοπλισμό outdoor για στρατιωτικούς, κυνηγούς και λάτρεις της φύσης. Εμείς έχουμε τα καλύτερα σακίδια στον κόσμο από το 1970.'; };
+    const r = await BA.refresh('MIL-TEC', { fetch, ai, others: ['HELIKONTEX', 'NORDKAP'] });
+    ok(r.el && /ιδρύθηκε το 1985/.test(r.el) && /σακίδια και εξοπλισμό outdoor/.test(r.el), '40. 2–3 ελληνικές προτάσεις από τα λόγια του site', r.el);
+    ok(!/1970|καλύτερα|Εμείς|HELIKON/.test(r.el) && r.removed.length >= 2 && r.removed.some((x) => /HELIKON/.test(x)), '41. ό,τι δεν στηρίζεται (χρονιά που δεν γράφει, «εμείς», υπερβολή, άλλη μάρκα) αφαιρείται', JSON.stringify(r.removed));
+    ok(/ΜΟΝΟ όσα λέει το κείμενο του επίσημου site/.test(asked) && /founded in 1985/.test(asked) && !/cookies/.test(asked), '42. το AI διαβάζει μόνο τα λόγια της μάρκας, με αυστηρούς κανόνες');
+    ok(r.sure === 'registry' && r.pages.length === 2 && BA.of('MILTEC').el === r.el, '43. κρατιέται με το site και τις σελίδες του');
+    const g = BA.guard('MIL-TEC', 'Η MIL-TEC είναι αμερικανική μάρκα με παράδοση στον στρατιωτικό εξοπλισμό και στα είδη υπαίθρου. Φτιάχνει εξοπλισμό για στρατιωτικούς, κυνηγούς και λάτρεις της φύσης.', 'MIL-TEC equipment for soldiers and hunters.');
+    ok(!/αμερικανική/.test(g.el) && g.removed.some((x) => /χώρα/.test(x)), '44. χώρα που διαφωνεί με το μητρώο (DE): αφαιρείται', JSON.stringify(g));
+    const lat = BA.guard('MIL-TEC', 'MIL-TEC is a German brand of military equipment and clothing for professionals.', 'x');
+    ok(!lat.el, '45. αμετάφραστο κείμενο: δεν κρατιέται', JSON.stringify(lat));
+    // into the category: first in the brand's text, with its source; never in a kind's
+    const F4 = CD.facts('sf', { id: 4 });
+    const d4 = CD.compose(F4, CD.style('sf'));
+    ok(F4.brandAbout && d4.text.includes(r.el) && d4.sources.some((s) => s.what === 'Η μάρκα' && /επίσημο site mil-tec\.de/.test(s.from)), '46. κατηγορία μάρκας: τα λόγια της από το site της, με πηγή', d4.text);
+    const d1 = CD.compose(CD.facts('sf', { id: 1 }), CD.style('sf'));
+    ok(!d1.text.includes(r.el) && !/MIL-TEC/.test(d1.text), '47. κατηγορία είδους: ποτέ λόγια μάρκας', d1.text);
+    // an approved (not pasted) text that still lists brands: a draft again, with the new text
+    const L0 = CD.list('sf', { withNew: false });
+    const it = L0.items.find((x) => x.id === 2);
+    CD.decide({ key: it.key, verdict: 'approve', html: '<p>Διαλέξτε ανάμεσα σε μοντέλα των MIL-TEC και NORDKAP.</p>', id: 2, path: it.path }, 'owner');
+    const it2 = CD.list('sf', { withNew: false }).items.find((x) => x.id === 2);
+    ok(it2.state === 'draft' && it2.stale && !/Διαλέξτε/.test(it2.text), '48. εγκεκριμένο κείμενο με λίστα μαρκών: ξανά πρόχειρο με νέο κείμενο', JSON.stringify([it2.state, it2.stale, it2.text]));
+    const srv = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+    ok(/'POST \/api\/brands\/about'/.test(srv) && /brandabout'\)\.next\(5\)/.test(srv) && /case 'brandabout'/.test(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'acts.js'), 'utf8')), '49. κουμπί «Γράψε για τη μάρκα από το επίσημο site» + μόνο του 5 μάρκες / ώρα');
   }
 
   section('Οθόνες — δικές τους θέσεις στο μενού');
