@@ -190,6 +190,7 @@ async function check(name, o) {
   if (!opt.noSave) {
     require('./store').update(STORE, {}, (d) => { d[rec.key] = rec; return d; });
     if (rec.verdict !== 'error') learn(n, rec, more);
+    try { require('./journal').line('brands', `${n}: ${rec.label || rec.verdict}${rec.official && rec.official.host ? ' · site ' + rec.official.host : ''}${rec.shops && rec.shops.length ? ' · ' + rec.shops.length + ' καταστήματα' : ''}`, { count: 'brands.checked' }); } catch (_) { /* fine */ }
   }
   return rec;
 }

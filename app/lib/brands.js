@@ -182,6 +182,8 @@ function officialSiteMap() {
 }
 /** The (brandKey|site) a person said are NOT the brand's official site (not proposed again). */
 function officialRejected() { return new Set(index().officialNo); }
+// (14/12) what a memo of answers that read the registry keys on: changes with every learned decision
+function indexSig() { index(); return memo ? memo.sig : ''; }
 
 // ---------- candidates (similar spelling ≠ proof) ----------
 function lev(a, b) {
@@ -471,7 +473,15 @@ const DISC = {
 // the words of a company's long name (CHIAPPA FIREARMS, WERTHEIM SAFES, KRISS USA): not a line of the brand
 const CORP = /^(TACTICAL|GEAR|ARMS|ARMORY|OUTDOORS?|KNIVES|KNIFE|OPTICS|INC|LTD|GMBH|SPA|SRL|CO|USA|ITALY|GERMANY|SWISS|GROUP|INTERNATIONAL|INDUSTRIES|DEFEN[CS]E|EQUIPMENT|SAFES?|HOLSTERS?|FIREARMS|AIRGUNS|SPORTS?|PRODUCTS?|PRODUKT|COMPANY|CORP|MANUFACTURING|ACTIVE|WEAR|SAFETY|CASES?)$/;
 let discMemo = null;
-function discover(o) {
+// (14/12 «σε όλες τις εργασίες πολύ γρήγορη ταχύτητα»: measured on the real catalogs, the first discovery took 2,4″ in ONE
+//  go, and every screen and every computer's report waited behind it) a generator: in slices in the background
+//  (discoverAsync), in one go only where a caller needs it at once (discover)
+function discover(o) { return require('./bg').drainSync(discoverGen(o)); }
+/** The same, in slices (the program answers in between); the result is kept as discover's. */
+function discoverAsync(o) { return require('./bg').drain(discoverGen(o)); }
+/** Is the discovery of the current catalog already made (a screen may then ask it without waiting)? */
+function discoverReady() { try { const catalog = require('./catalog'); const v = catalog.bothVer() + '|' + store.ver(KEY) + '|' + store.ver('suppliers'); return !!(discMemo && discMemo.v === v); } catch (_) { return false; } }
+function* discoverGen(o) {
   o = o || {};
   const t0 = Date.now();
   const catalog = require('./catalog');
@@ -480,6 +490,7 @@ function discover(o) {
   if (!o.lists) { try { v = catalog.bothVer() + '|' + store.ver(KEY) + '|' + store.ver('suppliers'); } catch (_) { v = ''; } if (discMemo && v && discMemo.v === v) return discMemo.r; }
   const lists = o.lists || catalog.SITES.map((site) => { const c = catalog.load(site); return { site, products: c.products, categories: c.categories }; });
   const L = I.lexicon(o.lists ? lists : undefined);
+  yield;
   const W = I.words;
   const S = Object.fromEntries(Object.keys(DISC).map((k) => [k, new Map()]));
   const ex = (site, p) => ({ site, id: p.id, name: p.name });
@@ -497,6 +508,7 @@ function discover(o) {
   for (const { products, categories } of lists) {
     for (const c of categories || []) catNames.add(sq(c.name));
     for (const p of products) {
+      yield;
       if (p.type === 'variation' || !p.brand || p.brandSource === 'title') continue;
       const k = coreKey(p.brand);
       if (!display.has(k)) display.set(k, U.collapse(U.decodeEntities(p.brand)).toUpperCase());
@@ -511,6 +523,7 @@ function discover(o) {
   // the model words of a title after position i: what tells products apart (colours, sizes, numbers out)
   const stemAfter = (ws, i) => ws.slice(i + 1).filter((w) => !L.isCol(w) && !/^\d+([.,]\d+)?$/.test(w) && !/^(XXS|XS|S|M|L|XL|XXL|XXXL|\dXL)$/.test(w)).slice(0, 2).join(' ');
   for (const { site, products } of lists) for (const p of products) {
+    yield;
     if (p.type === 'variation') continue;
     const ws = W(p.name);
     // 1. a brand only in the title (the catalog filled it from the title) — or only after «ΓΙΑ» (what it fits)
@@ -575,7 +588,9 @@ function discover(o) {
   }
   // the registry's view of the names: groups that look alike (spelling / extension), wrong fields
   let A = { groups: [], wrong: [] };
+  yield;
   try { A = audit(o.lists ? lists : undefined); } catch (_) { A = { groups: [], wrong: [] }; }
+  yield;
   for (const w of A.wrong) {
     const sec = w.kind === 'maker' ? 'maker' : 'wrong';
     const key = sq(w.filed) + '>' + sq(w.said);
@@ -685,8 +700,24 @@ function discover(o) {
  * `acts` and `done` (products a person already gave a brand: they wait in Διορθώσεις for the file, not shown again).
  * A brand for many products is always a preview first (POST /api/fixes/manual-many dry), then what the person kept.
  */
+// (14/12) the view of the same discovery is kept while nothing it shows changed (it was made again on every ask: ~0,8″
+//  on the real catalogs, in «Κέντρο εργασιών», «Από παντού» and the brands' auto round)
+let viewMemo = null;
 function discoverView() {
   const r = discover();
+  const vk = [store.ver('fixes-manual'), store.ver('brand-checks'), store.ver(KEY), store.ver('brand-knowledge'), indexSig()].join('|');
+  if (viewMemo && viewMemo.r === r && viewMemo.k === vk && Date.now() - viewMemo.at < 10 * 60000) return withOfficial(viewMemo.v);
+  const v = discoverView0(r);
+  viewMemo = { r, k: vk, v, at: Date.now() };
+  return withOfficial(v);
+}
+// (the official sites follow the research: asked fresh every time, outside the kept view)
+function withOfficial(v) {
+  let off = [];
+  try { off = officialSections(); } catch (e) { console.error('official sites:', e.message); }
+  return Object.assign({}, v, { sections: off.concat(v.sections) });
+}
+function discoverView0(r) {
   let man = {};
   try { man = store.read('fixes-manual', null) || {}; } catch (_) { man = {}; }
   const has = (site, id) => !!(man[site + ':' + id] || {}).brand;
@@ -731,7 +762,6 @@ function discoverView() {
   });
   // (10/12 «να καταλαβαίνει το site επίσημο κατασκευαστή») the sites that LOOK like a brand's own (the research met them,
   // or «Έλεγξε τη μάρκα» found them): a person says yes / no; and the approved ones, to take one back
-  try { sections.unshift(...officialSections()); } catch (e) { console.error('official sites:', e.message); }
   return Object.assign({}, r, { sections });
 }
 function officialSections() {
@@ -762,4 +792,4 @@ function officialSections() {
   return out;
 }
 
-module.exports = { officialSections, officialSites, officialSiteMap, officialRejected, discoverView, inTitle, setSeed, HOUSE, resolve, coreKey, same, distinct, canon, alts, lookAlike, audit, decide, view, reset, sq, REL, SEED, KEY, wrongBrands, MATERIALS, discover, DISC };
+module.exports = { discoverAsync, discoverReady, officialSections, officialSites, officialSiteMap, officialRejected, indexSig, discoverView, inTitle, setSeed, HOUSE, resolve, coreKey, same, distinct, canon, alts, lookAlike, audit, decide, view, reset, sq, REL, SEED, KEY, wrongBrands, MATERIALS, discover, DISC };

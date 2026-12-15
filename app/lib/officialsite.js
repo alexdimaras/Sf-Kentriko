@@ -181,11 +181,23 @@ function trust() {
  * (for a person) the sites the research met that LOOK like a brand's own and are not in the registry yet: what the
  * research read there, of which brand. → [{ brand, host, site, products, exact, examples: [{ site, id, name }] }]
  */
+// (14/12, measured: ~0,25″ on every ask of «Κέντρο εργασιών» / Μάρκες — a walk of the whole research) kept while the
+//  research, the checks and the registry are the same, and at most 60″ while the research keeps writing
+let candMemo = null;
 function candidates(o) {
   const opt = o || {};
   const store = require('./store');
   const catalog = require('./catalog');
   const B = require('./brands');
+  // (a person's «Ναι» / «Όχι», a check or the catalog: at once; only the research's own writing waits ≤60″)
+  const fixed = [opt.limit || 100, store.ver('brand-checks'), store.ver('brand-registry'), B.indexSig(), catalog.bothVer()].join('|');
+  const key = fixed + '|' + store.ver('web-codes');
+  if (candMemo && candMemo.fixed === fixed && (candMemo.key === key || Date.now() - candMemo.at < 60000)) return candMemo.v;
+  const v = candidates0(opt, store, catalog, B);
+  candMemo = { key, fixed, at: Date.now(), v };
+  return v;
+}
+function candidates0(opt, store, catalog, B) {
   const web = store.read('web-codes', null) || {};
   const no = B.officialRejected();
   const byKey = new Map(); // brand|site → row

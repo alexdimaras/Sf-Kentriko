@@ -169,6 +169,12 @@ async function makeBackend() {
     const down = P({ profile: 'normal', ramUsedPct: 85 });
     ok(down.used === 'gentle' && down.down && /μνήμη/.test(down.reason) && down.slots === 2, 'memory over the line → one profile down by itself, and says why', JSON.stringify(down));
     ok(P({ profile: 'boost', ramUsedPct: 96 }).slots === 1, 'memory almost full → one job only');
+    // (15/12 D-15a: «95% RAM, όλα πολύ αργά») a computer that reports how many runners are working: only as many stop
+    //  as it takes to bring the memory back to ~88% — not the whole profile down to one
+    const t92 = P({ profile: 'boost', ramUsedPct: 92, running: 20, runnerMB: 250 });
+    ok(t92.slots < 20 && t92.slots >= 10, '92% with 20 runners: a few stop (memory back to ~88%), not all', JSON.stringify(t92.slots));
+    ok(P({ profile: 'boost', ramUsedPct: 88, running: 20, runnerMB: 250 }).slots === 30, '88% with runners reported: no step down (the brake starts at 90%)');
+    ok(P({ profile: 'boost', ramUsedPct: 99, running: 20, runnerMB: 250 }).slots >= 2, 'even at 99% at least 2 runners keep working');
     ok(P({ profile: 'boost', cpuPct: 95 }).used === 'normal', 'the processor busy with the person\'s work → one step down');
     ok(P({ profile: 'boost' }).used === 'boost' && P({ profile: 'x' }).profile === 'normal', 'free computer: the chosen profile · unknown → normal');
     const prp = await coord.newPairing('t');

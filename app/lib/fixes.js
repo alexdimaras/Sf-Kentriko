@@ -695,7 +695,7 @@ function calibrate(c) {
   c.why = (c.why || '') + ` (Σιγουριά διορθωμένη από τις αποφάσεις σου: τέτοιες προτάσεις εγκρίθηκαν ${g.ok} από ${g.n}.)`;
 }
 
-function buildCtx() {
+function buildCtx(o) {
   const catalog = require('./catalog');
   const checks = require('./checks');
   const wx = require('./wooexport');
@@ -722,7 +722,8 @@ function buildCtx() {
     C.sites[site] = { cat, other, oById: catalog.byId(other), map: site === 'sf' ? L.sfToSt : L.stToSf, title: checks.titleContext(site), idx, isDefault, attrBrands: !wx.usesBrandTaxonomy(site), guessCat: categoryGuesser(site, isDefault), seo: wx.seoColumns(wx.seoMode(site)) };
   }
   // (30/11 §2) the brand FIELD that the registry / the product's own title, category and model prove wrong → a proposal
-  C.brandFix = brandFixes();
+  // (14/12) the brands' audit (~0,9″ on the real catalogs) is its own step in the background build (proposalsGen)
+  C.brandFix = o && o.later ? new Map() : brandFixes();
   // prices: the two sites must agree (the reference site wins)
   for (const it of (checks.raw().checks.find((c) => c.id === 'x-price') || { items: [] }).items) C.price.set(it.site + ':' + it.id, it);
   return C;
@@ -1312,7 +1313,9 @@ function qualityVec(p, s) {
 /** All the proposals, in slices (a generator: run in one go by proposals(), in the background by rebuild()). */
 function* proposalsGen() {
   const catalog = require('./catalog');
-  const C = buildCtx();
+  const C = buildCtx({ later: true });
+  yield;
+  C.brandFix = brandFixes();
   yield;
   const byProduct = new Map(), qv = new Map(), q = {};
   for (const site of catalog.SITES) {

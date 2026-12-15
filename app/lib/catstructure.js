@@ -41,7 +41,21 @@ function brandOfCategory(cat, prods, brands) {
  * The structure of a site → { idx, byCat: Map(catId → products directly in it), brandOf: Map(catId → brandKey),
  * brandKids: Map(parentId → Map(brandKey → childId)), children: Map(parentId → [childId]), isDefault(id) }
  */
+// (14/12, measured: ~0,3″ on every ask of «Κέντρο εργασιών» through the categories' descriptions) kept per catalog version
+const structMemo = new Map();
 function structure(site, input) {
+  if (!input) {
+    const catalog = require('./catalog');
+    const k = catalog.bothVer() + '|' + require('./store').ver('brand-registry') + '|' + require('./brands').indexSig();
+    const m = structMemo.get(site);
+    if (m && m.k === k) return m.v;
+    const v = structure0(site);
+    structMemo.set(site, { k, v });
+    return v;
+  }
+  return structure0(site, input);
+}
+function structure0(site, input) {
   const catalog = input ? null : require('./catalog');
   const idx = input ? input.idx : catalog.categoryIndex(site);
   const products = (input ? input.products : catalog.load(site).products).filter((p) => p.type !== 'variation');
