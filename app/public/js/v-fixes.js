@@ -90,6 +90,13 @@
       h('div', { class: 'faint dw-full' }, 'Ολόκληρο: ', full(NOW_CAP, from), ' · ', full(NEXT_CAP, to)));
   }
 
+  // (14/12) the search words: the ones it has plain, the added ones as «+ λέξη»
+  function tagList(list, mark, had) {
+    const arr = Array.isArray(list) ? list : [];
+    if (!arr.length) return none('Χωρίς λέξεις αναζήτησης');
+    const old = new Set((Array.isArray(had) ? had : []).map((x) => String(x).toLowerCase()));
+    return h('span', { class: 'row tight', style: { flexWrap: 'wrap', display: 'inline-flex', gap: '4px' } }, arr.map((t) => (mark && !old.has(String(t).toLowerCase()) ? h('ins', { class: 'pill ok' }, '+ ' + t) : h('span', { class: 'pill' }, t))));
+  }
   function changeBody(c, st) {
     const to = c.to, from = c.from;
     switch (c.field) {
@@ -103,6 +110,9 @@
         return beforeAfter(from && from !== '—' ? h('del', null, from) : none('Χωρίς κατηγορία'), [h('ins', null, to.path), to.newCat ? [' ', h('span', { class: 'pill warn', title: 'Δεν υπάρχει ακόμα: τη φτιάχνει η εισαγωγή του αρχείου στο WooCommerce' }, 'νέα κατηγορία')] : null]);
       case 'published': return beforeAfter(h('del', null, 'Δημοσιευμένο'), h('ins', null, 'Πρόχειρο (δεν φαίνεται στο site)'));
       case 'gla': return beforeAfter(h('del', null, 'Στο site και στο Google Shopping'), h('ins', null, 'Μόνο στο site'));
+      // (14/12) the tags it keeps as they are, the new ones with «+»
+      case 'tags': return beforeAfter(tagList(from, false), tagList(to, true, from));
+      case 'featured': return beforeAfter(h('del', null, 'Κανονικό'), h('ins', null, '★ Προβεβλημένο'));
       // (D-14a) an approval still waiting for the file: «Πριν» is what was approved, not the empty field of the site
       case 'brand': { const was = from || (c.prior && c.prior.status !== 'rejected' ? c.prior.tv : ''); return beforeAfter(was ? h('del', null, was) : none('Χωρίς μάρκα'), h('ins', null, to)); }
       case 'gtin': return beforeAfter(from ? h('del', null, from) : none('Χωρίς EAN'), [h('ins', { class: 'mono' }, to), h('span', { class: 'faint' }, ' · σωστό ψηφίο ελέγχου'), c.proof && App.EAN_PROOF ? [' ', h('span', { class: 'pill ' + (EAN_PROOF_CLS[c.proof] || '') }, App.EAN_PROOF[c.proof])] : null, c.gs1 ? h('div', { class: 'faint', style: { fontSize: '12px' } }, c.gs1 + ' (τα πρώτα ψηφία λένε πού καταχωρήθηκε ο κωδικός, όχι πού φτιάχτηκε)') : null]);
@@ -347,7 +357,7 @@
       };
 
       // ---------- one kind at a time: all the sure EAN / brands / titles (asked 29/11) ----------
-      const BULK = [['gtin', 'EAN', 'Μόνο από τον αντιπρόσωπο ή από ≥2 ανεξάρτητα καταστήματα (το ίδιο EAN, σωστό ψηφίο ελέγχου). Όσα έχουν μία πηγή ή τίτλο χωρίς χρώμα μένουν για έλεγχο ένα-ένα.'], ['brand', 'Μάρκες', 'Ο αντιπρόσωπος ή ≥2 πηγές που συμφωνούν.'], ['name', 'Τίτλοι', 'Κανόνες τίτλων: κεφαλαία, κενά, τόνοι, σειρά ΕΙΔΟΣ ΜΑΡΚΑ ΜΟΝΤΕΛΟ.']];
+      const BULK = [['gtin', 'EAN', 'Μόνο από τον αντιπρόσωπο ή από ≥2 ανεξάρτητα καταστήματα (το ίδιο EAN, σωστό ψηφίο ελέγχου). Όσα έχουν μία πηγή ή τίτλο χωρίς χρώμα μένουν για έλεγχο ένα-ένα.'], ['brand', 'Μάρκες', 'Ο αντιπρόσωπος ή ≥2 πηγές που συμφωνούν.'], ['name', 'Τίτλοι', 'Κανόνες τίτλων: κεφαλαία, κενά, τόνοι, σειρά ΕΙΔΟΣ ΜΑΡΚΑ ΜΟΝΤΕΛΟ.'], ['tags', 'Λέξεις αναζήτησης', 'Μόνο από τη γνώση του καταστήματος, τα αγγλικά ονόματα των ειδών και τις γραφές της μάρκας. Οι ετικέτες που έχει κάθε προϊόν μένουν.']];
       const bulkBox = (v) => {
         const sb = v.counts.sureBy || {}, ean = v.counts.ean || {};
         if (!BULK.some(([k]) => sb[k]) && !Object.keys(ean).length) return null;
@@ -363,7 +373,7 @@
         let prev;
         try { prev = await GET('/api/fixes', { site, status: 'pending', level: 'high', field: k, per: 12 }); } catch (e) { return fail(e); }
         const ch = prev.cards.flatMap((cd) => cd.changes.filter((c) => c.field === k && c.level === 'high' && (k !== 'gtin' || (c.proof && c.proof !== 'one' && c.proof !== 'weak')))).slice(0, 10);
-        const val = (x) => (x == null || x === '' ? '—' : typeof x === 'string' ? x : x.path || JSON.stringify(x));
+        const val = (x) => (x == null || x === '' ? '—' : typeof x === 'string' ? x : Array.isArray(x) ? (x.length ? x.join(', ') : '—') : x.path || JSON.stringify(x));
         modal.open(h('div', null, dlgHead(`Έγκριση ${fmt.num(n)} · ${label}`, site ? siteName(site) : 'Και τα δύο sites'),
           h('p', { class: 'muted' }, `Εγκρίνονται ${fmt.plural(n, 'σίγουρη αλλαγή', 'σίγουρες αλλαγές')} «${label}». Μπαίνουν στο αρχείο όταν το φτιάξεις — όχι στο site μόνες τους. Αν κάτι δεν σου αρέσει μετά: Διορθώσεις → «Πρόσφατα» → «Αναίρεση όλων».`),
           h('ul', { class: 'fx-bulk-prev' }, ch.map((c) => h('li', null, h('div', { class: 'fx-bulk-name' }, c.name), h('div', null, h('del', null, val(c.from)), ' → ', h('ins', { class: k === 'gtin' ? 'mono' : '' }, val(c.to)), c.proof && v0(c.proof) ? [' ', h('span', { class: 'pill ' + (EAN_PROOF_CLS[c.proof] || '') }, v0(c.proof))] : null)))),
@@ -738,7 +748,7 @@
 
       // (11/12 «στις Διορθώσεις μου φαίνεται λίγο χάος») one decision = one pair of buttons; how sure = one chip; a
       //  simple change (price, title, brand, code, EAN, category…) = one line «πριν → μετά», the reasons one tap away
-      const SIMPLE = new Set(['price', 'name', 'brand', 'gtin', 'sku', 'cats', 'published', 'gla']);
+      const SIMPLE = new Set(['price', 'name', 'brand', 'gtin', 'sku', 'cats', 'published', 'gla', 'tags', 'featured']);
       const ONE_BY_ONE = new Set(['sku', 'varsku', 'gtin', 'price']);
       const special = (c) => !!(c.prior || c.review || c.weakProof || c.aiDoubt || c.notApplied || c.oldRule);
       const isCompact = (cd) => status === 'pending' && cd.changes.length === 1 && SIMPLE.has(cd.changes[0].field) && !special(cd.changes[0]) && !(cd.changes[0].field === 'sku' && (cd.changes[0].vars || []).length);
@@ -754,6 +764,8 @@
         if (c.field === 'price') return h('div', { class: 'fx-inl' }, h('del', null, fmt.money(c.from.price)), h('span', { class: 'fx-arrow', 'aria-hidden': 'true' }, '→'), h('ins', null, fmt.money(c.to.sale > 0 ? c.to.sale : c.to.regular)), c.to.sale > 0 ? h('span', { class: 'faint' }, ` προσφορά · κανονική ${fmt.money(c.to.regular)}`) : null);
         if (c.field === 'published') return h('div', { class: 'fx-inl' }, h('del', null, 'Δημοσιευμένο'), h('span', { class: 'fx-arrow' }, '→'), h('ins', null, 'Πρόχειρο'));
         if (c.field === 'gla') return h('div', { class: 'fx-inl' }, h('del', null, 'Site + Google Shopping'), h('span', { class: 'fx-arrow' }, '→'), h('ins', null, 'Μόνο στο site'));
+        if (c.field === 'tags') return h('div', { class: 'fx-inl' }, h('span', { class: 'fx-k' }, 'Μετά'), tagList(c.to, true, c.from));
+        if (c.field === 'featured') return h('div', { class: 'fx-inl' }, h('del', null, 'Κανονικό'), h('span', { class: 'fx-arrow' }, '→'), h('ins', null, '★ Προβεβλημένο'));
         const f = c.field === 'cats' ? (c.from && c.from !== '—' ? c.from : null) : val(c.from);
         const t = c.field === 'cats' ? (c.to && c.to.path) : val(c.to);
         const keep = c.field === 'cats' && c.to && c.to.add && !(c.to.remove || []).length;

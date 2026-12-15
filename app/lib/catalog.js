@@ -466,8 +466,13 @@ async function syncSite(site, job, opts) {
   }
   let info = prev.info || {};
   if (full || !info.seo) { try { info = await siteInfo(base); } catch (_) { /* optional */ } }
+  // (14/12) the products the shop shows as «featured» (one light request): the program proposes others only beside them
+  let featured = prev.featured || [];
+  try { featured = (await fetchAll(base, 'products', 'featured=true&_fields=id', { cancelled, signal: job && job.signal })).items.map((x) => x.id); } catch (_) { /* optional: the last known list stays */ }
+  // (a shop whose API ignores «featured» answers with everything: not a list of featured products)
+  if (featured.length > Math.max(50, products.length * 0.5)) featured = [];
   prog.downloaded(); // from here on, what this site does is preparing and saving, not downloading
-  const res = await saveCatalogAsync(site, { source: 'api', products, categories, info, meta: { syncStartedAt: new Date(startedAt).toISOString(), lastFullAt: full ? new Date(startedAt).toISOString() : prev.lastFullAt, engine: ENGINE, mode, withVariations: !!s.syncVariations, seconds: Math.round((Date.now() - t0) / 1000) } }, (t) => prog.note(t), opts);
+  const res = await saveCatalogAsync(site, { source: 'api', products, categories, info, meta: { featured, syncStartedAt: new Date(startedAt).toISOString(), lastFullAt: full ? new Date(startedAt).toISOString() : prev.lastFullAt, engine: ENGINE, mode, withVariations: !!s.syncVariations, seconds: Math.round((Date.now() - t0) / 1000) } }, (t) => prog.note(t), opts);
   res.expected = expected; res.skipped = skipped;
   console.log(`sync ${site} ${mode}: ${res.count} products, ${res.variations} variations in ${res.seconds}s`);
   return res;

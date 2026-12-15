@@ -209,6 +209,11 @@
         return POST('/api/brands/check', { name: a.name, kind: a.kind || '' })
           .then((job) => watchJob(job, { done: (res) => { const r = res || {}; done(ctx, `«${a.name}»: ${r.label || 'έλεγχος τελείωσε'}${(r.why || [])[0] ? ' — ' + r.why[0] : ''}`, { ms: 12000 }); } }))
           .catch((e) => { lock(b, false); fail(e); });
+      case 'brandabout':
+        lock(b, true); toast(`Διαβάζω το επίσημο site της «${a.name}» και γράφω 2–3 προτάσεις (έως 1–2 λεπτά)…`);
+        return POST('/api/brands/about', { name: a.name })
+          .then((job) => (job && job.job ? watchJob(job, { done: (res) => { const r = res || {}; done(ctx, `«${a.name}»: ${r.label || 'τελείωσε'}${(r.why || [])[0] ? ' — ' + r.why[0] : ''}`, { ms: 14000 }); } }) : done(ctx, (job && job.text) || 'Τελείωσε.')))
+          .catch((e) => { lock(b, false); fail(e); });
       case 'go': return App.go(a.view, a.params || {});
       case 'open': return App.openProduct(a.site, a.id);
       case 'list': return ctx.list ? ctx.list() : null;
@@ -224,7 +229,7 @@
     const row = h('div', { class: 'row tight act-bar' });
     for (const a of acts) {
       if (a.do === 'choose') { row.appendChild(chooser(a, ctx)); continue; }
-      row.appendChild(btn(a.label, { cls: 'sm' + (a.primary ? ' primary' : a.ghost ? ' ghost' : ''), icon: a.do === 'research' || a.do === 'research-many' || a.do === 'research-metric' || a.do === 'brandcheck' ? 'search' : a.do === 'edit' ? 'edit' : a.do === 'go' || a.do === 'panel' || a.do === 'list' || a.do === 'link' ? 'arrow' : a.do === 'aidesc' ? 'bolt' : a.do === 'brand' || a.do === 'undo' || a.do === 'catmerge' || a.do === 'copy' || a.do === 'catdesc' ? null : a.do === 'catdesc-edit' ? 'edit' : 'check', title: a.show ? 'Νέα τιμή: ' + short(a.show) : a.note || '' }, (ev) => run(a, ctx, ev)));
+      row.appendChild(btn(a.label, { cls: 'sm' + (a.primary ? ' primary' : a.ghost ? ' ghost' : ''), icon: a.do === 'research' || a.do === 'research-many' || a.do === 'research-metric' || a.do === 'brandcheck' || a.do === 'brandabout' ? 'search' : a.do === 'edit' ? 'edit' : a.do === 'go' || a.do === 'panel' || a.do === 'list' || a.do === 'link' ? 'arrow' : a.do === 'aidesc' ? 'bolt' : a.do === 'brand' || a.do === 'undo' || a.do === 'catmerge' || a.do === 'copy' || a.do === 'catdesc' ? null : a.do === 'catdesc-edit' ? 'edit' : 'check', title: a.show ? 'Νέα τιμή: ' + short(a.show) : a.note || '' }, (ev) => run(a, ctx, ev)));
       // a ready proposal: «Όχι» next to its approval
       if (a.do === 'fix') row.appendChild(btn('Όχι', { cls: 'sm ghost' }, (ev) => run({ do: 'reject', id: a.id }, ctx, ev)));
     }
