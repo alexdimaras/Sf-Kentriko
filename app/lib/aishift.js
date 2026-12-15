@@ -190,9 +190,27 @@ let all = null; // { kind, done, total, stop, startedAt }
 // this line: they go on beside it.
 let line = []; // kinds waiting, in the order pressed
 let lineTimer = null;
+// (14/12 «το AI να έχει μνήμη αν κλείνω και ανοίγω το πρόγραμμα») the «όλα» that runs and the ones in line are written
+// down (lib/resume.js): a close / update / «Παύση» keeps them, the next start goes on with them; «Σταμάτα» forgets them
+function persist() {
+  try {
+    const RS = require('./resume');
+    const kinds = [all && !all.stop ? all.kind : null].concat(line).filter(Boolean);
+    if (kinds.length) RS.keep('ai-all', 'ai', { kind: kinds[0], line: kinds.slice(1) }, { label: 'AI: ' + kinds.map((k) => (KINDS.find((x) => x.id === k) || {}).label || k).join(' → '), left: all ? Math.max(0, all.total - all.done) : 0, total: all ? all.total : 0 });
+    else RS.end('ai-all', 'done');
+  } catch (_) { /* the work goes on anyway */ }
+}
+/** (14/12) after a restart: the «όλα» that was running, then the ones that waited in line, in the same order. */
+function resumeAll(a) {
+  const ks = [a && a.kind].concat((a && a.line) || []).filter((k) => k && RUN[k]);
+  const said = [];
+  for (const k of ks) { const r = startAll(k); said.push(r.text); }
+  if (!ks.length) return { nothing: true, text: 'τίποτα δεν μένει' };
+  return { text: said.filter(Boolean).join(' · ').slice(0, 300) || 'ξεκίνησε ξανά', nothing: said.every((t) => /τίποτα δεν μένει/.test(t || '')) };
+}
 function runAll() { return all ? Object.assign({}, all, { line: line.slice() }) : (line.length ? { line: line.slice() } : null); }
 function queued() { return line.slice(); }
-function stopAll() { const had = line.length; line = []; if (all) { all.stop = true; return { stopping: true, text: 'Σταματά μόλις τελειώσει η τρέχουσα μικρή παρτίδα' + (had ? ` · ${had} στη σειρά ακυρώθηκαν.` : '.') }; } return { text: had ? `${had} στη σειρά ακυρώθηκαν.` : 'Τίποτα δεν τρέχει.' }; }
+function stopAll() { try { require('./resume').end('ai-all', 'stopped'); } catch (_) { /* fine */ } const had = line.length; line = []; if (all) { all.stop = true; return { stopping: true, text: 'Σταματά μόλις τελειώσει η τρέχουσα μικρή παρτίδα' + (had ? ` · ${had} στη σειρά ακυρώθηκαν.` : '.') }; } return { text: had ? `${had} στη σειρά ακυρώθηκαν.` : 'Τίποτα δεν τρέχει.' }; }
 function drainLine() {
   clearTimeout(lineTimer); lineTimer = null;
   if (!line.length || all) return;
@@ -208,6 +226,7 @@ function startAll(id, o) {
   if (all || busy || cur) {
     const k0 = KINDS.find((x) => x.id === id) || {};
     if (!line.includes(id)) line.push(id);
+    persist();
     if (!all) drainLine();
     return { queued: true, position: line.indexOf(id) + 1, text: `${k0.label}: μπήκε στη σειρά (${line.indexOf(id) + 1}η) — ξεκινά μόνο του μόλις τελειώσει ${all ? '«' + ((KINDS.find((x) => x.id === all.kind) || {}).label || '') + '»' : 'η μικρή παρτίδα που τρέχει'}. Η έρευνα και οι τιμές συνεχίζουν κανονικά.` };
   }
@@ -219,6 +238,7 @@ function startAll(id, o) {
   let total = 0; try { total = id === 'review' ? reviewPool().length : (coverage().areas.find((x) => x.id === id) || {}).left || 0; } catch (_) { total = 0; }
   if (!total) return { text: `${k.label}: τίποτα δεν μένει — όλα ελεγμένα.` };
   all = { kind: id, done: 0, total, stop: false, startedAt: Date.now() };
+  persist();
   (async () => {
     let why = '';
     try {
@@ -230,6 +250,7 @@ function startAll(id, o) {
       for (let rounds = 0; rounds < 2000 && !all.stop; rounds++) {
         const r = await runKind(id);
         all.done += r.did || 0;
+        if (r.did) persist();
         if (r.did && deps && deps.events) deps.events({ kind: id, label: k.label, r });
         const moved = (r.did || 0) + (r.unclear || 0) + (r.skipped || 0);
         if (r.error && !moved) { if (/δουλεύει ήδη|ήδη μια παρτίδα/.test(r.error) && still < 20) { still++; await new Promise((x) => setTimeout(x, 5000)); continue; } why = r.error; note(id, { at: U.nowIso(), did: 0, error: r.error }); break; }
@@ -240,6 +261,7 @@ function startAll(id, o) {
     } catch (e) { why = String((e && e.message) || e); }
     note(id, { at: U.nowIso(), finished: { done: all.done, total: all.total, stopped: !!all.stop, why, at: U.nowIso() } });
     all = null;
+    persist();
     drainLine(); // (the next one in line starts by itself)
     if (!all && !line.length) nudge(); // (14/12) and after the last one the shift goes on by itself — not 5′ later
   })();
@@ -469,4 +491,4 @@ function view() {
     kinds: KINDS.map((k) => Object.assign({ id: k.id, label: k.label, what: k.what }, (d.kinds || {})[k.id] || {})) };
 }
 
-module.exports = { _RUN: RUN, stopLine, queueView, order, eta, nudge, shiftStep, queued, rereadReviews, current, startKind, startAll, stopAll, halt, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };
+module.exports = { resumeAll, _RUN: RUN, stopLine, queueView, order, eta, nudge, shiftStep, queued, rereadReviews, current, startKind, startAll, stopAll, halt, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };

@@ -269,6 +269,7 @@ async function finish(j, status) {
   if (status === 'failed') ev({ severity: 'error', service: 'queue', code: 'JOB_FAILED', message: `${j.label || j.type}: ${j.error || 'απέτυχε'} (προσπάθειες ${j.attempts}/${j.maxAttempts})`, jobId: j.id });
   if (status !== 'completed' && status !== 'failed') j.progress = Object.assign({}, j.progress, { msg: status === 'cancelled' ? 'Σταμάτησε.' : j.progress.msg });
   await backend.save(j);
+  try { require('./journal').queue(j, status); } catch (_) { /* the day's journal never breaks the queue */ }
   const h = handler(j.type);
   if (h && h.after) { try { await h.after(j); } catch (e) { console.error('[coord after]', j.type, e.message); } }
   changed();

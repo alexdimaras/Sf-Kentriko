@@ -48,7 +48,6 @@
         const rounding = select([['90', 'Σε ,90 (π.χ. 24,90)'], ['99', 'Σε ,99'], ['00', 'Σε ακέραιο'], ['none', 'Χωρίς στρογγυλοποίηση']], s.rounding, null);
         const vat = inp(s.vat, { type: 'number', min: 0 });
         const floor = inp(s.floorMargin, { type: 'number', min: 0 });
-        const greek = h('input', { type: 'checkbox', checked: s.marketGreekOnly });
         const minShops = select([['2', '2 καταστήματα'], ['3', '3 καταστήματα'], ['4', '4 καταστήματα']], String(s.minShops || 2), null);
         const suspect = inp(s.suspectPct, { type: 'number', min: 10, max: 60, step: 5 });
         const gap = inp(s.competitorGap, { type: 'number', min: 200, step: 100 });
@@ -63,12 +62,12 @@
           h('p', { class: 'hint' }, 'Ύποπτες τιμές = μάλλον παλιό απόθεμα που αγόρασαν φθηνότερα, ξεπούλημα ή λάθος. Φαίνονται, αλλά δεν μετράνε στην πρόταση.')));
         box.appendChild(h('div', { class: 'panel' }, h('h2', null, 'Κόστος και ΦΠΑ'),
           h('div', { class: 'grid3' }, field('ΦΠΑ %', vat), field('Ελάχιστο κέρδος πάνω στο κόστος %', floor, 'Η προτεινόμενη τιμή δεν πέφτει ποτέ κάτω από κόστος × (1+%) × ΦΠΑ.'), field('Καθυστέρηση ανά κατάστημα (ms)', gap, 'Για να μη μας μπλοκάρουν. 900 είναι ασφαλές.')),
-          h('label', { class: 'check', style: { marginTop: '10px' } }, greek, 'Μόνο ελληνικά καταστήματα στους υπολογισμούς')));
+          h('p', { class: 'hint', style: { marginTop: '10px' } }, 'Στην τιμή μετράνε πάντα μόνο ελληνικά καταστήματα. Κωδικοί, EAN και φωτογραφίες μπορούν να έρθουν από οποιοδήποτε site.')));
         box.appendChild(h('div', { class: 'panel' }, h('h2', null, 'Ημερήσια ενημέρωση'),
           h('label', { class: 'check' }, auto, 'Κάθε μέρα αυτόματα: τιμοκατάλογοι αντιπροσώπων (feed / κατάλογος / B2B) και τιμές αγοράς για όλα τα προϊόντα'),
           h('div', { class: 'grid3', style: { marginTop: '10px' } }, field('Πότε', hour, 'Τρέχει όσο είναι ανοιχτό το πρόγραμμα, μία φορά τη μέρα.')),
           h('p', { class: 'hint' }, 'Όταν οι τιμές των δύο sites διαφέρουν, σωστή θεωρείται η τιμή του ' + siteName('sf') + '.')));
-        box.appendChild(saveBtn(() => ({ strategy: strategy.value, percent: pct.value, rounding: rounding.value, vat: vat.value, floorMargin: floor.value, marketGreekOnly: greek.checked, competitorGap: gap.value, marketAuto: auto.checked, marketHour: hour.value, minShops: minShops.value, suspectPct: suspect.value })));
+        box.appendChild(saveBtn(() => ({ strategy: strategy.value, percent: pct.value, rounding: rounding.value, vat: vat.value, floorMargin: floor.value, competitorGap: gap.value, marketAuto: auto.checked, marketHour: hour.value, minShops: minShops.value, suspectPct: suspect.value })));
         // the research on the whole internet: how far it goes, the optional search APIs (keys never come back here)
         const wr = s.webResearch || {};
         const num = (v, min, max) => inp(v, { type: 'number', min, max });
@@ -264,7 +263,7 @@
         const sysList = h('ul', { class: 'todo-list sys-list' });
         const sysOut = h('div');
         let lastSys = null, lastLive = null, lastW = null, okOpen = false;
-        const repairBtn = (x) => btn('Επισκευή: ' + x.repair.label, { cls: 'sm', icon: 'check' }, (ev) => { const b0 = ev.currentTarget; b0.disabled = true; POST('/api/system/repair', { id: x.repair.id }).then((rr) => { toast(rr.ran ? `${rr.label}: ${rr.fixed ? 'διορθώθηκε ✓' : 'δεν διορθώθηκε — δες τα Συμβάντα'} (${rr.before.toUpperCase()} → ${rr.after.toUpperCase()})` : 'Δεν έτρεξε: ' + rr.why, rr.fixed ? null : { err: !rr.fixed }); return GET('/api/system/status').then(drawSys); }).catch(fail).finally(() => { b0.disabled = false; }); });
+        const repairBtn = (x) => btn('Επισκευή: ' + x.repair.label, { cls: 'sm', icon: 'check' }, (ev) => { const b0 = ev.currentTarget; b0.disabled = true; POST('/api/system/repair', { id: x.repair.id }).then((rr) => { toast(rr.ran ? `${rr.label}: ${rr.fixed ? 'διορθώθηκε ✓' : 'δεν διορθώθηκε — δες τα Συμβάντα'} (${rr.before.toUpperCase()} → ${rr.after.toUpperCase()})` : 'Δεν έτρεξε: ' + rr.why, rr.fixed ? null : { err: !rr.fixed }); return GET('/api/system/status?fresh=1').then(drawSys); }).catch(fail).finally(() => { b0.disabled = false; }); });
         const line = (x) => { const l = LVL[x.level] || LVL.unknown; return h('li', { class: l[2] }, h('span', { class: 'pill ' + l[1] }, x.state === 'stopped' ? 'ΣΤΑΜΑΤΗΜΕΝΟΣ' : x.state === 'disabled' ? 'ΚΛΕΙΣΤΟ' : x.state === 'paused' ? 'ΠΑΥΣΗ' : l[0]), ' ', h('b', null, x.label + ': '), x.text, x.repair ? h('div', { style: { marginTop: '6px' } }, repairBtn(x)) : null,
           // (an action of its own: «Ενημέρωση τώρα» of the program on the PC)
           x.action ? h('div', { style: { marginTop: '6px' } }, btn(x.action.label, { cls: 'sm primary', icon: 'download' }, (ev) => { ev.currentTarget.disabled = true; POST(x.action.post).then(() => (x.action.kind === 'restart' ? waitRestart(x.action.label) : toast(x.action.done || 'Έγινε.'))).catch(fail); })) : null,
@@ -278,7 +277,7 @@
               if (r.error) { toast('Ο έλεγχος δεν έγινε: ' + r.error, { err: true }); return; }
               if (r.newer) { if (await confirmBox('Υπάρχει νέα έκδοση', `Έχεις την ${r.current}, υπάρχει η ${r.latest}. Ενημέρωση τώρα; Το πρόγραμμα κλείνει, ενημερώνεται και ξανανοίγει μόνο του (1–3 λεπτά). Ό,τι τρέχει συνεχίζει μετά.`, 'Ενημέρωση τώρα')) { await POST('/api/system/update-now').catch(fail); waitRestart('Ενημέρωση'); } }
               else toast(r.current ? `Έχεις την τελευταία έκδοση (${r.current}).` : 'Η έκδοση που τρέχει δεν είναι γνωστή: πάτα «Επανεκκίνηση» — κατεβαίνει η τελευταία.');
-              GET('/api/system/status').then(drawSys).catch(() => {});
+              GET('/api/system/status?fresh=1').then(drawSys).catch(() => {});
               return;
             }
             if (a.confirm && !(await confirmBox(a.label + ';', a.confirm, a.label))) return;
@@ -319,7 +318,9 @@
           // (1/12 «πιο μαζεμένα») every «unknown» (not checked yet / no search today…) in ONE line, opened on a click
           const notYet = look.filter((x) => x.level === 'unknown');
           const shown = look.length - notYet.length + (notYet.length ? 1 : 0);
-          sysList.appendChild(h('li', { class: 'sys-all ' + all[2] }, h('span', { class: 'pill ' + all[1] }, all[0]), ' ', h('b', null, 'Συνολικά: '), lastSys.level === 'ok' && !shown ? 'όλα ελεγμένα και εντάξει.' : lastSys.level === 'unknown' && shown <= 1 ? 'κάποια δεν έχουν ελεγχθεί πρόσφατα — πάτα «Έλεγχος όλων».' : attentionText(look.length - notYet.length, notYet.length)));
+          sysList.appendChild(h('li', { class: 'sys-all ' + all[2] }, h('span', { class: 'pill ' + all[1] }, all[0]), ' ', h('b', null, 'Συνολικά: '), lastSys.level === 'ok' && !shown ? 'όλα ελεγμένα και εντάξει.' : lastSys.level === 'unknown' && shown <= 1 ? 'κάποια δεν έχουν ελεγχθεί πρόσφατα — πάτα «Έλεγχος όλων».' : attentionText(look.length - notYet.length, notYet.length),
+            lastSys.fromLastRun ? h('span', { class: 'faint' }, ` · από την προηγούμενη φορά (${fmt.dateTime(lastSys.cachedAt)}) — ανανεώνεται σε λίγα δευτερόλεπτα`) : null));
+          if (lastSys.fromLastRun) setTimeout(() => { if (document.body.contains(sysList)) GET('/api/system/status').then(drawSys).catch(() => {}); }, 4000);
           for (const x of pin) sysList.appendChild(line(x));
           for (const x of look) if (!notYet.includes(x)) sysList.appendChild(line(x));
           if (notYet.length) sysList.appendChild(h('li', null, h('details', null, h('summary', null, h('span', { class: 'pill' }, 'ΑΓΝΩΣΤΟ ' + notYet.length), ' ', h('b', null, 'Χωρίς στοιχεία ακόμα: '), h('span', { class: 'faint' }, notYet.map((x) => x.label).join(' · '))), h('ul', { class: 'todo-list' }, notYet.map((x) => line(x))))));
@@ -341,7 +342,7 @@
               POST('/api/system/check').then((r) => { drawSys(r); const good = r.steps.every((x) => x.ok || x.state === 'disabled'); clear(sysOut).appendChild(h('div', { class: 'note ' + (good ? 'ok' : r.steps.some((x) => x.state === 'crit' || x.state === 'generation_failed' || x.state === 'unreachable') ? 'crit' : 'warn') }, h('b', null, good ? 'Όλα δουλεύουν (ελέγχθηκαν τώρα).' : 'Κάτι θέλει προσοχή:'), h('ul', { class: 'todo-list', style: { margin: '6px 0 0' } }, r.steps.map((x) => h('li', { class: x.ok ? '' : 'crit' }, (x.ok ? '✓ ' : '✗ ') + x.text))))); }).catch((e) => clear(sysOut).appendChild(h('div', { class: 'note crit' }, e.message)));
             }),
             btn('Εγκατάσταση PC', { cls: 'sm', icon: 'download', title: 'Αρχείο εγκατάστασης υπολογιστή: ένα αρχείο για το PC: διπλό κλικ → κατεβάζει, συνδέεται, ξεκινά με τα Windows (σταματημένο)' }, installer),
-            btn('Μέτρηση έρευνας', { cls: 'sm', icon: 'search', title: 'Ο υπολογιστής ψάχνει 30 πραγματικά προϊόντα με τις πραγματικές μηχανές αναζήτησης και λέει τι βρήκε (10–30 λεπτά)' }, () => POST('/api/system/measure', { n: 30 }).then((job) => { toast('Η μέτρηση ξεκίνησε (10–30 λεπτά). ' + (job.who || '') + ' Το αποτέλεσμα θα φανεί εδώ και στα Συμβάντα.'); if (App.watchJob) App.watchJob(job, { done: () => GET('/api/system/status').then(drawSys) }); }).catch(fail)))));
+            btn('Μέτρηση έρευνας', { cls: 'sm', icon: 'search', title: 'Ο υπολογιστής ψάχνει 30 πραγματικά προϊόντα με τις πραγματικές μηχανές αναζήτησης και λέει τι βρήκε (10–30 λεπτά)' }, () => POST('/api/system/measure', { n: 30 }).then((job) => { toast('Η μέτρηση ξεκίνησε (10–30 λεπτά). ' + (job.who || '') + ' Το αποτέλεσμα θα φανεί εδώ και στα Συμβάντα.'); if (App.watchJob) App.watchJob(job, { done: () => GET('/api/system/status?fresh=1').then(drawSys) }); }).catch(fail)))));
         sys.appendChild(sysList);
         sys.appendChild(sysOut);
         box.appendChild(sys);

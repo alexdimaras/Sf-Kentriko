@@ -166,9 +166,17 @@ async function makeBackend() {
     ok(g.slots === 2 && g.pages === 1 && n.slots === 4 && n.pages === 2 && b.slots === 30 && b.pages === 3, '8 cores / 16 GB: gentle 2 jobs (1 page) · normal 4 (2) · boost by memory, not cores: 30 (3) (11/12)', JSON.stringify([g.slots, n.slots, b.slots]));
     ok(g.domainGap > n.domainGap && n.domainGap > b.domainGap && !('engineGap' in b), 'the gentler, the more polite to each shop; the pace of the search engines is not the profile\'s to change');
     ok(P({ profile: 'boost', ramTotalMB: 8192, ollama: true }).slots === 1, '8 GB with the AI model: the room of Ollama is kept → 1 job');
-    const down = P({ profile: 'normal', ramUsedPct: 85 });
+    // (15/12 owner «βγάλε τελείως το όριο») by default the memory in use stops nothing
+    ok(P({ profile: 'boost', ramUsedPct: 96 }).slots === 30 && P({ profile: 'boost', ramUsedPct: 95, running: 20 }).slots === 30 && !P({ profile: 'normal', ramUsedPct: 92 }).down, 'no RAM brake by default: 95–96% → still the whole profile (owner 15/12)');
+    const down = P({ profile: 'normal', ramUsedPct: 85, ramBrake: true });
     ok(down.used === 'gentle' && down.down && /μνήμη/.test(down.reason) && down.slots === 2, 'memory over the line → one profile down by itself, and says why', JSON.stringify(down));
-    ok(P({ profile: 'boost', ramUsedPct: 96 }).slots === 1, 'memory almost full → one job only');
+    ok(P({ profile: 'boost', ramUsedPct: 96, ramBrake: true }).slots === 1, '(old brake, SFK_RAM_BRAKE=1) memory almost full → one job only');
+    // (15/12 D-15a: «95% RAM, όλα πολύ αργά») a computer that reports how many runners are working: only as many stop
+    //  as it takes to bring the memory back to ~88% — not the whole profile down to one
+    const t92 = P({ profile: 'boost', ramUsedPct: 92, running: 20, runnerMB: 250, ramBrake: true });
+    ok(t92.slots < 20 && t92.slots >= 10, '92% with 20 runners: a few stop (memory back to ~88%), not all', JSON.stringify(t92.slots));
+    ok(P({ profile: 'boost', ramUsedPct: 88, running: 20, runnerMB: 250, ramBrake: true }).slots === 30, '88% with runners reported: no step down (the brake starts at 90%)');
+    ok(P({ profile: 'boost', ramUsedPct: 99, running: 20, runnerMB: 250, ramBrake: true }).slots >= 2, 'even at 99% at least 2 runners keep working');
     ok(P({ profile: 'boost', cpuPct: 95 }).used === 'normal', 'the processor busy with the person\'s work → one step down');
     ok(P({ profile: 'boost' }).used === 'boost' && P({ profile: 'x' }).profile === 'normal', 'free computer: the chosen profile · unknown → normal');
     const prp = await coord.newPairing('t');

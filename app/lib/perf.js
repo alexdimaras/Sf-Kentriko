@@ -34,9 +34,20 @@ function policy(m) {
   let used = want;
   const why = [];
   const ram = Number(m && m.ramUsedPct) || 0;
-  // too much memory in use: one step down — and one more when it is very full
-  if (ram >= PROFILES[used].ramHigh && used !== 'gentle') { used = ORDER[ORDER.indexOf(used) - 1]; why.push(`μνήμη ${ram}% ≥ ${PROFILES[want].ramHigh}%`); }
-  if (ram >= 92 && used !== 'gentle') { used = 'gentle'; why.push('μνήμη σχεδόν γεμάτη'); }
+  const targeted = m && Number.isFinite(Number(m.running)) && Number(m.running) > 0;
+  // (15/12 owner «Βγάλε αυτό τελείως το όριο γιατί θέλω αποτελέσματα!!!») NO brake on the memory in use: no profile step
+  //  down, no runner stopped because the RAM is at 90–95%. Only the size of the computer (GB, below) still decides how
+  //  many runners fit. The old brake: SFK_RAM_BRAKE=1 (or m.ramBrake). Memory is still given back where nothing is lost:
+  //  runners without work end, AI models nobody asks leave the memory (worker.js memGuard).
+  const brake = m && m.ramBrake !== undefined ? !!m.ramBrake : process.env.SFK_RAM_BRAKE === '1';
+  // too much memory in use: one step down — and one more when it is very full. (14/12) With the runners known, the
+  //  profile stays: over its line no runner is added (govern) and the idle ones end at once; only over 90% just enough
+  //  of them stop (below) — the step down («Ενίσχυση» 30 → «Κανονική» 4) was the «όλα πάρα πολύ αργά» at 88%
+  if (brake && !targeted && ram >= PROFILES[used].ramHigh && used !== 'gentle') { used = ORDER[ORDER.indexOf(used) - 1]; why.push(`μνήμη ${ram}% ≥ ${PROFILES[want].ramHigh}%`); }
+  // (14/12 owner «η μνήμη πάει 95% και όλα γίνονται πάρα πολύ αργά») with the computer's runners known (m.running), a very
+  //  full memory no longer throws it down to «Ήπια» / ONE job (48 → 1: the work crawled): only as many runners as hold
+  //  the memory above 88% stop (below); without that number (older callers) the old rule
+  if (brake && !targeted && ram >= 92 && used !== 'gentle') { used = 'gentle'; why.push('μνήμη σχεδόν γεμάτη'); }
   // the processor busy with the person's own work (not ours): one step down
   if ((Number(m && m.cpuPct) || 0) >= 90 && used !== 'gentle') { used = ORDER[ORDER.indexOf(used) - 1]; why.push(`επεξεργαστής ${m.cpuPct}%`); }
   // (29/11 the owner: «στο τέρμα όταν δεν κάνω κάτι στο PC και τη νύχτα») someone works on it now: «Ενίσχυση» waits —
@@ -52,8 +63,13 @@ function policy(m) {
     const byRam = Math.max(1, Math.floor(room / RUNNER_MB));
     if (byRam < slots) { slots = byRam; why.push(`μνήμη ${Math.round(total / 1024)} GB${m && m.ollama ? ' (με χώρο για το μοντέλο του Ollama)' : ''}`); }
   }
-  // the very full memory: one job only
-  if (ram >= 95) { slots = 1; why.push('μνήμη ≥ 95%: μία εργασία'); }
+  // the very full memory: just enough runners stop to bring it under 88% (each gives back what it measured it takes)
+  if (brake && targeted && ram >= 90 && total) {
+    const running = Number(m.running), per = Math.max(120, Number(m.runnerMB) || 250);
+    const cut = Math.ceil(((ram - 88) / 100) * total / per);
+    const keep = Math.max(2, Math.min(slots, running - cut));
+    if (keep < slots) { slots = keep; why.push(`μνήμη ${ram}%: ${cut} ${cut === 1 ? 'εργάτης' : 'εργάτες'} λιγότεροι (~${per} MB ο καθένας) ώσπου να πέσει κάτω από 88% — όχι μία εργασία`); }
+  } else if (brake && !targeted && ram >= 95) { slots = 1; why.push('μνήμη ≥ 95%: μία εργασία'); }
   return { profile: want, used, label: P.label, slots, pages: P.pages, domainGap: P.domainGap, down: used !== want, reason: why.join(' · ') };
 }
 
@@ -95,6 +111,10 @@ function govern(state, slots, nowMs) {
   if (deep && st.cap > floor) { st.cap--; st.movedAt = t; st.samples = []; return { cap: st.cap, why: `σε κάθε μηχανή αναζήτησης περιμένουν πάντα ≥2 εργάτες (${busy.join(', ')}): ένας λιγότερος (ίδια ταχύτητα, λιγότερη μνήμη)` }; }
   // (11/12) up faster than down (additive increase by a quarter, one at a time down): room in the engines is filled
   //  within minutes, not one runner every 2 minutes
+  // (14/12) more runners only while the memory has room for them (5 points under the profile's line): a new runner on a
+  //  full memory only made Windows swap, and everything slower
+  const roomy = !(process.env.SFK_RAM_BRAKE === '1' && Number(st.ramPct) > 0 && Number(st.ramHigh) > 0 && st.ramPct >= st.ramHigh - 5);
+  if (empty && st.cap < slots && !roomy) return { cap: st.cap };
   if (empty && st.cap < slots) { const add = Math.max(1, Math.round(st.cap / 4)); st.cap = Math.min(slots, st.cap + add); st.movedAt = t; st.samples = []; return { cap: st.cap, why: `οι μηχανές αναζήτησης έχουν περιθώριο (αναμονή ${st.share}%): ${add === 1 ? 'ένας εργάτης' : add + ' εργάτες'} ακόμα` }; }
   return { cap: st.cap };
 }

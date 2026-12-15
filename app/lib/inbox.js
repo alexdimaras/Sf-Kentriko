@@ -19,7 +19,8 @@ const AREAS = { products: 'Προϊόντα', catalog: 'Κατάλογος', res
 function parts() {
   const out = [];
   const add = (id, area, label, f) => {
-    try { const r = f(); if (r) out.push(Object.assign({ id, area, label, n: 0 }, r)); } catch (e) { out.push({ id, area, label, n: 0, error: String(e.message || e).slice(0, 160) }); }
+    const t0 = Date.now();
+    try { const r = f(); if (r) out.push(Object.assign({ id, area, label, n: 0 }, r, { ms: Date.now() - t0 })); } catch (e) { out.push({ id, area, label, n: 0, error: String(e.message || e).slice(0, 160), ms: Date.now() - t0 }); }
   };
   add('products', 'products', 'Αλλαγές προϊόντων', () => {
     const items = require('./fixes').compute().items;
@@ -34,7 +35,10 @@ function parts() {
       how: 'Τίτλοι, περιγραφές, φωτογραφίες, μάρκες, κατηγορίες, κωδικοί, EAN, τιμές — έγκριση εδώ, στο site με το αρχείο.' };
   });
   add('brands', 'catalog', 'Μάρκες για απόφαση', () => {
-    const d = require('./brands').discoverView();
+    const B = require('./brands');
+    // (14/12) not made yet for this catalog (~2″ on the real ones): made in slices behind, this list asks again in a moment
+    if (!B.discoverReady()) { if (!discovering) discovering = B.discoverAsync().catch(() => null).finally(() => { discovering = null; memo.at = 0; }); return { n: 0, pending: true, panel: 'brands', sub: 'μετριέται τώρα — σε λίγα δευτερόλεπτα' }; }
+    const d = B.discoverView();
     const live = (x) => x.status === 'candidate' && (x.acts || []).length;
     const n = d.sections.reduce((a, s) => a + (['compat', 'titleOnly'].includes(s.id) ? 0 : s.items.filter(live).length), 0);
     const unk = ((d.sections.find((s) => s.id === 'unknown') || {}).items || []).filter(live).length;
@@ -83,13 +87,15 @@ function parts() {
 }
 
 let memo = { at: 0, v: null };
+let discovering = null;
 /** The list (kept 60″; `fresh` counts again). */
 function view(o) {
   if (!(o && o.fresh) && memo.v && Date.now() - memo.at < 60000) return memo.v;
   const t0 = Date.now();
   const list = parts();
   const v = { at: new Date().toISOString(), ms: Date.now() - t0, areas: AREAS, parts: list, total: list.reduce((a, x) => a + (x.overlap ? 0 : x.n || 0), 0) }; // (the findings of the check: many are the same products as the changes — not counted twice)
-  memo = { at: Date.now(), v };
+  v.pending = list.some((x) => x.pending);
+  memo = { at: v.pending ? Date.now() - 55000 : Date.now(), v }; // (a part still measured: asked again in 5″)
   return v;
 }
 function invalidate() { memo.at = 0; }

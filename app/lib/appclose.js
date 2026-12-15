@@ -84,6 +84,36 @@ async function unloadModels(url) {
   return out;
 }
 
+/**
+ * (14/12 «η μνήμη πάει 95%») what Ollama keeps loaded, and where: → [{ name, mb, vramMB, ramMB }] (ramMB = the part in the
+ * computer's memory, not the graphics card's). Empty when Ollama is not there.
+ */
+async function ollamaMemory(url) {
+  const base = String(url || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+  try {
+    const r = await withTimeout(fetch(base + '/api/ps'), 1500);
+    if (!r || !r.ok) return [];
+    const j = await r.json();
+    return ((j && j.models) || []).map((m) => { const mb = Math.round((Number(m.size) || 0) / 1048576), v = Math.round((Number(m.size_vram) || 0) / 1048576); return { name: m.name || m.model || '', mb, vramMB: v, ramMB: Math.max(0, mb - v), until: m.expires_at || '' }; }).filter((x) => x.name);
+  } catch (_) { return []; }
+}
+/**
+ * The models Ollama keeps in the COMPUTER's memory (≥ minRamMB of them outside the graphics card) leave it — all but
+ * `keep` (the one answering now). The next question loads its model again in seconds. → names unloaded
+ */
+async function trimOllama(url, o) {
+  const opt = o || {};
+  const base = String(url || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+  const out = [];
+  for (const m of await ollamaMemory(base)) {
+    if (m.ramMB < (opt.minRamMB == null ? 500 : opt.minRamMB)) continue;
+    if (opt.keep && (m.name === opt.keep || m.name.split(':')[0] === String(opt.keep).split(':')[0] && m.name.replace(/:latest$/, '') === String(opt.keep).replace(/:latest$/, ''))) continue;
+    const a = await withTimeout(fetch(base + '/api/generate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: m.name, keep_alive: 0 }) }), 2500).catch(() => null);
+    if (a) out.push(`${m.name} (${(m.ramMB / 1024).toFixed(1)} GB)`);
+  }
+  return out;
+}
+
 const run = (cmd, args) => new Promise((res) => { try { require('child_process').execFile(cmd, args, { windowsHide: true, timeout: 4000 }, (err, so) => res({ ok: !err, out: String(so || '') })); } catch (_) { res({ ok: false, out: '' }); } });
 
 /** Models out of memory, then Ollama stopped (Windows: its tray app and its server). → { unloaded, stopped } */
@@ -118,4 +148,4 @@ function startOllama() {
   } catch (_) { return ''; }
 }
 
-module.exports = { screens, tabSay, TAB_ALIVE_MS, tabWatch, unloadModels, stopOllama, startOllama, markFile, IDLE_MS };
+module.exports = { ollamaMemory, trimOllama, screens, tabSay, TAB_ALIVE_MS, tabWatch, unloadModels, stopOllama, startOllama, markFile, IDLE_MS };

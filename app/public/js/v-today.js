@@ -11,6 +11,30 @@
     void t;
   }
 
+  const KIND = { research: 'Έρευνα', prices: 'Τιμές', brands: 'Μάρκες', ai: 'AI', decisions: 'Αποφάσεις', jobs: 'Εργασία', program: 'Πρόγραμμα' };
+  const dayName = (k) => { const t = new Date(k + 'T12:00:00'); const s = t.toLocaleDateString('el-GR', { weekday: 'short', day: 'numeric', month: 'short' }); return s; };
+  async function drawJournal(box, day) {
+    let j;
+    try { j = await GET('/api/journal' + (day ? '?day=' + encodeURIComponent(day) : '')); } catch (_) { return; }
+    box.textContent = '';
+    const isToday = j.day === j.today;
+    const pick = j.days.length > 1 ? h('select', { class: 'journal-day', 'aria-label': 'Ημέρα', onchange: (e) => drawJournal(box, e.target.value) },
+      j.days.map((x) => h('option', { value: x.day, selected: x.day === j.day ? '' : null }, (x.day === j.today ? 'Σήμερα' : dayName(x.day)) + (x.total ? ` · ${fmt.num(x.total)}` : '')))) : null;
+    box.appendChild(h('div', { class: 'section-title' }, h('h2', null, isToday ? 'Τι έκανε σήμερα το πρόγραμμα' : 'Τι έκανε το πρόγραμμα ' + dayName(j.day)), pick || h('span', { class: 'faint' }, 'ημερολόγιο κάθε μέρας')));
+    if (isToday && j.resume && j.resume.length) {
+      box.appendChild(h('div', { class: 'journal-resume' },
+        h('b', null, 'Συνεχίζουν από εκεί που έμειναν'),
+        h('span', { class: 'faint' }, ' — αν κλείσει το πρόγραμμα, ξεκινούν ξανά μόνα τους στο επόμενο άνοιγμα (το «Σταμάτα» τα σβήνει)'),
+        h('ul', null, j.resume.map((r) => h('li', null, r.label, r.total ? h('span', { class: 'faint' }, ` · μένουν ${fmt.num(r.left)} από ${fmt.num(r.total)}`) : null, r.restarts ? h('span', { class: 'faint' }, ` · συνέχισε ${fmt.plural(r.restarts, 'φορά', 'φορές')} μετά από κλείσιμο`) : null)))));
+    }
+    if (!j.counts.length && !j.lines.length) { box.appendChild(h('div', { class: 'panel empty' }, h('p', null, 'Τίποτα καταγραμμένο ακόμα για αυτή τη μέρα.'))); return; }
+    if (j.counts.length) box.appendChild(h('div', { class: 'journal-counts', role: 'list' }, j.counts.map((c) => h('div', { role: 'listitem' }, h('b', null, fmt.num(c.n)), h('span', null, c.label)))));
+    if (j.lines.length) {
+      box.appendChild(h('details', { class: 'journal-lines' }, h('summary', null, `Αναλυτικά (${fmt.plural(j.lines.length, 'γραμμή', 'γραμμές')})`),
+        h('ul', null, j.lines.map((l) => h('li', { class: l.lvl ? 'warn' : '' }, h('time', null, new Date(l.at).toLocaleTimeString('el-GR', { hour: '2-digit', minute: '2-digit' })), h('span', { class: 'journal-kind' }, KIND[l.k] || l.k), h('span', null, l.t))))));
+    }
+  }
+
   App.views.today = {
     async render(main) {
       const d = await App.refreshBadges() || await GET('/api/dashboard');
@@ -44,6 +68,11 @@
       main.appendChild(list);
       // (10/12 «όχι το ίδιο πράγμα πιο κάτω») readings that went well are already in the side menu: here only when something is wrong
 
+      // (14/12 «να καταγράφει κάθε μέρα τι κάνει» + «να θυμάται … και συνεχίζει») the program's own day, and what goes on
+      //  after a close; loaded after the tasks, so the first look never waits for it
+      const jbox = h('div', { class: 'journal' });
+      main.appendChild(jbox);
+      drawJournal(jbox, '');
       if (d.history && d.history.length) {
         main.appendChild(h('div', { class: 'section-title' }, h('h2', null, 'Τι άλλαξε στα sites'), h('span', { class: 'faint' }, 'σε σχέση με την προηγούμενη ανάγνωση')));
         const hist = h('div', { class: 'history' });

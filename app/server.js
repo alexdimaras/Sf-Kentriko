@@ -189,25 +189,41 @@ async function stateView(ctx) { return { version: VERSION, mode: MODE, user: ctx
 // ---------- API ----------
 // (11/12 «πατάω μια εργασία πχ έλεγξε τις άγνωστες μάρκες και δεν ελέγχει όλες») a person's button checks EVERY name that
 // waits, one by one at the engines' own pace, with its progress in the bar (Σταμάτα stops it); never a hidden 5 or 10.
-function startBrandChecks(names, title) {
+// (14/12 «διασταύρωση μαρκών … να έχει μνήμη αν κλείνω και ανοίγω το πρόγραμμα») the names still to check are written down
+// after every brand (lib/resume.js): a close / update / crash goes on from the next name at the next start — not from the
+// beginning, and not forgotten. o: { auto (the program's own hourly round), done (already checked, for the counter) }
+function startBrandChecks(names, title, o) {
+  o = o || {};
   if (jobs.busy('brandcheck-auto')) return { running: true, text: 'Ο έλεγχος μαρκών τρέχει ήδη — η πρόοδος φαίνεται στη μπάρα.' };
-  if (!names.length) return { text: 'Καμία μάρκα δεν περιμένει διασταύρωση (ελέγχθηκαν όλες πρόσφατα).' };
-  const job = jobs.start('brandcheck-auto', `${title} (${names.length})`, async (j) => {
+  if (!names.length) return { nothing: true, text: 'Καμία μάρκα δεν περιμένει διασταύρωση (ελέγχθηκαν όλες πρόσφατα).' };
+  const before = Number(o.done) || 0, all = before + names.length;
+  const job = jobs.start('brandcheck-auto', `${title} (${all})`, async (j) => {
     const BC = require('./lib/brandcheck');
     const outL = [];
-    let i = 0;
-    for (const n of names) {
-      if (j.cancelled()) break;
-      j.progress(i++, names.length, n);
-      try { const r = await BC.check(n, { signal: j.signal, cancelled: () => j.cancelled() }); outL.push(`${n}: ${r.label}`); j.log(`${n}: ${r.label}`); } catch (e) { j.log(`${n}: ${e.message}`); }
-    }
-    j.progress(i, names.length, '');
+    // (14/12 «1,9 ώρες για 268 μάρκες») two brands at a time: the engines keep their own pace, a brand that waits for
+    // one engine no longer holds the other engines idle
+    // (15/12 D-15a) after each brand, what is left is kept: closing the program in the middle → it goes on at the next start
+    let next = 0, done = 0;
+    const finished = new Set();
+    const one = async () => {
+      while (next < names.length && !j.cancelled()) {
+        const n = names[next++];
+        j.progress(before + done, all, n);
+        try { const r = await BC.check(n, { signal: j.signal, cancelled: () => j.cancelled() }); outL.push(`${n}: ${r.label}`); j.log(`${n}: ${r.label}`); } catch (e) { j.log(`${n}: ${e.message}`); }
+        if (j.cancelled()) break; // (stopped in the middle of this name: it is checked again at the next start)
+        done++; finished.add(n);
+        const left = names.filter((x) => !finished.has(x));
+        j.remember({ names: left, title, done: before + done }, left.length, all);
+      }
+    };
+    await Promise.all([one(), one()]);
+    j.progress(before + done, all, '');
     require('./lib/brands').reset();
     try { require('./lib/brandview').reset(); } catch (_) { /* none */ }
     return { checked: outL };
-  });
+  }, { auto: !!o.auto, resume: { kind: 'brands', args: { names, title, done: before }, left: names.length, total: all } });
   const head = names.slice(0, 6).join(', ') + (names.length > 6 ? ` και ${names.length - 6} ακόμα` : '');
-  return { job, started: true, names, n: names.length, text: `Ο έλεγχος ξεκίνησε για ${names.length} ${names.length === 1 ? 'μάρκα' : 'μάρκες'}: ${head}. Μία-μία, στον ρυθμό των μηχανών· η πρόοδος στη μπάρα.` };
+  return { job, started: true, names, n: names.length, text: `Ο έλεγχος ξεκίνησε για ${names.length} ${names.length === 1 ? 'μάρκα' : 'μάρκες'}: ${head}. Δύο μαζί, στον ρυθμό των μηχανών· η πρόοδος στη μπάρα.` };
 }
 
 // (14/12) the brands' own sites read and written in Greek, one by one (lib/brandabout.js); the person's button and the
@@ -235,6 +251,30 @@ function startBrandAbout(names, title, o) {
   return { job, started: true, names, n: names.length, text: `Διαβάζω το επίσημο site για ${names.length === 1 ? 'τη ' + names[0] : names.length + ' μάρκες'}…` };
 }
 
+// (14/12 owner's pack, the first minutes after a start: «GET /api/workers/live» 12,7″ avg / 16″ max, «GET /api/system/status»
+//  7,9″ / 15″ — each answer waited for the database's queue and the whole-catalog work of the start) the screens of
+//  «how things are» answer AT ONCE with the last answer while a fresh one is made behind (never two at once); only the
+//  very first answer is waited for — and the system's whole look is kept on disk, so even that one is instant after a
+//  restart (marked `cachedAt`: from when it is). maxAge: how old an answer may be and still be given without a refresh.
+const fastMemo = new Map();
+async function liveNow() {
+  const snap = await coord.snapshot(80);
+  return Object.assign(require('./lib/liveview').build({ now: snap.at, snap, workers: await coord.workersView(), loads: workerLoad, active: workerActive, workerRev: WORKER_REV, services: servicesView() }), { economy: require('./lib/bandwidth').economy() });
+}
+function fastAnswer(key, maxAgeMs, make, o) {
+  o = o || {};
+  let m = fastMemo.get(key);
+  if (!m) { m = { at: 0, v: undefined, p: null }; fastMemo.set(key, m); if (o.keep) { const k = store.read(o.keep, null); if (k && k.v !== undefined) { m.v = Object.assign({}, k.v, { cachedAt: k.at, fromLastRun: true }); m.at = 0; } } }
+  const refresh = () => {
+    if (!m.p) m.p = Promise.resolve().then(make).then((v) => { m.v = v; m.at = Date.now(); if (o.keep) store.writeSoon(o.keep, { at: new Date().toISOString(), v }, 5000); return v; }).finally(() => { m.p = null; });
+    return m.p;
+  };
+  if (m.v !== undefined && Date.now() - m.at < maxAgeMs) return m.v;
+  const p = refresh();
+  if (m.v !== undefined) { p.catch(() => {}); return m.at ? m.v : Object.assign({}, m.v); }
+  return p;
+}
+
 const routes = {
   // where the data is kept and whether everything is in: for the sign on every screen
   'GET /api/build': () => buildInfo(),
@@ -242,6 +282,8 @@ const routes = {
   'POST /api/save-now': async () => { const r = await cloudsave.save('χειροκίνητα'); const c = cloudsave.status(); return { ok: !(r && r.error) && !c.error, error: (r && r.error) || c.error || '', savedAt: c.savedAt || null, pending: !!c.pending, where: c.where || 'GitHub', enabled: !!c.enabled, sent: r && r.sent != null ? r.sent : null }; },
   'GET /api/state': async (q, _, ctx) => { if (!store.read('catalog-meta', null)) await engine.loaded(); return await stateView(ctx); },
   'GET /api/dashboard': () => dashboard.build(),
+  // (14/12 «να καταγράφει κάθε μέρα τι κάνει») the day's page: counts + lines; ?day=YYYY-MM-DD for an earlier day
+  'GET /api/journal': (q) => Object.assign(require('./lib/journal').view(/^\d{4}-\d\d-\d\d$/.test(String(q.day || '')) ? String(q.day) : ''), { resume: require('./lib/resume').list().map((r) => ({ label: r.label || r.kind, left: r.left, total: r.total, at: r.at, restarts: r.restarts || 0, auto: r.auto })) }),
 
   // Sync
   'POST /api/sync': (b, _q, _ctx, o) => {
@@ -397,7 +439,7 @@ const routes = {
     return fixes.approveSure(site, b.group || '', ctx.user ? ctx.user.name : '', b.field ? String(b.field) : '');
   },
   'POST /api/fixes/export': (b, _, ctx) => { const site = b.site === 'st' ? 'st' : 'sf'; const r = fixes.exportFile(site, ctx.user ? ctx.user.name : '', { save: saveExport }); return Object.assign({ count: r.count, products: r.products, changes: r.changes, site, gtin: r.gtin, gate: r.gate }, r.saved); },
-  'POST /api/fixes/find': (b) => jobs.start('fixes', 'Αναζήτηση στοιχείων στους αντιπροσώπους', (job) => heldWhile(() => fixes.findSources(job, { maxPages: Math.min(1000, Number(b.maxPages) || 150) })), { heavy: true }),
+  'POST /api/fixes/find': (b) => jobs.start('fixes', 'Αναζήτηση στοιχείων στους αντιπροσώπους', (job) => heldWhile(() => fixes.findSources(job, { maxPages: Math.min(1000, Number(b.maxPages) || 150) })), { heavy: true, resume: { kind: 'route', args: { route: 'POST /api/fixes/find', body: { maxPages: Number(b.maxPages) || 150 } } } }),
   'POST /api/fixes/page': (b) => fixes.fromPage(b.site === 'st' ? 'st' : 'sf', b.id, b.url),
   'POST /api/fixes/translate': (b) => fixes.translate(b.site === 'st' ? 'st' : 'sf', b.id),
   // a description by the local AI for a product already on the site: a proposal in Διορθώσεις (approval as always)
@@ -446,8 +488,8 @@ const routes = {
   'GET /api/supplierfind': () => supplierfind.view(),
   'POST /api/supplierfind/run': (b) => {
     const brands = Array.isArray(b.brands) && b.brands.length ? b.brands.slice(0, 20) : null;
-    if (brands) return jobs.start('supplierfind-one', 'Αναζήτηση αντιπροσώπου' + (brands.length === 1 ? '' : ` (${brands.length} μάρκες)`), (job) => supplierfind.run(job, { brands, limit: brands.length }));
-    return jobs.start('supplierfind', 'Αναζήτηση αντιπροσώπων', (job) => supplierfind.run(job, { limit: Math.min(400, Number(b.limit) || 40), yieldTo: 'supplierfind-one' }), { heavy: true });
+    if (brands) return jobs.start('supplierfind-one', 'Αναζήτηση αντιπροσώπου' + (brands.length === 1 ? '' : ` (${brands.length} μάρκες)`), (job) => supplierfind.run(job, { brands, limit: brands.length }), { resume: { kind: 'route', args: { route: 'POST /api/supplierfind/run', body: { brands } } } });
+    return jobs.start('supplierfind', 'Αναζήτηση αντιπροσώπων', (job) => supplierfind.run(job, { limit: Math.min(400, Number(b.limit) || 40), yieldTo: 'supplierfind-one' }), { heavy: true, resume: { kind: 'route', args: { route: 'POST /api/supplierfind/run', body: { limit: Number(b.limit) || 40 } } } });
   },
   'POST /api/supplierfind/approve': (b) => { const r = supplierfind.approve(b.key, b.host); checks.invalidate(); fixes.invalidate(); return r; },
   'POST /api/supplierfind/reject': (b) => supplierfind.reject(b.key, b.host, !!b.never),
@@ -828,13 +870,12 @@ const routes = {
     return { ok: true };
   },
   'GET /api/jobs': async () => jobs.recent().concat(coordReady ? await coord.recent(10) : []).sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0)).slice(0, 15),
-  'POST /api/jobs/cancel': (b) => (String(b.id || '').startsWith('q') && coordReady ? coord.cancel(b.id) : jobs.cancel(b.id)),
+  'POST /api/jobs/cancel': (b) => (String(b.id || '').startsWith('q') && coordReady ? coord.cancel(b.id) : jobs.cancel(b.id, { person: true })),
   // the computers of the shops (administrators)
   // «τι κάνει τώρα»: every computer, every job, the queue and the outside services — ONE moment for every number
   'GET /api/workers/live': async () => {
     if (!coordReady) return { at: Date.now(), starting: true, computers: [], byKind: [], queue: {}, services: {} };
-    const snap = await coord.snapshot(80);
-    return Object.assign(require('./lib/liveview').build({ now: snap.at, snap, workers: await coord.workersView(), loads: workerLoad, active: workerActive, workerRev: WORKER_REV, services: servicesView() }), { economy: require('./lib/bandwidth').economy() });
+    return fastAnswer('live', 2500, liveNow);
   },
   'GET /api/workers': async () => {
     const ws = (await coord.workersView()).map((w) => { const l = workerLoad.get(w.id); return Object.assign({}, w, { active: workerActive(w), load: l && Date.now() - l.at < 20000 ? l : null }); });
@@ -849,7 +890,7 @@ const routes = {
     return { name: 'SF-Kentro-Egkatastasi.cmd', text: require('./lib/installer').cmdText({ server: ctx.origin, code: pr.code, zip: workerZip(), until }), until, hours: pr.minutes / 60 };
   },
   // the whole system in one look (and one check): the program, its data, the computers, the AI, the research
-  'GET /api/system/status': () => systemStatus(),
+  'GET /api/system/status': (q) => (q && q.fresh === '1' ? systemStatus().then((v) => { fastMemo.set('status', { at: Date.now(), v, p: null }); return v; }) : fastAnswer('status', 15000, systemStatus, { keep: 'status-last' })),
   // (7/12) where the time goes: queries to the database, whole-file saves, event-loop delay, queue waits, and the waits
   // the computers measured (lib/perfstats.js, docs/BENCHMARK-RESEARCH.md) — ?reset=1 starts the counters from zero
   'GET /api/system/perf': (q) => {
@@ -1433,6 +1474,8 @@ function cleanLoad(l) {
   return {
     at: Date.now(), cpu: lnum(l.cpu, 100), ram: lnum(l.ram, 100), ramTotalMB: lnum(l.ramTotalMB, 1e7), procMB: lnum(l.procMB, 1e6),
     runners: lnum(l.runners, 64), slots: lnum(l.slots, 64), busy: lnum(l.busy, 64), battery: !!l.battery,
+    // (14/12 «η μνήμη πάει 95%») the free memory and what Ollama keeps loaded (where: graphics card / computer's memory)
+    freeMB: lnum(l.freeMB, 1e7), ollamaMem: (Array.isArray(l.ollamaMem) ? l.ollamaMem : []).slice(0, 8).filter((x) => x && typeof x === 'object').map((x) => ({ name: String(x.name || '').slice(0, 60), mb: lnum(x.mb, 1e6), vramMB: lnum(x.vramMB, 1e6), ramMB: lnum(x.ramMB, 1e6) })),
     jobs: (Array.isArray(l.jobs) ? l.jobs : []).slice(0, 16).map((x) => String(x || '').slice(0, 80)),
     // the jobs its runners hold now, with the try (a worker from 2026-11-24 on): the queue tells a slow «still working» from a lost job
     ...(Array.isArray(l.held) ? { held: l.held.slice(0, 33).filter((x) => x && typeof x === 'object').map((x) => ({ id: String(x.id || '').slice(0, 40), attempt: Number(x.attempt) || 0, runner: x.runner == null ? null : lnum(x.runner, 64), lane: String(x.lane || '').slice(0, 20), since: lnum(x.since, 1e14) })) } : {}),
@@ -1767,6 +1810,19 @@ async function systemStatus() {
     add('computer', 'Υπολογιστής', !old.length, old.length ? 'updating' : act.length ? 'working' : 'stopped',
       on.map((w) => { const u = updateSent.get(w.id); return `${w.name}: ${workerActive(w) ? 'δουλεύει' : w.mode === 'app' ? 'περιμένει (δουλεύει μόνο με ανοιχτό πρόγραμμα)' : 'σταματημένος — δεν χρησιμοποιεί πόρους'} · έκδοση ${w.caps.rev || '—'}${(w.caps.rev || '') < WORKER_REV ? updateWord(w, u) : ''}`; }).join(' · '));
   }
+  // (14/12 owner «η μνήμη πάει 95% … όλα πάρα πολύ αργά») who takes the memory of each computer: the program, its
+  //  workers, the AI's models (in the computer's memory, not the graphics card's) — and what the rest is (Windows, browser…)
+  { const m = process.memoryUsage();
+    const rows = [...workerLoad.entries()].filter(([, l]) => Date.now() - l.at < 60000 && l.ramTotalMB).map(([id, l]) => {
+      const w = ws.find((x) => x.id === id) || {};
+      const run = (l.runnerList || []).reduce((a, r) => a + (r.rssMB || 0), 0);
+      const ai = (l.ollamaMem || []).reduce((a, x) => a + (x.ramMB || 0), 0);
+      const used = Math.round(l.ramTotalMB * (l.ram || 0) / 100);
+      const ours = run + ai;
+      const gb = (mb) => (mb / 1024).toLocaleString('el-GR', { maximumFractionDigits: 1 }) + ' GB';
+      return { level: l.ram >= 92 ? 'warn' : 'ok', text: `${w.name || 'υπολογιστής'}: μνήμη ${l.ram}% από ${gb(l.ramTotalMB)} · εργάτες ${(l.runnerList || []).filter((r) => !r.lane).length} (${gb(run)})${(l.ollamaMem || []).length ? ' · AI στη μνήμη: ' + l.ollamaMem.map((x) => `${x.name} ${gb(x.ramMB)}${x.vramMB ? ' (+' + gb(x.vramMB) + ' στην κάρτα γραφικών)' : ''}`).join(', ') : ' · AI: κανένα μοντέλο φορτωμένο'} · πρόγραμμα ${gb(Math.round(m.rss / 1048576))} · τα υπόλοιπα (Windows, browser, άλλα) ~${gb(Math.max(0, used - ours - Math.round(m.rss / 1048576)))}` };
+    });
+    if (rows.length) add('memory', 'Μνήμη (RAM)', !rows.some((r) => r.level === 'warn'), rows.some((r) => r.level === 'warn') ? 'warn' : 'ok', rows.map((r) => r.text).join(' · ')); }
   // The worker update package is built from this PC's running source.
   // SearXNG on the PC: running, being set up (and which step), or why not
   { const sx = require('./lib/searxng').view();
@@ -2387,8 +2443,34 @@ async function heldWhile(fn) {
   try { return await fn(); } finally { engine.release(); }
 }
 
+// (14/12 «να θυμάται για όλα … και συνεχίζει») the long works that were left when the program closed: how each one is
+//  started again (lib/resume.js). Only these routes may be started again by themselves.
+const RESUME_ROUTES = new Set(['POST /api/fixes/find', 'POST /api/supplierfind/run']);
+function resumeSetup() {
+  const RS = require('./lib/resume');
+  RS.setHolding(() => !!closing || pause.on());
+  RS.register('brands', (a, rec) => startBrandChecks(((a && a.names) || []).filter(Boolean), (a && a.title) || 'Διασταύρωση μαρκών', { auto: !!(rec && rec.auto), done: a && a.done }));
+  RS.register('route', (a) => {
+    if (!a || !RESUME_ROUTES.has(a.route) || !routes[a.route]) return { error: true, text: 'άγνωστη εργασία' };
+    const r = routes[a.route](Object.assign({}, a.body), {}, { user: null, resumed: true });
+    return { text: 'ξεκίνησε ξανά' + (r && r.label ? ': ' + r.label : '') };
+  });
+  RS.register('ai', (a) => require('./lib/aishift').resumeAll(a));
+}
+function resumeNow(why) {
+  if (closing || pause.on()) return [];
+  let out = [];
+  try { out = require('./lib/resume').restoreAll(); } catch (e) { console.error('resume:', e.message); return []; }
+  const J = require('./lib/journal');
+  for (const r of out) J.line('program', `Συνέχεια (${why}): ${r.label || r.kind} — ${r.text || (r.ok ? 'ξεκίνησε ξανά' : 'δεν ξεκίνησε')}`);
+  if (out.length) events.record({ severity: 'info', service: 'server', code: 'RESUME_WORK', message: `Συνέχεια μετά ${why}: ${out.map((r) => (r.label || r.kind) + ' — ' + (r.text || '')).join(' · ').slice(0, 400)}` });
+  return out;
+}
+
 function afterStart() {
   cloudsave.start();
+  resumeSetup();
+  try { require('./lib/journal').line('program', `Το πρόγραμμα άνοιξε (έκδοση ${VERSION}${build.sha ? ' · ' + build.sha.slice(0, 7) : ''})`, { count: 'program.start' }); } catch (_) { /* fine */ }
   // (14/12 owner «όταν κλείνει το ταμπ να κλείνουν τα πάντα», D-14e) the program from the «SF Kentro» icon closes by itself
   //  1 minute after its last screen went away — server, this PC's workers, Ollama; at its next start Ollama comes back
   if (process.env.SFK_LOCAL === '1' && process.env.SFK_CLOSE_WITH_TAB !== '0') {
@@ -2404,8 +2486,8 @@ function afterStart() {
   //  made inside a person's first click, and every other answer, every computer's report, waited for them) made once in
   //  the quiet after the start, one at a time with a pause between; the screens then answer from the kept result
   setTimeout(async () => {
-    const steps = [() => require('./lib/brands').discoverView(), () => require('./lib/catstructure').newCategories('sf'), () => require('./lib/catstructure').newCategories('st')];
-    for (const f of steps) { if (closing) return; try { await engine.ready(); f(); } catch (_) { /* the screen makes it */ } await sleep(3000); }
+    const steps = [async () => { await require('./lib/brands').discoverAsync(); require('./lib/brands').discoverView(); }, () => require('./lib/catstructure').newCategories('sf'), () => require('./lib/catstructure').newCategories('st')];
+    for (const f of steps) { if (closing) return; try { await engine.ready(); await f(); } catch (_) { /* the screen makes it */ } await sleep(3000); }
   }, Number(process.env.SFK_WARM_MS) || 90000).unref();
   // the shared queue: in the database when there is one, else in the data folder
   (async () => {
@@ -2421,6 +2503,8 @@ function afterStart() {
     // runner got it says nothing about it)
     coord.setAliveCheck((j) => { const l = workerLoad.get(j.workerId); if (!l || !l.held || Date.now() - l.at > 20000) return null; if (l.held.some((x) => x.id === j.id && (!x.attempt || x.attempt === j.attempts))) return true; return l.at > new Date(j.startedAt || 0).getTime() + 6000 ? false : null; });
     coordReady = true;
+    // (14/12) what was left when the program closed goes on — once the screens' data is ready and the first rush is over
+    engine.ready().then(() => setTimeout(() => resumeNow('το άνοιγμα'), Number(process.env.SFK_RESUME_MS) || 45000).unref()).catch(() => {});
     // (14/12) «Αυτόματα, συνεχώς» on by default: never chosen by the owner yet (no aiAuto in the stored settings) → every
     //  computer «στο φουλ» once, as the switch does; a choice made with the switch is never changed
     if ((store.read('settings', {}) || {}).aiAuto === undefined) {
@@ -2489,7 +2573,7 @@ function afterStart() {
   // cloud the AI's questions go through that same line of the worker, there is nothing to step aside from)
   require('./lib/aipool').setYield(() => require('./lib/localai').where() === 'local' && [...workerLoad.values()].some((l) => Date.now() - l.at < 10000 && l.ai && l.ai.waiting > 0)); // (11/12: only when research questions WAIT in the line — «busy» alone stopped the matches before EVERY question, up to 2′, all day)
   require('./lib/aishift').start({ allowed: aiMayNow, paused: () => pause.on() || !!closing, heavy: () => jobs.heavyWorking(),
-    events: (x) => events.record({ severity: 'info', service: 'ai', code: 'AI_SHIFT_' + x.kind.toUpperCase(), message: `Βάρδια AI · ${x.label}: ${x.r.did}${x.r.doubt ? ` · αμφιβολία σε ${x.r.doubt}` : ''}${x.r.left != null ? ` · μένουν ${x.r.left}` : ''}` }) });
+    events: (x) => { events.record({ severity: 'info', service: 'ai', code: 'AI_SHIFT_' + x.kind.toUpperCase(), message: `Βάρδια AI · ${x.label}: ${x.r.did}${x.r.doubt ? ` · αμφιβολία σε ${x.r.doubt}` : ''}${x.r.left != null ? ` · μένουν ${x.r.left}` : ''}` }); try { require('./lib/journal').count('ai.' + x.kind, x.r.did || 0); } catch (_) { /* fine */ } } });
   // (said at once in Συμβάντα when the update of the computers cannot be built here)
   setTimeout(() => { const pk = updatePackCheck(); if (!pk.ok) events.record({ severity: 'error', service: 'worker', code: 'WORKER_UPDATE_PACK_BROKEN', message: 'Η ενημέρωση των υπολογιστών δεν φτιάχνεται στο cloud: ' + pk.error }); }, 30 * 1000).unref();
   // (answers «Άλλο χρώμα / μέγεθος» kept as «Όχι ίδιο» by the older version → another colour, its price evaluated)
@@ -2528,7 +2612,7 @@ function afterStart() {
           if (settings.all().brandCheckAuto !== false && Date.now() - (tickErr.brandAt || 0) > 36e5 && catalog.load('sf').products.length && !jobs.busy('brandcheck-auto')) {
             tickErr.brandAt = Date.now();
             const names = require('./lib/brandview').autoNextAll(5);
-            if (names.length) jobs.start('brandcheck-auto', `Έλεγχος νέων μαρκών (${names.length})`, async (job) => { const BC = require('./lib/brandcheck'); const out = []; for (const n of names) { if (job.cancelled()) break; job.progress(out.length, names.length, n); try { const r = await BC.check(n, { signal: job.signal, cancelled: () => job.cancelled() }); out.push(`${n}: ${r.label}`); job.log(`${n}: ${r.label}`); } catch (e) { job.log(`${n}: ${e.message}`); } } return { checked: out }; }, { auto: true });
+            if (names.length) startBrandChecks(names, 'Έλεγχος νέων μαρκών', { auto: true });
           }
           // (14/12) the words of the brands from their own sites (5 an hour; the AI writes them when it is on)
           if (settings.all().brandAboutAuto !== false && Date.now() - (tickErr.aboutAt || 0) > 36e5 && catalog.load('sf').products.length && !jobs.busy('brand-about') && !jobs.busy('brandcheck-auto')) {
@@ -2605,6 +2689,7 @@ async function closeNow(code, why) {
   closing = Date.now();
   closingEnd = code === 0 && process.env.SFK_LOCAL === '1'; // (D-14e) the end of the program: this PC's worker ends too
   console.log(`κλείσιμο (${why}): τα δεδομένα στον δίσκο, οι υπολογιστές σταματούν, έξοδος σε λίγα δευτερόλεπτα`);
+  try { const left = require('./lib/resume').list(); require('./lib/journal').line('program', `Το πρόγραμμα κλείνει (${why})${left.length ? ` · συνεχίζουν στο επόμενο άνοιγμα: ${left.map((r) => r.label || r.kind).join(', ').slice(0, 200)}` : ''}`, { count: 'program.close' }); } catch (_) { /* fine */ }
   // (10/12) the computers waiting on the line for work are answered at once («κλείνει»)
   try { coord.kick(); } catch (_) { /* no queue */ }
   flushLocal();
@@ -2645,6 +2730,7 @@ pause.onChange((on, st) => {
     events.record({ severity: 'info', service: 'server', code: 'PAUSE_ON', message: `Παύση${st.by ? ' (' + st.by + ')' : ''}: σταματά ό,τι κάνει το πρόγραμμα μόνο του — έρευνες στους υπολογιστές, AI, αυτόματοι έλεγχοι${n ? ` · σταμάτησαν ${n} εργασίες εδώ` : ''}. Ό,τι έτρεχε συνεχίζει με «Συνέχεια».` });
   } else {
     try { jobs.resume(); } catch (_) { /* fine */ }
+    setTimeout(() => resumeNow('τη «Συνέχεια»'), 1500).unref();
     events.record({ severity: 'info', service: 'server', code: 'PAUSE_OFF', message: `Συνέχεια${st.by ? ' (' + st.by + ')' : ''}: η δουλειά ξαναρχίζει από εκεί που έμεινε.` });
     feedSoon();
   }

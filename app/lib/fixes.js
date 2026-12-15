@@ -471,10 +471,14 @@ function webHits(C, site, p) {
   let e = C.web[site + ':' + p.id];
   if (!e && site === 'st') { const sfId = C.L.stToSf.get(p.id); if (sfId != null) e = C.web['sf:' + sfId]; }
   if (!e || !Array.isArray(e.hits)) return [];
+  // (14/12) a page of one of OUR suppliers (their site in Αντιπρόσωποι — decided here, never by the computer's «cls»):
+  // marked, and its code / EAN / brand of the same product counts as the supplier's word (rule 6: «προμηθευτής»)
+  if (!C.supHosts) C.supHosts = require('./codefind').supplierSites();
+  const sup = (h) => !!(h && h.host && C.supHosts.has(U.siteOf(h.host)) && ['ean', 'code'].includes(h.how) && h.match === 'exact');
   // a page a person said is NOT the same product (Τιμές «Όχι ίδιο», or the check of Ακρίβεια): nothing is taken from it
   if (!C.mdec) C.mdec = store.read('market-decisions', null) || {};
   const no = new Set([].concat(((C.mdec[site + ':' + p.id] || {}).no) || []));
-  const hits = no.size ? e.hits.filter((h) => !no.has(h.url)) : e.hits;
+  const hits = (no.size ? e.hits.filter((h) => !no.has(h.url)) : e.hits).map((h) => (sup(h) ? Object.assign({}, h, { supplier: true }) : h));
   // (10/12) a page of the brand's OFFICIAL site (registry — decided here, never by the computer's «cls»): marked
   const brand = p.brand || require('./codefind').guessBrand(p.name);
   if (!brand) return hits;
@@ -795,7 +799,7 @@ function calibrate(c) {
   c.why = (c.why || '') + ` (Σιγουριά διορθωμένη από τις αποφάσεις σου: τέτοιες προτάσεις εγκρίθηκαν ${g.ok} από ${g.n}.)`;
 }
 
-function buildCtx() {
+function buildCtx(o) {
   const catalog = require('./catalog');
   const checks = require('./checks');
   const wx = require('./wooexport');
@@ -822,7 +826,8 @@ function buildCtx() {
     C.sites[site] = { cat, other, oById: catalog.byId(other), map: site === 'sf' ? L.sfToSt : L.stToSf, title: checks.titleContext(site), idx, isDefault, attrBrands: !wx.usesBrandTaxonomy(site), guessCat: categoryGuesser(site, isDefault), seo: wx.seoColumns(wx.seoMode(site)) };
   }
   // (30/11 §2) the brand FIELD that the registry / the product's own title, category and model prove wrong → a proposal
-  C.brandFix = brandFixes();
+  // (14/12) the brands' audit (~0,9″ on the real catalogs) is its own step in the background build (proposalsGen)
+  C.brandFix = o && o.later ? new Map() : brandFixes();
   // prices: the two sites must agree (the reference site wins)
   for (const it of (checks.raw().checks.find((c) => c.id === 'x-price') || { items: [] }).items) C.price.set(it.site + ':' + it.id, it);
   // (14/12, owner's card «1+2») the words customers search with (tags) and the products worth showing first (featured)
@@ -1324,7 +1329,7 @@ function proposalsFor0(site, p, C) {
       const vote = (raw, src, weight) => { const b = brandName(raw, C.brands); if (!b) return; const e = votes.get(b.key) || { name: b.name, known: b.known, n: 0, srcs: [] }; e.n += weight; e.srcs.push(src); votes.set(b.key, e); };
       if (found && found.data && found.data.brand) vote(found.data.brand, found.src, found.src.level === 'high' ? 2 : 1);
       for (const w of wit) if (w.brand && !w.byWords) vote(w.brand, { kind: 'competitor', label: `${w.shop} (${w.proof})`, url: w.url }, 1);
-      for (const hh of webHits(C, site, p)) if (hh.brand && (hh.how === 'code' || (hh.official && hh.how === 'ean'))) vote(hh.brand, hh.official ? { kind: 'official', label: `${hh.host} (επίσημο site της μάρκας)`, url: hh.url } : { kind: 'web', label: `${hh.host} (ίδιος κωδικός, internet)`, url: hh.url }, hh.official && STRONG_KIND.has('official') ? 2 : 1);
+      for (const hh of webHits(C, site, p)) if (hh.brand && (hh.how === 'code' || ((hh.official || hh.supplier) && hh.how === 'ean'))) vote(hh.brand, hh.official ? { kind: 'official', label: `${hh.host} (επίσημο site της μάρκας)`, url: hh.url } : hh.supplier ? { kind: 'supplier', label: `${hh.host} (αντιπρόσωπος, ίδιο προϊόν)`, url: hh.url } : { kind: 'web', label: `${hh.host} (ίδιος κωδικός, internet)`, url: hh.url }, hh.official && STRONG_KIND.has('official') ? 2 : 1);
       const ranked = [...votes.values()].sort((a1, b1) => b1.n - a1.n);
       const top = ranked[0];
       // two sources that disagree (and neither is clearly ahead): nothing is proposed — a wrong brand is worse than none
@@ -1355,7 +1360,7 @@ function proposalsFor0(site, p, C) {
       // …and the shops of the internet that show the same product (searched for the products without a code)
       // (the maker's code of their page when it gives one; a shop's own code alone is weaker: it may be theirs only)
       // (10/12) the brand's OFFICIAL site: its code of the SAME product (by EAN / code, our colour) is the maker's own
-      for (const h of webHits(C, site, p)) { const raw = h.mpn || h.code; if (!raw || !sameColours(p.name, h.name) || h.match === 'code') continue; const off = h.official && ['ean', 'code'].includes(h.how); addCode(raw, off ? { kind: 'official', label: `${h.host} (επίσημο site της μάρκας, κωδικός κατασκευαστή)`, url: h.url } : { kind: 'web', label: `${h.host} (ίδιο προϊόν στο internet${h.mpn ? ', κωδικός κατασκευαστή' : ''})`, url: h.url }, !(off && STRONG_KIND.has('official'))); }
+      for (const h of webHits(C, site, p)) { const raw = h.mpn || h.code; if (!raw || !sameColours(p.name, h.name) || h.match === 'code') continue; const off = h.official && ['ean', 'code'].includes(h.how); addCode(raw, off ? { kind: 'official', label: `${h.host} (επίσημο site της μάρκας, κωδικός κατασκευαστή)`, url: h.url } : h.supplier ? { kind: 'supplier', label: `${h.host} (αντιπρόσωπος, ίδιο προϊόν)`, url: h.url } : { kind: 'web', label: `${h.host} (ίδιο προϊόν στο internet${h.mpn ? ', κωδικός κατασκευαστή' : ''})`, url: h.url }, !(off && STRONG_KIND.has('official'))); }
       const ranked = [...cv.values()].sort((a1, b1) => b1.srcs.length - a1.srcs.length);
       const top = ranked[0];
       // two different codes with the same support: nothing (a wrong code is worse than none)
@@ -1409,7 +1414,7 @@ function proposalsFor0(site, p, C) {
       for (const w of wit) { const safe = !w.byWords && safeWitness(p, w); if (!safe) continue; const g = validGtin(w.ean); if (!g) continue; if (!gv.has(g)) gv.set(g, []); if (!gv.get(g).some((x) => x.label.startsWith(w.shop))) { gv.get(g).push({ kind: 'competitor', label: `${w.shop} (${w.proof})`, url: w.url }); if (safe === 'maybe') weak = true; } }
       // (1/12 audit) from the internet only a page of the SAME variant gives an EAN: never «same code, titles differ», never a
       // price comparison / marketplace, and a page matched by words only (our title naming no colour) is a weak witness
-      for (const h of webHits(C, site, p)) { const g = validGtin(h.ean); if (!g || h.match === 'code' || h.cls === 'compare' || h.cls === 'marketplace' || !sameColours(p.name, h.name)) continue; if (!['ean', 'code'].includes(h.how) && !require('./market').coloursOf(p.name).size && require('./market').coloursOf(h.name).size) weak = true; /* (the shop names a colour, ours none: maybe another variant's EAN — rule 6) */ if (!gv.has(g)) gv.set(g, []); if (!gv.get(g).some((x) => x.label.startsWith(h.host))) gv.get(g).push(h.official && ['ean', 'code'].includes(h.how) ? { kind: 'official', label: `${h.host} (επίσημο site της μάρκας)`, url: h.url } : { kind: 'web', label: `${h.host} (ίδιο προϊόν στο internet)`, url: h.url }); }
+      for (const h of webHits(C, site, p)) { const g = validGtin(h.ean); if (!g || h.match === 'code' || h.cls === 'compare' || h.cls === 'marketplace' || !sameColours(p.name, h.name)) continue; if (!['ean', 'code'].includes(h.how) && !require('./market').coloursOf(p.name).size && require('./market').coloursOf(h.name).size) weak = true; /* (the shop names a colour, ours none: maybe another variant's EAN — rule 6) */ if (!gv.has(g)) gv.set(g, []); if (!gv.get(g).some((x) => x.label.startsWith(h.host))) gv.get(g).push(h.official && ['ean', 'code'].includes(h.how) ? { kind: 'official', label: `${h.host} (επίσημο site της μάρκας)`, url: h.url } : h.supplier ? { kind: 'supplier', label: `${h.host} (αντιπρόσωπος, ίδιο προϊόν)`, url: h.url } : { kind: 'web', label: `${h.host} (ίδιο προϊόν στο internet)`, url: h.url }); }
       if (gv.size === 1) {
         const [g, srcs] = [...gv][0];
         const sure = srcs.some((x) => x.kind === 'supplier') || (srcs.some((x) => x.kind === 'official' && STRONG_KIND.has('official')) && !weak) || (srcs.length >= 2 && !weak);
@@ -1451,7 +1456,9 @@ function qualityVec(p, s) {
 /** All the proposals, in slices (a generator: run in one go by proposals(), in the background by rebuild()). */
 function* proposalsGen() {
   const catalog = require('./catalog');
-  const C = buildCtx();
+  const C = buildCtx({ later: true });
+  yield;
+  C.brandFix = brandFixes();
   yield;
   const byProduct = new Map(), qv = new Map(), q = {};
   for (const site of catalog.SITES) {
@@ -1845,7 +1852,7 @@ function view(q) {
     if (origin && c.origin !== origin) continue;
     counts.groups[c.group] = (counts.groups[c.group] || 0) + 1;
     // the sure ones of what is shown (the button «approve all the sure ones» takes the chosen group)
-    if (c.level === 'high' && (!q.group || c.group === q.group) && c.exportable !== false) counts.high++;
+    if (c.level === 'high' && !BY_KIND_ONLY.has(c.field) && (!q.group || c.group === q.group) && c.exportable !== false) counts.high++;
   }
   for (const c of all) if (c.status === 'approved') counts.sites[c.site]++;
   for (const f of BULK_FIELDS) counts.sureBy[f] = sureOf(f, site).length;
@@ -1935,7 +1942,7 @@ function planOf(items) {
   const n = (f) => items.filter(f).length;
   const look = (c) => c.status === 'approved' && !!(c.review || c.weakProof || c.aiDoubt);
   return [
-    { id: 'sure', n: n((c) => c.status === 'pending' && c.level === 'high' && !ONE_BY_ONE.has(c.field)), label: 'Σίγουρες: έγκριση ανά είδος', how: 'Από κανόνες ή σίγουρη πηγή. Βλέπεις δείγμα και εγκρίνεις όλο το είδος μαζί.', go: { status: 'pending', level: 'high' } },
+    { id: 'sure', n: n((c) => c.status === 'pending' && c.level === 'high' && !ONE_BY_ONE.has(c.field) && !BY_KIND_ONLY.has(c.field)), label: 'Σίγουρες: έγκριση ανά είδος', how: 'Από κανόνες ή σίγουρη πηγή. Βλέπεις δείγμα και εγκρίνεις όλο το είδος μαζί.', go: { status: 'pending', level: 'high' } },
     { id: 'look', n: n(look), label: 'Θέλουν τη ματιά σου', how: 'Εγκεκριμένες με νεότερο διαφορετικό εύρημα, με μία μόνο πηγή, ή όπου το AI διαφωνεί: κρατάς ή αλλάζεις.', go: { status: 'approved', state: 'look' } },
     { id: 'one', n: n((c) => c.status === 'pending' && ONE_BY_ONE.has(c.field)), label: 'Κωδικοί, EAN, τιμές: ένα-ένα', how: 'Ποτέ μαζικά: κάθε ένα με την πηγή του.', go: { status: 'pending', field: 'one' } },
     { id: 'rest', n: n((c) => c.status === 'pending' && c.level !== 'high' && !ONE_BY_ONE.has(c.field)), label: 'Οι υπόλοιπες, ανά ομάδα', how: 'Τίτλοι, περιεχόμενο, κατηγορίες, φωτογραφίες — διάλεξε ομάδα από τα κουμπιά.', go: { status: 'pending' } },
@@ -2112,6 +2119,9 @@ function editedValue(c, v) {
 // the policy of each kind of change (APPROVAL_WORKFLOW.md ΣΤ4): codes, EAN and prices — what Google Shopping, the stock
 // and the customer depend on — are never approved in bulk, always one by one (also when «sure»)
 const ONE_BY_ONE = new Set(['sku', 'varsku', 'gtin', 'price']);
+// (14/12, D-14s) the search words are thousands of small sure proposals: never in «Έγκριση όλων των σίγουρων» or the counts
+// of the day — only by their own «Έγκριση ανά είδος» (with a preview), so they never bury the real corrections
+const BY_KIND_ONLY = new Set(['tags']);
 // (asked 29/11: «για τα σίγουρα EAN να γίνουν όλα έγκριση, και οι μάρκες, και οι τίτλοι»): ONE kind at a time, chosen
 // by name, with its count shown and confirmed first — the sure EAN only (the supplier, or ≥2 independent shops with a
 // colour in our title); codes of products / variations and prices stay one by one
@@ -2124,7 +2134,7 @@ function approveSure(site, group, by, field) {
     if (!BULK_FIELDS.has(field)) throw new Error('Αυτό το είδος αλλαγής εγκρίνεται μόνο ένα-ένα.');
     return decide(sureOf(field, site).map((c) => c.id), 'approved', by);
   }
-  const ids = compute().items.filter((c) => c.status === 'pending' && c.level === 'high' && !ONE_BY_ONE.has(c.field) && (!site || c.site === site) && (!group || c.group === group) && c.exportable !== false).map((c) => c.id);
+  const ids = compute().items.filter((c) => c.status === 'pending' && c.level === 'high' && !ONE_BY_ONE.has(c.field) && !BY_KIND_ONLY.has(c.field) && (!site || c.site === site) && (!group || c.group === group) && c.exportable !== false).map((c) => c.id);
   return decide(ids, 'approved', by);
 }
 
@@ -2519,8 +2529,8 @@ function summary() {
     const m = compute();
     if (m.summary) return m.summary;
     const items = m.items;
-    const pending = items.filter((c) => c.status === 'pending');
-    return m.summary = { pending: pending.length, sure: pending.filter((c) => c.level === 'high').length, sureBulk: pending.filter((c) => c.level === 'high' && !ONE_BY_ONE.has(c.field)).length, approved: items.filter((c) => c.status === 'approved').length, exported: items.filter((c) => c.status === 'exported').length, products: new Set(pending.map((c) => c.site + ':' + c.pid)).size };
+    const pending = items.filter((c) => c.status === 'pending' && !BY_KIND_ONLY.has(c.field));
+    return m.summary = { words: items.filter((c) => c.status === 'pending' && BY_KIND_ONLY.has(c.field)).length, pending: pending.length, sure: pending.filter((c) => c.level === 'high' && !BY_KIND_ONLY.has(c.field)).length, sureBulk: pending.filter((c) => c.level === 'high' && !ONE_BY_ONE.has(c.field) && !BY_KIND_ONLY.has(c.field)).length, approved: items.filter((c) => c.status === 'approved').length, exported: items.filter((c) => c.status === 'exported').length, products: new Set(pending.map((c) => c.site + ':' + c.pid)).size };
   } catch (e) { return { pending: 0, sure: 0, sureBulk: 0, approved: 0, exported: 0, products: 0, error: e.message }; }
 }
 

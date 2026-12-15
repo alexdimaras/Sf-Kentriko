@@ -11,6 +11,12 @@
 //    person starts runs as usual, and the work inside it counts as «asked by a person» (its AI questions are answered).
 const { uid } = require('./util');
 const pause = require('./pause');
+// (14/12 «να θυμάται για όλα, όπως την έρευνα») a job started with opts.resume is written down with what is left of it
+// and started again after a close / update / crash / «Παύση» (lib/resume.js); a person's «Σταμάτα» or its end forget it
+let resumeMod = null;
+const R = () => resumeMod || (resumeMod = require('./resume'));
+let journalMod = null;
+const J = () => journalMod || (journalMod = require('./journal'));
 
 const jobs = new Map();
 const listeners = new Set();
@@ -42,8 +48,9 @@ function start(type, label, fn, opts) {
     if (j.type === type && live(j)) return view(j); // one of each kind at a time
   }
   const ctl = new AbortController();
-  const job = { id: uid('j'), type, label, status: 'running', done: 0, total: 0, msg: 'Ξεκινάει…', log: [], result: null, error: null, createdAt: Date.now(), startedAt: Date.now(), endedAt: null, cancel: false, heavy: !!opts.heavy, auto: !!opts.auto, fn, ctl };
+  const job = { id: uid('j'), type, label, status: 'running', done: 0, total: 0, msg: 'Ξεκινάει…', log: [], result: null, error: null, createdAt: Date.now(), startedAt: Date.now(), endedAt: null, cancel: false, heavy: !!opts.heavy, auto: !!opts.auto, fn, ctl, resume: opts.resume && opts.resume.kind ? opts.resume : null };
   jobs.set(job.id, job);
+  if (job.resume) { try { R().keep(type, job.resume.kind, job.resume.args, { label, auto: job.auto, left: job.resume.left, total: job.resume.total }); } catch (_) { /* the work runs anyway */ } }
   if (job.heavy && heavyRunning() > heavyLimit) { // (this job is already counted)
     job.status = 'queued';
     const first = [...jobs.values()].find((j) => j.heavy && j.status === 'running' && j !== job);
@@ -74,6 +81,8 @@ function run(job) {
     id: job.id, type: job.type,
     /** this job only waits for the shops' computers (it does no heavy work here) */
     waitingOnQueue(on) { job.waitsOnQueue = on !== false; },
+    /** (14/12) what is LEFT of this work, so that a restart goes on from here (only for jobs started with opts.resume) */
+    remember(args, left, total) { if (!job.resume || job.cancel) return; job.resume.args = args; try { R().keep(job.type, job.resume.kind, args, { label: job.label, auto: job.auto, left, total }); } catch (_) { /* fine */ } },
   };
   const fn = job.fn; job.fn = null;
   Promise.resolve().then(() => runner(() => pause.as(!job.auto, () => fn(api)))).then((r) => {
@@ -87,6 +96,8 @@ function run(job) {
   }).finally(() => {
     job.endedAt = Date.now();
     job.cancelling = false;
+    if (job.resume) { try { R().end(job.type, job.status === 'cancelled' ? (job.byPerson ? 'stopped' : 'interrupted') : job.status); } catch (_) { /* fine */ } }
+    try { J().job(view(job)); } catch (_) { /* the journal never breaks a job */ }
     next();
     changed();
     // keep finished jobs for 30 minutes
@@ -115,10 +126,11 @@ function get(id) { return view(jobs.get(id)); }
  * Stop a job. The answer is immediate: a job in line leaves it; a running one is marked «σταματάει» (the screen shows
  * it at once), its open requests are cut, and it ends at its next step.
  */
-function cancel(id) {
+function cancel(id, o) {
   const j = jobs.get(id);
   if (!j) return null;
-  if (j.status === 'queued') { j.status = 'cancelled'; j.cancel = true; j.endedAt = Date.now(); j.fn = null; j.msg = 'Βγήκε από τη σειρά.'; changed(); setTimeout(() => jobs.delete(j.id), 30 * 60 * 1000).unref(); return view(j); }
+  if (o && o.person) j.byPerson = true; // («Σταμάτα» of a person: the work is not continued after a restart)
+  if (j.status === 'queued') { j.status = 'cancelled'; j.cancel = true; j.endedAt = Date.now(); j.fn = null; j.msg = 'Βγήκε από τη σειρά.'; if (j.resume) { try { R().end(j.type, j.byPerson ? 'stopped' : 'interrupted'); } catch (_) { /* fine */ } } changed(); setTimeout(() => jobs.delete(j.id), 30 * 60 * 1000).unref(); return view(j); }
   if (j.status === 'running' && !j.cancel) {
     j.cancel = true; j.cancelling = true; j.msg = 'Σταματάει…';
     try { j.ctl.abort(); } catch (_) { /* ignore */ }

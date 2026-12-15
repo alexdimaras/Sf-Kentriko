@@ -56,6 +56,7 @@ function append(items) {
   });
   store.update(key, { rows: [] }, (d) => { d.rows = (d.rows || []).concat(rows); return d; });
   store.write(HEAD, head);
+  try { require('./journal').decisions(rows); } catch (_) { /* the day's journal never breaks a decision */ }
   return rows.length;
 }
 
