@@ -34,12 +34,13 @@ function policy(m) {
   let used = want;
   const why = [];
   const ram = Number(m && m.ramUsedPct) || 0;
-  const targeted = m && Number.isFinite(Number(m.running)) && Number(m.running) > 0;
-  // (15/12 owner «Βγάλε αυτό τελείως το όριο γιατί θέλω αποτελέσματα!!!») NO brake on the memory in use: no profile step
-  //  down, no runner stopped because the RAM is at 90–95%. Only the size of the computer (GB, below) still decides how
-  //  many runners fit. The old brake: SFK_RAM_BRAKE=1 (or m.ramBrake). Memory is still given back where nothing is lost:
-  //  runners without work end, AI models nobody asks leave the memory (worker.js memGuard).
-  const brake = m && m.ramBrake !== undefined ? !!m.ramBrake : process.env.SFK_RAM_BRAKE === '1';
+  const targeted = !!(m && ((Number.isFinite(Number(m.running)) && Number(m.running) > 0) || Number(m.freeMB) > 0));
+  // (15/12 owner, after D-15b «κολλάει τέζα … ούτε να μην ανοίγει ούτε να σέρνεται») the brake is back, but by what is
+  //  FREE on this computer: his PC keeps ~10,5 GB of 16 for Windows / browser / other programs (72% with no runner), so a
+  //  count from the total (16 GB − 2,5) let 17 runners + an AI model swap and freeze. With freeMB known: runners only
+  //  while a reserve stays free (12%, ≥1,2 GB), over 90% only enough of them stop to get back to ~85%, never under 2.
+  //  No brake at all: SFK_RAM_BRAKE=0 (or m.ramBrake false).
+  const brake = m && m.ramBrake !== undefined ? !!m.ramBrake : process.env.SFK_RAM_BRAKE !== '0';
   // too much memory in use: one step down — and one more when it is very full. (14/12) With the runners known, the
   //  profile stays: over its line no runner is added (govern) and the idle ones end at once; only over 90% just enough
   //  of them stop (below) — the step down («Ενίσχυση» 30 → «Κανονική» 4) was the «όλα πάρα πολύ αργά» at 88%
@@ -64,11 +65,19 @@ function policy(m) {
     if (byRam < slots) { slots = byRam; why.push(`μνήμη ${Math.round(total / 1024)} GB${m && m.ollama ? ' (με χώρο για το μοντέλο του Ollama)' : ''}`); }
   }
   // the very full memory: just enough runners stop to bring it under 88% (each gives back what it measured it takes)
+  // what is free now: as many runners as fit and still leave the reserve free (the ones working count as theirs)
+  const free = Number(m && m.freeMB);
+  if (brake && total && Number.isFinite(free) && free > 0) {
+    const running = Math.max(0, Number(m.running) || 0), per = Math.max(120, Number(m.runnerMB) || 300);
+    const reserve = Math.max(1200, Math.round(total * 0.12));
+    const fit = Math.max(2, Math.floor((free + running * per - reserve) / per));
+    if (fit < slots) { slots = fit; why.push(`ελεύθερη μνήμη ${(free / 1024).toFixed(1).replace('.', ',')} GB: ${fit} εργάτες χωρούν (μένει ${(reserve / 1024).toFixed(1).replace('.', ',')} GB ελεύθερο για τα Windows)`); }
+  }
   if (brake && targeted && ram >= 90 && total) {
     const running = Number(m.running), per = Math.max(120, Number(m.runnerMB) || 250);
-    const cut = Math.ceil(((ram - 88) / 100) * total / per);
+    const cut = Math.ceil(((ram - 85) / 100) * total / per);
     const keep = Math.max(2, Math.min(slots, running - cut));
-    if (keep < slots) { slots = keep; why.push(`μνήμη ${ram}%: ${cut} ${cut === 1 ? 'εργάτης' : 'εργάτες'} λιγότεροι (~${per} MB ο καθένας) ώσπου να πέσει κάτω από 88% — όχι μία εργασία`); }
+    if (keep < slots) { slots = keep; why.push(`μνήμη ${ram}%: ${cut} ${cut === 1 ? 'εργάτης' : 'εργάτες'} λιγότεροι (~${per} MB ο καθένας) ώσπου να πέσει στο ~85% — όχι μία εργασία`); }
   } else if (brake && !targeted && ram >= 95) { slots = 1; why.push('μνήμη ≥ 95%: μία εργασία'); }
   return { profile: want, used, label: P.label, slots, pages: P.pages, domainGap: P.domainGap, down: used !== want, reason: why.join(' · ') };
 }
@@ -113,7 +122,7 @@ function govern(state, slots, nowMs) {
   //  within minutes, not one runner every 2 minutes
   // (14/12) more runners only while the memory has room for them (5 points under the profile's line): a new runner on a
   //  full memory only made Windows swap, and everything slower
-  const roomy = !(process.env.SFK_RAM_BRAKE === '1' && Number(st.ramPct) > 0 && Number(st.ramHigh) > 0 && st.ramPct >= st.ramHigh - 5);
+  const roomy = !(process.env.SFK_RAM_BRAKE !== '0' && Number(st.ramPct) > 0 && Number(st.ramHigh) > 0 && st.ramPct >= st.ramHigh - 5);
   if (empty && st.cap < slots && !roomy) return { cap: st.cap };
   if (empty && st.cap < slots) { const add = Math.max(1, Math.round(st.cap / 4)); st.cap = Math.min(slots, st.cap + add); st.movedAt = t; st.samples = []; return { cap: st.cap, why: `οι μηχανές αναζήτησης έχουν περιθώριο (αναμονή ${st.share}%): ${add === 1 ? 'ένας εργάτης' : add + ' εργάτες'} ακόμα` }; }
   return { cap: st.cap };

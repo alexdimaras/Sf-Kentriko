@@ -167,7 +167,12 @@ async function makeBackend() {
     ok(g.domainGap > n.domainGap && n.domainGap > b.domainGap && !('engineGap' in b), 'the gentler, the more polite to each shop; the pace of the search engines is not the profile\'s to change');
     ok(P({ profile: 'boost', ramTotalMB: 8192, ollama: true }).slots === 1, '8 GB with the AI model: the room of Ollama is kept → 1 job');
     // (15/12 owner «βγάλε τελείως το όριο») by default the memory in use stops nothing
-    ok(P({ profile: 'boost', ramUsedPct: 96 }).slots === 30 && P({ profile: 'boost', ramUsedPct: 95, running: 20 }).slots === 30 && !P({ profile: 'normal', ramUsedPct: 92 }).down, 'no RAM brake by default: 95–96% → still the whole profile (owner 15/12)');
+    // (15/12 his PC: 72% with no runner — Windows/browser keep ~10,5 of 16 GB) runners by what is FREE, not by the total
+    const pc = P({ profile: 'boost', ramUsedPct: 72, freeMB: 4500, running: 0 });
+    ok(pc.slots >= 2 && pc.slots <= 9, '16 GB with 4,5 GB free: only the runners that fit, a reserve stays free (was 30 → swap, freeze)', JSON.stringify(pc.slots));
+    const full = P({ profile: 'boost', ramUsedPct: 95, freeMB: 800, running: 20, runnerMB: 250 });
+    ok(full.slots >= 2 && full.slots < 20 && full.used === 'boost', '95% with 20 runners: some stop, the profile stays (no crawl)', JSON.stringify(full.slots));
+    ok(P({ profile: 'boost', ramUsedPct: 96, freeMB: 600, running: 20, ramBrake: false }).slots === 30, 'SFK_RAM_BRAKE=0: no brake at all');
     const down = P({ profile: 'normal', ramUsedPct: 85, ramBrake: true });
     ok(down.used === 'gentle' && down.down && /μνήμη/.test(down.reason) && down.slots === 2, 'memory over the line → one profile down by itself, and says why', JSON.stringify(down));
     ok(P({ profile: 'boost', ramUsedPct: 96, ramBrake: true }).slots === 1, '(old brake, SFK_RAM_BRAKE=1) memory almost full → one job only');

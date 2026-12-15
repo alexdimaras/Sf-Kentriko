@@ -160,7 +160,7 @@ function startOllama() {
     // «serve» is a console program: NOT detached (detached = no console → a new window for every model it loads)
     const ch = plan.how === 'app'
       ? require('child_process').spawn(plan.exe, plan.args, { detached: true, stdio: 'ignore', windowsHide: true })
-      : require('child_process').spawn(plan.exe, plan.args, { stdio: 'ignore', windowsHide: true, env: Object.assign({}, process.env, process.env.OLLAMA_MAX_LOADED_MODELS ? {} : { OLLAMA_MAX_LOADED_MODELS: '2' }, process.env.OLLAMA_NUM_PARALLEL ? {} : { OLLAMA_NUM_PARALLEL: String(require('./lib/aimodels').parallelFor({ ramMB: Math.round(os.totalmem() / 1048576), vramMB: gpu.vramMB })) }) }); // (11/12: Ollama started here answers as many at once as we send)
+      : require('child_process').spawn(plan.exe, plan.args, { stdio: 'ignore', windowsHide: true, env: Object.assign({}, process.env, process.env.OLLAMA_MAX_LOADED_MODELS ? {} : { OLLAMA_MAX_LOADED_MODELS: os.totalmem() / 1048576 < 24000 ? '1' : '2' }, process.env.OLLAMA_NUM_PARALLEL ? {} : { OLLAMA_NUM_PARALLEL: String(require('./lib/aimodels').parallelFor({ ramMB: Math.round(os.totalmem() / 1048576), vramMB: gpu.vramMB })) }) }); // (11/12: Ollama started here answers as many at once as we send)
     ch.on('error', () => {});
     ch.unref();
     console.log('Ollama: ήταν κλειστό — ξεκίνησε από τον worker (' + plan.exe + ')');
@@ -716,6 +716,7 @@ async function supervise() {
   //  computer's memory (not the graphics card's) but nobody is asking end too (Ollama loads one again in seconds when
   //  asked; the one answering now stays). (15/12 owner) No runner with work is ever stopped for the RAM (SFK_RAM_BRAKE=1 = old brake).
   let guardAt = 0;
+  let polArgs = null; // (the profile and AI of the last report: memGuard counts the runners again with them)
   const memGuard = async () => {
     if (stopping || Date.now() - guardAt < 30000) return;
     const ram = Math.round(100 * (1 - os.freemem() / os.totalmem()));
@@ -724,8 +725,15 @@ async function supervise() {
     guardAt = Date.now();
     let ended = 0;
     for (const [i, r] of runners) if (i < K && !r.lane && r.paused && !r.job && i >= wanted()) { r.retired = true; r.stopped = true; ended++; try { r.p.kill(); } catch (_) { /* gone */ } }
+    // (15/12) ≥90%: the runners are counted again NOW from what is free (not at the next report): no freeze in between
+    if (ram >= 90 && polArgs) {
+      const work = [...runners.entries()].filter(([i, r]) => i < K && !r.lane && !r.paused && !r.stopped);
+      const runnerMB = work.length ? Math.round(work.reduce((a, [, r]) => a + (r.rss || 0), 0) / work.length / 1048576) : 0;
+      const next = perf.policy(Object.assign({}, polArgs, { freeMB: Math.round(os.freemem() / 1048576), running: work.length, runnerMB, cpus: (os.cpus() || []).length, ramTotalMB: Math.round(os.totalmem() / 1048576), ramUsedPct: ram, cpuPct: lastCpu, active: presence.active() }));
+      if (next.slots < P.slots) { log(`μνήμη ${ram}%: ${Math.min(K, P.slots)} → ${Math.min(K, next.slots)} εργασίες μαζί (${next.reason})`); P = next; applyPerf(); }
+    }
     let unloaded = [];
-    if (ram >= 88) { try { unloaded = await require('./lib/appclose').trimOllama(ollamaBase(), { keep: aiBusy || aiQueue.length ? aiLoaded : '', minRamMB: 500 }); } catch (_) { unloaded = []; } }
+    if (ram >= 85) { try { unloaded = await require('./lib/appclose').trimOllama(ollamaBase(), { keep: aiBusy || aiQueue.length ? aiLoaded : '', minRamMB: 500 }); } catch (_) { unloaded = []; } }
     if (ended || unloaded.length) log(`μνήμη ${ram}%: ${ended ? ended + ' εργάτες χωρίς δουλειά έκλεισαν' : ''}${ended && unloaded.length ? ' · ' : ''}${unloaded.length ? 'το Ollama άφησε από τη μνήμη ' + unloaded.join(', ') + ' (ξαναφορτώνει μόνο του όταν χρειαστεί)' : ''}`);
   };
   setInterval(() => { memGuard().catch(() => {}); }, 10000).unref();
@@ -785,7 +793,8 @@ async function supervise() {
       const ramUsed = Math.round(100 * (1 - os.freemem() / os.totalmem()));
       const work = [...runners.entries()].filter(([i, r]) => i < K && !r.lane && !r.paused && !r.stopped);
       const runnerMB = work.length ? Math.round(work.reduce((a, [, r]) => a + (r.rss || 0), 0) / work.length / 1048576) : 0;
-      const next = perf.policy({ running: work.length, runnerMB, profile: presence.getWhen().full ? 'boost' : perfName, cpus: (os.cpus() || []).length, ramTotalMB: Math.round(os.totalmem() / 1048576), ramUsedPct: ramUsed, cpuPct: lastCpu, ollama: !!(c.ollama && c.ollama.length), active: presence.active() });
+      polArgs = { profile: presence.getWhen().full ? 'boost' : perfName, ollama: !!(c.ollama && c.ollama.length) };
+      const next = perf.policy({ freeMB: Math.round(os.freemem() / 1048576), running: work.length, runnerMB, profile: presence.getWhen().full ? 'boost' : perfName, cpus: (os.cpus() || []).length, ramTotalMB: Math.round(os.totalmem() / 1048576), ramUsedPct: ramUsed, cpuPct: lastCpu, ollama: !!(c.ollama && c.ollama.length), active: presence.active() });
       if (next.slots !== P.slots || next.pages !== P.pages || next.used !== P.used) {
         log(`προφίλ ${next.label}${next.down ? ' (κατέβηκε από ' + perf.PROFILES[next.profile].label + ': ' + next.reason + ')' : ''}: ${Math.min(K, next.slots)} εργασίες μαζί, ${next.pages} σελίδες ανά προϊόν`);
         P = next; applyPerf();
