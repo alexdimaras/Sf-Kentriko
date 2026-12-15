@@ -152,41 +152,56 @@ async function check(name, o) {
   const kind = opt.kind || (opt.io ? '' : kindOf(n));
   // (11/12) one of our models of it and the Greek word of what it is (from our own titles; tests give them)
   const more = opt.more || (opt.io ? {} : ourWords(n));
-  const qs = queriesFor(n, kind, more);
   const kindQs = new Map();
   for (const k of (more.kinds || []).slice(0, 5)) { kindQs.set(`"${n}" ${k.gr}`, k.gr); kindQs.set(`"${n}" ${k.gr} κατασκευαστής`, k.gr); }
   const prior = opt.noKnowledge ? null : knowledgeOf(n);
   const jo = { model: more.model || '', kindQ: kind ? `"${n}" ${kind}` : '', grQ: more.gr ? `"${n}" ${more.gr}` : '', kindQs, prior };
+  // (14/12 «να είναι to the point και γρήγορες όλες οι έρευνες — 1,9 ώρες για 268 μάρκες») three changes, same rules:
+  //  · a kind of ours that earlier checks already found in a shop is not searched again (the knowledge counts for it)
+  //  · the searches go out three at a time — each engine keeps its own pace, but Bing, SearXNG, DuckDuckGo and Yahoo
+  //    serve different searches at once instead of one after the other
+  //  · the brand's own addresses are opened at once, next to the searches; once its site is found, «official site» is
+  //    not searched any more, and the check stops as soon as the proof is there
+  const known = new Set();
+  for (const x of (prior && prior.shops) || []) for (const k of x.kinds || []) known.add(k);
+  const OFFQ = `"${n}" official site`;
+  const qs = queriesFor(n, kind, more).filter((q) => q !== OFFQ && !(kindQs.has(q) && known.has(kindQs.get(q))));
+  qs.splice(Math.min(3, qs.length), 0, OFFQ); // (second round: the direct opening of its addresses usually answers first)
+  let probe = null;
+  const probeP = !opt.noProbe && (io.fetch || !opt.io)
+    ? findOwnSite(n, { fetch: io.fetch, kinds: [kind].concat((more.kinds || []).map((k) => k.gr)).filter(Boolean), signal: opt.signal, cancelled: opt.cancelled })
+      .then((r) => { probe = r; if (r.found) jo.probed = r.found; }, () => { probe = { found: null, tried: [] }; })
+    : null;
   const hits = [], asked = [];
-  let err = '', answered = 0;
-  for (const q of qs) {
+  let err = '', answered = 0, i = 0;
+  const BATCH = Math.max(1, opt.batch || 3);
+  while (i < qs.length) {
     if (opt.cancelled && opt.cancelled()) break;
-    try {
-      const list = await io.search(q);
+    const batch = [];
+    while (batch.length < BATCH && i < qs.length) { const q = qs[i++]; if (q === OFFQ && probe && probe.found) continue; batch.push(q); }
+    if (!batch.length) break;
+    const res = await Promise.all(batch.map((q) => io.search(q).then((list) => ({ q, list }), (e) => ({ q, e }))));
+    for (const { q, list, e } of res) {
+      if (e) { err = e.message || String(e); asked.push({ q, n: 0, error: err }); continue; }
       // (11/12) an answer = an engine that said «here are the results»; errors / pauses of every engine are no answer
       const engs = (list && list.engines) || null;
-      const okAns = !engs || engs.some((e) => e.state === 'ok');
+      const okAns = !engs || engs.some((x) => x.state === 'ok');
       if (okAns) answered++;
-      else err = err || 'καμία μηχανή δεν απάντησε (' + engs.map((e) => e.id + ': ' + (e.error || e.state)).join(', ').slice(0, 160) + ')';
+      else err = err || 'καμία μηχανή δεν απάντησε (' + engs.map((x) => x.id + ': ' + (x.error || x.state)).join(', ').slice(0, 160) + ')';
       asked.push(Object.assign({ q, n: (list || []).length }, okAns ? {} : { error: 'καμία απάντηση' }));
       for (const h of list || []) hits.push(Object.assign({ q }, h));
-    } catch (e) { err = e.message || String(e); asked.push({ q, n: 0, error: err }); }
-    // enough already: its own site and two shops — once every KIND of ours was searched too (4–5 kinds = 4–5 searches)
+    }
+    // enough already: its own site and two shops — once every KIND of ours still unknown was searched too
     const j = judge(n, hits, jo);
-    const left = qs.slice(qs.indexOf(q) + 1);
+    const left = qs.slice(i);
     if (j.verdict === 'verified' && !left.some((x) => kindQs.has(x) && !Object.prototype.hasOwnProperty.call(j.kinds || {}, kindQs.get(x)))) break;
   }
-  // (14/12 «δεν γίνεται να μην βρίσκει το original site τους») the searches did not bring its own site: the program asks
-  // the likeliest addresses itself (brand.com, brand.de, brand-tex.com, brandknives.com…) and keeps the first page that
-  // names the brand and our field — no engine needed, so this works even when the engines are slow or blocked
-  let probe = null;
-  if (!opt.noProbe && (io.fetch || !opt.io) && !(opt.cancelled && opt.cancelled()) && !judge(n, hits, jo).official) {
-    probe = await findOwnSite(n, { fetch: io.fetch, kinds: [kind].concat((more.kinds || []).map((k) => k.gr)).filter(Boolean), signal: opt.signal, cancelled: opt.cancelled });
-    if (probe.found) jo.probed = probe.found;
-  }
+  if (probeP) await probeP;
+  const fromSearch = !!judge(n, hits, Object.assign({}, jo, { probed: null })).official;
+  if (fromSearch) delete jo.probed;
   // nothing heard from any engine is no verdict: never «Δεν βρέθηκε» (= «not a brand») for 60 days from a network fault
   const r = hits.length || answered || jo.probed ? judge(n, hits, jo) : { verdict: 'error', label: LABEL.error, official: null, shops: [], independent: 0, why: ['Οι μηχανές αναζήτησης δεν απάντησαν: ' + err] };
-  const rec = Object.assign({ name: n, key: sq(n), at: U.nowIso(), asked, v: CHECK_V }, r, probe ? { tried: probe.tried } : {});
+  const rec = Object.assign({ name: n, key: sq(n), at: U.nowIso(), asked, v: CHECK_V }, r, probe && !fromSearch ? { tried: probe.tried } : {});
   if (!opt.noSave) {
     require('./store').update(STORE, {}, (d) => { d[rec.key] = rec; return d; });
     if (rec.verdict !== 'error') learn(n, rec, more);
@@ -311,6 +326,24 @@ function ourWords(name) {
   } catch (_) { return {}; }
 }
 
+/**
+ * (14/12 «το K25 το έχει συναντήσει ότι είναι μάρκα σε πολλά site, δεν γίνεται να μου λέει ότι δεν είναι μάρκα») what the
+ * internet already PROVED of a name, from the last check and from everything earlier checks learned → '' | a reason.
+ * Its own site, or ≥2 independent shops that sell it: a rule that only GUESSES «a word of the title» never wins over it.
+ */
+function provenBrand(name) {
+  const r = resultOf(name);
+  const k = knowledgeOf(name);
+  const shops = new Set();
+  for (const x of (r && r.shops) || []) shops.add(U.shopOf(x.host));
+  for (const x of (k && k.shops) || []) shops.add(U.shopOf(x.host));
+  const site = (r && r.official && r.official.host) || (k && k.official && k.official.host) || '';
+  if (r && r.verdict === 'verified') return `το internet την επαλήθευσε (${site ? 'δικό της site ' + site + ' + ' : ''}${shops.size} καταστήματα)`;
+  if (site && shops.size) return `δικό της site ${site} + ${shops.size} ${shops.size === 1 ? 'κατάστημα' : 'καταστήματα'}`;
+  if (shops.size >= 2) return `${shops.size} ανεξάρτητα καταστήματα την πουλούν ως μάρκα`;
+  return '';
+}
+
 /** The last check of a name (or null). */
 function resultOf(name) { return read()[sq(name)] || null; }
 
@@ -346,4 +379,4 @@ function autoNext(max) {
   return out;
 }
 
-module.exports = { CHECK_V, findOwnSite, kindOf, check, judge, queriesFor, shopLike, ourWords, knowledgeOf, knowledge, KNOW, resultOf, actsOf, read, autoNext, LABEL, STORE };
+module.exports = { provenBrand, CHECK_V, findOwnSite, kindOf, check, judge, queriesFor, shopLike, ourWords, knowledgeOf, knowledge, KNOW, resultOf, actsOf, read, autoNext, LABEL, STORE };

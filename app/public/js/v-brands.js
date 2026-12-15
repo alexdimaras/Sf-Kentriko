@@ -53,7 +53,7 @@
       const siteOf = (x) => {
         if (x.level === 'notbrand') return null;
         if ((x.official || []).length) return { host: x.official[0], url: 'https://' + x.official[0], reg: true };
-        const o = (x.cmp && x.cmp.web && x.cmp.web.official) || (x.check && x.check.official);
+        const o = x.cmp && x.cmp.web && x.cmp.web.official; // (a site the person said «no» to is left out there)
         return o ? { host: o.host, url: o.url || 'https://' + o.host, cand: true, probed: !!o.probed } : null;
       };
       const SITE_F = { 'site-cand': 'Επίσημο site προς επιβεβαίωση', 'site-none': 'Χωρίς επίσημο site' };
@@ -258,10 +258,13 @@
         // a brand the internet proved and the registry does not know yet: ONE yes registers it with its site
         const newBrand = !!(x.check && x.check.verdict === 'verified' && x.level !== 'person' && !x.sources.some((s2) => s2.kind === 'registry' || s2.kind === 'person'));
         let siteRow = null;
-        if (site && site.reg) siteRow = h('div', { class: 'bk-site is-reg' }, App.icon('tag', 'bk-site-ic'), h('span', { class: 'bk-site-l' }, 'Επίσημο site'), ext(site.url, site.host, 'bk-site-a'), h('span', { class: 'bk-tag ok' }, '✓ μητρώο'));
+        // (14/12 «κουμπί ότι δεν είναι αυτό το site αυτής της μάρκας») every site, the registry's too, can be refused (undoable)
+        const notSite = { do: 'brand', body: { verdict: 'official-no', names: [x.name], site: site ? site.host : '' }, label: 'Όχι, δεν είναι', ghost: true, done: `Καταγράφηκε: το ${site ? site.host : ''} ΔΕΝ είναι το site της ${x.name} — δεν θα ξαναπροταθεί.` };
+        if (site && site.reg) siteRow = h('div', { class: 'bk-site is-reg' }, App.icon('tag', 'bk-site-ic'), h('span', { class: 'bk-site-l' }, 'Επίσημο site'), ext(site.url, site.host, 'bk-site-a'), h('span', { class: 'bk-tag ok' }, '✓ μητρώο'),
+          h('button', { type: 'button', class: 'bk-no', title: 'Δεν είναι αυτό το site της μάρκας', onclick: (e) => App.acts.run(notSite, ctx, e) }, 'Δεν είναι αυτό'));
         else if (site) siteRow = h('div', { class: 'bk-site is-cand' }, App.icon('tag', 'bk-site-ic'), h('span', { class: 'bk-site-l' }, site.probed ? 'Βρέθηκε (το άνοιξε το πρόγραμμα)' : 'Βρέθηκε στο internet'), ext(site.url, site.host, 'bk-site-a'),
           App.acts.bar([newBrand ? { do: 'brand', body: { verdict: 'same', known: true, names: [x.name], canon: x.name, rel: 'alias', source: site.url, site: site.url }, label: 'Ναι, είναι το επίσημο', primary: true, title: 'Καταχωρεί τη μάρκα στο μητρώο με αυτό το επίσημο site', done: `Καταχωρήθηκε: ${x.name} με επίσημο site ${site.host}.` }
-            : { do: 'brand', body: { verdict: 'official', names: [x.name], site: site.host }, label: 'Ναι, είναι το επίσημο', primary: true, done: `Καταγράφηκε: ${site.host} = επίσημο site της ${x.name}.` }], ctx));
+            : { do: 'brand', body: { verdict: 'official', names: [x.name], site: site.host }, label: 'Ναι, είναι το επίσημο', primary: true, done: `Καταγράφηκε: ${site.host} = επίσημο site της ${x.name}.` }, notSite], ctx));
         else if (!['notbrand', 'notfound'].includes(x.level)) siteRow = h('div', { class: 'bk-site is-none' }, App.icon('tag', 'bk-site-ic'), h('span', { class: 'bk-site-l' }, 'Επίσημο site'), h('span', { class: 'faint' }, x.check && x.check.verdict !== 'error' ? 'δεν βρέθηκε ακόμα — το ξαναψάχνει μόνο του' : 'δεν ψάχτηκε ακόμα'));
         // the proof in short (each said once): shops, our kinds, the supplier, spellings, findings
         const facts = [];
@@ -275,6 +278,9 @@
         // ONE research button per brand (14/12); «Καταχώρησε» only when the internet proved it and the registry does not know it
         const acts = [];
         if (!['notbrand', 'verified', 'person'].includes(x.level) || (x.cmp && x.cmp.state === 'disagree') || (x.level !== 'notbrand' && !site)) acts.push({ do: 'brandcheck', name: x.name, label: x.check ? 'Ψάξε ξανά' : 'Ψάξε στο internet', primary: ['partial', 'conflict'].includes(x.level) || (x.cmp && x.cmp.state === 'disagree') });
+        // (14/12 «κουμπί ότι δεν είναι αυτή η μάρκα») the person's word, undoable: no more searches, shown with the not-brands
+        if (x.personNot) acts.push({ do: 'brand', body: { verdict: 'undo', id: x.personNot, names: [x.name] }, label: 'Είναι μάρκα (αναίρεση)', ghost: true, done: `«${x.name}» ξανά στις μάρκες.` });
+        else if (x.level !== 'notbrand') acts.push({ do: 'brand', body: { verdict: 'ignore', names: [x.name], sec: 'notBrand' }, label: 'Δεν είναι μάρκα', ghost: true, done: `Καταγράφηκε: «${x.name}» δεν είναι μάρκα — δεν ψάχνεται πια.` });
         if (newBrand && !(site && site.cand)) acts.push({ do: 'brand', body: { verdict: 'same', known: true, names: [x.name], canon: x.name, rel: 'alias', source: x.check.official ? x.check.official.url : '', site: x.check.official ? x.check.official.url : '' }, label: 'Καταχώρησε στο μητρώο', done: `Καταχωρήθηκε: ${x.name}.` });
         el.append(...[
           h('header', { class: 'bk-head' }, h('span', { class: 'bk-mono', 'aria-hidden': 'true' }, initials(x.name)),

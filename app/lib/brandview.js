@@ -39,12 +39,21 @@ function statusOf(name, ctx) {
   const key = B.sq(canon);
   const sources = [];
   let strong = 0, weak = 0, person = false;
-  if (c.notBrand && c.notBrand.has(B.sq(name))) {
-    return { level: 'notbrand', label: LEVEL.notbrand[0], cls: LEVEL.notbrand[1], why: LEVEL.notbrand[2], sources: [{ kind: 'rule', text: 'Η λέξη είναι υλικό / χαρακτηριστικό (CORDURA, MOLLE…) — ποτέ μάρκα', strong: true }], canon };
+  // (14/12) a person said «δεν είναι μάρκα»: their word, before any rule or search (undoable)
+  const pn = c.personNot ? c.personNot.get(B.sq(name)) : (B.notBrandByPerson ? B.notBrandByPerson().get(B.sq(name)) : '');
+  if (pn) return { level: 'notbrand', label: 'Δεν είναι μάρκα (δική σου απόφαση)', cls: LEVEL.notbrand[1], why: 'Το σημείωσες εσύ: δεν είναι μάρκα. Δεν ψάχνεται πια στο internet.', sources: [{ kind: 'person', text: 'Το σημείωσες: δεν είναι μάρκα', strong: true }], canon: U.collapse(String(name || '')).toUpperCase(), personNot: pn };
+  // (14/12 K25) a rule's guess («a word of the title / a material») never wins over what the internet proved
+  const material = !!(B.MATERIALS && (B.MATERIALS.has(B.sq(name)) || B.MATERIALS.has(U.collapse(String(name)).toUpperCase())));
+  // (a material of the list stays one, whatever shops write: CORDURA is sold everywhere, never a brand of ours)
+  const proven = c.notBrand && c.notBrand.has(B.sq(name)) && !material ? BC.provenBrand(name) : '';
+  if (c.notBrand && c.notBrand.has(B.sq(name)) && !proven) {
+    const ck0 = BC.resultOf(name);
+    return { level: 'notbrand', label: LEVEL.notbrand[0], cls: LEVEL.notbrand[1], why: LEVEL.notbrand[2], sources: [{ kind: 'rule', text: material ? 'Η λέξη είναι υλικό / χαρακτηριστικό (CORDURA, MOLLE…) — ποτέ μάρκα' : 'Το πρόγραμμα την είδε στους τίτλους σαν λέξη του τίτλου (χαρακτηριστικό / είδος), όχι σαν μάρκα — το ελέγχει και στο internet', strong: material }], canon, guess: !material || undefined, check: ck0 ? { v: ck0.v || 1, verdict: ck0.verdict, label: ck0.label, at: ck0.at, why: ck0.why || [], official: ck0.official || null, shops: (ck0.shops || []).slice(0, 5), kinds: ck0.kinds || {} } : null };
   }
   if (r && ['manufacturer', 'distributor'].includes(r.rel)) {
     return { level: 'notbrand', label: LEVEL.notbrand[0], cls: LEVEL.notbrand[1], why: `Στο μητρώο: ${r.rel === 'manufacturer' ? 'κατασκευαστής' : 'διανομέας'} της ${r.canon}, όχι η μάρκα.`, sources: [{ kind: 'registry', text: `Μητρώο: ${U.collapse(name)} = ${B.REL[r.rel].toLowerCase()} της ${r.canon}`, strong: true }], canon: r.canon };
   }
+  if (proven) sources.push({ kind: 'rule', text: `Ο κανόνας «λέξη του τίτλου / υλικό» δεν ισχύει εδώ: ${proven}`, strong: false });
   const official = B.officialSites(canon);
   if (r) {
     const e = r.entry || {};
@@ -77,6 +86,7 @@ function statusOf(name, ctx) {
     }
     if (ck.verdict === 'verified') { strong++; sources.push({ kind: 'internet', text: `Internet (${when}): δικό της site ${ck.official ? ck.official.host : ''} + ${ck.independent} ανεξάρτητα καταστήματα`, url: ck.official ? ck.official.url : '', strong: true }); }
     else if (ck.verdict === 'small') { weak++; sources.push({ kind: 'internet', text: `Internet (${when}): ${ck.official ? 'μόνο δικό της site ' + ck.official.host : `${ck.independent} κατάστημα, χωρίς δικό της site`}`, url: ck.official ? ck.official.url : ((ck.shops || [])[0] || {}).url || '', strong: false }); }
+    else if (ck.verdict === 'notfound' && BC.provenBrand(canon)) { const kn = BC.knowledgeOf(canon); if (kn && kn.official && kn.shops.length >= 2) strong++; else weak++; sources.push({ kind: 'internet', text: `Internet: ο τελευταίος έλεγχος (${when}) δεν τη βρήκε, οι προηγούμενοι ναι — ${BC.provenBrand(canon)}`, strong: false }); }
     else if (ck.verdict === 'notfound') sources.push({ kind: 'internet', text: `Internet (${when}): καμία σελίδα δεν τη γράφει`, strong: false, against: true });
     else sources.push({ kind: 'internet', text: `Internet (${when}): ο έλεγχος δεν έγινε`, strong: false });
     // the internet's own site for the name is not the one the registry knows → two sources that disagree
@@ -118,6 +128,9 @@ function knowOf(BC, name) {
 
 /** Is it time to (re)check a name on the internet? Never checked, an old check, or no outside proof yet. */
 function due(st) {
+  // (14/12 K25) «not a brand» by a rule's guess only (a word of the title) is checked on the internet too — never a
+  // person's word, a material of the list or the registry's maker / distributor
+  if (st && st.level === 'notbrand' && st.guess && (!st.check || (st.check.v || 1) < require('./brandcheck').CHECK_V)) return true;
   if (!st || ['verified', 'notbrand', 'conflict'].includes(st.level)) return false;
   const ck = st.check;
   if (!ck) return true;
@@ -244,13 +257,13 @@ function overview(o) {
     else if (sec.id === 'spelling' || sec.id === 'homonym' || sec.id === 'lines') for (const nm of x.names || []) addIssue(nm, sec, x.n);
     else if (sec.id === 'titleOnly') addIssue(x.name, sec, x.n);
   }
-  const ctx = { suppliers: suppliersMap(), notBrand };
+  const ctx = { suppliers: suppliersMap(), notBrand, personNot: B.notBrandByPerson ? B.notBrandByPerson() : new Map() };
   const items = [...rows.values()].map((x) => {
     const s = statusOf(x.name, ctx);
     const spellings = [...x.spellings.entries()].sort((a, b) => b[1] - a[1]).map(([n, k]) => ({ name: n, n: k }));
     return { key: x.key, name: x.name, spellings, sf: x.sf || 0, st: x.st || 0, n: (x.sf || 0) + (x.st || 0), titleOnly: x.titleOnly,
-      level: s.level, label: s.label, cls: s.cls, why: s.why, sources: s.sources, check: s.check, official: s.level === 'notbrand' ? [] : B.officialSites(x.name),
-      issues: issues.get(x.key) || [], examples: x.examples, due: due(s),
+      level: s.level, label: s.label, cls: s.cls, why: s.why, personNot: s.personNot || undefined, sources: s.sources, check: s.check, official: s.level === 'notbrand' ? [] : B.officialSites(x.name),
+      issues: (issues.get(x.key) || []).filter((i) => i.sec !== 'notBrand' || s.level === 'notbrand'), examples: x.examples, due: due(s),
       kinds: [...(x.kinds || [])].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([w, n]) => ({ gr: lowGr(w), n })) };
   }).map((it) => Object.assign(it, { cmp: compare(it) })).sort((a, b) => (ORDER.indexOf(a.level) - ORDER.indexOf(b.level)) || (b.n - a.n));
   const counts = Object.fromEntries(Object.keys(LEVEL).map((k) => [k, 0]));

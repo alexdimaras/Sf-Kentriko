@@ -2208,3 +2208,8 @@ del.dw-del, .dw-k.dw-del { background: var(--signal-soft); color: var(--ink-3); 
 .journal-lines li.warn { color: var(--warn, #a15c00); }
 .journal-lines time, .journal-kind { color: var(--ink-3); font-variant-numeric: tabular-nums; }
 @media (max-width: 560px) { .journal-lines li { grid-template-columns: 40px 1fr; } .journal-kind { display: none; } }
+.bk-site.is-reg .bk-tag { margin-left: auto; }
+.bk-no { border: 0; background: none; padding: 2px 6px; border-radius: 6px; font: inherit; font-size: 12px; color: var(--ink-3); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; text-decoration-color: color-mix(in oklab, var(--ink-3) 45%, transparent); }
+.bk-no:hover { color: var(--signal); background: var(--signal-soft); text-decoration: none; }
+.bk-no:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.bk-site.is-cand .act-bar .btn.ghost { opacity: .85; }

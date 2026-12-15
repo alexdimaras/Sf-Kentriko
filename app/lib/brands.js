@@ -487,7 +487,10 @@ function* discoverGen(o) {
   const catalog = require('./catalog');
   const I = require('./identity');
   let v = '';
-  if (!o.lists) { try { v = catalog.bothVer() + '|' + store.ver(KEY) + '|' + store.ver('suppliers'); } catch (_) { v = ''; } if (discMemo && v && discMemo.v === v) return discMemo.r; }
+  if (!o.lists) { try { v = catalog.bothVer() + '|' + store.ver(KEY) + '|' + store.ver('suppliers') + '|' + store.ver('brand-checks') + '|' + store.ver('brand-knowledge'); } catch (_) { v = ''; } if (discMemo && v && discMemo.v === v) return discMemo.r; }
+  // (14/12 K25) what the internet proved of a name, asked once per name
+  const provenMemo = new Map();
+  const provenOf = (fk, nm) => { if (!provenMemo.has(fk)) { let r = ''; try { r = require('./brandcheck').provenBrand(nm); } catch (_) { r = ''; } provenMemo.set(fk, r); } return provenMemo.get(fk); };
   const lists = o.lists || catalog.SITES.map((site) => { const c = catalog.load(site); return { site, products: c.products, categories: c.categories }; });
   const L = I.lexicon(o.lists ? lists : undefined);
   yield;
@@ -540,7 +543,10 @@ function* discoverGen(o) {
       if (HOUSE.test(fk)) continue;
       const one = W(p.brand);
       const role = one.length === 1 ? I.roleOf(L, one[0]) : '';
-      if (MATERIALS.has(fk) || MATERIALS.has(nm) || role === 'material' || role === 'feature' || role === 'kindword') {
+      // (14/12 K25) a guess from the titles (feature / kind word) gives way to what the internet proved of the name
+      const guessOnly = !(MATERIALS.has(fk) || MATERIALS.has(nm)) && (role === 'material' || role === 'feature' || role === 'kindword');
+      if (guessOnly && !o.lists && provenOf(fk, nm)) { /* proven a brand: no «not a brand» finding */ }
+      else if (MATERIALS.has(fk) || MATERIALS.has(nm) || role === 'material' || role === 'feature' || role === 'kindword') {
         const x = add('notBrand', fk, { name: nm, rel: role || 'material' }, site, p);
         if (!x.proof.length) x.proof.push(role === 'material' || MATERIALS.has(fk) || MATERIALS.has(nm) ? `«${nm}» είναι υλικό / πρότυπο, γράφεται σε προϊόντα πολλών κατασκευαστών` : (I.roleWhy(L, one[0], role) || `«${nm}» είναι γενική λέξη`));
         continue;
@@ -792,4 +798,11 @@ function officialSections() {
   return out;
 }
 
-module.exports = { discoverAsync, discoverReady, officialSections, officialSites, officialSiteMap, officialRejected, indexSig, discoverView, inTitle, setSeed, HOUSE, resolve, coreKey, same, distinct, canon, alts, lookAlike, audit, decide, view, reset, sq, REL, SEED, KEY, wrongBrands, MATERIALS, discover, DISC };
+/** (14/12 «κουμπί ότι δεν είναι αυτή η μάρκα») the names a person marked «δεν είναι μάρκα» on the Μάρκες screen → Map(sq → decision id). */
+function notBrandByPerson() {
+  const m = new Map();
+  for (const r of data().learned || []) if (r.verdict === 'ignore' && r.sec === 'notBrand' && !r.undone) for (const n of r.names || []) m.set(sq(n), r.id);
+  return m;
+}
+
+module.exports = { notBrandByPerson, discoverAsync, discoverReady, indexSig, officialSections, officialSites, officialSiteMap, officialRejected, discoverView, inTitle, setSeed, HOUSE, resolve, coreKey, same, distinct, canon, alts, lookAlike, audit, decide, view, reset, sq, REL, SEED, KEY, wrongBrands, MATERIALS, discover, DISC };

@@ -90,6 +90,10 @@ const DEFAULT_RULES = [
   { kind: 'type', match: 'ΧΕΙΡΟΠΕΔΕΣ', level: 'caution', why: 'Χειροπέδες' },
   { kind: 'word', match: 'ΑΛΕΞΙΣΦΑΙΡΟ', level: 'caution', why: 'Αλεξίσφαιρο' }, { kind: 'word', match: 'ΒΑΛΛΙΣΤΙΚΟ', level: 'caution', why: 'Βαλλιστική προστασία' },
 ];
+// (15/12) the kinds of things that carry something: ΘΗΚΗ …, ΤΣΑΝΤΑ …, POUCH …
+// (compared folded, as the title is: U.foldKey writes ΘΗΚΗ as «ΘHKH»)
+let carrierKeys = null;
+const isCarrier = (t) => { carrierKeys = carrierKeys || new Set(['ΘΗΚΗ', 'ΘΗΚΕΣ', 'ΤΣΑΝΤΑ', 'ΤΣΑΝΤΑΚΙ', 'ΒΑΛΙΤΣΑ', 'ΒΑΛΙΤΣΑΚΙ', 'ΚΟΥΤΙ', 'ΣΑΚΙΔΙΟ', 'POUCH', 'HOLSTER', 'CASE', 'BAG'].map((w) => U.foldKey(w))); return carrierKeys.has(String(t).split(' ')[0]); };
 // Words that turn a knife into a "weapon" for Google/Meta.
 const KNIFE_WEAPON_WORDS = ['TACTICAL', 'ΤΑΚΤΙΚΟ', 'COMBAT', 'ΜΑΧΗΣ', 'MILITARY', 'ΣΤΡΑΤΙΩΤΙΚΟ', 'FIGHTING', 'ASSISTED', 'SPRING ASSISTED', 'AUTOMATIC', 'ΑΥΤΟΜΑΤΟ', 'THROWING', 'ΡΙΨΗΣ', 'SURVIVAL KNIFE'];
 
@@ -142,8 +146,15 @@ function evaluate(p, catChains) {
   for (const r of list) {
     if (r.kind === 'type' && (titleStart === r.key || titleStart.startsWith(r.key + ' '))) { if (!best || rank(r.level) > rank(best.level) || best.level === 'ok') best = pickTitle(best, r); break; }
   }
+  // (15/12 audit, real catalog: «ΘΗΚΗ ΠΙΣΤΟΛΙΟΥ AMOMAX … AIRSOFT», «ΘΗΚΗ WARRIOR … SUPPRESSOR POUCH» were banned as airsoft /
+  // a suppressor) a title whose kind is a case / a bag says what it CARRIES: a banned word after it makes it a holster
+  // (Meta 18+), not the thing itself — the categories still decide on their own
+  const carrier = isCarrier(titleStart);
   for (const r of list) {
-    if (r.kind === 'word' && title.includes(' ' + r.key + ' ')) { if (!best || rank(r.level) > rank(best.level)) best = r; }
+    if (r.kind === 'word' && title.includes(' ' + r.key + ' ')) {
+      const rr = carrier && r.level === 'banned' ? { level: 'meta18', why: `Θήκη / τσάντα για ${r.why || r.match}: αξεσουάρ, όχι το ίδιο (Meta 18+)`, match: r.match } : r;
+      if (!best || rank(rr.level) > rank(best.level)) best = rr;
+    }
   }
   if (!best) return { level: 'ok', why: '', rule: null };
   return { level: best.level, why: best.why || best.match, rule: best.match };
