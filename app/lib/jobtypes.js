@@ -197,7 +197,7 @@ function cleanDecided(d) {
   const str = (v, n) => String(v == null ? '' : v).slice(0, n);
   const one = (v, ok) => (ok.includes(v) ? v : '');
   const cp = d.codeProof && typeof d.codeProof === 'object' ? { code: str(d.codeProof.code, 60), kind: one(d.codeProof.kind, ['source', 'maker', 'maker-model', 'model-base', 'ean']), from: str(d.codeProof.from, 110), where: str(d.codeProof.where, 30) } : null;
-  const SRC = ['ean', 'variant-sku', 'code', 'market', 'variant-select', 'colour', 'version', 'ai', 'conflict'];
+  const SRC = ['ean', 'variant-sku', 'code', 'market', 'variant-select', 'colour', 'version', 'ai', 'conflict', 'supplier-list'];
   const CONFLICT = ['ean-brand', 'sku-brand', 'brand-field', 'ean-variant', 'code-variant'];
   const sel = d.selected && typeof d.selected === 'object' ? { colour: str(d.selected.colour, 40), size: str(d.selected.size, 20), sku: str(d.selected.sku, 60), ean: String(d.selected.ean || '').replace(/\D/g, '').slice(0, 14) } : null;
   return { match: one(d.match, ['exact', 'family', 'similar', 'none']), model: one(d.model, ['same', 'different', 'unknown']), variant: one(d.variant, ['same', 'different', 'unknown']),
@@ -218,7 +218,7 @@ function cleanResearch(r) {
     host: str(h.host, 100), url: url(h.url), name: str(h.name, 200), brand: str(h.brand, 60), code: str(h.code, 60), sku: str(h.sku, 60), mpn: str(h.mpn, 60),
     ean: String(h.ean || '').replace(/\D/g, '').slice(0, 14), price: num(h.price), regular: num(h.regular),
     currency: str(h.currency, 5).toUpperCase(), avail: avail(h.avail), priceKind: ['single', 'from', 'other-colour'].includes(h.priceKind) ? h.priceKind : 'single',
-    img: url(h.img), images: (Array.isArray(h.images) ? h.images : []).map(url).filter(Boolean).slice(0, 4), imgHow: ['variant', 'page', 'filename', 'none'].includes(h.imgHow) ? h.imgHow : '',
+    img: url(h.img), images: (Array.isArray(h.images) ? h.images : []).map(url).filter(Boolean).slice(0, 4), imgHow: ['variant', 'page', 'filename', 'none', 'supplier-list'].includes(h.imgHow) ? h.imgHow : '',
     how: ['code', 'ean'].includes(h.how) ? h.how : 'words', match: h.match === 'code' ? 'code' : 'exact', cls: cls(h.cls), at: at(h.at), proof: str(h.proof, 200),
     variants: (Array.isArray(h.variants) ? h.variants : []).slice(0, 30).map((v) => ({ colour: str(v.colour, 40), size: str(v.size, 20), sku: str(v.sku, 60), ean: String(v.ean || '').replace(/\D/g, '').slice(0, 14) })),
     colours: (Array.isArray(h.colours) ? h.colours : []).slice(0, 12).map((c) => str(c, 40)).filter(Boolean),

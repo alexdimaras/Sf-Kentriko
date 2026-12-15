@@ -471,10 +471,14 @@ function webHits(C, site, p) {
   let e = C.web[site + ':' + p.id];
   if (!e && site === 'st') { const sfId = C.L.stToSf.get(p.id); if (sfId != null) e = C.web['sf:' + sfId]; }
   if (!e || !Array.isArray(e.hits)) return [];
+  // (14/12) a page of one of OUR suppliers (their site in Αντιπρόσωποι — decided here, never by the computer's «cls»):
+  // marked, and its code / EAN / brand of the same product counts as the supplier's word (rule 6: «προμηθευτής»)
+  if (!C.supHosts) C.supHosts = require('./codefind').supplierSites();
+  const sup = (h) => !!(h && h.host && C.supHosts.has(U.siteOf(h.host)) && ['ean', 'code'].includes(h.how) && h.match === 'exact');
   // a page a person said is NOT the same product (Τιμές «Όχι ίδιο», or the check of Ακρίβεια): nothing is taken from it
   if (!C.mdec) C.mdec = store.read('market-decisions', null) || {};
   const no = new Set([].concat(((C.mdec[site + ':' + p.id] || {}).no) || []));
-  const hits = no.size ? e.hits.filter((h) => !no.has(h.url)) : e.hits;
+  const hits = (no.size ? e.hits.filter((h) => !no.has(h.url)) : e.hits).map((h) => (sup(h) ? Object.assign({}, h, { supplier: true }) : h));
   // (10/12) a page of the brand's OFFICIAL site (registry — decided here, never by the computer's «cls»): marked
   const brand = p.brand || require('./codefind').guessBrand(p.name);
   if (!brand) return hits;
@@ -1324,7 +1328,7 @@ function proposalsFor0(site, p, C) {
       const vote = (raw, src, weight) => { const b = brandName(raw, C.brands); if (!b) return; const e = votes.get(b.key) || { name: b.name, known: b.known, n: 0, srcs: [] }; e.n += weight; e.srcs.push(src); votes.set(b.key, e); };
       if (found && found.data && found.data.brand) vote(found.data.brand, found.src, found.src.level === 'high' ? 2 : 1);
       for (const w of wit) if (w.brand && !w.byWords) vote(w.brand, { kind: 'competitor', label: `${w.shop} (${w.proof})`, url: w.url }, 1);
-      for (const hh of webHits(C, site, p)) if (hh.brand && (hh.how === 'code' || (hh.official && hh.how === 'ean'))) vote(hh.brand, hh.official ? { kind: 'official', label: `${hh.host} (επίσημο site της μάρκας)`, url: hh.url } : { kind: 'web', label: `${hh.host} (ίδιος κωδικός, internet)`, url: hh.url }, hh.official && STRONG_KIND.has('official') ? 2 : 1);
+      for (const hh of webHits(C, site, p)) if (hh.brand && (hh.how === 'code' || ((hh.official || hh.supplier) && hh.how === 'ean'))) vote(hh.brand, hh.official ? { kind: 'official', label: `${hh.host} (επίσημο site της μάρκας)`, url: hh.url } : hh.supplier ? { kind: 'supplier', label: `${hh.host} (αντιπρόσωπος, ίδιο προϊόν)`, url: hh.url } : { kind: 'web', label: `${hh.host} (ίδιος κωδικός, internet)`, url: hh.url }, hh.official && STRONG_KIND.has('official') ? 2 : 1);
       const ranked = [...votes.values()].sort((a1, b1) => b1.n - a1.n);
       const top = ranked[0];
       // two sources that disagree (and neither is clearly ahead): nothing is proposed — a wrong brand is worse than none
@@ -1355,7 +1359,7 @@ function proposalsFor0(site, p, C) {
       // …and the shops of the internet that show the same product (searched for the products without a code)
       // (the maker's code of their page when it gives one; a shop's own code alone is weaker: it may be theirs only)
       // (10/12) the brand's OFFICIAL site: its code of the SAME product (by EAN / code, our colour) is the maker's own
-      for (const h of webHits(C, site, p)) { const raw = h.mpn || h.code; if (!raw || !sameColours(p.name, h.name) || h.match === 'code') continue; const off = h.official && ['ean', 'code'].includes(h.how); addCode(raw, off ? { kind: 'official', label: `${h.host} (επίσημο site της μάρκας, κωδικός κατασκευαστή)`, url: h.url } : { kind: 'web', label: `${h.host} (ίδιο προϊόν στο internet${h.mpn ? ', κωδικός κατασκευαστή' : ''})`, url: h.url }, !(off && STRONG_KIND.has('official'))); }
+      for (const h of webHits(C, site, p)) { const raw = h.mpn || h.code; if (!raw || !sameColours(p.name, h.name) || h.match === 'code') continue; const off = h.official && ['ean', 'code'].includes(h.how); addCode(raw, off ? { kind: 'official', label: `${h.host} (επίσημο site της μάρκας, κωδικός κατασκευαστή)`, url: h.url } : h.supplier ? { kind: 'supplier', label: `${h.host} (αντιπρόσωπος, ίδιο προϊόν)`, url: h.url } : { kind: 'web', label: `${h.host} (ίδιο προϊόν στο internet${h.mpn ? ', κωδικός κατασκευαστή' : ''})`, url: h.url }, !(off && STRONG_KIND.has('official'))); }
       const ranked = [...cv.values()].sort((a1, b1) => b1.srcs.length - a1.srcs.length);
       const top = ranked[0];
       // two different codes with the same support: nothing (a wrong code is worse than none)
@@ -1409,7 +1413,7 @@ function proposalsFor0(site, p, C) {
       for (const w of wit) { const safe = !w.byWords && safeWitness(p, w); if (!safe) continue; const g = validGtin(w.ean); if (!g) continue; if (!gv.has(g)) gv.set(g, []); if (!gv.get(g).some((x) => x.label.startsWith(w.shop))) { gv.get(g).push({ kind: 'competitor', label: `${w.shop} (${w.proof})`, url: w.url }); if (safe === 'maybe') weak = true; } }
       // (1/12 audit) from the internet only a page of the SAME variant gives an EAN: never «same code, titles differ», never a
       // price comparison / marketplace, and a page matched by words only (our title naming no colour) is a weak witness
-      for (const h of webHits(C, site, p)) { const g = validGtin(h.ean); if (!g || h.match === 'code' || h.cls === 'compare' || h.cls === 'marketplace' || !sameColours(p.name, h.name)) continue; if (!['ean', 'code'].includes(h.how) && !require('./market').coloursOf(p.name).size && require('./market').coloursOf(h.name).size) weak = true; /* (the shop names a colour, ours none: maybe another variant's EAN — rule 6) */ if (!gv.has(g)) gv.set(g, []); if (!gv.get(g).some((x) => x.label.startsWith(h.host))) gv.get(g).push(h.official && ['ean', 'code'].includes(h.how) ? { kind: 'official', label: `${h.host} (επίσημο site της μάρκας)`, url: h.url } : { kind: 'web', label: `${h.host} (ίδιο προϊόν στο internet)`, url: h.url }); }
+      for (const h of webHits(C, site, p)) { const g = validGtin(h.ean); if (!g || h.match === 'code' || h.cls === 'compare' || h.cls === 'marketplace' || !sameColours(p.name, h.name)) continue; if (!['ean', 'code'].includes(h.how) && !require('./market').coloursOf(p.name).size && require('./market').coloursOf(h.name).size) weak = true; /* (the shop names a colour, ours none: maybe another variant's EAN — rule 6) */ if (!gv.has(g)) gv.set(g, []); if (!gv.get(g).some((x) => x.label.startsWith(h.host))) gv.get(g).push(h.official && ['ean', 'code'].includes(h.how) ? { kind: 'official', label: `${h.host} (επίσημο site της μάρκας)`, url: h.url } : h.supplier ? { kind: 'supplier', label: `${h.host} (αντιπρόσωπος, ίδιο προϊόν)`, url: h.url } : { kind: 'web', label: `${h.host} (ίδιο προϊόν στο internet)`, url: h.url }); }
       if (gv.size === 1) {
         const [g, srcs] = [...gv][0];
         const sure = srcs.some((x) => x.kind === 'supplier') || (srcs.some((x) => x.kind === 'official' && STRONG_KIND.has('official')) && !weak) || (srcs.length >= 2 && !weak);

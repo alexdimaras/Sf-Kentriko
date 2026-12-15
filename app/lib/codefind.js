@@ -117,7 +117,13 @@ function openNeeds(needs, hits, prev) {
   const hs = (hits || []).filter((h) => h && h.host && h.cls !== 'compare' && h.cls !== 'marketplace');
   const agree = (vals) => { const c = new Map(); vals.forEach((v, i) => { if (!v) return; const s = c.get(v) || c.set(v, new Set()).get(v); s.add(U.shopOf(hs[i].host)); }); return Math.max(0, ...[...c.values()].map((x) => x.size)); };
   const left = [];
+  // (14/12) the same product on OUR SUPPLIER (its list or its page, by EAN or code): its word is enough for the code,
+  // the EAN and the photos (rule 6 «προμηθευτής») — the price is never the supplier's (only Greek shops give it)
+  const supHits = hs.filter((h) => h.cls === 'supplier' && h.match === 'exact' && (h.how === 'ean' || h.how === 'code'));
   for (const n of needs) {
+    if (n === 'sku' && supHits.some((h) => h.code || h.sku)) continue;
+    if (n === 'ean' && supHits.some((h) => gtin(h.ean))) continue;
+    if (n === 'images' && supHits.some((h) => (h.images || []).length >= 2)) continue;
     if (n === 'sku' && agree(hs.map((h) => U.normSku(h.code || h.sku || ''))) >= 2) continue;
     if (n === 'ean' && agree(hs.map((h) => gtin(h.ean))) >= 2) continue;
     // (9/12) an EAN that no shop publishes: ≥2 rounds found the same product in ≥2 independent shops and none of them
@@ -127,7 +133,8 @@ function openNeeds(needs, hits, prev) {
     // (10/12 audit) photos and prices too: two INDEPENDENT shops, never two pages / two domains of one shop
     const shops = (list) => new Set(list.map((h) => U.shopOf(h.host))).size;
     if (n === 'images') { const withImg = hs.filter((h) => (h.images || []).length); const all = new Set(withImg.flatMap((h) => h.images).map((u) => String(u).split('?')[0].split('/').pop())); if (shops(withImg) >= 2 && all.size >= 2) continue; }
-    if (n === 'price' && shops(hs.filter((h) => h.cls !== 'compare' && h.price > 0 && (h.avail === 'in' || (h.avail == null && h.inStock === true)) && days(h.at) <= PRICE_DAYS)) >= 2) continue;
+    // (14/12) a price is found only when GREEK shops gave it: a shop abroad gives codes and photos, never «the price»
+    if (n === 'price' && shops(hs.filter((h) => h.cls !== 'compare' && h.price > 0 && U.greekShop(h.host, h.name, h.cls) && (h.avail === 'in' || (h.avail == null && h.inStock === true)) && days(h.at) <= PRICE_DAYS)) >= 2) continue;
     left.push(n);
   }
   return left;
@@ -186,9 +193,72 @@ function officialOf(brand) {
   if (!brand) return {};
   try { const OS = require('./officialsite'); const off = OS.sitesOf(brand); return Object.assign({ bkeys: OS.keysOf(brand) }, off.length ? { official: off } : {}); } catch (_) { return {}; }
 }
+// ---------- (14/12 owner: «θα κοιτάει τις πληροφορίες από τους αντιπροσώπους … μετά, άμα δεν τα έχει βρει, σε άλλα site») ----------
+// The research of a product asks OUR SUPPLIERS first: what their price lists already say of it (code, EAN, brand,
+// photos, their page — no search at all), then their own site's search; only what is still missing goes to the
+// competitors' catalogs, the shops of the brand and the search engines, which compare and confirm as before.
+/** The registrable sites of our active suppliers (Αντιπρόσωποι → website): decided on the server, never by a computer. */
+function supplierSites() {
+  const out = new Set();
+  try { for (const x of require('./suppliers').list()) { if (x.active === false) continue; const h = hostOf(U.normUrl(x.website || '') || ''); if (h) out.add(U.siteOf(h)); } } catch (_) { /* none */ }
+  return out;
+}
+const SUP_MS = 30 * 60000, SUP_PER = 4;
+const STRONG_HOW = /EAN|Ίδιος κωδικός/;
+let supIx = null, supBuilding = null;
+/**
+ * Every line of every supplier's price list matched to our products — the same matching as Αντιπρόσωποι → σύγκριση
+ * (EAN, code, code with a prefix, the model's code, the same brand and model) — built in the quiet, in slices (never
+ * blocks the screens): key → [{ sup, host, url, name, code, ean, brand, images, how, weak }], the surest first.
+ */
+async function buildSupplierIndex() {
+  if (supBuilding) return supBuilding;
+  supBuilding = (async () => {
+    const v = new Map();
+    try {
+      const pricelist = require('./pricelist'), suppliers = require('./suppliers'), catalog = require('./catalog');
+      const pace = require('./bg').pacer();
+      const ixs = {};
+      for (const sup of suppliers.list()) {
+        if (sup.active === false) continue;
+        const items = pricelist.rawItems(sup.id);
+        if (!items.length) continue;
+        const host = hostOf(U.normUrl(sup.website || '') || '');
+        for (const site of catalog.SITES) {
+          if (!ixs[site]) { ixs[site] = pricelist.ourIndex(site); if (pace.due()) await pace.rest(); }
+          if (!ixs[site].prods.length) continue;
+          for (const it of items) {
+            if (pace.due()) await pace.rest();
+            let m = null;
+            try { m = pricelist.matchItem(it, ixs[site]); } catch (_) { m = null; }
+            if (!m || !m.p) continue;
+            const k = site + ':' + (m.p.type === 'variation' && m.p.parent ? m.p.parent : m.p.id);
+            const a = v.get(k) || v.set(k, []).get(k);
+            const url = /^https?:\/\//i.test(it.url || '') ? String(it.url) : '';
+            a.push({ sup: String(sup.name || '').slice(0, 60), host: host || (url ? hostOf(url) : ''), url: url.slice(0, 300), name: String(it.name || '').slice(0, 200), code: String(it.code || '').slice(0, 60), ean: gtin(it.ean) || '', brand: String(it.brand || '').slice(0, 60), colour: String(it.color || '').slice(0, 40), size: String(it.size || '').slice(0, 20), images: (it.images || []).slice(0, 4), how: m.how || '', weak: !!m.weak, variation: m.p.type === 'variation' });
+          }
+        }
+      }
+      for (const [k, a] of v) v.set(k, a.sort((x, y) => Number(x.weak) - Number(y.weak) || Number(!STRONG_HOW.test(x.how)) - Number(!STRONG_HOW.test(y.how))).slice(0, SUP_PER));
+    } catch (e) { console.error('supplier index:', e.message); }
+    supIx = { t: Date.now(), v };
+    return supIx;
+  })();
+  try { return await supBuilding; } finally { supBuilding = null; }
+}
+/** What our suppliers say of one product (the index of the quiet; an old one is rebuilt in the background). */
+function supplierOf(k, p) {
+  if (!supIx || Date.now() - supIx.t > SUP_MS) buildSupplierIndex().catch(() => {});
+  const sup = supIx ? (supIx.v.get(k) || []).filter((x) => !x.variation) : [];
+  // the supplier of the brand (Αντιπρόσωποι → μάρκες): its own site is asked through its search first
+  let supSites = [];
+  try { const s0 = require('./suppliers').forProduct(p); const h = s0 && hostOf(U.normUrl(s0.website || '') || ''); if (h) supSites = [h]; } catch (_) { supSites = []; }
+  for (const x of sup) if (x.host && !supSites.includes(x.host)) supSites.push(x.host);
+  return Object.assign(sup.length ? { sup } : {}, supSites.length ? { supSites: supSites.slice(0, 3) } : {});
+}
 function itemOf(site, p, prev, needs) {
   const k = site + ':' + p.id;
-  return { k, name: p.name, brand: p.brand || '', cat: (p.catNames || [])[0] || '', sku: p.sku || '', ean: p.ean || '', price: p.price || 0, inStock: p.inStock !== false, needs, round: (prev && prev.rounds) || 0, known: knownPages(k), shops: shopsFor(p.brand || guessBrand(p.name)), ...officialOf(p.brand || guessBrand(p.name)), aiQueries: (prev && prev.aiq && days(prev.aiq.at) < 60 ? prev.aiq.list : []) || [] };
+  return { k, name: p.name, brand: p.brand || '', cat: (p.catNames || [])[0] || '', sku: p.sku || '', ean: p.ean || '', price: p.price || 0, inStock: p.inStock !== false, needs, round: (prev && prev.rounds) || 0, known: knownPages(k), shops: shopsFor(p.brand || guessBrand(p.name)), ...officialOf(p.brand || guessBrand(p.name)), ...supplierOf(k, p), aiQueries: (prev && prev.aiq && days(prev.aiq.at) < 60 ? prev.aiq.list : []) || [] };
 }
 // (29/11, έρευνα v2 «στάδιο 2») The shops that showed the SAME products of a brand, proven by EAN or code, again and
 // again (≥3 products): asked directly through their own search before any search engine (lib/shopsearch.js). Never a
@@ -917,7 +987,11 @@ async function lookUp(it, io) {
   const ourColours = market.coloursOf(it.name);
   const ourEan = gtin(it.ean);
   const our = { name: it.name, brand: it.brand, sku: it.sku || '', mpn: U.junkSku(it.mpn) ? '' : it.mpn || '', price: it.price, ean: it.ean || '' }; // (8/12 the maker's part number too: the same as «Γιατί;»)
-  const ctx = { own: io.own, compHosts: io.compHosts, supplierHosts: io.supplierHosts, brand: it.brand || guessBrand(it.name), official: new Set((Array.isArray(it.official) ? it.official : []).map((x) => U.siteOf(String(x)))), bkeys: Array.isArray(it.bkeys) ? it.bkeys.map(String) : null };
+  // (14/12) our suppliers' sites for this product (sent by the server) are suppliers too, whatever the computer's list says
+  const supFacts = (Array.isArray(it.sup) ? it.sup : []).filter((x) => x && typeof x === 'object');
+  const supSites = (Array.isArray(it.supSites) ? it.supSites : []).map(String).filter((h) => h && !(io.own && io.own.has(h)));
+  const supplierHosts = new Set([...(io.supplierHosts || [])].concat(supSites, supFacts.map((x) => x.host || ''), supFacts.map((x) => hostOf(x.url || ''))).filter(Boolean));
+  const ctx = { own: io.own, compHosts: io.compHosts, supplierHosts, brand: it.brand || guessBrand(it.name), official: new Set((Array.isArray(it.official) ? it.official : []).map((x) => U.siteOf(String(x)))), bkeys: Array.isArray(it.bkeys) ? it.bkeys.map(String) : null };
   const domains = new Map(); // host → class
   const reason = (k) => { sum.reasons[k] = (sum.reasons[k] || 0) + 1; };
   // «what it does right now» (asked 29/11): every search, every page opened and what it said, every question to the AI —
@@ -932,10 +1006,36 @@ async function lookUp(it, io) {
   // (30/11: 3 shops of the brand was the cloud's economy; on the PC up to L.shopsPerBrand — the best first: it.shops is
   //  ordered by how often each shop had the brand's products)
   // (10/12) the brand's official site is asked through its own search first (Woo / Shopify; others answer «none» at once)
-  const shopHosts = typeof io.shopSearch === 'function' ? [...new Set((Array.isArray(it.official) ? it.official.slice(0, 1).map(String) : []).concat(it.shops || []))].filter((h) => typeof h === 'string' && h && !(io.own && io.own.has(h))).slice(0, Math.max(3, Number(L.shopsPerBrand) || 3)) : [];
-  const shopQ = shopHosts.length ? shopQueryOf(it, plan) : '';
-  const steps = (known.length ? [{ q: '(κατάλογοι ανταγωνιστών)', why: 'catalog', known }] : [])
-    .concat(shopQ ? [{ q: shopQ, why: 'shops', shops: shopHosts, loose: shopLooseOf(it, shopQ) }] : []).concat(plan);
+  const shopHosts = typeof io.shopSearch === 'function' ? [...new Set((Array.isArray(it.official) ? it.official.slice(0, 1).map(String) : []).concat(it.shops || []))].filter((h) => typeof h === 'string' && h && !(io.own && io.own.has(h)) && !supSites.includes(h)).slice(0, Math.max(3, Number(L.shopsPerBrand) || 3)) : [];
+  const shopQ = shopHosts.length || supSites.length ? shopQueryOf(it, plan) : '';
+  // (14/12) the order: 1. our suppliers (their list — below, before any step —, their page of it, their site's search)
+  // 2. the competitors' catalogs 3. the official site and the shops of the brand 4. the search engines
+  const supPages = [...new Map(supFacts.filter((x) => /^https?:\/\//.test(x.url || '')).map((x) => [normUrl(x.url), { url: x.url, shop: x.sup }])).values()].slice(0, 3);
+  const steps = (supPages.length ? [{ q: '(αντιπρόσωποι: η σελίδα τους)', why: 'supplier', known: supPages, engine: 'supplier' }] : [])
+    .concat(shopQ && supSites.length && typeof io.shopSearch === 'function' ? [{ q: shopQ, why: 'sup-shops', shops: supSites, loose: shopLooseOf(it, shopQ) }] : [])
+    .concat(known.length ? [{ q: '(κατάλογοι ανταγωνιστών)', why: 'catalog', known }] : [])
+    .concat(shopQ && shopHosts.length ? [{ q: shopQ, why: 'shops', shops: shopHosts, loose: shopLooseOf(it, shopQ) }] : []).concat(plan);
+  // 1. what our suppliers' price lists say of it, by EAN or code (no page, no search): the product as they sell it
+  for (const x of supFacts) {
+    if (!x.host) continue;
+    // by EAN / code (the list's matching) — or by name only, when the matching of the research says «exact» (brand, model,
+    // colour): then it is the same product «by words», one source like any shop (its code is no proof by itself)
+    const strong = !x.weak && STRONG_HOW.test(x.how || '');
+    if (sameHost.has(U.shopOf(x.host))) continue;
+    const chk = market.score(our, { name: x.name || '', sku: x.code || '', brand: x.brand || '', ean: x.ean || '', price: 0 });
+    // (their title says another product, or another colour of it: nothing taken from the list)
+    if (chk.match === 'none' || (!strong && chk.match !== 'exact')) { reason(chk.match === 'none' ? 'other' : 'similar'); continue; }
+    if (x.colour && ourColours.size) { const th = market.coloursOf(x.colour); if (th.size && ![...th].some((c) => ourColours.has(c))) { reason('family'); continue; } }
+    const how = !strong ? 'words' : /EAN/.test(x.how) ? 'ean' : 'code';
+    sameHost.add(U.shopOf(x.host));
+    sum.exact++;
+    sum.supplierList = (sum.supplierList || 0) + 1;
+    hits.push({ host: x.host, url: x.url || '', name: String(x.name || '').slice(0, 200), brand: String(x.brand || '').slice(0, 60), code: String(x.code || '').slice(0, 60), sku: String(x.code || '').slice(0, 60), mpn: '', ean: gtin(x.ean) || '', price: 0, regular: 0, currency: '', avail: 'unknown',
+      img: (x.images || [])[0] || '', images: (x.images || []).slice(0, 4), imgHow: 'supplier-list', how, match: 'exact', cls: 'supplier', at: U.nowIso(), colours: [], variants: [], fromList: true,
+      proof: `τιμοκατάλογος αντιπροσώπου ${x.sup || ''}: ${x.how}`.trim(), rawMatch: decisionOf(chk), finalDecision: { match: 'exact', model: 'same', variant: chk.variant || 'unknown', package: chk.package || 'unknown', why: `τιμοκατάλογος αντιπροσώπου: ${x.how}`, source: 'supplier-list', sourceLabel: 'τιμοκατάλογος αντιπροσώπου', steps: ['supplier-list'] } });
+    if (trace.pages.length < 200) trace.pages.push({ url: String(x.url || '(τιμοκατάλογος)').slice(0, 300), host: x.host, q: -1, cls: 'supplier', outcome: 'same', why: `τιμοκατάλογος αντιπροσώπου (${x.sup || ''}): ${x.how}`.slice(0, 160), at: U.nowIso(), title: String(x.name || '').slice(0, 120) });
+    act({ k: 'page', u: String(x.url || x.host).slice(0, 200), o: 'same', w: 'τιμοκατάλογος αντιπροσώπου' });
+  }
   for (const step of steps) {
     if (io.cancelled && io.cancelled()) { status = 'cancelled'; stop = 'cancelled'; break; }
     if (sum.opened >= maxPages) { stop = 'pages'; break; }
@@ -951,12 +1051,13 @@ async function lookUp(it, io) {
     if (!full && queries >= 1 && queries < L.minQueries && !openNeeds(needs, hits).length && shops >= Math.max(3, Math.min(L.minShops, 2 + Math.floor(L.minQueries / 4)))) { stop = 'enough'; break; }
     // what was missing is proven before any search (the competitors' catalogs / the shops' own search gave the same
     // product by EAN or code in ≥2 independent shops): no engine is asked at all
-    if (!full && !queries && !openNeeds(needs, hits).length && new Set(hits.filter((h) => (h.how === 'ean' || h.how === 'code') && h.cls !== 'compare' && h.cls !== 'marketplace').map((h) => U.shopOf(h.host))).size >= 2) { stop = 'enough'; break; }
+    // (14/12) or our supplier gave it (its list / page / search, by EAN or code): no other site is needed for it
+    if (!full && !queries && !openNeeds(needs, hits).length && (new Set(hits.filter((h) => (h.how === 'ean' || h.how === 'code') && h.cls !== 'compare' && h.cls !== 'marketplace').map((h) => U.shopOf(h.host))).size >= 2 || hits.some((h) => h.cls === 'supplier' && h.match === 'exact' && (h.how === 'ean' || h.how === 'code')))) { stop = hits.some((h) => h.cls === 'supplier') ? 'supplier' : 'enough'; break; }
     // the searches stopped bringing new shops with the same product
     if (!full && L.stale > 0 && queries >= L.minQueries && dry >= L.stale) { stop = 'stale'; break; }
     const hostsBefore = new Set(hits.map((h) => U.shopOf(h.host))).size;
     let results;
-    if (step.known) { results = step.known.map((x, i) => ({ url: x.url, title: x.shop, rank: i, engine: 'catalog' })); results.engines = [{ id: 'catalog', state: 'ok', n: results.length }]; }
+    if (step.known) { results = step.known.map((x, i) => ({ url: x.url, title: x.shop, rank: i, engine: step.engine || 'catalog' })); results.engines = [{ id: 'catalog', state: 'ok', n: results.length }]; }
     else if (step.shops) {
       results = [];
       const t1 = Date.now();
@@ -986,7 +1087,7 @@ async function lookUp(it, io) {
         (x.r.list || []).forEach((y, i) => results.push({ url: y.url, title: y.title || '', rank: i, engine: 'shop' }));
       }
       results.engines = [{ id: 'shop', state: 'ok', n: results.length }];
-      sum.shopSearch = st;
+      sum.shopSearch = (sum.shopSearch || []).concat(st);
     }
     else {
       act({ k: 'q', t: String(step.q).slice(0, 140), p: String(it.name || '').slice(0, 80) });
@@ -1170,6 +1271,9 @@ async function lookUp(it, io) {
         return;
       }
       // one «same» per site (a second page of the same site for the same variant: written, not counted twice)
+      // (14/12) the supplier's PAGE of a product its list gave: the page wins (its photos, its variants, its availability)
+      const li = hits.findIndex((h) => h.fromList && U.shopOf(h.host) === U.shopOf(pg0.host));
+      if (li >= 0) { hits.splice(li, 1); sameHost.delete(U.shopOf(pg0.host)); sum.exact--; }
       if (sameHost.has(U.shopOf(pg0.host))) { note(pg0, 'duplicate', 'το κατάστημα έδειξε ήδη το ίδιο προϊόν σε άλλη σελίδα', { title }); return; }
       sameHost.add(U.shopOf(pg0.host));
       sum.exact++;
@@ -1474,7 +1578,7 @@ const STATUS_LABEL = { never: 'Δεν έχει ξεκινήσει', queued: 'Σ�
   cancelled: 'Διακόπηκε', error: 'Σφάλμα', due: 'Χρειάζεται επανάληψη', stale: 'Παρωχημένη έρευνα',
   coverage_limited: 'Περιορισμένη κάλυψη: λίγες μηχανές απάντησαν — όχι «δεν υπάρχει»' };
 // why a research stopped where it did
-const STOP_LABEL = { plan: 'έγιναν όλες οι αναζητήσεις του πλάνου', enough: 'αρκετά: βρέθηκαν όσα έλειπαν σε αρκετά καταστήματα', stale: 'οι τελευταίες αναζητήσεις δεν έφεραν νέο κατάστημα με το ίδιο προϊόν', pages: 'έφτασε το όριο σελίδων',
+const STOP_LABEL = { supplier: 'ο αντιπρόσωπος έδωσε όσα έλειπαν (τιμοκατάλογος ή σελίδα του): δεν χρειάστηκαν άλλα sites', plan: 'έγιναν όλες οι αναζητήσεις του πλάνου', enough: 'αρκετά: βρέθηκαν όσα έλειπαν σε αρκετά καταστήματα', stale: 'οι τελευταίες αναζητήσεις δεν έφεραν νέο κατάστημα με το ίδιο προϊόν', pages: 'έφτασε το όριο σελίδων',
   time: 'έφτασε το όριο χρόνου', engines: 'οι μηχανές αναζήτησης δεν απαντούσαν (3 συνεχόμενες αναζητήσεις)', blocked: 'οι μηχανές ζήτησαν παύση', cancelled: 'διακόπηκε από εσένα ή από τον υπολογιστή' };
 
 /** What the shops of the web say about one of our products (for the proposals): only «the same variant». */
@@ -1713,4 +1817,4 @@ function understanding(o) {
   undMemo = { at: Date.now(), v: out };
   return out;
 }
-module.exports = { productFp, fillWaitMs, aheadMs, kindEn, remergeSite, guessBrand, officialOf, sameCodeOf, understanding, pullable, pullAt, workPool, dryFactor, shopSet, listingUrl, learnHosts, hostAdvice, HOSTS_KEY, backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };
+module.exports = { supplierSites, buildSupplierIndex, supplierOf, productFp, fillWaitMs, aheadMs, kindEn, remergeSite, guessBrand, officialOf, sameCodeOf, understanding, pullable, pullAt, workPool, dryFactor, shopSet, listingUrl, learnHosts, hostAdvice, HOSTS_KEY, backlog, efficiency, LOCAL_FULL, profileOf, profileLimits, PROFILE_LABEL, NOT_PRODUCT, relevanceOf, worthOpening, shopsFor, shopQueryOf, shopLooseOf, SHOP_MIN, RESEARCH_VERSION, oldRules, restudy, lightMachine, lightLimits, LIGHT, engineView, engineStats, STOP_LABEL, itemsFor, stateOf, candidates, lookUp, run, save, hitsFor, traceFor, suggestedShops, sites, decideShop, shopDecisions, status, queryOf, queriesOf, planOf, needsOf, openNeeds, dueAt, variantView, imagesForVariant, fileColours, classify, normUrl, kindEn, contextHosts, ownHosts, limits, stateWord, qualityOf, KEY, TRACE_KEY, FAILED, STATUS_LABEL, CLASS_LABEL };

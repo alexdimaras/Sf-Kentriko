@@ -1168,6 +1168,7 @@ function stats(list, ctx) {
   const s = settings.all();
   const weekAgo = Date.now() - 7 * 864e5;
   const lim = 1 - (Number(s.suspectPct) || 30) / 100;
+  const greekKeys = new Set(list.filter((c) => c && !c.ignored && ((!c.web && c.country !== 'other') || U.greekShop(U.hostOf(c.url) || c.shop, '', ''))).map((c) => U.shopOf(U.hostOf(c.url) || c.shop)).filter(Boolean));
   for (const c of list) {
     c.used = false; c.note = ''; c.flag = '';
     if (c.ignored) { c.flag = 'ignored'; continue; }
@@ -1179,13 +1180,18 @@ function stats(list, ctx) {
       if (ob) { c.flag = 'official'; c.note = `επίσημο site της ${ob}: τιμή καταλόγου, δεν μετράει ποτέ στην τιμή αγοράς`; continue; }
       if (ownSites().has(U.siteOf(host))) { c.flag = 'own'; c.note = 'δικό μας site: δεν είναι ανταγωνιστής'; continue; }
     }
+    // (14/12 owner: «για τις τιμές ειδικά πρέπει να είναι ελληνικές») ONLY Greek shops count in the price — always, not a
+    // setting any more; said before «new shop», so nobody is asked to approve a shop abroad for a price that never counts.
+    // A price of the internet is judged again here with today's rule (older results said .cy and any Greek title «GR»).
+    // (the same shop under its other address — allaboutarmy.com of allaboutarmy.gr — is the Greek shop: counted once, as «dup»)
+    if (c.web && !c.manual && /\./.test(U.hostOf(c.url) || c.shop || '')) c.country = U.greekShop(U.hostOf(c.url) || c.shop, c.name, c.fromSupplier ? 'supplier' : '') || greekKeys.has(U.shopOf(U.hostOf(c.url) || c.shop)) ? 'GR' : 'other';
+    if (!c.manual && c.country === 'other') { c.flag = 'foreign'; c.note = 'κατάστημα εξωτερικού: μόνο ελληνικές τιμές μετράνε (στοιχεία όπως κωδικός, EAN, φωτογραφίες κρατιούνται)'; continue; }
     // another colour / size of the same model: its price is that variant's (counted only after a person's yes)
     if (c.web && c.pendingShop && !c.confirmed) { c.flag = 'newshop'; c.note = 'νέο κατάστημα του internet: μετράει όταν εγκρίνεις το κατάστημα'; continue; }
     if (c.match === 'family') { c.flag = 'family'; c.vEval = variantEval(c); c.note = c.vEval ? `άλλο χρώμα του ίδιου μοντέλου — ${c.vEval.why}` : (c.note || 'άλλη παραλλαγή του ίδιου μοντέλου: η τιμή της δεν μετράει'); continue; }
     if (c.match !== 'exact') { c.flag = 'similar'; continue; }
     // a shop whose matches a person found wrong again and again: not believed by itself (lib/accuracy.js)
     if (!c.confirmed && !c.manual) { const why = doubtOf(c.url); if (why) { c.flag = 'doubt'; c.note = why; continue; } }
-    if (s.marketGreekOnly && c.country === 'other') { c.flag = 'foreign'; c.note = 'κατάστημα εξωτερικού'; continue; }
     if (c.inStock === false) { c.flag = 'out'; c.note = 'εξαντλημένο: δεν μετράει'; continue; }
     // not known whether it is in stock (a page that does not say; an internet price found before this was kept): it
     // is shown, but never counts for a change of price (only prices a buyer can pay today do)
@@ -1211,7 +1217,7 @@ function stats(list, ctx) {
     const far = Number(s.variantFarPct) > 0 ? Number(s.variantFarPct) / 100 : 0.25;
     for (const c of list) {
       if (c.flag !== 'family' || c.ignored || c.inStock === false || !(c.price > 0)) continue;
-      if (s.marketGreekOnly && c.country === 'other') continue;
+      if (c.country === 'other') continue;
       if (!c.confirmed && !c.manual && doubtOf(c.url)) continue;
       if (c.seenAt && new Date(c.seenAt).getTime() < (c.web ? Date.now() - WEB_DAYS * 864e5 : weekAgo)) continue;
       if (ref > 0 && Math.abs(c.price - ref) / ref > far) { c.flag = 'family'; c.note = `άλλο χρώμα του ίδιου μοντέλου με πολύ διαφορετική τιμή (${c.price > ref ? '+' : ''}${Math.round((100 * (c.price - ref)) / ref)}% από ${money(ref)}): δεν μετράει`; continue; }
@@ -1220,7 +1226,7 @@ function stats(list, ctx) {
   } else if (mode !== 'off' && list.filter((c) => c.used).length < minShops) {
     for (const c of list) {
       if (c.flag !== 'family' || !c.vEval || c.ignored || c.inStock !== true) continue;
-      if (s.marketGreekOnly && c.country === 'other') continue;
+      if (c.country === 'other') continue;
       if (c.seenAt && new Date(c.seenAt).getTime() < (c.web ? Date.now() - WEB_DAYS * 864e5 : weekAgo)) continue;
       c.used = true; c.flag = 'variant'; c.note = `άλλο χρώμα του ίδιου μοντέλου, μετράει ως ένδειξη (${c.vEval.why})`;
     }
@@ -1433,7 +1439,7 @@ function webOffer(h, at) {
     inStock: h.avail === 'in' ? true : h.avail === 'out' ? false : null, avail: h.avail || 'unknown', img: h.img || '',
     // the same code with titles that differ: shown as «similar» until a person says yes (never counted by itself)
     match: h.match === 'code' ? 'similar' : 'exact', why: h.match === 'code' ? 'Ίδιος κωδικός, αλλά οι τίτλοι διαφέρουν: επιβεβαίωσέ το' : '', score: h.how === 'code' || h.how === 'ean' ? 1 : 0.9, how: h.how === 'ean' ? 'ean' : h.how === 'code' ? 'sku' : 'words',
-    ev: [h.how === 'ean' ? 'ίδιο EAN' : h.how === 'code' ? 'ίδιος κωδικός' : 'ίδια μάρκα και μοντέλο', 'βρέθηκε στο internet'].concat(h.priceKind === 'from' ? ['τιμή «από» (τα μεγέθη έχουν άλλες τιμές)'] : []), country: /\.(gr|cy)$/.test(h.host) || /[\u0370-\u03ff]{3,}/.test(h.name || '') ? 'GR' : 'other', /* a Greek shop: .gr / .cy, or its title in Greek */ seenAt: h.at || at || U.nowIso(), web: true,
+    ev: [h.how === 'ean' ? 'ίδιο EAN' : h.how === 'code' ? 'ίδιος κωδικός' : 'ίδια μάρκα και μοντέλο', 'βρέθηκε στο internet'].concat(h.priceKind === 'from' ? ['τιμή «από» (τα μεγέθη έχουν άλλες τιμές)'] : []), country: U.greekShop(h.host, h.name, h.cls) ? 'GR' : 'other', /* (14/12) a Greek shop only: .gr, a supplier of ours, or a Greek title on a generic address */ ...(h.cls === 'supplier' ? { fromSupplier: true } : {}), seenAt: h.at || at || U.nowIso(), web: true,
     // (8/12) what the research read on the page, for «Γιατί;» (the same decision, the same evidence)
     ...(h.codeFrom ? { mpn: h.mpn || '', pageSku: h.pageSku || '', mEan: h.mEan || '', codeFrom: h.codeFrom, desc: h.desc || '', colours: h.colours || [] } : {}),
     // (8/12) every variant of the page (colour, size, code, EAN, the selected one) and the selected variant's code / EAN
@@ -1858,7 +1864,7 @@ function addManual(site, id, input) {
 }
 
 /** Recalculate suggestions after settings or our prices change. */
-const LOGIC_VERSION = 8; // 8: (10/12) one shop counts once (two addresses, catalog + internet), a brand's official site / our own sites never count, rank in shops // 7: the same model in another colour counts for the price (unless far from it; unknown stock is no reason) // 6: a competitor's price written by hand counts 14 days (or with no end) // 5: a new shop of the internet counts after a yes for it // // bump when the rules of stats()/suggest()/decision() change // 4: unknown stock never counts
+const LOGIC_VERSION = 9; // 9: (14/12) only Greek shops count in the price, always (a shop abroad never asks for approval; .cy is not Greek) // 8: (10/12) one shop counts once (two addresses, catalog + internet), a brand's official site / our own sites never count, rank in shops // 7: the same model in another colour counts for the price (unless far from it; unknown stock is no reason) // 6: a competitor's price written by hand counts 14 days (or with no end) // 5: a new shop of the internet counts after a yes for it // // bump when the rules of stats()/suggest()/decision() change // 4: unknown stock never counts
 /** A price written by hand whose time has come (it still counts in the saved results) → those results are worked out again. */
 function manualExpired() {
   const now = Date.now();
