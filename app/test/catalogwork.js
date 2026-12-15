@@ -177,7 +177,8 @@ const BC = require('../lib/brandcheck');
     ok(twin.verdict === 'small', '45. άλλο domain της ίδιας της μάρκας δεν είναι δεύτερο κατάστημα', JSON.stringify(twin.shops));
     let calls = 0;
     const rec = await BC.check('NORDKAP', { io: { search: async () => { calls++; return [off, a, b]; } }, noSave: true });
-    ok(rec.verdict === 'verified' && calls === 1 && !BC.resultOf('NORDKAP'), '46. σταματά μόλις επαληθευτεί (1 αναζήτηση)· noSave = δεν γράφει', JSON.stringify([rec.verdict, calls]));
+    // (14/12) the searches go out together (three at a time): the name and «official site» in one round, then stop
+    ok(rec.verdict === 'verified' && calls === 2 && !BC.resultOf('NORDKAP'), '46. σταματά μόλις επαληθευτεί (ένας γύρος)· noSave = δεν γράφει', JSON.stringify([rec.verdict, calls]));
     const err = await BC.check('NORDKAP', { io: { search: async () => { throw new Error('429'); } }, noSave: true });
     ok(err.verdict === 'error', '47. οι μηχανές δεν απάντησαν: «Δεν έγινε ο έλεγχος» (όχι «δεν υπάρχει»)', err.verdict);
     // (11/12) every engine failed without an exception (network / pause): still no verdict — before: «Δεν βρέθηκε» for 60 days

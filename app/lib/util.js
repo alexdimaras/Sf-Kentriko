@@ -55,6 +55,8 @@ function titleCase(s, accents) {
     if (!w) return w;
     if (/\d/.test(w)) return w; // 3-9X40, 5.11, M65
     if (w.length <= 3 && /^[A-Z.\-/&]+$/.test(w)) return w; // BDU, LED, US
+    // (15/12 «ΒΑΛΙΤΣΑ/ΘΗΚΗ»: words joined by «/» each get their case and accents)
+    if (w.includes('/') && !/^[A-Z.\-/&]+$/.test(w)) return w.split('/').map((x) => titleCase(x, accents)).join('/');
     return w.split('-').map((part) => {
       const m = part.match(/^([^\p{L}]*)(\p{L}[\p{L}\p{M}']*)([^\p{L}]*)$/u);
       if (!m) return part;
@@ -455,6 +457,23 @@ function shopOf(h) {
   const base = site.includes('.') ? site.split('.')[0] : site.split('(')[0];
   return foldKey(base).toLowerCase().replace(/[^a-z0-9α-ω]/g, '');
 }
+/**
+ * (14/12 owner: «για τις τιμές ειδικά πρέπει να είναι ελληνικές») Is this a GREEK shop, whose price may count in the market
+ * price? A .gr address; a supplier of ours (Greek representatives); or a Greek shop on a generic address (.com, .eu,
+ * .shop…) whose product title is written in Greek. Cyprus (.cy, another VAT) and every other country: not Greek. Only
+ * the PRICE depends on this — codes, EAN, photos and brand may come from any site.
+ */
+function greekShop(host, name, cls) {
+  const h = String(host || '').toLowerCase().replace(/^https?:\/\//, '').split('/')[0].replace(/:\d+$/, '').replace(/^www\./, '');
+  if (!h) return false;
+  if (/\.gr$/.test(h)) return true;
+  // (a supplier of ours on a generic address — a supplier on another country's address, .de / .it, is not Greek)
+  if (cls === 'supplier' && !/\.[a-z]{2}$/.test(h)) return true;
+  if (/\.(com|eu|net|org|shop|store|online|info|biz|site)$/.test(h) && /[\u0370-\u03ff]{3,}/.test(String(name || ''))) return true;
+  // (the tests' local mock shops, 127.0.0.1 / localhost: treated as Greek, as every shop of the tests is)
+  if (process.env.SFK_ALLOW_PRIVATE === '1' && (/^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h === 'localhost')) return true;
+  return false;
+}
 function normUrl(u) {
   u = String(u || '').trim();
   if (!u) return '';
@@ -478,7 +497,7 @@ function urlKey(u) {
     return (x.hostname.replace(/^www\./i, '') + x.pathname.replace(/\/+$/, '') + (q ? '?' + q : '')).toLowerCase();
   } catch (_) { return String(u || '').replace(/^https?:\/\/(www\.)?/i, '').replace(/#.*$/, '').replace(/\/+$/, '').toLowerCase(); }
 }
-module.exports = { urlKey, shopOf,
+module.exports = { urlKey, shopOf, greekShop,
   greekShare, stripTonos, collapse, deslash, deslashDeep, greekUpper, foldKey, capsTitle, hasLowercase, spellSuggest, titleCase, learnAccents, accentMapFrom, greeklish, slugify, fixMixedScript, toGreekLetters,
   decodeEntities, repairEntities, untexturize, escapeHtml, stripTags, parseNumber, r2, money, roundPrice, roundDown, median,
   toCSV, parseCSV, decodeText, uid, hostOf, siteOf, junkSku, normUrl, normSku, nowIso, sleep, GREEK_ONLY, LATIN_ONLY,
