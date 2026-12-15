@@ -106,6 +106,8 @@ function buildNow() {
   if (synced) {
     fx = require('./fixes').summary();
     if (fx.pending) tasks.push({ level: fx.sure ? 'high' : 'medium', title: `${pl(fx.pending, 'έτοιμη διόρθωση περιμένει', 'έτοιμες διορθώσεις περιμένουν')} έγκριση`, text: `Για ${pl(fx.products, 'προϊόν', 'προϊόντα')}: περιγραφές και φωτογραφίες από τους αντιπροσώπους, τίτλοι, τιμές, κατηγορίες. ${fx.sure ? sureText(fx) : ''} Τίποτα δεν αλλάζει στα sites χωρίς το αρχείο.`, action: { kind: 'view', view: 'fixes', label: 'Έλεγχος και έγκριση' } });
+    // (14/12, D-14s) the search words: apart, low — they never bury the real corrections
+    if (fx.words) tasks.push({ level: 'low', title: `${pl(fx.words, 'προϊόν μπορεί', 'προϊόντα μπορούν')} να βρίσκονται με περισσότερες λέξεις αναζήτησης`, text: 'Ετικέτες με τις λέξεις του πελάτη (PATCH, headlamp, άλλες γραφές της μάρκας). Διορθώσεις → «Έγκριση ανά είδος» → Λέξεις αναζήτησης: βλέπεις πρώτα δείγμα.', action: { kind: 'view', view: 'fixes', group: 'promo', label: 'Δες τις' } });
     if (fx.approved) tasks.push({ level: 'medium', title: `${pl(fx.approved, 'εγκεκριμένη διόρθωση δεν έχει', 'εγκεκριμένες διορθώσεις δεν έχουν')} περάσει στα sites`, text: 'Φτιάξε το αρχείο ενημέρωσης και ανέβασέ το στο WooCommerce.', action: { kind: 'view', view: 'fixes', tab: 'approved', label: 'Αρχείο' } });
     if (fx.exported) tasks.push({ level: 'low', title: `${pl(fx.exported, 'διόρθωση είναι', 'διορθώσεις είναι')} στο αρχείο, όχι ακόμα στο site`, text: 'Ανέβασε το αρχείο στο WooCommerce (Προϊόντα → Εισαγωγή, «Ενημέρωση υπαρχόντων») και μετά πάτα «Ανάγνωση από τα sites»: τότε φεύγουν από εδώ.', action: { kind: 'view', view: 'fixes', tab: 'exported', label: 'Δες τα' } });
   }

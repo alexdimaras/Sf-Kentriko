@@ -1852,7 +1852,7 @@ function view(q) {
     if (origin && c.origin !== origin) continue;
     counts.groups[c.group] = (counts.groups[c.group] || 0) + 1;
     // the sure ones of what is shown (the button «approve all the sure ones» takes the chosen group)
-    if (c.level === 'high' && (!q.group || c.group === q.group) && c.exportable !== false) counts.high++;
+    if (c.level === 'high' && !BY_KIND_ONLY.has(c.field) && (!q.group || c.group === q.group) && c.exportable !== false) counts.high++;
   }
   for (const c of all) if (c.status === 'approved') counts.sites[c.site]++;
   for (const f of BULK_FIELDS) counts.sureBy[f] = sureOf(f, site).length;
@@ -1942,7 +1942,7 @@ function planOf(items) {
   const n = (f) => items.filter(f).length;
   const look = (c) => c.status === 'approved' && !!(c.review || c.weakProof || c.aiDoubt);
   return [
-    { id: 'sure', n: n((c) => c.status === 'pending' && c.level === 'high' && !ONE_BY_ONE.has(c.field)), label: 'Σίγουρες: έγκριση ανά είδος', how: 'Από κανόνες ή σίγουρη πηγή. Βλέπεις δείγμα και εγκρίνεις όλο το είδος μαζί.', go: { status: 'pending', level: 'high' } },
+    { id: 'sure', n: n((c) => c.status === 'pending' && c.level === 'high' && !ONE_BY_ONE.has(c.field) && !BY_KIND_ONLY.has(c.field)), label: 'Σίγουρες: έγκριση ανά είδος', how: 'Από κανόνες ή σίγουρη πηγή. Βλέπεις δείγμα και εγκρίνεις όλο το είδος μαζί.', go: { status: 'pending', level: 'high' } },
     { id: 'look', n: n(look), label: 'Θέλουν τη ματιά σου', how: 'Εγκεκριμένες με νεότερο διαφορετικό εύρημα, με μία μόνο πηγή, ή όπου το AI διαφωνεί: κρατάς ή αλλάζεις.', go: { status: 'approved', state: 'look' } },
     { id: 'one', n: n((c) => c.status === 'pending' && ONE_BY_ONE.has(c.field)), label: 'Κωδικοί, EAN, τιμές: ένα-ένα', how: 'Ποτέ μαζικά: κάθε ένα με την πηγή του.', go: { status: 'pending', field: 'one' } },
     { id: 'rest', n: n((c) => c.status === 'pending' && c.level !== 'high' && !ONE_BY_ONE.has(c.field)), label: 'Οι υπόλοιπες, ανά ομάδα', how: 'Τίτλοι, περιεχόμενο, κατηγορίες, φωτογραφίες — διάλεξε ομάδα από τα κουμπιά.', go: { status: 'pending' } },
@@ -2119,6 +2119,9 @@ function editedValue(c, v) {
 // the policy of each kind of change (APPROVAL_WORKFLOW.md ΣΤ4): codes, EAN and prices — what Google Shopping, the stock
 // and the customer depend on — are never approved in bulk, always one by one (also when «sure»)
 const ONE_BY_ONE = new Set(['sku', 'varsku', 'gtin', 'price']);
+// (14/12, D-14s) the search words are thousands of small sure proposals: never in «Έγκριση όλων των σίγουρων» or the counts
+// of the day — only by their own «Έγκριση ανά είδος» (with a preview), so they never bury the real corrections
+const BY_KIND_ONLY = new Set(['tags']);
 // (asked 29/11: «για τα σίγουρα EAN να γίνουν όλα έγκριση, και οι μάρκες, και οι τίτλοι»): ONE kind at a time, chosen
 // by name, with its count shown and confirmed first — the sure EAN only (the supplier, or ≥2 independent shops with a
 // colour in our title); codes of products / variations and prices stay one by one
@@ -2131,7 +2134,7 @@ function approveSure(site, group, by, field) {
     if (!BULK_FIELDS.has(field)) throw new Error('Αυτό το είδος αλλαγής εγκρίνεται μόνο ένα-ένα.');
     return decide(sureOf(field, site).map((c) => c.id), 'approved', by);
   }
-  const ids = compute().items.filter((c) => c.status === 'pending' && c.level === 'high' && !ONE_BY_ONE.has(c.field) && (!site || c.site === site) && (!group || c.group === group) && c.exportable !== false).map((c) => c.id);
+  const ids = compute().items.filter((c) => c.status === 'pending' && c.level === 'high' && !ONE_BY_ONE.has(c.field) && !BY_KIND_ONLY.has(c.field) && (!site || c.site === site) && (!group || c.group === group) && c.exportable !== false).map((c) => c.id);
   return decide(ids, 'approved', by);
 }
 
@@ -2526,8 +2529,8 @@ function summary() {
     const m = compute();
     if (m.summary) return m.summary;
     const items = m.items;
-    const pending = items.filter((c) => c.status === 'pending');
-    return m.summary = { pending: pending.length, sure: pending.filter((c) => c.level === 'high').length, sureBulk: pending.filter((c) => c.level === 'high' && !ONE_BY_ONE.has(c.field)).length, approved: items.filter((c) => c.status === 'approved').length, exported: items.filter((c) => c.status === 'exported').length, products: new Set(pending.map((c) => c.site + ':' + c.pid)).size };
+    const pending = items.filter((c) => c.status === 'pending' && !BY_KIND_ONLY.has(c.field));
+    return m.summary = { words: items.filter((c) => c.status === 'pending' && BY_KIND_ONLY.has(c.field)).length, pending: pending.length, sure: pending.filter((c) => c.level === 'high' && !BY_KIND_ONLY.has(c.field)).length, sureBulk: pending.filter((c) => c.level === 'high' && !ONE_BY_ONE.has(c.field) && !BY_KIND_ONLY.has(c.field)).length, approved: items.filter((c) => c.status === 'approved').length, exported: items.filter((c) => c.status === 'exported').length, products: new Set(pending.map((c) => c.site + ':' + c.pid)).size };
   } catch (e) { return { pending: 0, sure: 0, sureBulk: 0, approved: 0, exported: 0, products: 0, error: e.message }; }
 }
 

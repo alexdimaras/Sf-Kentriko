@@ -136,6 +136,8 @@ section('Διορθώσεις και αρχείο CSV');
   ok(f2 && f2.to === 1 && f2.level === 'medium' && f2.confidence === 80 && /φθηνότεροι/.test(f2.why), '28. πρόταση «Προβεβλημένο», για ματιά (80%), με το γιατί', JSON.stringify(f2 && { c: f2.confidence, w: f2.why }));
   ok(!items.some((c) => c.pid === 1 && c.field === 'featured'), '29. χωρίς στοιχεία αγοράς: καμία πρόταση προβολής');
   ok(fixes.sureOf('tags', 'sf').some((c) => c.pid === 1), '30. οι σίγουρες λέξεις εγκρίνονται και «ανά είδος»');
+  const sm = fixes.summary();
+  ok(sm.words >= 1 && !fixes.approveSure('sf', '', 'owner').count && fixes.compute().items.find((c) => c.id === t1.id).status === 'pending', '30β. οι λέξεις δεν μπαίνουν στο «Έγκριση όλων των σίγουρων» ούτε στις «έτοιμες διορθώσεις» της ημέρας — μόνο «ανά είδος»', JSON.stringify(sm));
   fixes.decide([t1.id, f2.id], 'approved', 'owner');
   const xf = fixes.exportFile('sf', 'owner');
   const lines = xf.csv.replace(/^﻿/, '').split(/\r?\n/);
