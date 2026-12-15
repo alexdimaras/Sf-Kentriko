@@ -374,7 +374,8 @@ function calibration() {
     const ok = x.status === 'approved' || x.status === 'exported';
     if (!ok && x.status !== 'rejected') continue;
     const b = x.cf >= 90 ? 'high' : 'medium';
-    for (const key of [x.fd + '|' + b, '*|' + b]) { const g = groups[key] = groups[key] || { n: 0, ok: 0, claimed: 0 }; g.n++; if (ok) g.ok++; g.claimed += x.cf; }
+    // (15/12) and each rule apart (rk): «similar» guesses must not borrow the record of fixed title rules
+    for (const key of [x.fd + '|' + b, '*|' + b].concat(x.rk ? [x.fd + ':' + x.rk + '|' + b] : [])) { const g = groups[key] = groups[key] || { n: 0, ok: 0, claimed: 0 }; g.n++; if (ok) g.ok++; g.claimed += x.cf; }
   }
   const cal = {};
   for (const [key, g] of Object.entries(groups)) cal[key] = Object.assign({ n: g.n, ok: g.ok, claimed: Math.round(g.claimed / g.n) }, wilson(g.ok, g.n));
@@ -382,9 +383,12 @@ function calibration() {
   return cal;
 }
 /** The measured approval of proposals like this one (field + how sure it was said to be), or null (too few answers). */
-function calibrationFor(field, claimed) {
+function calibrationFor(field, claimed, rule) {
   const cal = calibration();
   const b = claimed >= 90 ? 'high' : 'medium';
+  const r = rule && cal[field + ':' + rule + '|' + b];
+  if (r && r.n >= CAL_MIN) return r;
+  if (rule) return null; // (a rule with too few answers of its own: not the record of the field's other rules)
   const g = cal[field + '|' + b] && cal[field + '|' + b].n >= CAL_MIN ? cal[field + '|' + b] : null;
   return g;
 }
