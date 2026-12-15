@@ -554,4 +554,4 @@ function info(supplierId) {
 }
 function rawItems(supplierId) { const l = store.read('pricelist-' + supplierId, null); return l ? l.items : []; }
 
-module.exports = { splitOption, vatCheck, versions, diffVersions, saveVersion, GONE_DAYS, refreshFeed, fromCatalog, refresh, refreshCosts, autoSources, smartMatch, preview, importList, compare, storeCosts, info, rawItems, FIELD_LABELS, retailFor, rowsFromBuffer, guessMapping };
+module.exports = { ourIndex, matchItem, splitOption, vatCheck, versions, diffVersions, saveVersion, GONE_DAYS, refreshFeed, fromCatalog, refresh, refreshCosts, autoSources, smartMatch, preview, importList, compare, storeCosts, info, rawItems, FIELD_LABELS, retailFor, rowsFromBuffer, guessMapping };

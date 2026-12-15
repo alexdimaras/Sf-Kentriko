@@ -123,11 +123,11 @@ section('Τιμές: του επίσημου site δεν μετράει, του 
   const market = require(APP + '/lib/market');
   market.mergeWeb({ 'sf:1': [
     { host: 'www.mil-tec.de', url: 'https://www.mil-tec.de/1', name: 'MIL-TEC ASSAULT 36L OLIVE', price: 45, avail: 'in', how: 'code', cls: 'shop', at: now },
-    { host: 'miltec.com', url: 'https://miltec.com/1', name: 'MIL-TEC ASSAULT 36L OLIVE', price: 60, avail: 'in', how: 'code', cls: 'maker', at: now }] });
+    { host: 'miltec.gr', url: 'https://miltec.gr/1', name: 'MIL-TEC ASSAULT 36L OLIVE', price: 60, avail: 'in', how: 'code', cls: 'maker', at: now }] });
   const r = market.results()['sf:1'];
   const shops = r ? r.competitors.map((x) => x.shop) : [];
   ok(r && !shops.some((s) => /mil-tec\.de/.test(s)), 'the official site\'s price is left out — even when a computer called it «shop» (decided on the server)', JSON.stringify(shops));
-  const likely = r && r.competitors.find((x) => /miltec\.com/.test(x.shop));
+  const likely = r && r.competitors.find((x) => /miltec\.gr/.test(x.shop));
   ok(likely && likely.flag === 'newshop' && r.stats.count === 0, 'a «likely» site of the brand: a shop like any other — its price counts only after a yes (before: at once)', JSON.stringify(likely && likely.flag));
   // (14/12 #10) the prices of the model's other colours the internet research met are kept and reused in Τιμές αγοράς,
   // by the same rules: same shop counted once, the official site never
