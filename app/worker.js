@@ -714,7 +714,7 @@ async function supervise() {
   // (14/12 owner «η μνήμη πάει 95% και όλα γίνονται πάρα πολύ αργά») when the memory gets full, FIRST what costs nothing
   //  is given back: the runners that wait without work end now (not after 10′), and the AI models Ollama keeps in the
   //  computer's memory (not the graphics card's) but nobody is asking end too (Ollama loads one again in seconds when
-  //  asked; the one answering now stays). Only then, over 90%, runners are stopped (lib/perf.js policy).
+  //  asked; the one answering now stays). (15/12 owner) No runner with work is ever stopped for the RAM (SFK_RAM_BRAKE=1 = old brake).
   let guardAt = 0;
   const memGuard = async () => {
     if (stopping || Date.now() - guardAt < 30000) return;
