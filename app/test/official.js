@@ -237,6 +237,42 @@ section('(14/12 #8α) VEGA: «Αντίφαση πηγών» vegaholster.com (μ�
   await BC.check('CLAWGEAR', { io: { search: async () => shops }, noSave: true, noKnowledge: true });
   H.get = realGet;
   ok(net === 0 && r3.official && !r3.official.probed && !r3.tried, 'its own site already in the results → nothing opened; tests with fake engines never go to the internet');
+  section('(14/12 «to the point και γρήγορες — 1,9 ώρες για 268 μάρκες») λιγότερες αναζητήσεις, μαζί, και τα «όχι» του ανθρώπου');
+  let inFlight = 0, maxFlight = 0;
+  const slow = async (q) => { inFlight++; maxFlight = Math.max(maxFlight, inFlight); await new Promise((r) => setTimeout(r, 20)); inFlight--; return []; };
+  await BC.check('ΤΑΧΥΤΗΤΑ', { io: { search: slow }, noSave: true, noKnowledge: true, more: { kinds: [{ gr: 'σακιδιο', n: 3 }, { gr: 'γαντια', n: 2 }] } });
+  ok(maxFlight === 3, 'the searches of one brand go out three at a time (before: one after the other)', String(maxFlight));
+  const qsOf = [];
+  W('brand-knowledge', { [B.sq('ΓΝΩΣΤΗ')]: { name: 'ΓΝΩΣΤΗ', checks: 1, shops: { 'shop-a.gr': { host: 'shop-a.gr', url: 'https://shop-a.gr/x', kinds: ['σακιδιο'], at: new Date().toISOString() } } } });
+  await BC.check('ΓΝΩΣΤΗ', { io: { search: async (q) => { qsOf.push(q); return []; } }, noSave: true, more: { kinds: [{ gr: 'σακιδιο', n: 3 }, { gr: 'γαντια', n: 2 }] } });
+  ok(!qsOf.some((q) => /σακιδιο/.test(q)) && qsOf.some((q) => /γαντια/.test(q)), 'a kind an earlier check already found in a shop is not searched again; the unknown kind is', JSON.stringify(qsOf));
+  const offQ = [];
+  await BC.check('CLAWGEAR', { io: { search: async (q) => { offQ.push(q); await new Promise((r) => setTimeout(r, 15)); return shops; }, fetch }, noSave: true, noKnowledge: true, more: { kinds: [{ gr: 'γαντια', n: 2 }, { gr: 'παντελονι', n: 1 }, { gr: 'μπουφαν', n: 1 }, { gr: 'ζωνη', n: 1 }] } });
+  ok(offQ.length < BC.queriesFor('CLAWGEAR', '', { kinds: [{ gr: 'γαντια' }, { gr: 'παντελονι' }, { gr: 'μπουφαν' }, { gr: 'ζωνη' }] }).length, 'its own site opened directly while searching: fewer searches than before', `${offQ.length} αναζητήσεις`);
+  B.decide({ verdict: 'ignore', names: ['TACTICAL'], sec: 'notBrand' }, 'test');
+  const nb = BV.statusOf('TACTICAL');
+  ok(nb.level === 'notbrand' && nb.personNot && /δική σου απόφαση/.test(nb.label) && !BV.due(nb), '«Δεν είναι μάρκα» of a person: the brand is «not a brand», never searched again (undoable)', JSON.stringify([nb.level, nb.label]));
+  B.decide({ verdict: 'undo', id: nb.personNot, names: ['TACTICAL'] }, 'test');
+  ok(BV.statusOf('TACTICAL').level !== 'notbrand' || !BV.statusOf('TACTICAL').personNot, '…and its undo gives it back');
+  B.decide({ verdict: 'official-no', names: ['VEGA'], site: 'vegaholster.com' }, 'test');
+  ok(!B.officialSites('VEGA').includes('vegaholster.com') && !BC.judge('VEGA', [{ url: 'https://www.vegaholster.com/en/', title: 'Vega Holster', snippet: 'Vega holsters' }]).official, '«Δεν είναι το site της»: the site leaves the brand and is never its own site again');
+
+  section('(14/12 «το K25 το έχει συναντήσει ότι είναι μάρκα σε πολλά site — δεν γίνεται να λέει ότι δεν είναι μάρκα»)');
+  const guess = new Set([B.sq('K25'), B.sq('CORDURA'), B.sq('ΑΓΝΩΣΤΟ')]);
+  const k0 = BV.statusOf('ΑΓΝΩΣΤΟ', { notBrand: guess });
+  ok(k0.level === 'notbrand' && k0.guess && BV.due(k0), 'a guess from the titles alone («λέξη του τίτλου»), never checked: still searched on the internet (before: never — «not a brand» was never checked)', JSON.stringify([k0.level, BV.due(k0)]));
+  const now2 = new Date().toISOString();
+  W('brand-checks', { [B.sq('K25')]: { name: 'K25', key: B.sq('K25'), v: 2, verdict: 'verified', at: now2, official: { host: 'k25-tacticalknives.com', url: 'https://k25-tacticalknives.com' }, shops: [{ host: 'knivesandtools.com' }, { host: 'airguncenter.gr' }], independent: 2 },
+    [B.sq('CORDURA')]: { name: 'CORDURA', key: B.sq('CORDURA'), v: 2, verdict: 'verified', at: now2, official: { host: 'cordura.com', url: 'https://cordura.com' }, shops: [{ host: 'a.gr' }, { host: 'b.gr' }], independent: 2 } });
+  W('brand-knowledge', {});
+  const k25 = BV.statusOf('K25', { notBrand: guess });
+  ok(k25.level === 'verified' && k25.sources.some((x) => /δεν ισχύει εδώ/.test(x.text)), 'K25: the internet proved it (own site + shops) → a brand with proof, the rule\'s guess noted as overruled', JSON.stringify([k25.level, k25.sources.map((x) => x.text)]));
+  ok(BV.statusOf('CORDURA', { notBrand: guess }).level === 'notbrand', 'a material of the list (CORDURA) stays «not a brand» whatever the shops write');
+  W('brand-checks', { [B.sq('K25')]: { name: 'K25', key: B.sq('K25'), v: 2, verdict: 'notfound', at: now2, official: null, shops: [], independent: 0 } });
+  W('brand-knowledge', { [B.sq('K25')]: { name: 'K25', checks: 3, official: { host: 'k25-tacticalknives.com', url: 'https://k25-tacticalknives.com', at: now2 }, shops: { 'airguncenter.gr': { host: 'airguncenter.gr', at: now2, kinds: [] }, 'polimprizo.gr': { host: 'polimprizo.gr', at: now2, kinds: [] } } } });
+  const k25b = BV.statusOf('K25');
+  ok(!['notfound', 'notbrand'].includes(k25b.level) && BC.provenBrand('K25'), 'a last check that found nothing does not erase what earlier checks proved (knowledge): never «Δεν βρέθηκε»', JSON.stringify([k25b.level, k25b.why]));
+
   const old = { level: 'partial', check: { v: 1, verdict: 'small', at: new Date().toISOString(), official: null } };
   ok(BV.due(old) && !BV.due({ level: 'partial', check: Object.assign({}, old.check, { v: BC.CHECK_V }) }), 'an older check without its own site is due again now (not in 14 days)');
 })().catch((e) => { fails++; console.log('  FAIL ' + (e && e.stack || e)); }).then(() => {

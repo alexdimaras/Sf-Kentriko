@@ -195,19 +195,25 @@ function startBrandChecks(names, title) {
   const job = jobs.start('brandcheck-auto', `${title} (${names.length})`, async (j) => {
     const BC = require('./lib/brandcheck');
     const outL = [];
-    let i = 0;
-    for (const n of names) {
-      if (j.cancelled()) break;
-      j.progress(i++, names.length, n);
-      try { const r = await BC.check(n, { signal: j.signal, cancelled: () => j.cancelled() }); outL.push(`${n}: ${r.label}`); j.log(`${n}: ${r.label}`); } catch (e) { j.log(`${n}: ${e.message}`); }
-    }
-    j.progress(i, names.length, '');
+    // (14/12 «1,9 ώρες για 268 μάρκες») two brands at a time: the engines keep their own pace, a brand that waits for
+    // one engine no longer holds the other engines idle
+    let next = 0, done = 0;
+    const one = async () => {
+      while (next < names.length && !j.cancelled()) {
+        const n = names[next++];
+        j.progress(done, names.length, n);
+        try { const r = await BC.check(n, { signal: j.signal, cancelled: () => j.cancelled() }); outL.push(`${n}: ${r.label}`); j.log(`${n}: ${r.label}`); } catch (e) { j.log(`${n}: ${e.message}`); }
+        done++;
+      }
+    };
+    await Promise.all([one(), one()]);
+    j.progress(done, names.length, '');
     require('./lib/brands').reset();
     try { require('./lib/brandview').reset(); } catch (_) { /* none */ }
     return { checked: outL };
   });
   const head = names.slice(0, 6).join(', ') + (names.length > 6 ? ` και ${names.length - 6} ακόμα` : '');
-  return { job, started: true, names, n: names.length, text: `Ο έλεγχος ξεκίνησε για ${names.length} ${names.length === 1 ? 'μάρκα' : 'μάρκες'}: ${head}. Μία-μία, στον ρυθμό των μηχανών· η πρόοδος στη μπάρα.` };
+  return { job, started: true, names, n: names.length, text: `Ο έλεγχος ξεκίνησε για ${names.length} ${names.length === 1 ? 'μάρκα' : 'μάρκες'}: ${head}. Δύο μαζί, στον ρυθμό των μηχανών· η πρόοδος στη μπάρα.` };
 }
 
 const routes = {
