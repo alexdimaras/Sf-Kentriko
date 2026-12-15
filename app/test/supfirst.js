@@ -131,6 +131,6 @@ const W = (n, v) => { store.flushSoon(); fs.writeFileSync(path.join(process.env.
     ok(sku && /14002201/.test(JSON.stringify(sku.to)) && /αντιπρόσωπος/.test(JSON.stringify(sku)), 'πρόταση κωδικού 14002201 με πηγή «αντιπρόσωπος»', JSON.stringify(sku || items.map((x) => [x.pid, x.field])).slice(0, 600));
   }
 
-  console.log(`\n${passes} ok, ${fails} FAIL`);
+  console.log(`\n${passes} ok, ${fails} failed`);
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });
