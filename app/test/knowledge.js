@@ -321,6 +321,7 @@ W('settings', { firstRunDone: true });
     const CK = require(path.join(APP, 'lib/checks'));
     ok(CK.dedupeWords('ΣΟΥΓΙΑΣ K25 G10 HANDLE HANDLE RED') === 'ΣΟΥΓΙΑΣ K25 G10 HANDLE RED' && CK.dedupeWords('ΜΠΑΤΑΡΙΕΣ 2 2 AA') === 'ΜΠΑΤΑΡΙΕΣ 2 2 AA', 'η ίδια λέξη δύο φορές στη σειρά → μία (όχι οι αριθμοί)');
     ok(CK.foreignKind('NIGHT VISION PULSAR') && CK.foreignKind('POWER BANK NITECORE NB10000') && !CK.foreignKind('PULSAR TELOS XQ35'), 'τίτλος που λέει το είδος στα αγγλικά: καμία «λέξη είδους από παρόμοια»');
+    ok(!CK.codesInTitle('ΠΙΣΤΟΛΙ AIRSOFT HO FENG HA-112S 6MM', { sku: 'HA-112S' }, null).length && !CK.codesInTitle('ΓΑΝΤΙΑ EDI TACTICAL GLOVES GD-20', { sku: 'GD-20' }, null).length, 'κωδικός γραμμένος σαν όνομα μοντέλου (HA-112S, GD-20) μένει στον τίτλο');
     ok(CK.COPY_RE.test('ΔΙΟΠΤΡΑ VORTEX CROSSFIRE II (Αντιγραφή)') && !CK.COPY_RE.test('ΔΙΟΠΤΡΑ VORTEX CROSSFIRE II'), '«(Αντιγραφή)» στον τίτλο');
     const ct = catalog.slugAgrees;
     ok(!ct({ sku: '410507BK-R', name: 'ΘΗΚΗ ΠΙΣΤΟΛΙΟΥ BLACKHAWK SPRINGFIELD XD COMPACT' }, { sku: '415667BK-R', name: 'ΘΗΚΗ ΠΙΣΤΟΛΙΟΥ BLACKHAWK CQC GLOCK 42' }), 'ίδια διεύθυνση, άλλος κωδικός και μοντέλο = όχι το ίδιο προϊόν');

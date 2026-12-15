@@ -454,6 +454,9 @@ function codesInTitle(name, p, ctx) {
       continue;
     }
     if (k.length < 4 || !/\d/.test(k) || isUnit(w)) continue;
+    // (15/12, owner: «μόνο όταν χρειάζεται» — HO FENG HA-112S, ISOTUNES CALIBER BT IT-17, EDI GD-20) letters, a dash and a
+    // number: written like a model name, it is how the model is called — it stays
+    if (/^[A-Z]{1,4}\d{0,3}-\d{1,4}[A-Z]{0,3}$/.test(w.toUpperCase())) continue;
     // (…or a maker's item number by its shape — K05068, D19041: one or two letters and five digits or more — even when no
     // product of ours has it as its code; seen 24/11: «PANTS K05068» stayed in the title, the code was not in the catalog)
     const itemNo = /^[A-Z]{1,2}\d{5,}$/.test(w.toUpperCase());
@@ -629,9 +632,15 @@ function titleFix(p, ctx) {
     if (ctx.sameBase(p, t, after)) codes = [];
   }
   if (codes.length) {
-    t = U.collapse(t.split(/\s+/).filter((w) => !codes.includes(w)).join(' ').replace(/\(\s*\)|\[\s*\]/g, ''));
+    // (15/12, owner: «σίγουρο και ωραίο 100%» — «… KARAMBIT DEFENSE No: 5.0764» left «NO:») the label in front of a code
+    // («No:», «Κωδ.», «REF») goes with it
+    const ws0 = t.split(/\s+/);
+    t = U.collapse(ws0.filter((w, i) => !codes.includes(w) && !(CODE_LABEL.test(w) && codes.includes(ws0[i + 1]))).join(' ').replace(/\(\s*\)|\[\s*\]/g, ''));
+    // sure only for a code shaped like an item number (48374, K05011, 72416-1755506097, C28FP2WK390); one shaped like a
+    // model name (551-S30V, 273FE-2, HA-112S, IT-17) is often how the model is known: a person looks
+    const itemShaped = codes.every((w) => ITEM_SHAPE.test(String(w).toUpperCase().replace(/^[([]+|[)\],.;:]+$/g, "")));
     if (codes.family) steps.push({ kind: 'code', why: `Κωδικός μέσα στον τίτλο (${codes.join(', ')}): ${codeWhy(codes)}· μένει στο πεδίο κωδικού (έλεγξέ το)`, level: 'medium', reason: (codes.reasons || [])[0] || 'sibling' });
-    else steps.push({ kind: 'code', why: `Κωδικός μέσα στον τίτλο (${codes.join(', ')}): ο κωδικός μένει στο πεδίο κωδικού, όχι στον τίτλο`, level: codes.every((w) => [U.normSku(p.sku || ''), U.normSku(String(p.sku || '').split(/[-_/ ]/)[0])].includes(U.normSku(w))) ? 'high' : 'medium' });
+    else steps.push({ kind: 'code', why: `Κωδικός μέσα στον τίτλο (${codes.join(', ')}): ο κωδικός μένει στο πεδίο κωδικού, όχι στον τίτλο`, level: itemShaped && codes.every((w) => [U.normSku(p.sku || ''), U.normSku(String(p.sku || '').split(/[-_/ ]/)[0])].includes(U.normSku(w))) ? 'high' : 'medium' });
   }
   const fm = U.fixMixedScript(t, ctx.latinCommon, ctx.dict, ctx.freq);
   if (fm.changed) { t = fm.text; steps.push({ kind: 'mixed', why: 'Ελληνικά και λατινικά γράμματα μαζί (ο πελάτης δεν το βρίσκει στην αναζήτηση)', level: 'high' }); }
@@ -682,6 +691,9 @@ function titleFix(p, ctx) {
   if (dd !== t) { t = dd; steps.push({ kind: 'spaces', why: 'Η ίδια λέξη δύο φορές στη σειρά', level: 'high' }); }
   const bt = brandToAdd(t, p, ctx.bix);
   if (bt && bt.title) { t = bt.title; steps.push({ kind: 'brand', why: `Η μάρκα στον τίτλο (${bt.brand}, η μάρκα του προϊόντος στο site), όπως σε όλα τα προϊόντα: ΕΙΔΟΣ ΜΑΡΚΑ ΜΟΝΤΕΛΟ`, level: bt.sure ? 'high' : 'medium' }); }
+  // (15/12 «5.11 TACTICAL ΣΑΚΊΔΙΟ 5.11 LV10» → «ΣΑΚΙΔΙΟ 5.11 TACTICAL 5.11 LV10») a word written twice in the result: for a person
+  const fin = U.collapse(t).split(' ').filter((w) => /[A-Z0-9]/.test(w) && w.length >= 3);
+  if (new Set(fin).size < fin.length) for (const x of steps) if (x.level === 'high' && x.kind !== 'spaces') { x.level = 'medium'; x.why += ' (η ίδια λέξη δύο φορές στον τίτλο — έλεγξέ τον)'; break; }
   return { fix: U.collapse(t), steps };
 }
 // Greek capitals that look Latin, in a word made only of them (ΗΚ = HK, ΜΚ23 = MK23): read as the Latin they show
@@ -785,6 +797,9 @@ function brandsInTitle(t, ix) {
 
 // (the copy WooCommerce makes: «… (Αντιγραφή)», «… (Copy)», «… - Copy»)
 const COPY_RE = /\s*(\((Αντιγραφή|Αντιγραφη|ΑΝΤΙΓΡΑΦΗ|αντίγραφο|Copy|COPY)\)|\s-\s?(Copy|COPY)$)/;
+// (15/12) the word that announces a code in a title, and the shape of a plain item number
+const CODE_LABEL = /^(NO|ΝΟ|NR|Nº|ΚΩΔ|ΚΩΔΙΚΟΣ|CODE|REF|ART|ITEM)[.:#]*$/i;
+const ITEM_SHAPE = /^(\d{4,}(-?\d{9,10})?|[A-Z]{1,2}\d{5,}(-?\d{9,10})?|[A-Z0-9]{8,})$/;
 /** The same word twice in a row, once (letters, ≥2 of them; «ΜΕ ΜΕ», «HANDLE HANDLE»). */
 function dedupeWords(t) {
   const ws = String(t || '').split(' ');
