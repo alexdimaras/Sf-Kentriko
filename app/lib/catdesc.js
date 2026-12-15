@@ -74,10 +74,10 @@ function facts(site, target, input, ctx) {
   if (brandKey) { let c = idx.byId.get(parentId); let g = 0; while (c && g++ < 8 && S.brandOf.get(c.id)) c = idx.byId.get(c.parent); kindCat = c || null; }
   const kind = brandKey ? (kindCat ? kindCat.name : '') : name;
   const brandName = brandKey ? (sq(name) === brandKey || !kind ? name : brandDisplay(brandKey, name)) : '';
-  const out = { name, kind, brand: brandName, brandKey, logo: '', logoFrom: '', brandSays: [], kindSays: [], brandFacts: [], children: [], brandsIn: [], materials: [], n: prods.length };
+  const out = { name, kind, brand: brandName, brandKey, logo: '', logoFrom: '', brandAbout: null, aboutSite: null, brandSays: [], kindSays: [], brandFacts: [], children: [], brandsIn: [], materials: [], n: prods.length };
   // (10/12 «τις περιγραφές να τις φτιάχνει καλά») a sentence naming ANOTHER brand of the catalog is never about this one
   const knownB = (() => { try { return [...(input ? input.brands || new Map() : catalog.knownBrands()).keys()].map(sq).filter((b) => b.length >= 3 && b !== brandKey); } catch (_) { return []; } })();
-  const namesOther = (t) => { const ws = new Set(U.foldKey(t).split(/[^A-Z0-9Α-Ω]+/).filter((w) => w.length >= 3)); return knownB.some((b) => ws.has(b)); };
+  const namesOther = (t) => { const ws = wordSet(t); return knownB.some((b) => ws.has(b)); };
   // the shop's own words about the brand: the other categories of the same brand (their general sentences)
   // (the words that name a KIND in the shop: the Greek words of its category names — a brand sentence naming one that is
   // not this category's kind talks about another kind: «Τα άρβυλα της Pentagon…» is no sentence for its jackets)
@@ -108,10 +108,21 @@ function facts(site, target, input, ctx) {
     const brands = (() => { try { return input ? input.brands || new Map() : catalog.knownBrands(); } catch (_) { return new Map(); } })();
     for (const t of parse(kc.desc).paras.flatMap(sentences)) {
       if (GENERIC_SENT.test(t)) continue;
-      const ws = new Set(U.foldKey(t).split(/[^A-Z0-9Α-Ω]+/).filter((w) => w.length >= 3));
+      const ws = wordSet(t);
       if ([...brands.keys()].some((b) => sq(b).length >= 3 && ws.has(sq(b)) && sq(b) !== brandKey)) continue;
       out.kindSays.push({ text: t, from: idx.pathOf(kc.id).join(' › ') });
     }
+  }
+  // (14/12 «να έχει κάνει μια έρευνα για αυτές τις μάρκες … από τις μάρκες που έχουν το site τους και έγκυρες
+  //  πληροφορίες, 2-3 λόγια, ωραίο ύφος») what the brand says of itself on its OWN site, in Greek (lib/brandabout.js)
+  if (brandKey && !(ctx && ctx.noAbout)) {
+    try {
+      const BA = require('./brandabout');
+      const who = brandName || name;
+      const r = BA.of(who) || BA.of(brandKey);
+      if (r && r.el) out.brandAbout = { text: r.el, from: r.person ? 'γραμμένο από ' + r.person : `επίσημο site ${r.host} (${r.sure === 'registry' ? 'σίγουρο, από το μητρώο' : 'διασταυρωμένο: δικό της site + ≥2 καταστήματα'})`, url: (r.pages || [])[0] || r.url || '' };
+      out.aboutSite = BA.ownSite(who);
+    } catch (_) { /* none */ }
   }
   // the brand's registry: its country, from the entry checked against outside sources (never a guess, never a note)
   if (brandKey) {
@@ -163,6 +174,13 @@ function facts(site, target, input, ctx) {
   out.materials = [...mats.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).map(([w]) => w).slice(0, 4);
   return out;
 }
+// the words of a sentence, and each two words together (HELIKON-TEX = HELIKON + TEX = the key HELIKONTEX)
+function wordSet(t) {
+  const w = U.foldKey(t).split(/[^A-Z0-9Α-Ω]+/).filter(Boolean);
+  const ws = new Set(w.filter((x) => x.length >= 3));
+  for (let i = 0; i + 1 < w.length; i++) ws.add(w[i] + w[i + 1]);
+  return ws;
+}
 const vocabMemo = new WeakMap();
 function vocab(idx) {
   if (vocabMemo.has(idx)) return vocabMemo.get(idx);
@@ -204,19 +222,23 @@ function compose(F, st) {
     }
     return out;
   };
-  const p1 = take(F.brandFacts, 1, 'Χώρα της μάρκας', (x) => x.from).concat(take(F.brandSays, 2, 'Πρόταση για τη μάρκα', (x) => 'δική σας περιγραφή: ' + x.from));
+  // the brand's own words first (its site, in Greek), then the country (only when its words do not say one) and the shop's own
+  const about = F.brandAbout && F.brandAbout.text ? [{ text: F.brandAbout.text, from: F.brandAbout.from }] : [];
+  const pA = about.length ? take(about, 1, 'Η μάρκα', (x) => x.from) : [];
+  const saysCountry = pA.length && /(ελληνικ|γερμανικ|αμερικ|ιταλικ|ταϊβαν|τσεχικ|ισπανικ|σουηδικ|πολωνικ|βρετανικ|γαλλικ|αυστριακ|ελβετικ|φινλανδ|νορβηγ|δανικ|ιαπων|ολλανδ|βελγικ|τουρκικ|ισραηλ|καναδ|αυστραλ|πορτογαλ|σλοβεν|κροατ|κορεατ|βουλγαρ)/i.test(pA[0]);
+  const p1 = (saysCountry ? [] : take(F.brandFacts, 1, 'Χώρα της μάρκας', (x) => x.from)).concat(pA, take(F.brandSays, pA.length ? 1 : 2, 'Πρόταση για τη μάρκα', (x) => 'δική σας περιγραφή: ' + x.from));
   const p2 = take(F.kindSays, 2, 'Πρόταση για το είδος', (x) => 'δική σας περιγραφή: ' + x.from);
   const p3 = [];
   // a category's name inside a sentence: the Greek words in lower case with their accents, the Latin ones (brands) as they are
   const inSentence = (x) => U.collapse(x).split(' ').map((w) => (/[\u0370-\u03ff]/.test(w) ? U.titleCase(w, A).toLocaleLowerCase('el-GR') : w)).join(' ');
-  // (14/12 #9 «όχι "Μάρκες που θα συναντήσετε:", φυσικό, σύντομο, σαν κατάστημα») one flowing sentence: what is in it and
-  //  from which brands — the same facts, no list with a colon
-  const kids = (F.children || []).map(inSentence), brandsIn = (F.brandsIn || []).slice(0, 3);
+  // (14/12 «δεν θέλω να λέει "διάλεξε ανάμεσα στα μοντέλα των…" … ούτε κάτι παρόμοιο, καθόλου: μπορεί να προσθέσω μια μάρκα
+  //  και να μην το θυμηθώ») a category's text NEVER lists the brands inside it — it would go stale with the next brand.
+  //  What is in it is said by its own subcategories only.
+  const kids = (F.children || []).map(inSentence);
   if (kids.length) {
-    p3.push(`Εδώ θα βρείτε ${list3(kids)}${brandsIn.length ? `, από μάρκες όπως ${list3(brandsIn)}` : ''}.`);
+    p3.push(`Εδώ θα βρείτε ${list3(kids)}.`);
     sources.push({ what: 'Τι περιέχει', from: 'οι υποκατηγορίες της, με προϊόντα' });
-  } else if (brandsIn.length) p3.push(brandsIn.length === 1 ? `Διαλέξτε ανάμεσα στα μοντέλα της ${brandsIn[0]}.` : `Διαλέξτε ανάμεσα σε μοντέλα των ${list3(brandsIn)}.`);
-  if (brandsIn.length) sources.push({ what: 'Μάρκες', from: 'το πεδίο μάρκας ≥2 προϊόντων της κατηγορίας' });
+  }
   if ((F.materials || []).length) { p3.push(`Διαθέσιμα σε ${list3(F.materials)}, ανάλογα με το μοντέλο.`); sources.push({ what: 'Υλικά', from: 'οι τίτλοι ≥2 προϊόντων της κατηγορίας' }); }
   const own = p1.length + p2.length;
   const thin = !own && !p3.length;
@@ -238,13 +260,15 @@ function compose(F, st) {
 }
 
 function read() { try { return require('./store').read(STORE, null) || {}; } catch (_) { return {}; } }
+// the old texts' lists of brands (before 14/12)
+const STALE_BRANDS = /(Διαλέξτε ανάμεσα (σε|στα) μοντέλα|από μάρκες όπως|Μάρκες που θα συναντήσετε)/;
 
 /**
  * The categories that wait for a description (with products, no description of their own) and the new ones the
  * products wait for → [{ key, site, id, path, n, draft, state, acts }]. state: draft | approved | done.
  */
 const listMemo = new Map();
-const verOf = (site) => { try { const st = require('./store'); return [require('./catalog').bothVer(), st.ver(STORE), st.ver('fixes-manual'), st.ver('brands'), site].join('|'); } catch (_) { return ''; } };
+const verOf = (site) => { try { const st = require('./store'); return [require('./catalog').bothVer(), st.ver(STORE), st.ver('fixes-manual'), st.ver('brands'), st.ver('brand-about'), st.ver('brand-checks'), site].join('|'); } catch (_) { return ''; } };
 function list(site, o) {
   const opt = o || {};
   const v = verOf(site) + '|' + (opt.withNew !== false);
@@ -264,22 +288,28 @@ function list0(site, o) {
   const out = [];
   const add = (target, path, n) => {
     const key = keyOf(site, path);
-    const rec = saved[key];
+    let rec = saved[key];
     if (rec && rec.status === 'done') return;
+    // (14/12) an approved text — not pasted yet — that still lists the brands inside it («Διαλέξτε ανάμεσα σε μοντέλα των…»,
+    //  «από μάρκες όπως…») is shown again as a draft, with the new text: the person approved the program's words, not a list
+    const stale = rec && rec.status === 'approved' && STALE_BRANDS.test(stripHtml(rec.html));
+    if (stale) rec = null;
     let F;
     try { F = facts(site, target, null, { S }); } catch (e) { F = null; }
     if (!F) return;
     const d = compose(F, st);
     const html = rec && rec.html ? rec.html : d.html;
     const edit = target.id ? require('./catmerge').editUrl(site, target.id) : '';
+    // (a brand category whose brand has an own site but no words of it yet: read them now)
+    const aboutAct = F.brandKey && !F.brandAbout && F.aboutSite ? { do: 'brandabout', name: F.brand || F.name, label: 'Γράψε για τη μάρκα από το επίσημο site', ghost: true, note: F.aboutSite.host } : null;
     const acts = rec && rec.status === 'approved'
       ? [{ do: 'copy', text: html, label: 'Αντιγραφή HTML', primary: true, done: 'Αντιγράφηκε: επικόλλησέ το στην «Περιγραφή» της κατηγορίας (καρτέλα «Κείμενο»).' },
         edit ? { do: 'link', url: edit, label: 'Άνοιξε την κατηγορία στο WooCommerce' } : null,
         { do: 'catdesc', key, verdict: 'done', label: 'Έγινε, την πέρασα', ghost: true },
         { do: 'catdesc', key, verdict: 'undo', label: 'Αναίρεση', ghost: true }]
       : [{ do: 'catdesc', key, verdict: 'approve', html, label: 'Έγκριση κειμένου', primary: !d.thin, site, id: target.id || 0, path },
-        { do: 'catdesc-edit', key, html, label: 'Αλλαγή κειμένου', site, id: target.id || 0, path }];
-    out.push({ key, site, id: target.id || 0, path, n, isNew: !target.id, kind: F.kind, brand: F.brand, heading: d.heading, html, text: stripHtml(html), sources: d.sources, thin: d.thin, quality: d.quality, state: rec ? rec.status : 'draft', by: rec ? rec.by : '', at: rec ? rec.at : '', acts: acts.filter(Boolean) });
+        { do: 'catdesc-edit', key, html, label: 'Αλλαγή κειμένου', site, id: target.id || 0, path }, aboutAct];
+    out.push({ key, site, id: target.id || 0, path, n, isNew: !target.id, kind: F.kind, brand: F.brand, heading: d.heading, html, text: stripHtml(html), sources: d.sources, thin: d.thin, quality: d.quality, state: rec ? rec.status : 'draft', stale: !!stale, about: F.brandAbout ? 'yes' : F.brandKey ? (F.aboutSite ? 'site' : 'nosite') : '', by: rec ? rec.by : '', at: rec ? rec.at : '', acts: acts.filter(Boolean) });
   };
   for (const c of idx.cats) {
     if (S.isDefault(c.id) || stripHtml(c.desc).length >= 20) continue;
@@ -337,4 +367,4 @@ function summary(site) {
   } catch (e) { return { site, todo: 0, approved: 0, error: e.message }; }
 }
 
-module.exports = { style, facts, compose, list, decide, summary, parse, keyOf };
+module.exports = { style, facts, compose, list, decide, summary, parse, keyOf, COUNTRY, STALE_BRANDS };

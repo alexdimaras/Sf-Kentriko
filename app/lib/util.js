@@ -55,6 +55,8 @@ function titleCase(s, accents) {
     if (!w) return w;
     if (/\d/.test(w)) return w; // 3-9X40, 5.11, M65
     if (w.length <= 3 && /^[A-Z.\-/&]+$/.test(w)) return w; // BDU, LED, US
+    // (15/12 «ΒΑΛΙΤΣΑ/ΘΗΚΗ»: words joined by «/» each get their case and accents)
+    if (w.includes('/') && !/^[A-Z.\-/&]+$/.test(w)) return w.split('/').map((x) => titleCase(x, accents)).join('/');
     return w.split('-').map((part) => {
       const m = part.match(/^([^\p{L}]*)(\p{L}[\p{L}\p{M}']*)([^\p{L}]*)$/u);
       if (!m) return part;
