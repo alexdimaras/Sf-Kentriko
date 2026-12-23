@@ -2226,9 +2226,10 @@ del.dw-del, .dw-k.dw-del { background: var(--signal-soft); color: var(--ink-3); 
 .bk-site.is-cand .act-bar .btn.ghost { opacity: .85; }
 
 /* (23/12) the files of the corrections, one for each kind of change */
-.file-list { display: grid; gap: 8px; margin-top: 10px; }
+.file-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 10px; } /* (a long file name never pushes the button out of a phone) */
 .file-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface); }
 .file-row .file-t { flex: 1; min-width: 0; }
 .file-row .mono { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-n { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--surface-2); font-size: 12.5px; font-weight: 600; }
 .file-row.got .file-n { background: var(--ok); color: #fff; }
+@media (max-width: 600px) { .file-row { padding: 10px; gap: 10px; } .file-row .btn { min-height: 40px; } }
