@@ -477,7 +477,28 @@ function fakeOllama(state) {
     const R = AM.recommend(AM.assign([M[0]], [], {}), { vramMB: 6144, ramMB: 16000 });
     ok(R.map((x) => x.model).join() === 'qwen2.5:3b,gemma3:4b' && R.every((x) => /^ollama pull /.test(x.cmd)), 'for the 6 GB card: install qwen2.5:3b (fast) and gemma3:4b (vision) — with the command', JSON.stringify(R));
     ok(AM.recommend(AM.assign(M, ['gemma3:4b'], {}), { vramMB: 6144 }).length === 0, 'everything installed: nothing to recommend');
-    ok(AM.bodyFor('qwen3:8b', { model: 'qwen3:8b' }).think === false && AM.bodyFor('qwen2.5:7b', { model: 'qwen2.5:7b' }).think === undefined, 'a «thinking» model (qwen3) is told not to think aloud; qwen2.5 unchanged');
+    ok(AM.bodyFor('qwen3:8b', { model: 'qwen3:8b' }).think === false && AM.bodyFor('gemma4:e2b', { model: 'gemma4:e2b' }).think === false, '(23/12) every model is told not to think aloud — a new one too, whatever its name');
+    {
+      // the newer Ollama, as in its own code (server/routes.go): a model that can think does it by itself unless told
+      // «think: false»; «think: true» to a model that cannot is refused. And an Ollama that refuses the word altogether
+      const st = { got: [], refuse: false };
+      const s = http.createServer((req, res) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => {
+        const j = JSON.parse(b); st.got.push(j.think);
+        const send = (c, x) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(x)); };
+        if (st.refuse && j.think !== undefined) return send(400, { error: 'unknown option: think' });
+        if (j.think === undefined && !st.refuse) return send(200, { model: j.model, response: '', thinking: 'Hmm, let me think…', done: true, done_reason: 'length' });
+        send(200, { model: j.model, response: 'μπλε', done: true });
+      }); });
+      await new Promise((r) => s.listen(0, '127.0.0.1', r));
+      const base = 'http://127.0.0.1:' + s.address().port;
+      const a = await localai.ollamaFetch(base, '/api/generate', { model: 'gemma4:e2b', prompt: 'Χρώμα;' });
+      ok(a.response === 'μπλε' && st.got.join() === 'false', 'a new «thinking» model answers at once (before: an empty answer, its time spent thinking)', JSON.stringify([a, st.got]));
+      st.refuse = true; st.got.length = 0;
+      const b2 = await localai.ollamaFetch(base, '/api/generate', { model: 'x:1b', prompt: 'Χρώμα;' });
+      ok(b2.response === 'μπλε' && st.got.length === 2 && st.got[1] === undefined, 'an Ollama that does not take the word: asked again without it');
+      s.close();
+    }
+    ok(AM.CATALOG.filter((x) => x.trial).every((x) => !['strong', 'fast', 'vision'].some((r) => AM.recommend(AM.assign([], [], {}), { vramMB: 6144 }).some((y) => y.role === r && y.model === x.name))), 'a model to try is never recommended by itself');
     const now = Date.now();
     ok(AM.nextIndex([{ model: 'a', at: now - 1000 }, { model: 'b', at: now - 500 }], 'b', now) === 1, 'the AI queue: the model already loaded goes first (no unload/load on a 6 GB card)');
     ok(AM.nextIndex([{ model: 'a', at: now - 20000 }, { model: 'b', at: now - 500 }], 'b', now) === 0, '…but nobody waits more than 15″ for that');
@@ -486,6 +507,52 @@ function fakeOllama(state) {
     ok(AM.roleOf('queries') === 'fast' && AM.roleOf('judge') === 'strong' && AM.roleOf('photo') === 'vision' && AM.roleOf('whatever') === 'strong', 'each kind of question has its role (unknown → strong)');
     const U2 = AM.usage({ items: [{ task: 'queries', model: 'qwen2.5:3b', ms: 1000 }, { task: 'queries', model: 'qwen2.5:3b', ms: 3000, ok: false }, { task: 'judge', model: 'qwen2.5:7b', ms: 5000 }] });
     ok(U2.find((x) => x.role === 'fast').calls === 2 && U2.find((x) => x.role === 'fast').avgMs === 2000 && U2.find((x) => x.role === 'fast').failed === 1, 'the use per role and model: questions, average time, failures', JSON.stringify(U2));
+  }
+  section('«Σύγκρινε τα μοντέλα»: οι ίδιες ερωτήσεις, γνωστές απαντήσεις (23/12)');
+  {
+    const MB = require(APP + '/lib/modelbench');
+    // four models: one always right, one always «same», one that only errors, and the vision one of the shop right but one
+    const st = { calls: 0 };
+    const s = http.createServer((req, res) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => {
+      const send = (c, x) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(x)); };
+      const names = ['qwen2.5:7b', 'good:4b', 'yes:3b', 'broken:2b'];
+      if (req.url === '/api/tags') return send(200, { models: names.map((n, i) => ({ name: n, size: (4.7 - i) * 1e9, details: { family: 'x' } })) });
+      if (req.url === '/api/show') return send(200, { capabilities: ['completion'] });
+      if (req.url === '/api/version') return send(200, { version: '0.12.6' });
+      const j = JSON.parse(b); st.calls++;
+      if (j.model === 'broken:2b') return send(500, { error: 'this model architecture is not supported' });
+      const c = MB.CASES.find(([o, p]) => j.prompt.includes('«' + o.name + '»') && j.prompt.includes('«' + p.name + '»'));
+      const i = MB.CASES.indexOf(c);
+      const verdict = j.model === 'yes:3b' ? 'exact' : j.model === 'good:4b' ? c[2][0] : [1, 2, 3].includes(i) ? 'similar' : c[2][0];
+      send(200, { model: j.model, response: JSON.stringify({ verdict, model: 'x', colour: '', size: '', reason: 'x', confidence: 0.9 }), done: true });
+    }); });
+    await new Promise((r) => s.listen(0, '127.0.0.1', r));
+    settings.save({ localAI: { enabled: false, url: 'http://127.0.0.1:' + s.address().port, model: 'qwen2.5:7b', models: { fast: '', strong: '', vision: '' } } });
+    localai.setRemote(null); localai.resetRoles();
+    const seen = [];
+    const v = await MB.run({ progress: (d, t, m) => seen.push([d, t, m]) });
+    const of = (n) => v.models.find((m) => m.model === n);
+    const N = MB.CASES.length;
+    ok(of('good:4b').right === N && of('good:4b').wrongSame === 0 && of('good:4b').wrong.length === 0, 'a model that answers all right: all right', JSON.stringify(of('good:4b')));
+    ok(of('yes:3b').wrongSame === MB.CASES.filter((c) => !c[2].includes('exact')).length && of('yes:3b').right === N - of('yes:3b').wrongSame, 'a model that says «same» to everything: every wrong «same» counted apart', JSON.stringify([of('yes:3b').right, of('yes:3b').wrongSame]));
+    ok(of('broken:2b').failed === N && /not supported/.test(of('broken:2b').error) && st.calls < N * 6, 'a model that does not work here: said with its error, given up after 3 questions', JSON.stringify([of('broken:2b').failed, of('broken:2b').error, st.calls]));
+    ok(of('qwen2.5:7b').right === N - 2 && v.advice.model === 'good:4b' && /Αποθήκευση/.test(v.advice.text), 'two more right answers than the one in use: said, never chosen by itself', JSON.stringify([of('qwen2.5:7b').right, v.advice]));
+    ok((settings.all().localAI.models || {}).strong === '' && settings.all().localAI.model === 'qwen2.5:7b', 'the settings are as they were');
+    ok(seen.length > N && seen.every(([d, t]) => t === N * 4 && d <= t) && seen[seen.length - 1][0] === N * 4, 'the progress is real (question by question)');
+    const A = (r, w, ms, model) => ({ model, asked: 14, answered: 14, right: r, wrongSame: w, avgMs: ms });
+    ok(MB.adviceOf([A(11, 0, 3000, 'a'), A(12, 0, 1000, 'b')], 'a').model === 'a', 'one more right answer is luck: the model in use stays');
+    ok(MB.adviceOf([A(11, 2, 3000, 'a'), A(11, 0, 5000, 'b')], 'a').model === 'b', 'fewer wrong «same» counts more than speed');
+    ok(MB.adviceOf([A(12, 1, 3000, 'a'), A(5, 0, 1000, 'b')], 'a').model === 'a', 'a model that never says «same» because it knows nothing does not win');
+    const L = MB.last(['good:4b']);
+    ok(L.models.length === 4 && L.tryThese.length > 0 && L.tryThese.every((x) => /^ollama pull /.test(x.cmd)) && MB.last(['qwen3.5:4b']).tryThese.length === 0, 'kept for the screen, with what is worth trying — not what is already installed');
+    const stop = await MB.run({ cancelled: () => true });
+    ok(stop.cancelled && MB.last([]).models.length === 4, 'stopped in the middle: the last whole comparison stays');
+    ok(require(APP + '/lib/aimodels').usage(store.read('ai-log', {})).every((u) => !/good:4b|yes:3b/.test(u.model)), 'the exam is not counted as work of the AI');
+    s.close();
+    localai.setRemote({ call: async () => { throw new Error('x'); }, models: async () => [], why: async () => ({ ok: false, state: 'offline', text: 'Ο υπολογιστής είναι κλειστός.' }) }); localai.resetRoles();
+    ok(/κλειστός/.test(await MB.run({}).then(() => '', (e) => e.message)), 'no computer: the real reason, not «no model installed»');
+    localai.setRemote(null);
+    settings.save({ localAI: { enabled: true } }); localai.resetRoles();
   }
   section('Κλιμάκωση: το γρήγορο πρώτα, το δυνατό μόνο όταν αλλάζει κάτι');
   {

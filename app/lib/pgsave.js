@@ -23,7 +23,21 @@ const state = { enabled: !!URL_, where: 'βάση δεδομένων', loadedAt:
 const known = new Map(); // 'name.json' → { version, size, mtimeMs }
 let pool = null, restored = false, saving = null, changes = 0;
 
-async function statOf(f) { try { const s = await fs.promises.stat(path.join(store.dir(), f)); return { size: s.size, mtimeMs: s.mtimeMs }; } catch (_) { return null; } }
+// (null = not there · { unknown } = the disk does not say now, e.g. held by the antivirus: never taken for «not there»)
+async function statOf(f) { try { const s = await fs.promises.stat(path.join(store.dir(), f)); return { size: s.size, mtimeMs: s.mtimeMs }; } catch (e) { return e.code === 'ENOENT' ? null : { unknown: true, size: 0, mtimeMs: 0 }; } }
+const tell = (severity, code, message) => { try { require('./events').record({ severity, service: 'db', code, message }); } catch (_) { /* fine */ } };
+/** The database's bytes into the program's folder: whole or not at all (a file held for a moment on Windows: tried again). */
+async function bring(p, f) {
+  let r = null;
+  for (let i = 0; ; i++) {
+    try { r = await db.docGetRaw(p, f); break; } catch (e) { if (i >= 2) throw e; await new Promise((x) => setTimeout(x, 2000 * (i + 1))); }
+  }
+  if (!r) return null;
+  store.putFile(path.join(store.dir(), f), r.buf);
+  const st = await statOf(f);
+  known.set(f, { version: r.version, size: st.size, mtimeMs: st.mtimeMs });
+  return r;
+}
 const keepNames = () => { let extra = []; try { extra = fs.readdirSync(store.dir()).filter((f) => f.endsWith('.json') && COMP.test(f.slice(0, -5))).map((f) => f.slice(0, -5)); } catch (_) { /* none */ } return KEEP.concat(extra); };
 
 async function getPool() { if (!pool) pool = await db.connect(URL_); return pool; }
@@ -79,11 +93,16 @@ async function restoreOnce(o) {
   // (remembered in «.pg-known», next to the data); a file changed here since then keeps the local copy (it is written to
   // the database at the next save, over the version it was based on). Each file is asked up to 3 times.
   const pk = loadKnown();
+  // (23/12) a power cut can leave a file of this folder as zeros or half — with the same size and time it had. It looked
+  //  like «changed here» (or «the same») and was written over the good one of the database. Every file is looked at once
+  //  before it is trusted: a damaged one is replaced by the database's.
+  const damaged = new Set((await store.scan()).map((x) => x + '.json'));
   let size = 0, skipped = 0, n = 0;
   state.restoring = { done: 0, of: list.length };
   for (const d of list) {
     state.restoring.done = n++;
-    const was = pk[d.name], st0 = await statOf(d.name);
+    const was = pk[d.name], bad = damaged.has(d.name), st0 = bad ? null : await statOf(d.name);
+    if (bad) { try { fs.copyFileSync(path.join(store.dir(), d.name), path.join(store.dir(), d.name + '.broken-' + Date.now())); } catch (_) { /* fine */ } }
     if (keepAfter && st0 && st0.mtimeMs >= keepAfter) { known.set(d.name, { version: d.version, size: -1, mtimeMs: -1 }); skipped++; continue; }
     // (2/12 «κάνει ώρα όταν ανοίγω») the first start after this change has no «.pg-known» yet: a local file of exactly the
     // size the database keeps for it is the same file (saved / brought here before) — not brought again
@@ -93,15 +112,9 @@ async function restoreOnce(o) {
       skipped++;
       continue;
     }
-    let r = null;
-    for (let i = 0; ; i++) {
-      try { r = await db.docGetRaw(p, d.name); break; } catch (e) { if (i >= 2) throw e; await new Promise((x) => setTimeout(x, 2000 * (i + 1))); }
-    }
+    const r = await bring(p, d.name);
     if (!r) continue;
-    const target = path.join(store.dir(), d.name), tmp = target + '.db-' + process.pid;
-    fs.writeFileSync(tmp, r.buf); require('./store').renameSync(tmp, target); // (14/12) a file held for a moment on Windows: tried again
-    const st = await statOf(d.name);
-    known.set(d.name, { version: r.version, size: st.size, mtimeMs: st.mtimeMs });
+    if (bad) tell('error', 'DATA_REPAIRED', `Το αρχείο δεδομένων «${d.name.replace(/\.json$/, '')}» ήταν χαλασμένο σε αυτόν τον υπολογιστή (διακοπή ρεύματος ή δίσκος) και επανήλθε από τη βάση.`);
     size += r.buf.length;
   }
   store.forgetAll();
@@ -135,6 +148,14 @@ function loadKnown() { try { const o = JSON.parse(fs.readFileSync(KNOWN_FILE(), 
 //  older copy over the change of this PC (seen as a risk with «Τερματισμός» at once; it was there with a crash too)
 function saveKnown() { try { const o = {}; for (const [k, v] of known) if (v && (v.size >= 0 || (v.size === -1 && v.version > 0))) o[k] = v; fs.writeFileSync(KNOWN_FILE(), JSON.stringify(o)); } catch (_) { /* the next save tries again */ } }
 
+const LOCKED = new Set(['EBUSY', 'EPERM', 'EACCES']);
+/** A data file of this folder is damaged / gone while the program runs: from memory when it is there, else from the database. */
+async function mend(p, f, what) {
+  const name = f.replace(/\.json$/, '');
+  if (store.loaded(name) && store.exists(name)) { store.write(name, store.read(name, null)); tell('warn', 'DATA_REPAIRED', `Το αρχείο δεδομένων «${name}» ${what === 'έλειπε' ? 'έλειπε από τον δίσκο (πιθανό: καραντίνα antivirus)' : 'ήταν χαλασμένο στον δίσκο'}· γράφτηκε ξανά από τη μνήμη.`); return; }
+  const back = await bring(p, f);
+  if (back) { store.forget(name); tell('warn', 'DATA_BROUGHT_BACK', `Το αρχείο δεδομένων «${name}» ${what === 'έλειπε' ? 'έλειπε από τον δίσκο (πιθανό: καραντίνα antivirus)' : 'ήταν χαλασμένο στον δίσκο'}· επανήλθε από τη βάση.`); } else known.delete(f);
+}
 /** Write back what changed since the last time (nothing is sent when nothing changed). */
 // Large files are paced to avoid repeated full uploads while research is running; small changes save immediately.
 const lastSent = new Map();
@@ -156,19 +177,23 @@ function save(reason, opts) {
     const conflicts = [];
     for (const f of names) {
       const st = await statOf(f);
-      if (!st || !st.size) continue;
+      if (!st || st.unknown) continue;
       const k = known.get(f);
       if (k && k.size === st.size && k.mtimeMs === st.mtimeMs) continue;
       if (state.conflicts.includes(f)) continue; // somebody else changed it: not overwritten (see below)
       if (!due(f, st.size, force)) { later = true; continue; }
       try {
         const buf = await fs.promises.readFile(path.join(store.dir(), f));
+        // (23/12) a damaged file never goes to the database: written again from memory when the program has it, else
+        //  brought back from the database (the good copy is there)
+        if (!store.whole(buf)) { await mend(p, f, 'χαλασμένο'); continue; }
         const r = await db.docPutRaw(p, f, buf, k ? k.version : 0, reason || '');
         known.set(f, { version: r.version, size: st.size, mtimeMs: st.mtimeMs });
         lastSent.set(f, Date.now());
         knownDirty = true;
         sent++; sentSize += r.gz;
       } catch (e) {
+        if (LOCKED.has(e.code)) { later = true; continue; } // (held for a moment by another program: at the next round)
         if (!e.conflict) throw e;
         // written by another program in between: kept as it is in the database; this copy is not written over it
         conflicts.push(f);
@@ -176,8 +201,10 @@ function save(reason, opts) {
         try { require('./events').record({ severity: 'error', service: 'db', code: 'DB_CONFLICT', message: e.message }); } catch (_) { /* fine */ }
       }
     }
-    // files that are no longer in the folder (removed competitors…) leave the database too
-    for (const f of [...known.keys()]) if (!names.includes(f) && !await statOf(f)) { await db.docDelete(p, f); known.delete(f); }
+    // (23/12) a file that is not in the folder any more NEVER leaves the database: the program never removes a data file
+    //  (a removed competitor's is emptied, lib/compcat.js) — one that is gone was taken by something else (the antivirus'
+    //  quarantine, a hand). Before, the database's good copy was deleted within 30″. Now it comes back.
+    for (const f of [...known.keys()]) if (!names.includes(f) && !await statOf(f)) await mend(p, f, 'έλειπε');
     if (conflicts.length) { state.conflicts = [...new Set(state.conflicts.concat(conflicts))]; state.error = `Δεν γράφτηκαν ${conflicts.length} αρχεία: άλλαξαν στο μεταξύ από άλλο πρόγραμμα (${conflicts.slice(0, 3).join(', ')}). Κάνε επανεκκίνηση για να φορτωθούν τα νεότερα.`; }
     else state.error = '';
     state.savedAt = new Date().toISOString();

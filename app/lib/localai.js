@@ -53,7 +53,20 @@ const CPU_HOURS = 6;
 let cpuOnlyUntil = 0;
 const cpuOnly = () => Date.now() < cpuOnlyUntil;
 /** One request to an Ollama (this computer's or the one at `base`) — with one retry on the processor after a GPU crash. */
-async function ollamaFetch(base, path, body, opts) {
+async function ollamaFetch(base, path, body0, opts) {
+  const gen = body0 && (path === '/api/generate' || path === '/api/chat');
+  // (23/12) every question, from wherever it comes (the server, a worker, the tests of the computer), says «do not think
+  // aloud»: see aimodels.bodyFor. An Ollama that refuses the word is asked again without it
+  const body = gen ? require('./aimodels').bodyFor(body0.model, body0) : body0;
+  if (gen && body0.think === undefined) {
+    try { return await ollamaFetch0(base, path, body, opts); } catch (e) {
+      if (!(e && e.code === 'http' && /\bthink/i.test(e.message))) throw e;
+      return ollamaFetch0(base, path, body0, opts);
+    }
+  }
+  return ollamaFetch0(base, path, body, opts);
+}
+async function ollamaFetch0(base, path, body, opts) {
   const gen = body && (path === '/api/generate' || path === '/api/chat');
   const send = gen && cpuOnly() ? Object.assign({}, body, { options: Object.assign({}, body.options || {}, { num_gpu: 0 }) }) : body;
   try { return await ollamaFetch1(base, path, send, opts); } catch (e) {
@@ -174,7 +187,7 @@ async function capsOf(model) {
  * Which installed models SEE pictures. Never assumed from the name alone when Ollama can say: its /api/show gives the
  * model's «capabilities» (vision) — a text model such as qwen2.5:7b has none. → [{ name, how }]
  */
-const VISION_NAME = /llava|bakllava|moondream|minicpm-v|qwen2(\.5)?-?vl|llama3\.2-vision|gemma3(?!.*:1b)|granite3\.2-vision|mistral-small3\.1|llama4/i;
+const VISION_NAME = /llava|bakllava|moondream|minicpm-v|qwen2(\.5)?-?vl|llama3\.2-vision|gemma3(?!.*:1b)|gemma4|qwen3\.5|qwen3-?vl|granite3\.2-vision|mistral-small3\.1|llama4/i;
 async function visionModels() {
   const st = await status();
   const out = [];

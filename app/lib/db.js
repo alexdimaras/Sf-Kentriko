@@ -76,12 +76,12 @@ const WORKER_TTL_MS = Number(process.env.SFK_DB_WORKER_TTL_MS) || 60000;
 const workerCaches = new WeakMap(); // pool → Map(id → { w, at })
 function workerCache(pool) {
   let c = workerCaches.get(pool);
-  if (!c) { c = new Map(); c.allAt = 0; const clear = c.clear.bind(c); c.clear = () => { clear(); c.allAt = 0; }; workerCaches.set(pool, c); }
+  if (!c) { c = new Map(); c.allAt = 0; c.writes = new Map(); const clear = c.clear.bind(c); c.clear = () => { clear(); c.allAt = 0; }; workerCaches.set(pool, c); }
   return c;
 }
 
 // ---------- the queue (same calls as lib/coord-store.js) ----------
-const LIGHT_KEYS = ['status', 'workerId', 'workerName', 'leaseUntil', 'beatAt', 'progress', 'progressAt', 'restartGrace', 'notBefore', 'error', 'attempts', 'cancel'];
+const LIGHT_KEYS = ['status', 'workerId', 'workerName', 'leaseUntil', 'beatAt', 'progress', 'progressAt', 'restartGrace', 'notBefore', 'error', 'attempts']; // (23/12: not «cancel» — a «still working» read before «Σταμάτα» wrote it back to false)
 function meter(k, n) { try { require('./bandwidth').add(k, n); } catch (_) { /* a counter only */ } }
 // (10/12, docs/BENCHMARK-RESEARCH.md) the live jobs were read again ~once a second (the bar on every screen, «Τώρα», the
 //  Κέντρο εργασιών, the queue's own checks): 200 reads in 4 minutes, ~67 ms each through Supabase. Reads within
@@ -99,7 +99,20 @@ function coordBackend(pool) {
   const keep = (w, bulk) => { const c = wc.get(w.id); wc.set(w.id, { w, at: Date.now(), dirty: false }); if (!bulk && !c) wc.allAt = 0; };
   // a row read again never loses what was kept only in memory (a light save not yet written): that stays, still to write
   const fresher = (w) => { const c = w && wc.get(w.id); if (!c || !c.dirty) return w; Object.assign(w, { lastSeen: c.w.lastSeen, online: c.w.online, caps: c.w.caps }); return w; };
-  const reread = (w) => { const c = w && wc.get(w.id); const dirty = !!(c && c.dirty); fresher(w); keep(w); if (dirty) wc.get(w.id).dirty = true; return w; };
+  // (23/12) ONE object per computer in this program: a row read again is poured into the one everybody holds. Before, a
+  //  «I am here» that held the old object wrote it back after a person had changed the mode on the new one — «Σταμάτα»
+  //  of a computer undone a moment later. And a row read while a newer one was being written is not taken at all.
+  const reread = (w, seen) => {
+    const c = w && wc.get(w.id);
+    if (!c) { keep(w); return w; }
+    if ((wc.writes.get(w.id) || 0) !== seen.get(w.id)) return c.w;
+    const dirty = !!c.dirty; fresher(w);
+    if (c.w !== w) { for (const k of Object.keys(c.w)) if (!(k in w)) delete c.w[k]; Object.assign(c.w, w); }
+    keep(c.w); if (dirty) wc.get(w.id).dirty = true;
+    return c.w;
+  };
+  const wrote = (id) => wc.writes.set(id, (wc.writes.get(id) || 0) + 1);
+  const seenNow = () => { const s = wc.writes; const m = new Map(s); return { get: (id) => m.get(id) || 0 }; };
   const put = (j) => (forget(), pool.query(
     `INSERT INTO jobs (id, type, status, priority, auto, dedup_key, worker_id, lease_until, attempts, created_at, completed_at, idem, data)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
@@ -115,13 +128,25 @@ function coordBackend(pool) {
         const patch = {};
         for (const k of LIGHT_KEYS) if (j[k] !== undefined) patch[k] = j[k];
         if (o.log) patch.log = j.log;
-        const r = await pool.query('UPDATE jobs SET status=$2, worker_id=$3, lease_until=$4, attempts=$5, data = data || $6::jsonb WHERE id=$1', [j.id, j.status, j.workerId || '', Math.round(j.leaseUntil || 0), j.attempts | 0, JSON.stringify(patch)]);
+        // (23/12) only while the job is still this computer's, on this try, and not finished: a «still working» that arrives
+        //  together with the result, or after the job was given to another, changes nothing (it used to bring a finished
+        //  job back to «running» and the whole research was done again). → false: it is not its job any more
+        const r = await pool.query(`UPDATE jobs SET status=$2, lease_until=$4, data = data || $6::jsonb WHERE id=$1 AND status IN ('assigned','running') AND worker_id=$3 AND attempts=$5`, [j.id, j.status, j.workerId || '', Math.round(j.leaseUntil || 0), j.attempts | 0, JSON.stringify(patch)]);
         meter('db.jobs', 200 + JSON.stringify(patch).length);
         forget();
-        if (r.rowCount === 1) return;
+        return r.rowCount === 1;
+      }
+      // (23/12) o.ifStatus: written only while the row still has this status (a waiting job somebody changes at the very
+      //  moment a computer takes it) → false when it was taken meanwhile
+      if (o && o.ifStatus) {
+        const r = await pool.query('UPDATE jobs SET status=$2, priority=$3, auto=$4, worker_id=$5, lease_until=$6, attempts=$7, completed_at=$8, data=$9 WHERE id=$1 AND status=$10', [j.id, j.status, j.priority | 0, !!j.auto, j.workerId || '', Math.round(j.leaseUntil || 0), j.attempts | 0, j.completedAt || null, j, o.ifStatus]);
+        meter('db.jobs', 300 + JSON.stringify(j).length);
+        forget();
+        return r.rowCount === 1;
       }
       await put(j);
       meter('db.jobs', 300 + JSON.stringify(j).length);
+      return true;
     },
     async job(id) { return row((await pool.query('SELECT data FROM jobs WHERE id = $1', [id])).rows[0]); },
     async findByKey(key) { return (await pool.query('SELECT data FROM jobs WHERE dedup_key = $1 ORDER BY created_at DESC LIMIT 20', [key])).rows.map(row); },
@@ -163,31 +188,37 @@ function coordBackend(pool) {
     async worker(id) {
       const c = wc.get(id);
       if (c && Date.now() - c.at < WORKER_TTL_MS) return c.w;
+      const seen = seenNow();
       const w = row((await pool.query('SELECT data FROM workers WHERE id = $1', [id])).rows[0]);
-      if (w) reread(w); else wc.delete(id);
-      return w;
+      if (w) return reread(w, seen);
+      if (!(wc.writes.get(id) || 0) || (wc.writes.get(id) || 0) === seen.get(id)) wc.delete(id);
+      return null;
     },
     async workers() {
       if (wc.allAt && Date.now() - wc.allAt < WORKER_TTL_MS) return [...wc.values()].map((x) => x.w);
+      const seen = seenNow();
       const list = (await pool.query('SELECT data FROM workers')).rows.map(row);
       // (a computer kept in memory with a newer «last seen» than its row keeps it: light saves are not written each time)
-      const dirty = new Set([...wc.values()].filter((c) => c.dirty).map((c) => c.w.id));
-      const merged = list.map(fresher);
-      wc.clear();
-      for (const w of merged) { keep(w, true); if (dirty.has(w.id)) wc.get(w.id).dirty = true; }
+      const here = new Set(list.map((w) => w.id));
+      const merged = list.map((w) => reread(w, seen));
+      for (const id of [...wc.keys()]) if (!here.has(id) && (wc.writes.get(id) || 0) === seen.get(id)) wc.delete(id);
+      for (const id of wc.keys()) if (!here.has(id)) merged.push(wc.get(id).w); // (added while this was being read)
       wc.allAt = Date.now();
       return merged;
     },
     async workerByHash(h) {
       for (const c of wc.values()) if (c.w.tokenHash === h && Date.now() - c.at < WORKER_TTL_MS) return c.w;
+      const seen = seenNow();
       const w = row((await pool.query('SELECT data FROM workers WHERE token_hash = $1', [h])).rows[0]);
-      if (w) reread(w);
-      return w;
+      return w ? reread(w, seen) : null;
     },
     async saveWorker(w, o) {
       // a light touch (last seen, within the minute): memory only — the next full save writes it
       if (o && o.light && wc.has(w.id)) { const c = wc.get(w.id); c.w = w; c.dirty = true; return; }
+      wrote(w.id); // (a row being read at this moment is older than this one: reread)
+      if (!wc.has(w.id)) keep(w); else wc.get(w.id).w = w;
       await pool.query('INSERT INTO workers (id, token_hash, revoked, data) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO UPDATE SET token_hash=$2, revoked=$3, data=$4', [w.id, w.tokenHash, !!w.revoked, w]);
+      wrote(w.id);
       keep(w);
     },
     async savePairing(p) { await pool.query('DELETE FROM pairings WHERE until < $1', [Date.now()]); await pool.query('INSERT INTO pairings (hash, until, data) VALUES ($1,$2,$3)', [p.hash, Math.round(p.until), p]); },
@@ -252,4 +283,7 @@ async function auditList(pool, n) { return (await pool.query('SELECT id, at, act
 /** Storage used, for the screen (free plans: 500 MB). */
 async function size(pool) { return Number((await pool.query('SELECT pg_database_size(current_database()) AS b')).rows[0].b); }
 
-module.exports = { tlsMode, connect, migrate, reset, coordBackend, docList, docGet, docPut, docPutRaw, docGetRaw, docDelete, audit, auditList, size, Conflict, SCHEMA };
+/** Tests only: the computers' rows are read from the database again. */
+function _dropWorkers(pool) { const c = workerCaches.get(pool); if (c) for (const x of c.values()) { x.at = 0; } if (c) c.allAt = 0; }
+
+module.exports = { _dropWorkers, tlsMode, connect, migrate, reset, coordBackend, docList, docGet, docPut, docPutRaw, docGetRaw, docDelete, audit, auditList, size, Conflict, SCHEMA };

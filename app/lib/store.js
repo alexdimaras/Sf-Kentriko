@@ -97,17 +97,115 @@ function fresh(def) { return typeof def === 'function' ? def() : (def === undefi
 
 function read(name, def) {
   if (cache.has(name)) { const c = cache.get(name); return c === MISSING ? fresh(def) : c; }
-  let v;
-  try { v = JSON.parse(fs.readFileSync(file(name), 'utf8')); } catch (e) {
-    if (e.code !== 'ENOENT') {
-      // Corrupt file: keep a copy, start from default so the app still opens.
-      try { fs.copyFileSync(file(name), file(name) + '.broken-' + Date.now()); } catch (_) { /* ignore */ }
-    }
-    v = MISSING;
-  }
-  if (v === null) v = MISSING; // an empty ("null") file counts as missing
+  let raw = null, v;
+  // (23/12) three different things, never mixed up again: the file is not there / the disk does not give it NOW / it is
+  //  damaged. Before, all three meant «no data»: one moment of the antivirus holding fixes.json, and the next approval
+  //  wrote ONE decision over the 301 that were there.
+  try { raw = readRetry(file(name)); } catch (e) { if (e.code !== 'ENOENT') throw notReadable(name, e); }
+  if (raw !== null) { try { v = JSON.parse(raw); } catch (_) { v = fromCopy(name, 'damaged'); } } else v = fromCopy(name, 'missing');
+  if (v === null || v === undefined) v = MISSING; // an empty ("null") file counts as missing
   cache.set(name, v);
   return v === MISSING ? fresh(def) : v;
+}
+/** The file's text; held for a moment by another program (antivirus, backup, indexer): asked again, up to ~1,7″. */
+function readRetry(f) {
+  for (let t = 0; ; t++) {
+    try { return fs.readFileSync(f, 'utf8'); } catch (e) {
+      if (!RENAME_LOCKED.has(e.code) || t >= RENAME_WAITS.length) throw e;
+      napSync(RENAME_WAITS[t]);
+    }
+  }
+}
+/** Still not given: an error, NEVER «there is no data» (nothing is remembered: the next ask reads it again). */
+function notReadable(name, e) {
+  tell({ severity: 'error', service: 'server', code: 'DATA_LOCKED', message: `Το αρχείο δεδομένων «${name}» δεν διαβάζεται τώρα (${e.code || e.message}): κάποιο άλλο πρόγραμμα το κρατά. Τίποτα δεν γράφτηκε πάνω του.` });
+  return Object.assign(new Error(`Το αρχείο δεδομένων «${name}» το κρατά αυτή τη στιγμή άλλο πρόγραμμα (antivirus / αντίγραφα). Τίποτα δεν χάθηκε και τίποτα δεν άλλαξε· δοκίμασε ξανά σε λίγο.`), { code: e.code, locked: true });
+}
+// what went wrong with a data file, told to the log of the program (later: the log itself is a data file)
+function tell(ev) { setImmediate(() => { try { require('./events').record(ev); } catch (_) { /* the log never breaks a reading */ } }); }
+/**
+ * Is this the whole text of a data file? Cheap, for files of any size: no NUL byte (a file whose bytes never reached the
+ * disk before a power cut is all or part zeros — JSON never has one) and it begins and ends as JSON does.
+ */
+function whole(buf) {
+  if (!buf || !buf.length || buf.includes(0)) return false;
+  let a = 0, b = buf.length - 1;
+  while (a < b && buf[a] <= 32) a++;
+  while (b > a && buf[b] <= 32) b--;
+  const p = String.fromCharCode(buf[a]) + String.fromCharCode(buf[b]);
+  if (p === '{}' || p === '[]' || p === '""') return true;
+  if (/[{}[\]"]/.test(p)) return false; // cut in the middle
+  if (b - a > 40) return false; // (a number, true, false, null: never this long)
+  try { JSON.parse(buf.toString('utf8', a, b + 1)); return true; } catch (_) { return false; }
+}
+/**
+ * (23/12) A data file that is damaged (a power cut in the middle of a save, a bad disk), or that disappeared while the
+ * last daily copy has it (put aside by the antivirus): it is brought back from the newest daily copy that opens, put in
+ * its place, and said in the Συμβάντα — before, the program went on with no data at all while a good copy lay next to it.
+ * The damaged file is kept beside it (.broken-…). → the value, or null (nothing to bring back: the default, as before).
+ */
+function fromCopy(name, why) {
+  const f = file(name);
+  if (why === 'missing' && !lastCopyHas(name)) return null;
+  if (why === 'damaged') { try { fs.copyFileSync(f, f + '.broken-' + Date.now()); pruneBroken(name); } catch (_) { /* fine */ } }
+  for (const day of listBackups()) {
+    let raw = null, v = null;
+    try { raw = zlib.gunzipSync(fs.readFileSync(path.join(dir(), 'backups', day, name + '.json.gz'))); v = JSON.parse(raw.toString('utf8')); } catch (_) { continue; }
+    if (v === null) continue;
+    try { putFile(f, raw); } catch (_) { /* the value is good all the same: the next save writes it */ }
+    bump(name);
+    tell({ severity: 'error', service: 'server', code: why === 'damaged' ? 'DATA_REPAIRED' : 'DATA_BROUGHT_BACK', message: `Το αρχείο δεδομένων «${name}» ${why === 'damaged' ? 'ήταν χαλασμένο (διακοπή ρεύματος ή δίσκος)' : 'έλειπε (πιθανό: καραντίνα antivirus)'} και επανήλθε από το αντίγραφο της ${day}. Ό,τι άλλαξε μετά από εκείνο το αντίγραφο έλεγξέ το.` });
+    for (const fn of listeners) { try { fn(name); } catch (_) { /* a listener never breaks a reading */ } }
+    return v;
+  }
+  if (why === 'damaged') tell({ severity: NO_BACKUP.test(name + '.json') ? 'warn' : 'error', service: 'server', code: 'DATA_DAMAGED', message: `Το αρχείο δεδομένων «${name}» ήταν χαλασμένο και δεν υπάρχει αντίγραφο που να ανοίγει${NO_BACKUP.test(name + '.json') ? ' (ξαναφτιάχνεται μόνο του)' : ''}. Το χαλασμένο κρατήθηκε δίπλα του (.broken-…).` });
+  return null;
+}
+// the names in the newest daily copy, read once a minute (many optional files are simply not there yet)
+let copyNames = { at: 0, root: '', set: null };
+function lastCopyHas(name) {
+  const root = path.join(dir(), 'backups');
+  if (!copyNames.set || copyNames.root !== root || Date.now() - copyNames.at > 60000) {
+    let set = new Set();
+    try { const d = listBackups()[0]; if (d) set = new Set(fs.readdirSync(path.join(root, d))); } catch (_) { /* no copies */ }
+    copyNames = { at: Date.now(), root, set };
+  }
+  return copyNames.set.has(name + '.json.gz');
+}
+function pruneBroken(name) {
+  const all = fs.readdirSync(dir()).filter((x) => x.startsWith(name + '.json.broken-')).sort();
+  while (all.length > 3) { try { fs.rmSync(path.join(dir(), all.shift()), { force: true }); } catch (_) { /* fine */ } }
+}
+/** Bytes to a data file: whole or not at all, and really on the disk before they take the old file's place. */
+function putFile(f, bytes) {
+  const tmp = f + '.tmp-' + process.pid + '-p' + (++tmpSeq);
+  try {
+    const fd = fs.openSync(tmp, 'w');
+    try { let at = 0; const b = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes); while (at < b.length) at += fs.writeSync(fd, b, at, b.length - at); syncFd(fd); } finally { fs.closeSync(fd); }
+    renameSync(tmp, f);
+  } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch (_) { /* gone */ } throw e; }
+}
+/**
+ * (23/12) The bytes really on the disk BEFORE the new file takes the old one's place. Without it a power cut could leave
+ * the new name on zeros (Windows and Linux write names first, contents seconds later) — the old good file already gone.
+ * A file saved again and again (the research) pays for it once a second; in between it is flushed right after.
+ */
+const FSYNC = process.env.SFK_FSYNC !== '0';
+const synced = new Map(); // name → when it was last flushed
+function syncFd(fd) { if (!FSYNC) return; const t = performance.now(); try { fs.fsyncSync(fd); } catch (_) { /* a disk that cannot: as before */ } try { require('./perfstats').storeSync(performance.now() - t); } catch (_) { /* a counter only */ } }
+function syncDue(name) { const t = Date.now(); if (t - (synced.get(name) || 0) < 1000) { syncLater(name); return false; } synced.set(name, t); return true; }
+const syncTimers = new Map();
+function syncLater(name) {
+  if (!FSYNC || syncTimers.has(name)) return;
+  const t = setTimeout(() => { syncTimers.delete(name); syncPath(file(name)).catch(() => {}); }, 1000);
+  if (t.unref) t.unref();
+  syncTimers.set(name, t);
+}
+/** The same without stopping the program (a big file: the disk may take a second). */
+async function syncPath(f) {
+  if (!FSYNC) return;
+  let h = null;
+  try { h = await fs.promises.open(f, 'r+'); await h.sync(); } catch (_) { /* gone / not possible: as before */ } finally { if (h) await h.close().catch(() => {}); }
 }
 
 // who wants to know about every change (live updates on the other PCs)
@@ -124,7 +222,8 @@ function bump(name) { versions.set(name, (versions.get(name) || 0) + 1); if (nam
 /** Grows with every save of any file (the open sessions aside): one number for "is this answer still good?". */
 function stamp() { return epoch * 1e9 + writes; }
 /** Everything was replaced from outside (restore): every version changes. */
-function forgetAll() { for (const e of soon.values()) clearTimeout(e.timer); soon.clear(); cache.clear(); epoch++; }
+// (23/12) …and a big file still being written in slices is dropped too: its older value must never land on what was restored
+function forgetAll() { for (const e of soon.values()) clearTimeout(e.timer); soon.clear(); for (const n of lines.keys()) bump(n); cache.clear(); epoch++; }
 
 // (7/12) every whole-file save counted (how many, bytes, ms on the main thread — lib/perfstats.js)
 const { performance } = require('perf_hooks');
@@ -136,17 +235,20 @@ function perfWrite(name, bytes, ms) { try { require('./perfstats').storeWrite(na
 //  short waits (as graceful-fs does): ~2″ on the main thread for a save, ~10″ in the background; only then the error.
 const RENAME_LOCKED = new Set(['EBUSY', 'EPERM', 'EACCES']);
 const RENAME_WAITS = [5, 10, 20, 40, 80, 120, 200, 300, 400, 500];
+function napSync(ms) { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch (_) { /* no wait: try at once */ } }
 function renameSync(tmp, f) {
   for (let t = 0; ; t++) {
     try { fs.renameSync(tmp, f); return; } catch (e) {
       if (!RENAME_LOCKED.has(e.code) || t >= RENAME_WAITS.length) throw e;
-      try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_WAITS[t]); } catch (_) { /* no wait: try at once */ }
+      napSync(RENAME_WAITS[t]);
     }
   }
 }
-async function renameAsync(tmp, f) {
+/** `still()` false = a newer value (or a restore) came while waiting: this one is not put in place. → was it? */
+async function renameAsync(tmp, f, still) {
   for (let t = 0; ; t++) {
-    try { fs.renameSync(tmp, f); return; } catch (e) {
+    if (still && !still()) { fs.rmSync(tmp, { force: true }); return false; }
+    try { fs.renameSync(tmp, f); return true; } catch (e) {
       if (!RENAME_LOCKED.has(e.code) || t >= RENAME_WAITS.length + 8) throw e;
       await new Promise((r) => setTimeout(r, RENAME_WAITS[Math.min(t, RENAME_WAITS.length - 1)] * (t >= RENAME_WAITS.length ? 2 : 1)));
     }
@@ -161,7 +263,8 @@ function write(name, value) {
   const t0 = performance.now();
   try {
     let bytes = 0;
-    if (isBig(value)) { writeStreamed(tmp, value); try { bytes = fs.statSync(tmp).size; } catch (_) { bytes = 0; } } else { const text = JSON.stringify(value); bytes = text.length; fs.writeFileSync(tmp, text); }
+    const sync = syncDue(name);
+    if (isBig(value)) { writeStreamed(tmp, value, sync); try { bytes = fs.statSync(tmp).size; } catch (_) { bytes = 0; } } else { const text = JSON.stringify(value); bytes = text.length; const fd = fs.openSync(tmp, 'w'); try { fs.writeFileSync(fd, text); if (sync) syncFd(fd); } finally { fs.closeSync(fd); } }
     renameSync(tmp, f);
     perfWrite(name, bytes, performance.now() - t0);
   } catch (e) {
@@ -202,8 +305,9 @@ function writeAsync(name, value, rest) {
       for (;;) { const r = g.next(); if (r.done) break; if (rest && Date.now() - t >= 12) { busy += performance.now() - t1; await rest(); t = Date.now(); t1 = performance.now(); } }
       busy += performance.now() - t1;
       try { perfWrite(name + ' (σε φέτες)', fs.statSync(tmp).size, busy); } catch (_) { /* a counter only */ }
-      if (versions.get(name) !== mine) { fs.rmSync(tmp, { force: true }); return; } // overtaken while writing
-      await renameAsync(tmp, f);
+      const still = () => versions.get(name) === mine;
+      if (still()) await syncPath(tmp); // (on the disk before it takes the old file's place — without stopping the program)
+      if (!await renameAsync(tmp, f, still)) return; // overtaken while writing
     } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch (_) { /* gone */ } throw e; }
     for (const fn of listeners) { try { fn(name); } catch (_) { /* a listener never breaks a save */ } }
   });
@@ -228,7 +332,7 @@ function isBig(v) {
 }
 // Each item of a big list goes on its own line (",item" after the first): the file is still plain JSON, and it
 // can also be read back line by line, in pieces (readAsync).
-function* streamGen(target, value) {
+function* streamGen(target, value, sync) {
   const fd = fs.openSync(target, 'w');
   try {
     let buf = '';
@@ -262,9 +366,10 @@ function* streamGen(target, value) {
     if (big(value)) yield* list(value);
     else yield* map(value, true);
     flush();
+    if (sync) syncFd(fd);
   } finally { fs.closeSync(fd); }
 }
-function writeStreamed(target, value) { const g = streamGen(target, value); while (!g.next().done); }
+function writeStreamed(target, value, sync) { const g = streamGen(target, value, sync); while (!g.next().done); }
 
 /**
  * Read a big file in pieces with pauses (`rest`), list items line by line: the program keeps answering while a
@@ -359,9 +464,27 @@ function flushOne(name, sliced) {
   const forgetAfter = () => { if (e.forget && !soon.has(name) && !lines.has(name)) cache.delete(name); };
   // (by its timer: a big file in slices, the program answering in between; the value written is the one of now —
   //  a newer save overtakes it, lib/store.js writeAsync)
-  if (sliced && isBig(v)) { writeAsync(name, v, restNow).then(forgetAfter, (err) => console.error('save ' + name + ':', err.message)); return; }
-  try { write(name, v); } catch (err) { console.error('save ' + name + ':', err.message); return; }
+  if (sliced && isBig(v)) { const at = epoch; writeAsync(name, v, restNow).then(() => { tries.delete(name); forgetAfter(); }, (err) => again(name, v, e, err, at)); return; }
+  try { write(name, v); tries.delete(name); } catch (err) { again(name, v, e, err, epoch); return; }
   forgetAfter();
+}
+/**
+ * (23/12) The disk refused a waiting save (full, held by the antivirus): before, one line in the log and the results of
+ * the research were gone. Now memory keeps them and the save is tried again — 5″, 10″, 20″ … at most every 2′ — until it
+ * is done (a newer value takes its place); said in the Συμβάντα from the 3rd time.
+ */
+const tries = new Map();
+function again(name, v, e, err, at) {
+  console.error('save ' + name + ':', err.message);
+  if (at !== epoch) return; // (everything was replaced by a restore meanwhile)
+  if (soon.has(name)) return; // a newer value waits already
+  if (!cache.has(name)) cache.set(name, v);
+  const n = (tries.get(name) || 0) + 1;
+  tries.set(name, n);
+  if (n === 3) tell({ severity: 'error', service: 'server', code: 'SAVE_RETRY', message: `Το αρχείο δεδομένων «${name}» δεν γράφεται στον δίσκο (${err.code || err.message}): τα νέα στοιχεία μένουν στη μνήμη και η αποθήκευση ξαναδοκιμάζει μόνη της. Έλεγξε τον χώρο στον δίσκο / το antivirus.` });
+  const x = { timer: setTimeout(() => flushOne(name, true), Math.min(120000, (Number(process.env.SFK_SAVE_RETRY_MS) || 5000) * Math.pow(2, n - 1))), forget: e.forget };
+  if (x.timer.unref) x.timer.unref();
+  soon.set(name, x);
 }
 /** Every waiting save, now (before a backup, a pack, the end of the program). */
 function flushSoon() { for (const n of [...soon.keys()]) flushOne(n); }
@@ -678,16 +801,35 @@ function restoreBackup(day) {
   if (!/^\d{4}-\d\d-\d\d$/.test(day)) throw new Error('Λάθος αντίγραφο.');
   const bdir = path.join(dir(), 'backups', day);
   if (!fs.existsSync(bdir)) throw new Error('Δεν βρέθηκε το αντίγραφο.');
-  // Safety copy of the current state first.
-  const safety = path.join(dir(), 'backups', 'before-restore-' + Date.now());
-  fs.mkdirSync(safety, { recursive: true });
-  for (const f of fs.readdirSync(dir())) if (f.endsWith('.json') && !NO_BACKUP.test(f)) fs.writeFileSync(path.join(safety, f + '.gz'), zlib.gzipSync(fs.readFileSync(path.join(dir(), f))));
+  // (23/12) whole or not at all: every file of the copy is opened and checked BEFORE the first one is put in place (a
+  //  damaged one in the middle left half the data of one day beside half of another), each written with putFile
   // older backups are plain .json, newer ones .json.gz
-  for (const f of fs.readdirSync(bdir)) {
-    if (f.endsWith('.json.gz')) fs.writeFileSync(path.join(dir(), f.slice(0, -3)), zlib.gunzipSync(fs.readFileSync(path.join(bdir, f))));
-    else if (f.endsWith('.json')) fs.copyFileSync(path.join(bdir, f), path.join(dir(), f));
-  }
+  const list = fs.readdirSync(bdir).filter((f) => /\.json(\.gz)?$/.test(f));
+  const load = (f) => { const b = fs.readFileSync(path.join(bdir, f)); return f.endsWith('.gz') ? zlib.gunzipSync(b) : b; };
+  for (const f of list) { let good = false; try { good = whole(load(f)); } catch (_) { good = false; } if (!good) throw new Error(`Το αντίγραφο της ${day} έχει χαλασμένο αρχείο («${f.replace(/\.json(\.gz)?$/, '')}»): τίποτα δεν άλλαξε. Διάλεξε άλλη μέρα.`); }
+  // Safety copy of the current state first.
+  safetyCopy();
+  forgetAll(); // (nothing that still waits to be written may land on the restored files)
+  const names = [];
+  for (const f of list) { const n = f.replace(/\.json(\.gz)?$/, ''); putFile(file(n), load(f)); names.push(n); }
   forgetAll();
+  // (the shared database hears of it now, not at the next change somebody makes)
+  for (const n of names) for (const fn of listeners) { try { fn(n); } catch (_) { /* ignore */ } }
+}
+/**
+ * (23/12) Every data file looked at once, at the start: which are damaged? (whole(): cheap, ~0,3″ for 100 MB, one file at
+ * a time.) → the names. The one who starts the program decides where the good one comes from: the shared database when
+ * there is one (lib/pgsave.js), else the newest daily copy (read → fromCopy).
+ */
+async function scan() {
+  const bad = [];
+  for (const f of fs.readdirSync(dir())) {
+    if (!f.endsWith('.json') || f.startsWith('.')) continue;
+    for (let t = 0; t < 4; t++) {
+      try { if (!whole(await fs.promises.readFile(path.join(dir(), f)))) bad.push(f.slice(0, -5)); break; } catch (e) { if (!RENAME_LOCKED.has(e.code)) break; await new Promise((r) => setTimeout(r, 200 * (t + 1))); }
+    }
+  }
+  return bad;
 }
 
-module.exports = { renameSync, writeSoon, updateSoon, flushSoon, pendingSoon, verifyBackup, ver, stamp, loaded, dataFiles, kept, forgetAll, writeAsync, readAsync, pack, unpack, restoreFile, isPack, bundle, bundleAsync, unbundle, exists, onWrite, forget, init, dir, setDataDir, read, write, update, exportPath, backup, backupAsync, listBackups, restoreBackup, appConfigDir };
+module.exports = { whole, putFile, scan, _forgetCopyNames: () => { copyNames.set = null; }, renameSync, writeSoon, updateSoon, flushSoon, pendingSoon, verifyBackup, ver, stamp, loaded, dataFiles, kept, forgetAll, writeAsync, readAsync, pack, unpack, restoreFile, isPack, bundle, bundleAsync, unbundle, exists, onWrite, forget, init, dir, setDataDir, read, write, update, exportPath, backup, backupAsync, listBackups, restoreBackup, appConfigDir };

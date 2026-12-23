@@ -527,7 +527,7 @@ const tabBeat = {
   t: null,
   send(gone) {
     try {
-      fetch('/api/tab' + (gone ? '/bye' : '') + '?id=' + encodeURIComponent(CLIENT), { method: gone ? 'POST' : 'GET', keepalive: !!gone, cache: 'no-store', credentials: 'same-origin', headers: { 'X-SFK': TOKEN, 'X-Client': CLIENT } }).catch(() => {});
+      fetch('/api/tab' + (gone ? '/bye' : '') + '?id=' + encodeURIComponent(CLIENT), { method: gone ? 'POST' : 'GET', keepalive: !!gone, cache: 'no-store', credentials: 'same-origin', headers: { 'X-SFK': TOKEN, 'X-Client': CLIENT } }).then((r) => r.text()).catch(() => {});
     } catch (_) { /* an old browser: the live connection still counts */ }
   },
   start() {
@@ -743,21 +743,25 @@ function fileReady(r, opts) {
   const update = opts.kind !== 'new';
   const importUrl = base ? base + '/wp-admin/edit.php?post_type=product&page=product_importer' : '';
   modal.open(h('div', null,
-    dlgHead(opts.title || 'Το αρχείο είναι έτοιμο', `${fmt.plural(r.count || 0, 'γραμμή', 'γραμμές')} · για το ${siteName(site)}`),
-    h('div', { class: 'note ok' }, MODE === 'server' ? ['Έτοιμο: ', h('b', null, r.name), ' — πάτα «Λήψη» για να το κατεβάσεις σε αυτόν τον υπολογιστή.'] : ['Αποθηκεύτηκε: ', h('span', { class: 'mono' }, r.file)]),
+    dlgHead(opts.title || 'Το αρχείο είναι έτοιμο', `${(r.files || []).length > 1 ? fmt.plural(r.count || 0, 'προϊόν', 'προϊόντα') : fmt.plural(r.count || 0, 'γραμμή', 'γραμμές')} · για το ${siteName(site)}`),
+    // (23/12) each kind of change in its own file: a blank cell would erase the field of the products that do not change it
+    (r.files || []).length > 1 ? h('div', null,
+      h('div', { class: 'note ok' }, h('b', null, `${r.files.length} αρχεία, ένα για κάθε είδος αλλαγής.`), ' Ανέβασέ τα ένα-ένα, με όποια σειρά θέλεις. Είναι χωριστά γιατί το WooCommerce σβήνει ό,τι βρίσκει κενό σε αρχείο.'),
+      h('div', { class: 'file-list' }, r.files.map((f, i) => { const a = h('a', { class: 'btn sm', href: f.url, download: f.name, 'aria-label': 'Λήψη: ' + f.label, onclick: () => row.classList.add('got') }, icon('download'), 'Λήψη'); const row = h('div', { class: 'file-row' }, h('span', { class: 'file-n' }, String(i + 1)), h('div', { class: 'file-t' }, h('b', null, f.label), h('span', { class: 'faint' }, ` · ${fmt.pl(fmt.num(f.count), 'προϊόντα')}`), h('div', { class: 'faint mono' }, f.name)), a); return row; })))
+    : h('div', { class: 'note ok' }, MODE === 'server' ? ['Έτοιμο: ', h('b', null, r.name), ' — πάτα «Λήψη» για να το κατεβάσεις σε αυτόν τον υπολογιστή.'] : ['Αποθηκεύτηκε: ', h('span', { class: 'mono' }, r.file)]),
     opts.extra || null,
     opts.report ? null : h('div', { style: { marginTop: '14px' } },
       h('h3', { style: { fontSize: '15px', marginBottom: '8px' } }, 'Ανέβασμα στο WooCommerce'),
       h('ol', { class: 'steps' },
         h('li', null, 'Άνοιξε ', importUrl ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); App.openUrl(importUrl); } }, 'Προϊόντα → Εισαγωγή') : 'Προϊόντα → Εισαγωγή', ' στο ' + siteName(site) + '.'),
-        h('li', null, 'Επίλεξε το αρχείο από τον φάκελο που άνοιξε.'),
+        h('li', null, (r.files || []).length > 1 ? 'Επίλεξε το πρώτο αρχείο. Όταν τελειώσει η εισαγωγή, κάνε τα ίδια με το επόμενο.' : 'Επίλεξε το αρχείο από τον φάκελο που άνοιξε.'),
         update ? h('li', null, h('b', null, 'Τσέκαρε «Ενημέρωση υπαρχόντων προϊόντων»'), ' (αλλιώς θα φτιαχτούν διπλά).') : h('li', null, 'Μην τσεκάρεις «Ενημέρωση υπαρχόντων προϊόντων».'),
         h('li', null, 'Συνέχεια → Εκτέλεση. Μετά πάτα «Ανάγνωση» εδώ για να φανούν οι αλλαγές.'))),
     r.skipped && r.skipped.length ? h('div', { class: 'note warn', style: { marginTop: '14px' } }, h('b', null, `Παραλείφθηκαν ${r.skipped.length}:`), h('ul', { style: { margin: '6px 0 0', paddingLeft: '18px' } }, r.skipped.slice(0, 12).map((s) => h('li', null, s.name + ' — ' + s.why)))) : null,
     r.newCategories && r.newCategories.length ? h('div', { class: 'note', style: { marginTop: '10px' } }, h('b', null, 'Θα δημιουργηθούν νέες κατηγορίες: '), r.newCategories.slice(0, 10).join(', '), r.newCategories.length > 10 ? '…' : '', h('div', { class: 'hint' }, 'Αν υπάρχουν με άλλο όνομα, αντιστοίχισέ τες στις Ρυθμίσεις → Κατηγορίες και φτιάξε ξανά το αρχείο.')) : null,
     h('div', { class: 'dlg-foot' },
       MODE === 'server' ? null : btn('Άνοιγμα φακέλου', { icon: 'folder' }, () => openFile(r)),
-      h('a', { class: 'btn', href: r.url, download: r.name }, icon('download'), 'Λήψη'),
+      (r.files || []).length > 1 ? null : h('a', { class: 'btn', href: r.url, download: r.name }, icon('download'), 'Λήψη'),
       btn('Κλείσιμο', { cls: 'primary' }, () => modal.close()))), { wide: false });
 }
 

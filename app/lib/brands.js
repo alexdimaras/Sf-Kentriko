@@ -227,6 +227,25 @@ function lookAlike(a, b) {
  *     wrong: [{ site, id, name, filed, said, why, conf, proofs }] }
  */
 function audit(lists) {
+  if (lists) return require('./bg').drainSync(auditGen(lists));
+  const v = auditVer();
+  if (!auditMemo || auditMemo.v !== v) auditMemo = { v, r: require('./bg').drainSync(auditGen()) };
+  return auditMemo.r;
+}
+// (23/12) the audit of both catalogs takes ~1″ and is asked by 5 screens: made once per state of the catalogs and of the
+// brands' registry (the learned decisions, the suppliers)
+let auditMemo = null, auditOn = null;
+const auditVer = () => [require('./catalog').bothVer(), store.ver(KEY), store.ver('suppliers')].join('|');
+/** The same for a screen: in short slices (nobody else waits), one at a time. */
+function auditSoon() {
+  const v = auditVer();
+  if (auditMemo && auditMemo.v === v) return Promise.resolve(auditMemo.r);
+  if (auditOn && auditOn.v === v) return auditOn.p;
+  const p = require('./bg').drainNow(auditGen()).then((r) => { if (auditVer() === v) auditMemo = { v, r }; return r; }).finally(() => { if (auditOn && auditOn.p === p) auditOn = null; });
+  auditOn = { v, p };
+  return p;
+}
+function* auditGen(lists) {
   const catalog = lists ? null : require('./catalog');
   const L = lists || catalog.SITES.map((site) => { const c = catalog.load(site); return { site, products: c.products, categories: c.categories }; });
   const names = new Map(); // sq → { name, field, title, cat, sites:Set, pids: [] }
@@ -241,6 +260,7 @@ function audit(lists) {
   for (const { site, products, categories } of L) {
     for (const p of products) {
       if (p.type === 'variation') continue;
+      yield;
       titleOf.set(site + ':' + p.id, p.name);
       if (p.brand) note(p.brand, 'field', site, p.id);
     }
@@ -253,6 +273,7 @@ function audit(lists) {
   for (const [k, e] of known) { const t = tokens(e.name); if (!t.length) continue; const l = firstTok.get(t[0]) || firstTok.set(t[0], []).get(t[0]); l.push({ k, t }); }
   for (const { site, products } of L) for (const p of products) {
     if (p.type === 'variation') continue;
+    yield;
     const said = brandsSaid(p.name, firstTok);
     lead.set(site + ':' + p.id, said);
     for (const k of said) { const e = names.get(k); if (e) { e.title++; e.sites.add(site); } }
@@ -263,6 +284,7 @@ function audit(lists) {
   const fromTitles = new Map(); // span key → { name, n, of, brand }
   for (const [k, e] of names) {
     if (e.field < 2 || e.title > e.field * 0.2) continue;
+    yield;
     const ps = e.pids.map((x) => titleOf.get(x)).filter(Boolean);
     if (ps.length < 2) continue;
     const cnt = new Map();
@@ -289,7 +311,7 @@ function audit(lists) {
   const parent = new Map(keys.map((k) => [k, k]));
   const find = (k) => { while (parent.get(k) !== k) k = parent.get(k); return k; };
   const why = new Map(), weak = [];
-  for (let i = 0; i < keys.length; i++) for (let j = i + 1; j < keys.length; j++) {
+  for (let i = 0; i < keys.length; i++) for (let j = (yield, i + 1); j < keys.length; j++) {
     const a = names.get(keys[i]).name, b = names.get(keys[j]).name;
     if (distinct(a, b)) continue;
     const reg = same(a, b, { maker: true });
@@ -805,4 +827,4 @@ function notBrandByPerson() {
   return m;
 }
 
-module.exports = { notBrandByPerson, discoverAsync, discoverReady, indexSig, officialSections, officialSites, officialSiteMap, officialRejected, discoverView, inTitle, setSeed, HOUSE, resolve, coreKey, same, distinct, canon, alts, lookAlike, audit, decide, view, reset, sq, REL, SEED, KEY, wrongBrands, MATERIALS, discover, DISC };
+module.exports = { auditSoon, notBrandByPerson, discoverAsync, discoverReady, indexSig, officialSections, officialSites, officialSiteMap, officialRejected, discoverView, inTitle, setSeed, HOUSE, resolve, coreKey, same, distinct, canon, alts, lookAlike, audit, decide, view, reset, sq, REL, SEED, KEY, wrongBrands, MATERIALS, discover, DISC };

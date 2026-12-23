@@ -3,6 +3,7 @@
 const store = require('./store');
 const settings = require('./settings');
 const http = require('./http');
+const gently = require('./gently'); // the pace of whole-catalog readings follows the shop's answers
 const U = require('./util');
 const GREEK_WORDS = require('./greekwords');
 
@@ -220,7 +221,8 @@ const GAP = 500;
 const CF_WAITS = (process.env.SFK_CF_WAITS || '60000,180000').split(',').map(Number).filter((x) => x >= 0);
 async function getPage(url, opts, hooks) {
   for (let i = 0; ; i++) {
-    try { return await http.getJson(url, Object.assign({ gap: GAP, timeout: 60000 }, opts)); } catch (e) {
+    // (23/12) the pace follows the shop: slower when its answers slow down, a real pause when it stops answering
+    try { return await gently.getJson(url, Object.assign({ gap: GAP, timeout: 60000 }, opts), Object.assign({ width: CONCURRENCY }, hooks)); } catch (e) {
       const cf = e && e.cf;
       if (!cf || cf.kind === 'firewall' || cf.kind === 'banned' || i >= CF_WAITS.length || (hooks && hooks.cancelled && hooks.cancelled())) {
         if (cf) try { require('./events').record({ severity: 'warn', service: 'engine', code: 'CLOUDFLARE_BLOCK', message: `${U.hostOf(url)}: ${cf.kind}${cf.code ? ' ' + cf.code : ''} (HTTP ${cf.status}${cf.ray ? ', Ray ' + cf.ray : ''}) — η ανάγνωση σταμάτησε${i ? ` μετά από ${i} αναμονές` : ''}` }); } catch (_) { /* log only */ }
@@ -291,14 +293,36 @@ function setReadStatus(site, patch) {
 function readStarted(site, full) { setReadStatus(site, { state: 'running', startedAt: U.nowIso(), endedAt: null, full: !!full, error: '', done: 0, total: 0 }); }
 function readEnded(site, res, err, cancelled) {
   const now = U.nowIso();
-  if (res && !err) setReadStatus(site, { state: 'ok', endedAt: now, mode: res.mode, products: res.count, variations: res.variations, expected: res.expected || 0, skipped: res.skipped || 0, seconds: res.seconds, error: '', lastOkAt: now, lastOkProducts: res.count, lastOkVariations: res.variations });
-  else setReadStatus(site, { state: cancelled ? 'cancelled' : 'failed', endedAt: now, error: cancelled ? 'Σταμάτησε πριν τελειώσει.' : String((err && err.message) || err || 'Άγνωστο σφάλμα') });
+  const was = readStatus()[site] || {};
+  if (res && !err) setReadStatus(site, { fails: 0, suspended: false, interrupted: false, state: 'ok', endedAt: now, mode: res.mode, products: res.count, variations: res.variations, expected: res.expected || 0, skipped: res.skipped || 0, seconds: res.seconds, error: '', lastOkAt: now, lastOkProducts: res.count, lastOkVariations: res.variations });
+  else setReadStatus(site, { fails: cancelled ? was.fails || 0 : (was.fails || 0) + 1, suspended: !!(err && err.suspended), interrupted: false, state: cancelled ? 'cancelled' : 'failed', endedAt: now, error: cancelled ? 'Σταμάτησε πριν τελειώσει.' : String((err && err.message) || err || 'Άγνωστο σφάλμα') });
 }
 /** At start: a reading that was running when the program stopped did not finish. */
 function closeOpenReads() {
   const r = store.read(READS, null);
   if (!r) return;
-  for (const s of SITES) if (r[s] && r[s].state === 'running') setReadStatus(s, { state: 'failed', endedAt: U.nowIso(), error: 'Διακόπηκε: το πρόγραμμα έκλεισε ή ξεκίνησε ξανά πριν τελειώσει η ανάγνωση.' });
+  for (const s of SITES) if (r[s] && r[s].state === 'running') setReadStatus(s, { state: 'failed', interrupted: true, endedAt: U.nowIso(), error: 'Διακόπηκε: το πρόγραμμα έκλεισε ή ξεκίνησε ξανά πριν τελειώσει η ανάγνωση.' });
+}
+
+/**
+ * (23/12) Which sites are due for their automatic reading NOW (settings «κάθε … ώρες»)? It was looked at only when the
+ * program opened: on a PC that is always on, the «κάθε 12 ώρες» of the screens never came and prices, stock and new
+ * products stayed days old. After a failed reading: 1 hour, then 2, 4 … up to 12 (a suspended site: 12 at once); one a
+ * person stopped waits its whole turn; one cut by a restart is due at once.
+ */
+function syncDue(now) {
+  now = now || Date.now();
+  const hours = Number(settings.all().autoSyncHours) || 0;
+  if (!hours) return [];
+  const sum = summary();
+  return SITES.filter((site) => {
+    const s = sum[site], r = s.read || {};
+    if (s.source !== 'api' || r.state === 'running') return false;
+    if (s.syncedAt && (now - new Date(s.syncedAt).getTime()) / 36e5 <= hours) return false;
+    if (!r.endedAt || r.state === 'ok' || r.interrupted) return true;
+    const wait = r.state === 'cancelled' ? hours : r.suspended ? 12 : Math.min(12, 2 ** Math.max(0, (r.fails || 1) - 1));
+    return (now - new Date(r.endedAt).getTime()) / 36e5 >= wait;
+  });
 }
 
 /**
@@ -377,13 +401,20 @@ async function syncSite(site, job, opts) {
   job && job.log(`${name}: ${full ? 'πλήρης ανάγνωση' : 'ανάγνωση αλλαγών'}…`);
 
   prog.note('κατηγορίες…');
-  const cats = await fetchAll(base, 'products/categories', '', { cancelled });
+  gently.begin(base);
+  // what the shop's answers did to our pace, on the screen and in the Συμβάντα
+  const gentle = {
+    onSlow: (ms) => { prog.note('το site αργεί: μία σελίδα τη φορά, με παύσεις'); job && job.log(`${name}: το site άρχισε να αργεί (${Math.round(ms / 1000)}″ η σελίδα) — διαβάζω μία σελίδα τη φορά, με παύση όση και η απάντηση.`); },
+    onFast: () => prog.note(''),
+    onPause: (ms, e) => { prog.note(`το site δεν απάντησε: παύση ${Math.round(ms / 1000)}″`); job && job.log(`${name}: ${e.message} Παύση ${Math.round(ms / 1000)}″ και ξανά η ίδια σελίδα.`); try { require('./events').record({ severity: 'info', service: 'engine', code: 'SITE_SLOW', message: `${U.hostOf(base)}: ${e.message} Παύση ${Math.round(ms / 1000)}″.` }); } catch (_) { /* log only */ } },
+  };
+  const cats = await fetchAll(base, 'products/categories', '', Object.assign({ cancelled, signal: job && job.signal }, gentle));
   if (cancelled()) return null;
   // (a category read twice, when the pages moved while being read, is one category: 9/12, #3694 twice in sf)
   const categories = [...new Map(cats.items.map((c) => [c.id, catFromStoreApi(c)])).values()];
   prog.note('');
 
-  const hooks = { onTotal: (n) => prog.addTotal(n), onItems: (n) => prog.add(n), cancelled, signal: job && job.signal, onWait: (ms, cf) => { prog.note(`Cloudflare (${cf.kind}): αναμονή ${Math.round(ms / 1000)}″ και συνέχεια…`); job && job.log(`${name}: το Cloudflare ζήτησε παύση (${cf.kind}${cf.code ? ' ' + cf.code : ''}) — αναμονή ${Math.round(ms / 1000)}″, μετά συνεχίζει από την ίδια σελίδα`); } };
+  const hooks = { ...gentle, onTotal: (n) => prog.addTotal(n), onItems: (n) => prog.add(n), cancelled, signal: job && job.signal, onWait: (ms, cf) => { prog.note(`Cloudflare (${cf.kind}): αναμονή ${Math.round(ms / 1000)}″ και συνέχεια…`); job && job.log(`${name}: το Cloudflare ζήτησε παύση (${cf.kind}${cf.code ? ' ' + cf.code : ''}) — αναμονή ${Math.round(ms / 1000)}″, μετά συνεχίζει από την ίδια σελίδα`); } };
   let products, mode, expected = 0, skipped = 0;
   if (full) {
     mode = 'full';
@@ -408,7 +439,11 @@ async function syncSite(site, job, opts) {
         vars = (await fetchAll(base, 'products', 'type=variation&_fields=' + VAR_FIELDS, Object.assign({}, hooks, { map: slimVariation }))).items;
         job && job.log(`${name}: ${vars.length} παραλλαγές (${Math.round((Date.now() - t1) / 1000)} δευτ.).`);
       } catch (e) {
-        job && job.log(`${name}: οι παραλλαγές δεν διαβάστηκαν (${e.message}). Συνεχίζω χωρίς αυτές.`);
+        // (23/12) a shop that stopped answering in the middle: what we had stays whole. «Without variations» would have
+        //  taken every size and colour out of the program until the next full reading (up to 7 days)
+        if (e.cancelled || e.down || e.suspended || e.cf) throw e;
+        vars = prev.products.filter((p) => p.type === 'variation'); // (only those their product still lists are kept, below)
+        job && job.log(`${name}: οι παραλλαγές δεν διαβάστηκαν (${e.message}). ${vars.length ? 'Κρατιούνται της προηγούμενης ανάγνωσης.' : 'Συνεχίζω χωρίς αυτές.'}`);
       }
     }
     if (cancelled()) return null;
@@ -437,11 +472,12 @@ async function syncSite(site, job, opts) {
     expected = total;
     if (total !== main.size) {
       job && job.log(`${name}: ${total} στο site, ${main.size} εδώ — έλεγχος λίστας προϊόντων…`);
-      const ids = new Set((await fetchAll(base, 'products', '_fields=id', { cancelled })).items.map((x) => x.id));
+      const ids = new Set((await fetchAll(base, 'products', '_fields=id', { cancelled, signal: job && job.signal, ...gentle })).items.map((x) => x.id));
       for (const id of [...main.keys()]) if (!ids.has(id)) main.delete(id);
       const missing = [...ids].filter((id) => !main.has(id));
       for (let i = 0; i < missing.length; i += 100) {
-        const r = await http.getJson(`${base}/wp-json/wc/store/v1/products?per_page=100&include=${missing.slice(i, i + 100).join(',')}&_fields=${FIELDS}`, { gap: GAP, timeout: 60000 });
+        if (cancelled()) return null;
+        const r = await getPage(`${base}/wp-json/wc/store/v1/products?per_page=100&include=${missing.slice(i, i + 100).join(',')}&_fields=${FIELDS}`, { signal: job && job.signal }, hooks);
         for (const p of r.json || []) main.set(p.id, fromStoreApiPacked(p));
       }
     }
@@ -456,7 +492,7 @@ async function syncSite(site, job, opts) {
       const unknown = [...wanted].filter((id) => !vars.has(id));
       for (let i = 0; i < unknown.length; i += 100) {
         if (cancelled()) return null;
-        const r = await http.getJson(`${base}/wp-json/wc/store/v1/products?per_page=100&type=variation&include=${unknown.slice(i, i + 100).join(',')}&_fields=${VAR_FIELDS}`, { gap: GAP, timeout: 60000 });
+        const r = await getPage(`${base}/wp-json/wc/store/v1/products?per_page=100&type=variation&include=${unknown.slice(i, i + 100).join(',')}&_fields=${VAR_FIELDS}`, { signal: job && job.signal }, hooks);
         for (const v of r.json || []) vars.set(v.id, slimVariation(v));
       }
     }
@@ -468,7 +504,7 @@ async function syncSite(site, job, opts) {
   if (full || !info.seo) { try { info = await siteInfo(base); } catch (_) { /* optional */ } }
   // (14/12) the products the shop shows as «featured» (one light request): the program proposes others only beside them
   let featured = prev.featured || [];
-  try { featured = (await fetchAll(base, 'products', 'featured=true&_fields=id', { cancelled, signal: job && job.signal })).items.map((x) => x.id); } catch (_) { /* optional: the last known list stays */ }
+  try { featured = (await fetchAll(base, 'products', 'featured=true&_fields=id', { cancelled, signal: job && job.signal, ...gentle })).items.map((x) => x.id); } catch (_) { /* optional: the last known list stays */ }
   // (a shop whose API ignores «featured» answers with everything: not a list of featured products)
   if (featured.length > Math.max(50, products.length * 0.5)) featured = [];
   prog.downloaded(); // from here on, what this site does is preparing and saving, not downloading
@@ -679,7 +715,15 @@ function* learnedGen(what) {
 function learnedTypes() { return store.read('types', { map: {}, list: [] }); }
 
 // ---------- Brands ----------
+// (23/12) worked out once per state of the catalogs and the suppliers: the descriptions of the categories asked for it for
+// each of ~600 categories, and the whole program stood still for 8″ at the first opening after every approval
+let knownMemo = { v: '', map: null };
 function knownBrands() {
+  const v = bothVer() + '|' + store.ver('suppliers');
+  if (!knownMemo.map || knownMemo.v !== v) knownMemo = { v, map: knownBrands0() };
+  return new Map(knownMemo.map); // (a copy: some add names to it)
+}
+function knownBrands0() {
   const set = new Map(); // KEY -> display
   for (const site of SITES) {
     for (const p of load(site).products) if (p.brand && p.type !== 'variation') set.set(U.foldKey(p.brand), p.brand);
@@ -1180,7 +1224,7 @@ function detectAttribute(site, kind) {
 
 module.exports = { slugAgrees, fetchAll, inferBrands, catFromStoreApi,
   warmLateGen, setBanned, warmBanned, warmLearned, warmLinks, setLazy, bothVer,
-  readStatus, readStarted, readEnded, closeOpenReads,
+  readStatus, syncDue, readStarted, readEnded, closeOpenReads,
   SITES, load, siteUrl, probe, syncSite, makeProgress, fetchAll, csvDetect, csvImport, summary, productsView, productDetail, links, setManualLink,
   categoryIndex, adStatus, bannedOnAds, byId, preload, writeMeta,   saveCatalogAsync, beginBatch, viewIndex, categoryAdLevels, chainsFor, accents, rebuildAccents, brandsList, knownBrands, attributeNames, detectAttribute, fromStoreApi, learnTypes, learnedTypes,
   _learnedGen: learnedGen, // (tests: the one walk of the catalogs, so what it yields can be counted)

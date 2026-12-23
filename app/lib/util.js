@@ -41,7 +41,18 @@ function greekUpper(s) { return collapse(stripTonos(s).toUpperCase()); }
 
 /** Plain key for comparisons: no accents, no diaeresis, upper, lookalike letters folded to Latin. */
 const FOLD = { 'Α': 'A', 'Β': 'B', 'Ε': 'E', 'Ζ': 'Z', 'Η': 'H', 'Ι': 'I', 'Κ': 'K', 'Μ': 'M', 'Ν': 'N', 'Ο': 'O', 'Ρ': 'P', 'Τ': 'T', 'Υ': 'Y', 'Χ': 'X', 'Ϊ': 'I', 'Ϋ': 'Y' };
+// (23/12) the same few hundred brands and words are asked hundreds of thousands of times: short ones are remembered. Only up
+// to 12 letters — a longer piece cut from a page may keep that whole page in memory (V8's sliced strings begin at 13)
+const foldMemo = new Map();
 function foldKey(s) {
+  if (typeof s === 'string' && s.length <= 12) {
+    let v = foldMemo.get(s);
+    if (v === undefined) { if (foldMemo.size >= 20000) foldMemo.clear(); v = foldKey0(s); foldMemo.set(s, v); }
+    return v;
+  }
+  return foldKey0(s);
+}
+function foldKey0(s) {
   return collapse(stripTonos(decodeEntities(s)).toUpperCase().replace(/[ΑΒΕΖΗΙΚΜΝΟΡΤΥΧΪΫ]/g, (c) => FOLD[c]));
 }
 
@@ -431,6 +442,8 @@ function decodeText(buf) {
 
 // ---- misc ----
 function uid(prefix) { return (prefix || '') + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+/** decodeURIComponent for an address that comes from outside: one lone «%» in it («prosfora-50%») is no reason to stop. */
+function safeDecode(s) { try { return decodeURIComponent(s); } catch (_) { return String(s == null ? '' : s); } }
 function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, '').toLowerCase(); } catch (_) { return ''; } }
 /** A code with the date stamp of a copy at its end (Mora-1755379572, 58-1756480828): not a real code → { base } or null. */
 function junkSku(sku) {
@@ -497,7 +510,8 @@ function urlKey(u) {
     return (x.hostname.replace(/^www\./i, '') + x.pathname.replace(/\/+$/, '') + (q ? '?' + q : '')).toLowerCase();
   } catch (_) { return String(u || '').replace(/^https?:\/\/(www\.)?/i, '').replace(/#.*$/, '').replace(/\/+$/, '').toLowerCase(); }
 }
-module.exports = { urlKey, shopOf, greekShop,
+module.exports = {
+  safeDecode, urlKey, shopOf, greekShop,
   greekShare, stripTonos, collapse, deslash, deslashDeep, greekUpper, foldKey, capsTitle, hasLowercase, spellSuggest, titleCase, learnAccents, accentMapFrom, greeklish, slugify, fixMixedScript, toGreekLetters,
   decodeEntities, repairEntities, untexturize, escapeHtml, stripTags, parseNumber, r2, money, roundPrice, roundDown, median,
   toCSV, parseCSV, decodeText, uid, hostOf, siteOf, junkSku, normUrl, normSku, nowIso, sleep, GREEK_ONLY, LATIN_ONLY,

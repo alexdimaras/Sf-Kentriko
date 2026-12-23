@@ -101,12 +101,21 @@ async function pace(host, minGap, signal) {
 function cloudflareOf(status, bodyStart, headers) {
   const cf = /cloudflare/i.test(headers.get('server') || '') || /cf-ray|cf-mitigated/i.test([...headers.keys()].join(' '));
   const body = String(bodyStart || '');
-  if (!cf || !(status === 403 || status === 503 || status === 429 || /challenge|just a moment|cf-chl|cf-error-details/i.test(body))) return null;
+  if (!cf || !(status === 403 || status === 429 || /challenge|just a moment|cf-chl|cf-error-details/i.test(body) || (status === 503 && /error code: 1\d{3}|attention required|<title>[^<]*cloudflare/i.test(body)))) return null;
+  // (23/12) a 503 of the shop itself that only PASSED through Cloudflare (maintenance, a full server, a suspended domain)
+  //  is not Cloudflare's doing: it was shown as «μπλοκ του Cloudflare» and sent the owner to look in the wrong place
   const code = (body.match(/(?:error|σφάλμα)(?:\s*code)?[\s:#]*(10\d\d)\b/i) || body.match(/\b(10(?:0\d|1\d|20))\b/) || [])[1] || '';
   const kind = code === '1015' || status === 429 ? 'rate' : code === '1020' ? 'firewall' : code === '1010' || code === '1012' ? 'banned'
     : /challenge/i.test(headers.get('cf-mitigated') || '') || /just a moment|cf-chl|challenge-platform/i.test(body) ? 'challenge' : 'block';
   return { kind, code, ray: String(headers.get('cf-ray') || '').slice(0, 40), status };
 }
+/** (23/12) The page a registrar / host puts in the place of a closed site: «Suspended Domain», «Account Suspended». */
+function suspendedOf(bodyStart) {
+  const b = String(bodyStart || '');
+  const title = ((b.match(/<title[^>]*>([^<]{0,200})/i) || [])[1] || '').trim();
+  return /suspended|σε αναστολή|έχει ανασταλεί/i.test(title) || /\b(domain|account|website|web ?site|site|hosting)\s+(has been\s+|is\s+|was\s+)?(temporarily\s+)?suspended\b/i.test(b.slice(0, 6000).replace(/<(style|script)[\s\S]*?(<\/\1>|$)/gi, ' ').replace(/<[^>]+>/g, ' '));
+}
+const suspendedText = (h) => `Το ${h} είναι σε αναστολή («Suspended Domain»): είναι κλειστό για όλους, όχι μόνο για το πρόγραμμα. Λύνεται στην εταιρεία όπου είναι δηλωμένο το domain ή η φιλοξενία του (συνήθως ανανέωση ή εκκρεμότητα).`;
 const CF_WHY = {
   rate: 'όριο ρυθμού του Cloudflare (1015): πολλές αιτήσεις στη σειρά — θα ξαναδοκιμάσει πιο αργά',
   firewall: 'κανόνας firewall του Cloudflare (1020) του site',
@@ -116,6 +125,7 @@ const CF_WHY = {
 };
 function explain(status, url, bodyStart, headers) {
   const h = hostOf(url);
+  if (suspendedOf(bodyStart)) return suspendedText(h);
   const c = cloudflareOf(status, bodyStart, headers);
   if (c) return `Το ${h} μπλόκαρε την ανάγνωση: ${CF_WHY[c.kind]}${c.ray ? ` (Ray ${c.ray})` : ''}. Δοκίμασε ξανά αργότερα ή χρησιμοποίησε εισαγωγή αρχείου CSV από το διαχειριστικό.`;
   if (status === 401 || status === 403) return `Το ${h} δεν επιτρέπει πρόσβαση σε αυτά τα δεδομένα (σφάλμα ${status}).`;
@@ -137,6 +147,7 @@ async function get(url, opts) {
     if (o.signal && o.signal.aborted) throw new HttpError('Σταμάτησε.', { cancelled: true, fatal: true });
     await pace(host, o.gap, o.signal);
     if (o.signal && o.signal.aborted) throw new HttpError('Σταμάτησε.', { cancelled: true, fatal: true });
+    const sentAt = Date.now(); // (the answer's own time, without our pause before it: lib/gently.js)
     const ctl = new AbortController();
     const onStop = () => { try { ctl.abort(); } catch (_) { /* ignore */ } };
     if (o.signal) o.signal.addEventListener('abort', onStop, { once: true });
@@ -192,21 +203,23 @@ async function get(url, opts) {
       try { ({ res, buf, finalUrl } = await Promise.race([work, deadline, stopped])); } finally { if (onAbort) o.signal.removeEventListener('abort', onAbort); }
       clearTimeout(t);
       const text = o.raw ? '' : buf.toString('utf8');
+      if (res.status >= 400 && suspendedOf(text.slice(0, 40000))) throw new HttpError(suspendedText(host), { status: res.status, fatal: true, suspended: true });
       if (res.status === 429 || res.status === 503) {
         const ra = parseInt(res.headers.get('retry-after') || '0', 10);
         const cfx = cloudflareOf(res.status, text.slice(0, 2000), res.headers);
         // (Cloudflare: never asked again at once — 3 quick tries in a row are what its rate limit punishes; the caller
         // decides whether to wait and try again: lib/catalog.js getPage)
-        lastErr = new HttpError(explain(res.status, url, text.slice(0, 2000), res.headers), { status: res.status, cf: cfx, ...(cfx ? { fatal: true } : {}) });
+        lastErr = new HttpError(explain(res.status, url, text.slice(0, 2000), res.headers), { status: res.status, cf: cfx, retryAfter: ra, ...(cfx ? { fatal: true } : {}) });
         if (attempt < o.retries && !/Cloudflare/.test(lastErr.message)) { await nap(Math.min(30, ra || (attempt + 1) * 4) * 1000, o.signal); continue; }
         throw lastErr;
       }
       if (res.status >= 400) { const cfx = cloudflareOf(res.status, text.slice(0, 2000), res.headers); throw new HttpError(explain(res.status, url, text.slice(0, 2000), res.headers), { status: res.status, fatal: res.status < 500 || !!cfx, cf: cfx }); }
       if (o.signal) o.signal.removeEventListener('abort', onStop);
-      const out = { status: res.status, headers: res.headers, text, buf, url: finalUrl || res.url || url };
+      const out = { status: res.status, headers: res.headers, text, buf, url: finalUrl || res.url || url, ms: Date.now() - sentAt };
       if (o.json) {
         const trimmed = text.replace(/^﻿/, '').trimStart();
         if (!/^[[{]/.test(trimmed)) {
+          if (suspendedOf(text.slice(0, 40000))) throw new HttpError(suspendedText(host), { status: res.status, fatal: true, suspended: true });
           const cf = /challenge|just a moment|cf-chl|cloudflare/i.test(text.slice(0, 3000));
           throw new HttpError(cf
             ? `Το ${host} έδειξε σελίδα ελέγχου ασφαλείας (Cloudflare) αντί για δεδομένα. Χρησιμοποίησε εισαγωγή αρχείου CSV ή δοκίμασε αργότερα.`
@@ -231,7 +244,7 @@ async function get(url, opts) {
         else if (code === 'EPRIVATE' || (e.cause && e.cause.code === 'EPRIVATE')) throw new HttpError(`Η διεύθυνση ${host} οδηγεί σε εσωτερικό δίκτυο: δεν επιτρέπεται.`, { fatal: true, private: true });
         else if (/CERT|SSL|TLS/i.test(String(code) + e.message)) msg = `Πρόβλημα πιστοποιητικού ασφαλείας με το ${host}.`;
         else msg = `Αποτυχία σύνδεσης με ${host}: ${e.message}`;
-        lastErr = new HttpError(msg, { network: true });
+        lastErr = new HttpError(msg, { network: true, timeout: e.name === 'AbortError' });
         if (attempt >= o.retries) throw lastErr;
       }
       await nap(1500 * (attempt + 1), o.signal);
@@ -242,20 +255,24 @@ async function get(url, opts) {
 
 async function getJson(url, opts) { return get(url, Object.assign({}, opts, { json: true })); }
 
-/** Run async fn over items with limited concurrency. fn(item, index). Stops early if shouldStop() returns true. */
+/**
+ * Run async fn over items with limited concurrency. fn(item, index). Stops early if shouldStop() returns true.
+ * (23/12) and when one item fails, nothing new starts: the caller has already heard «failed» and gone on — before, the
+ * other lane kept reading a whole shop, page after page, for a catalog nobody would keep.
+ */
 async function pool(items, limit, fn, shouldStop) {
   const results = new Array(items.length);
-  let next = 0;
+  let next = 0, broken = false;
   async function worker() {
     for (;;) {
-      if (shouldStop && shouldStop()) return;
+      if (broken || (shouldStop && shouldStop())) return;
       const i = next++;
       if (i >= items.length) return;
-      results[i] = await fn(items[i], i);
+      try { results[i] = await fn(items[i], i); } catch (e) { broken = true; throw e; }
     }
   }
   await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
   return results;
 }
 
-module.exports = { cloudflareOf, guardLookup, guardedDispatcher, assertPublic, privateIp, get, getJson, pool, nap, HttpError, UA };
+module.exports = { suspendedOf, cloudflareOf, guardLookup, guardedDispatcher, assertPublic, privateIp, get, getJson, pool, nap, HttpError, UA };

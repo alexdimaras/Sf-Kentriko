@@ -53,6 +53,27 @@ function types() { return handlers.keys(); }
 // ---------- jobs ----------
 const LIVE = new Set(['queued', 'assigned', 'running']);
 /**
+ * (23/12) One thing at a time for each job. Every change reads the job, thinks, and writes it back — with the database
+ * between (30–100 ms each way) two of them overlapped: «still working» read the job, the result was taken in, and «still
+ * working» wrote its own older copy back — a finished research went back to «running» and was done again (7 of 20 in the
+ * test with Supabase's delay), «Σταμάτα» was lost (3 of 20). Now the changes of one job wait for each other; different
+ * jobs never do. `fn` must not ask for the same job's turn again.
+ */
+const turns = new Map(); // job id → the last change in its line
+function turn(id, fn) {
+  const prev = turns.get(id) || Promise.resolve();
+  const run = prev.then(fn, fn);
+  const tail = run.then(() => {}, () => {});
+  turns.set(id, tail);
+  tail.then(() => { if (turns.get(id) === tail) turns.delete(id); });
+  return run;
+}
+// jobs whose result is being taken in right now (a big catalog: seconds) — a «still working» meanwhile is answered at once
+const taking = new Set();
+// the disk or the database refused for a moment (locked file, full disk, no connection): not the result's fault
+const PASSING = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOSPC', 'EMFILE', 'ENFILE', 'EIO', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN', '57P01', '57014', '53300', '08006', '08001']);
+const passing = (e) => !!e && (e.locked || PASSING.has(e.code) || /timeout exceeded when trying to connect|Connection terminated/i.test(String(e.message)));
+/**
  * Ask for work. → the job (a new one, the one already waiting/running with the same dedupKey, or a fresh finished
  * one). opts: { priority (higher first), dedupKey, by (who asked), label, auto (started by the program itself) }
  */
@@ -66,7 +87,7 @@ async function enqueue(type, payload, opts) {
     const live = same.find((j) => LIVE.has(j.status));
     if (live) {
       // a person asks for what the program queued by itself: it goes up the queue
-      if (!o.auto && live.auto && live.status === 'queued') { live.auto = false; live.priority = Math.max(live.priority, o.priority || 0); await backend.save(live); changed(); }
+      if (!o.auto && live.auto && live.status === 'queued') { live.auto = false; live.priority = Math.max(live.priority, o.priority || 0); await backend.save(live, { ifStatus: 'queued' }); changed(); }
       return Object.assign({ joined: true }, live);
     }
     const done = same.filter((j) => j.status === 'completed').sort((a, b) => (b.completedAt || '').localeCompare(a.completedAt || ''))[0];
@@ -206,7 +227,11 @@ const actLast = (a) => (Array.isArray(a) && a.length ? a[a.length - 1].at + a[a.
 /** «Still working»: the lease is extended, the progress shown. → { cancel } (the person stopped it: end now). */
 // (attempt fencing: a try of a job that was given out again — even to the same computer — is not the job any more)
 const staleTry = (j, attempt) => attempt != null && attempt !== '' && Number(attempt) !== Number(j.attempts);
-async function heartbeat(workerId, jobId, progress, logLines, partial, attempt) {
+function heartbeat(workerId, jobId, progress, logLines, partial, attempt) {
+  if (taking.has(jobId)) return Promise.resolve({ cancel: false, taking: true }); // its result is here and is being taken in
+  return turn(jobId, () => beatNow(workerId, jobId, progress, logLines, partial, attempt));
+}
+async function beatNow(workerId, jobId, progress, logLines, partial, attempt) {
   const j = await backend.job(jobId);
   if (!j || j.workerId !== workerId || !LIVE.has(j.status) || staleTry(j, attempt)) return { cancel: true, gone: true };
   j.status = 'running';
@@ -225,7 +250,7 @@ async function heartbeat(workerId, jobId, progress, logLines, partial, attempt) 
   // a part of the result, handed in while the work goes on: taken in now (a computer that goes off loses nothing)
   let took = 0;
   if (partial && typeof partial === 'object') took = await takePartial(j, partial);
-  await backend.save(j, { light: !took, log: newLog });
+  if (await backend.save(j, { light: !took, log: newLog }) === false) return { cancel: true, gone: true };
   const w = await backend.worker(workerId);
   if (w) await touchWorker(w, {});
   changed();
@@ -247,7 +272,10 @@ async function takePartial(j, partial) {
  * The result of a job. Taken in once: a second delivery of the same result (same idempotency key) is answered «ok»
  * without doing anything; a result for a job that is no longer this worker's is refused.
  */
-async function complete(workerId, jobId, idemKey, result, attempt) {
+function complete(workerId, jobId, idemKey, result, attempt) {
+  return turn(jobId, async () => { taking.add(jobId); try { return await completeNow(workerId, jobId, idemKey, result, attempt); } finally { taking.delete(jobId); } });
+}
+async function completeNow(workerId, jobId, idemKey, result, attempt) {
   const j = await backend.job(jobId);
   if (!j) return { ok: false, error: 'Η εργασία δεν υπάρχει.' };
   if (j.status === 'completed') return j.idem && j.idem === idemKey ? { ok: true, again: true } : { ok: false, error: 'Η εργασία έχει ήδη ολοκληρωθεί από άλλον.' };
@@ -255,6 +283,9 @@ async function complete(workerId, jobId, idemKey, result, attempt) {
   const h = handler(j.type);
   let summary = null;
   try { summary = h.apply ? await h.apply(j, result) : result; } catch (e) {
+    // (23/12) the disk / the database refused for a moment: the computer keeps the result and sends it again (worker.js
+    //  deliver, up to 20′) — before, minutes of research were thrown away as «απέτυχε»
+    if (passing(e)) throw Object.assign(new Error('Το αποτέλεσμα δεν γράφτηκε ακόμα (' + e.message + ')· ξαναστείλε το σε λίγο.'), { status: 503, retry: true });
     j.error = 'Το αποτέλεσμα δεν έγινε δεκτό: ' + e.message;
     return finish(j, 'failed');
   }
@@ -263,12 +294,13 @@ async function complete(workerId, jobId, idemKey, result, attempt) {
   return finish(j, j.cancel ? 'cancelled' : 'completed');
 }
 function ev(e) { try { require('./events').record(e); } catch (_) { /* the log never breaks the queue */ } }
-async function finish(j, status) {
+async function finish(j, status, o) {
+  const was = j.status, wasAt = j.completedAt;
   j.status = status; j.completedAt = iso(); j.leaseUntil = 0;
   if (status === 'completed' && j.startedAt) perf().jobTimes(j.type, null, now() - (Date.parse(j.startedAt) || now()));
   if (status === 'failed') ev({ severity: 'error', service: 'queue', code: 'JOB_FAILED', message: `${j.label || j.type}: ${j.error || 'απέτυχε'} (προσπάθειες ${j.attempts}/${j.maxAttempts})`, jobId: j.id });
   if (status !== 'completed' && status !== 'failed') j.progress = Object.assign({}, j.progress, { msg: status === 'cancelled' ? 'Σταμάτησε.' : j.progress.msg });
-  await backend.save(j);
+  if (await backend.save(j, o) === false) { j.status = was; j.completedAt = wasAt; return null; } // (taken by a computer meanwhile)
   try { require('./journal').queue(j, status); } catch (_) { /* the day's journal never breaks the queue */ }
   const h = handler(j.type);
   if (h && h.after) { try { await h.after(j); } catch (e) { console.error('[coord after]', j.type, e.message); } }
@@ -279,7 +311,8 @@ async function finish(j, status) {
 }
 
 /** The worker could not do it. Retryable errors go back to the queue (a little later), up to maxAttempts. */
-async function fail(workerId, jobId, error, retryable, attempt) {
+function fail(workerId, jobId, error, retryable, attempt) { return turn(jobId, () => failNow(workerId, jobId, error, retryable, attempt)); }
+async function failNow(workerId, jobId, error, retryable, attempt) {
   const j = await backend.job(jobId);
   if (!j || j.workerId !== workerId || !LIVE.has(j.status) || staleTry(j, attempt)) return { ok: false };
   j.error = String(error || 'Άγνωστο σφάλμα').slice(0, 500);
@@ -291,7 +324,8 @@ async function fail(workerId, jobId, error, retryable, attempt) {
  * The computer gives a job back (it updates itself, a person switched it off, it closes): to the queue at once and the
  * try is not counted — up to 5 times for one job (a computer that always gives it back does not hold it for ever).
  */
-async function release(workerId, jobId, attempt, why, afterMs) {
+function release(workerId, jobId, attempt, why, afterMs) { return turn(jobId, () => releaseNow(workerId, jobId, attempt, why, afterMs)); }
+async function releaseNow(workerId, jobId, attempt, why, afterMs) {
   const j = await backend.job(jobId);
   if (!j || j.workerId !== workerId || !LIVE.has(j.status) || staleTry(j, attempt)) return { ok: false };
   if (j.cancel) return finish(j, 'cancelled');
@@ -316,10 +350,15 @@ async function requeue(j, delayMs) {
 }
 
 /** Stop a job: one in line leaves it; a running one is told at its next heartbeat. */
-async function cancel(jobId) {
-  const j = await backend.job(jobId);
+function cancel(jobId) { return turn(jobId, () => cancelNow(jobId)); }
+async function cancelNow(jobId) {
+  let j = await backend.job(jobId);
   if (!j || !LIVE.has(j.status)) return j ? view(j) : null;
-  if (j.status === 'queued') { await finish(j, 'cancelled'); return view(j); }
+  if (j.status === 'queued') {
+    if (await finish(j, 'cancelled', { ifStatus: 'queued' })) return view(j);
+    j = await backend.job(jobId); // (a computer took it at this very moment: told to stop, as a running one)
+    if (!j || !LIVE.has(j.status)) return j ? view(j) : null;
+  }
   j.cancel = true; j.progress = Object.assign({}, j.progress, { msg: 'Σταματάει…' });
   await backend.save(j);
   changed();
@@ -351,15 +390,32 @@ async function sweep() {
   const wall = Number(process.hrtime.bigint() / 1000000n); // (monotonic: a changed clock does not count)
   const stalled = !!lastSweep && wall - lastSweep > SWEEP_GAP;
   lastSweep = wall;
-  for (const j of await backend.live()) {
+  for (const seen of await backend.live()) {
     // work the program queued by itself that nobody could take for days (all computers off): it ends, said why;
     // the program queues what is still needed anew (a person's request never expires)
-    const h = handler(j.type);
-    if (j.status === 'queued' && j.auto && h && h.expireMs && t - new Date(j.createdAt).getTime() > h.expireMs) { j.error = 'Κανείς δεν την πήρε για μέρες (υπολογιστές κλειστοί): μπαίνει ξανά στη σειρά όταν χρειαστεί.'; await finish(j, 'cancelled'); continue; }
-    if (j.status === 'queued' || !j.leaseUntil || j.leaseUntil > t) continue;
+    const h = handler(seen.type);
+    if (seen.status === 'queued' && seen.auto && h && h.expireMs && t - new Date(seen.createdAt).getTime() > h.expireMs) { seen.error = 'Κανείς δεν την πήρε για μέρες (υπολογιστές κλειστοί): μπαίνει ξανά στη σειρά όταν χρειαστεί.'; await finish(seen, 'cancelled', { ifStatus: 'queued' }); continue; }
+    if (seen.status === 'queued' || !seen.leaseUntil || seen.leaseUntil > t) continue;
+    // (23/12) something is happening to this job right now (its result is being taken in, its «still working» arrives):
+    //  it is not lost — looked at again in a few seconds. And what is decided below is decided on the job as it is NOW
+    if (turns.has(seen.id)) continue;
+    await turn(seen.id, async () => {
+      const j = await backend.job(seen.id);
+      if (j && LIVE.has(j.status) && j.status !== 'queued' && j.leaseUntil && j.leaseUntil <= t) await expired(j, t, stalled);
+    });
+  }
+  let any = false;
+  for (const w of await backend.workers()) {
+    const online = !w.revoked && t - new Date(w.lastSeen || 0).getTime() < OFFLINE_MS;
+    if (w.online !== online) { w.online = online; await backend.saveWorker(w, { light: true }); any = true; }
+  }
+  if (any) changed();
+}
+/** The lease of a running job ended: one more lease, back in the queue, or the end of its tries. */
+async function expired(j, t, stalled) {
     if (j.workerId !== 'cloud' && !j.cancel && (j.beatAt || 0) < startedAt && !j.restartGrace) {
       j.restartGrace = startedAt; j.leaseUntil = startedAt + RESTART_GRACE_MS;
-      if (j.leaseUntil > t) { await backend.save(j, { light: true }); continue; }
+      if (j.leaseUntil > t) { await backend.save(j, { light: true }); return; }
     }
     let still = null;
     if (j.workerId !== 'cloud' && !j.cancel) {
@@ -374,10 +430,10 @@ async function sweep() {
           j.error = `Ο worker του «${j.workerName || j.workerId}» ξεκίνησε ξανά: η εργασία συνεχίζει από όπου έμεινε.`;
           ev({ severity: 'info', service: 'queue', code: 'WORKER_RESTART_REQUEUE', message: `${j.label || j.type}: ${j.error}` });
           await requeue(j, 0);
-          continue;
+          return;
         }
       }
-      if (stalled || (still === true && t - (j.beatAt || 0) < ALIVE_GRACE_MS)) { j.leaseUntil = t + LEASE_MS; await backend.save(j, { light: true }); continue; }
+      if (stalled || (still === true && t - (j.beatAt || 0) < ALIVE_GRACE_MS)) { j.leaseUntil = t + LEASE_MS; await backend.save(j, { light: true }); return; }
     }
     // given out, never started (no «still working» at all): the answer of the hand-out was lost on the way (a restart,
     // the network) — back to the queue at once, WITHOUT using up a try
@@ -386,7 +442,7 @@ async function sweep() {
       j.error = '';
       ev({ severity: 'info', service: 'queue', code: 'CLAIM_LOST', message: `${j.label || j.type}: η ανάθεση στο ${j.workerName || j.workerId} δεν έφτασε σε εργάτη — ξανά στη σειρά (χωρίς να χαθεί προσπάθεια)` });
       await requeue(j, 0);
-      continue;
+      return;
     }
     // (the computer answers and says none of its runners has this job: said so — not «stopped answering»)
     j.error = still === false ? `Ο υπολογιστής «${j.workerName || j.workerId}» απαντά, αλλά κανένας εργάτης του δεν δουλεύει πια αυτή την εργασία.` : `Ο υπολογιστής «${j.workerName || j.workerId}» σταμάτησε να απαντά.`;
@@ -394,13 +450,6 @@ async function sweep() {
     if (j.cancel) await finish(j, 'cancelled');
     else if (j.attempts < j.maxAttempts) await requeue(j, 0);
     else await finish(j, 'failed');
-  }
-  let any = false;
-  for (const w of await backend.workers()) {
-    const online = !w.revoked && t - new Date(w.lastSeen || 0).getTime() < OFFLINE_MS;
-    if (w.online !== online) { w.online = online; await backend.saveWorker(w, { light: true }); any = true; }
-  }
-  if (any) changed();
 }
 
 // ---------- workers ----------
@@ -506,17 +555,18 @@ async function hello(workerId, caps) {
   // using up a try (up to 3 such restarts per job), instead of waiting 90″ and counting it as the job's failure
   if (boot && before && boot > before) {
     let n = 0;
-    for (const j of await backend.byWorker(workerId)) {
-      if (j.status === 'queued' || j.workerId !== workerId) continue;
+    for (const seen of await backend.byWorker(workerId)) await turn(seen.id, async () => {
+      const j = await backend.job(seen.id);
+      if (!j || !LIVE.has(j.status) || j.status === 'queued' || j.workerId !== workerId) return;
       const started = j.startedAt ? new Date(j.startedAt).getTime() : 0;
-      if (started && started >= boot) continue; // (given to the new process already)
+      if (started && started >= boot) return; // (given to the new process already)
       j.restarts = (j.restarts || 0) + 1;
       j.error = `Ο worker του «${w.name}» ξεκίνησε ξανά (ενημέρωση / επανεκκίνηση): η εργασία συνεχίζει από όπου έμεινε.`;
       if (j.cancel) await finish(j, 'cancelled');
       else if (j.restarts <= 3) { j.attempts = Math.max(0, (j.attempts || 1) - 1); await requeue(j, 0); }
-      else continue; // (a job that keeps meeting restarts ends the usual way, with its lease)
+      else return; // (a job that keeps meeting restarts ends the usual way, with its lease)
       n++;
-    }
+    });
     if (n) ev({ severity: 'info', service: 'queue', code: 'WORKER_RESTART_REQUEUE', message: `${w.name}: ο worker ξεκίνησε ξανά — ${n} ${n === 1 ? 'εργασία ξαναμπήκε' : 'εργασίες ξαναμπήκαν'} στη σειρά χωρίς να χαθεί προσπάθεια` });
   }
   changed();
@@ -528,7 +578,12 @@ async function revoke(id) {
   w.revoked = true; w.online = false;
   await backend.saveWorker(w);
   // its jobs go back to the queue at once
-  for (const j of await backend.byWorker(id)) { j.error = 'Ο υπολογιστής αφαιρέθηκε.'; await requeue(j, 0); }
+  for (const seen of await backend.byWorker(id)) await turn(seen.id, async () => {
+    const j = await backend.job(seen.id);
+    if (!j || !LIVE.has(j.status) || j.status === 'queued' || j.workerId !== id) return;
+    j.error = 'Ο υπολογιστής αφαιρέθηκε.';
+    if (j.cancel) await finish(j, 'cancelled'); else await requeue(j, 0);
+  });
   changed();
   ready('', id); // (10/12) its runners waiting on the line hear it now (not at the end of their wait)
   return true;
@@ -607,7 +662,7 @@ async function cloudTick(opts) {
     const api = {
       signal: ctl.signal, id: j.id, type: j.type, cloud: true,
       cancelled: () => !!j.cancel,
-      partial: async (part) => { try { if (await takePartial(j, part)) await backend.save(j); } catch (_) { /* the whole result comes at the end anyway */ } },
+      partial: (part) => turn(j.id, async () => { try { if (await takePartial(j, part)) { const cur = await backend.job(j.id); if (cur && cur.cancel) j.cancel = true; await backend.save(j); } } catch (_) { /* the whole result comes at the end anyway */ } }),
       progress: (done, total, msg) => { j.progress = { done: done == null ? j.progress.done : done, total: total == null ? j.progress.total : total, msg: msg || j.progress.msg }; j.leaseUntil = now() + 3600e3; changed(); },
       log: (l) => { j.log = (j.log || []).concat([String(l).slice(0, 300)]).slice(-100); },
       act: (e) => { const a = ((j.progress || {}).act || []).concat([Object.assign({ at: now() }, e)]); j.progress = Object.assign({}, j.progress, { act: actsOf(a) }); },
@@ -652,8 +707,13 @@ async function takeOutWaiting(type, keys) {
     const keep = items.filter((x) => !ks.has(x.k));
     if (keep.length === items.length) continue;
     n += items.length - keep.length;
-    if (!keep.length) await finish(j, 'cancelled');
-    else { j.payload = Object.assign({}, j.payload, { items: keep }); await backend.save(j); changed(); }
+    // (23/12) only while it still waits: a computer that took it at this very moment keeps it whole (the products are
+    //  searched there — before, the group went back in line and was given out a second time)
+    if (!keep.length) { if (!await finish(j, 'cancelled', { ifStatus: 'queued' })) n -= items.length; } else {
+      j.payload = Object.assign({}, j.payload, { items: keep });
+      if (await backend.save(j, { ifStatus: 'queued' }) === false) n -= items.length - keep.length;
+      changed();
+    }
   }
   return n;
 }

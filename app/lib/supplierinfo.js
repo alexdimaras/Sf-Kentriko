@@ -66,7 +66,7 @@ function scan(html, url, found) {
   const meta = (n) => { const m = root.querySelector(`meta[property="${n}"]`) || root.querySelector(`meta[name="${n}"]`); return m ? U.decodeEntities(m.getAttribute('content') || '') : ''; };
   add('name', meta('og:site_name'), 'og:site_name');
   for (const a of root.querySelectorAll('a[href^="tel:"]')) { const n = normPhone(a.getAttribute('href').slice(4)); if (n) add(isMobile(n) ? 'mobile' : 'phone', n, 'σύνδεσμος τηλεφώνου · ' + page); }
-  for (const a of root.querySelectorAll('a[href^="mailto:"]')) add('email', decodeURIComponent(a.getAttribute('href').slice(7).split('?')[0]), 'σύνδεσμος email · ' + page);
+  for (const a of root.querySelectorAll('a[href^="mailto:"]')) add('email', U.safeDecode(a.getAttribute('href').slice(7).split('?')[0]), 'σύνδεσμος email · ' + page);
   const text = U.collapse(root.querySelector('body') ? root.querySelector('body').text : root.text);
   for (const m of text.match(PHONE) || []) { const n = normPhone(m); if (n) add(isMobile(n) ? 'mobile' : 'phone', n, 'κείμενο · ' + page); }
   for (const m of text.match(EMAIL) || []) if (!/\.(png|jpe?g|webp|gif|svg)$/i.test(m) && !/sentry|example|wixpress|domain\.com/i.test(m)) add('email', m.toLowerCase(), 'κείμενο · ' + page);
@@ -82,7 +82,7 @@ function scan(html, url, found) {
     let abs; try { abs = new URL(href, url).toString(); } catch (_) { continue; }
     links.push({ url: abs, text: U.collapse(a.text).slice(0, 80) });
   }
-  const brandLinks = links.filter((l) => /\/(brand|brands|marka|markes|manufacturer|kataskevast|κατασκευαστ|μαρκ)[a-z-]*\//i.test(decodeURIComponent(l.url)) && l.text && l.text.length <= 40);
+  const brandLinks = links.filter((l) => /\/(brand|brands|marka|markes|manufacturer|kataskevast|κατασκευαστ|μαρκ)[a-z-]*\//i.test(U.safeDecode(l.url)) && l.text && l.text.length <= 40);
   for (const b of brandLinks) add('brandsFromLinks', b.text, 'σύνδεσμοι μάρκας');
   const generator = meta('generator');
   return { links, generator, html };
@@ -165,7 +165,7 @@ async function lookup(website) {
   const home = await getHtml(url);
   const first = scan(home.html, home.url, found);
   // the contact / about pages usually hold phone, address and ΑΦΜ
-  const extra = first.links.filter((l) => U.hostOf(l.url) === U.hostOf(base) && CONTACT_HINT.test(decodeURIComponent(l.url) + ' ' + l.text)).map((l) => l.url.split('#')[0]);
+  const extra = first.links.filter((l) => U.hostOf(l.url) === U.hostOf(base) && CONTACT_HINT.test(U.safeDecode(l.url) + ' ' + l.text)).map((l) => l.url.split('#')[0]);
   for (const u of [...new Set(extra)].slice(0, 3)) {
     try { const p = await getHtml(u); scan(p.html, p.url, found); } catch (e) { notes.push('Δεν άνοιξε η σελίδα ' + u + ': ' + e.message); }
   }
@@ -181,7 +181,7 @@ async function lookup(website) {
   for (const p of FEED_PATHS) feedCands.add(base + p);
   const feeds = [];
   await http.pool([...feedCands].slice(0, 14), 3, async (u) => { const f = await probeFeed(u); if (f && !feeds.some((x) => x.url === f.url)) feeds.push(f); });
-  const b2b = [...new Map(first.links.filter((l) => B2B_HINT.test(decodeURIComponent(l.url) + ' ' + l.text)).map((l) => [l.url.split('?')[0], { url: l.url.split('#')[0], text: l.text }])).values()].slice(0, 6);
+  const b2b = [...new Map(first.links.filter((l) => B2B_HINT.test(U.safeDecode(l.url) + ' ' + l.text)).map((l) => [l.url.split('?')[0], { url: l.url.split('#')[0], text: l.text }])).values()].slice(0, 6);
   // brands: theirs vs ours
   const theirs = await brandsOf(base, platform);
   for (const b of found.brandsFromLinks || []) if (!theirs.has(U.foldKey(b.value))) theirs.set(U.foldKey(b.value), { name: b.value, count: 0 });

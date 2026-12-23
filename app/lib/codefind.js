@@ -743,7 +743,7 @@ function listingUrl(u) {
   // (a home page — unless its query names one product: ?p=4567, ?product_id=…, ?route=product/…)
   if ((!p || /^\/(el|en|gr|de|it|fr|es)$/.test(p)) && !['p', 'product_id', 'id_product', 'route', 'product'].some((k) => x.searchParams.has(k))) return true;
   if (/\/page\/\d+$/.test(p)) return true;
-  if (/^\/(?:(el|en|gr)\/)?(shop|eshop|store|products|proionta|προϊόντα|katastima)$/i.test(decodeURIComponent(p))) return true;
+  if (/^\/(?:(el|en|gr)\/)?(shop|eshop|store|products|proionta|προϊόντα|katastima)$/i.test(U.safeDecode(p))) return true;
   // (1/12 review: «/5-11-rush-24-backpack/» and «?p=4567» are PRODUCTS of WordPress shops — never guessed from a number)
   for (const k of x.searchParams.keys()) if (/^(page|paged|limit|orderby|per_page|product_count)$/i.test(k) && !x.searchParams.has('id_product') && !x.searchParams.has('product_id')) return true;
   return false;

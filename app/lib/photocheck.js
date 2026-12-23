@@ -37,7 +37,7 @@ const ACCESSORY = /(^|[-_ ])(spare|replacement|accessor(y|ies)|parts?|strap|clip
 const PACKAGING = /(^|[-_ ])(box|package|packaging|packshot-box|blister|συσκευασ)([-_ .]|$)/i;
 const GENERIC = /(^|[-_ ])(banner|logo|placeholder|no-?image|size-?chart|sizechart|sizes?-?guide|measur|lifestyle|promo|icon|badge|youtube|play-button)([-_ .]|$)/i;
 
-const fileOf = (u) => decodeURIComponent(String(u || '').split('?')[0].split('#')[0].split('/').pop() || '').toLowerCase();
+const fileOf = (u) => U.safeDecode(String(u || '').split('?')[0].split('#')[0].split('/').pop() || '').toLowerCase();
 /**
  * The keys of OUR photos, also as they were before WordPress renamed them on import (kyler.jpg uploaded twice →
  * kyler-1.jpg; a big one → kyler-scaled.jpg): a candidate «kyler.jpg» is then a photo the site already has.

@@ -52,6 +52,8 @@ function storeWrite(name, bytes, ms) {
   r.n++; r.bytes += bytes || 0; r.ms += ms; if (ms > r.max) r.max = ms;
   store.set(name, r);
 }
+// (23/12) the waits for the disk itself (a save really on the disk before it takes the old one's place)
+function storeSync(ms) { const r = store.get('(αναμονή δίσκου)') || { n: 0, bytes: 0, ms: 0, max: 0 }; r.n++; r.ms += ms; if (ms > r.max) r.max = ms; store.set('(αναμονή δίσκου)', r); }
 function jobTimes(type, waitMs, workMs) {
   const r = queue.get(type) || (queue.set(type, { waits: [], works: [] }), queue.get(type));
   if (waitMs != null && waitMs >= 0) { r.waits.push(waitMs); if (r.waits.length > 5000) r.waits.shift(); }
@@ -117,4 +119,4 @@ function spareFree(pend, eng) {
   return !(Array.isArray(l) && l.length > 0);
 }
 
-module.exports = { startLoop, wrapPool, dbQuery, storeWrite, jobTimes, partialTaken, count, view, reset, waitMeter, spareFree, pct };
+module.exports = { startLoop, wrapPool, dbQuery, storeWrite, storeSync, jobTimes, partialTaken, count, view, reset, waitMeter, spareFree, pct };

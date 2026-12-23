@@ -6,6 +6,7 @@
 const store = require('./store');
 const settings = require('./settings');
 const http = require('./http');
+const gently = require('./gently'); // (23/12) a shop that slows down is read more slowly, never harder
 const U = require('./util');
 
 // global_unique_id: WooCommerce's own GTIN / EAN field (9.2+), when the shop's API gives it
@@ -98,8 +99,9 @@ const fresh = (o) => JSON.parse(JSON.stringify(o));
 const fromWooFresh = (p) => fresh(fromWoo(p));
 /** map: each page converted as it arrives (the raw answers of a whole shop are never kept together). */
 async function wooPages(base, query, gap, onPage, cancelled, headers, map, signal) {
+  const hk = { width: 2, cancelled };
   const url = (pg) => `${base}/wp-json/wc/store/v1/products?per_page=100&page=${pg}${query ? '&' + query : ''}`;
-  const first = await http.getJson(url(1), { gap, timeout: 60000, retries: 2, headers, signal });
+  const first = await gently.getJson(url(1), { gap, timeout: 60000, headers, signal }, hk);
   if (!Array.isArray(first.json)) throw new Error('Μη αναμενόμενη απάντηση');
   const pages = parseInt(first.headers.get('x-wp-totalpages') || '1', 10) || 1;
   const total = parseInt(first.headers.get('x-wp-total') || '0', 10) || first.json.length;
@@ -110,7 +112,7 @@ async function wooPages(base, query, gap, onPage, cancelled, headers, map, signa
   for (let p = 2; p <= pages; p++) rest.push(p);
   // two requests at a time per competitor, with a pause between them: polite, never a load on their shop
   await http.pool(rest, 2, async (pg) => {
-    const r = await http.getJson(url(pg), { gap, timeout: 60000, retries: 2, headers, signal });
+    const r = await gently.getJson(url(pg), { gap, timeout: 60000, headers, signal }, hk);
     // a page that does not answer with products fails the whole reading: a catalog with a hole is never kept
     // (the previous, whole one stays until a reading succeeds)
     if (!Array.isArray(r.json)) throw new Error(`Η σελίδα ${pg} από ${pages} του καταλόγου δεν διαβάστηκε σωστά: κρατιέται ο προηγούμενος κατάλογος.`);
@@ -195,7 +197,7 @@ function attachVariants(items, variations, all) {
 }
 async function wooColourVariants(c, items, gap, H, opts) {
   const url = (pg) => `${c.url}/wp-json/wc/store/v1/products?per_page=100&type=variation&_fields=id,parent,sku,prices,is_in_stock,variation,global_unique_id&page=${pg}`;
-  const first = await http.getJson(url(1), { gap, timeout: 60000, retries: 2, headers: H, signal: opts.signal });
+  const first = await gently.getJson(url(1), { gap, timeout: 60000, headers: H, signal: opts.signal }, { width: 2, cancelled: opts.cancelled });
   if (!Array.isArray(first.json)) return 0;
   const pages = parseInt(first.headers.get('x-wp-totalpages') || '1', 10) || 1;
   // (a shop with more than 30.000 variations: not read — the comparison stays per product, as before)
@@ -203,7 +205,7 @@ async function wooColourVariants(c, items, gap, H, opts) {
   const all = first.json.map(fromWooVariation);
   const rest = [];
   for (let pg = 2; pg <= pages; pg++) rest.push(pg);
-  await http.pool(rest, 2, async (pg) => { const r = await http.getJson(url(pg), { gap, timeout: 60000, retries: 2, headers: H, signal: opts.signal }); for (const v of (Array.isArray(r.json) ? r.json : [])) all.push(fromWooVariation(v)); }, opts.cancelled);
+  await http.pool(rest, 2, async (pg) => { const r = await gently.getJson(url(pg), { gap, timeout: 60000, headers: H, signal: opts.signal }, { width: 2, cancelled: opts.cancelled }); for (const v of (Array.isArray(r.json) ? r.json : [])) all.push(fromWooVariation(v)); }, opts.cancelled);
   return attachVariants(items, all, String(c.id || '').startsWith('sup-'));
 }
 
@@ -214,7 +216,7 @@ async function syncShopify(c, prev, opts) {
   const MAX_PAGES = 200; // 50.000 products: a shop bigger than this is read in part — and said so, never «whole»
   for (let page = 1; page <= MAX_PAGES; page++) {
     if (opts.cancelled && opts.cancelled()) break;
-    const r = await http.getJson(`${c.url}/products.json?limit=250&page=${page}`, { gap: opts.gap, timeout: 60000, retries: 2, headers: opts.headers, signal: opts.signal });
+    const r = await gently.getJson(`${c.url}/products.json?limit=250&page=${page}`, { gap: opts.gap, timeout: 60000, headers: opts.headers, signal: opts.signal }, { width: 1, cancelled: opts.cancelled });
     const list = (r.json && r.json.products) || [];
     if (!list.length) break;
     total += list.length;
@@ -270,6 +272,7 @@ async function syncOne(c, opts) {
   const t0 = Date.now();
   const gap = Math.max(300, Number(settings.all().competitorGap) || 900);
   const o = Object.assign({ gap }, opts);
+  if (c.kind !== 'sitemap') gently.begin(c.url);
   if (c.kind === 'sitemap') return syncSitemap(c, prev, o);
   const r = c.kind === 'shopify' ? await syncShopify(c, prev, o) : await syncWoo(c, prev, o);
   if (o.cancelled && o.cancelled()) return null;

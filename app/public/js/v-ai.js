@@ -54,6 +54,31 @@
     for (const c of v.computers || []) p.appendChild(h('div', { class: 'faint', style: { marginTop: '6px', fontSize: '12.5px' } }, `Υπολογιστής: φορτωμένο ${c.model || '—'} · ${fmt.num(c.given)} ερωτήσεις έρευνας · ${fmt.pl(fmt.num(c.swaps), 'αλλαγές')} μοντέλου` + (c.waiting ? ` · ${c.waiting} περιμένουν` : '') + (c.aiAllowed ? '' : ' · τώρα σε αναμονή (δουλεύεις στο PC)')));
   }
 
+  /** (23/12) «Σύγκρινε τα μοντέλα»: which installed model judges better HERE — the same questions, known answers. */
+  async function comparePanel(box) {
+    const p = h('div', { class: 'panel' });
+    box.appendChild(p);
+    const draw = async () => {
+      let v;
+      try { v = await GET('/api/ai/compare'); } catch (e) { clear(p).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
+      clear(p);
+      p.appendChild(h('h2', null, 'Σύγκρινε τα μοντέλα'));
+      p.appendChild(h('p', { class: 'muted' }, `Βγήκε καινούργιο μοντέλο; Κάθε εγκατεστημένο απαντά στις ίδιες ${v.questions} ερωτήσεις «ίδιο προϊόν ή όχι;» που ξέρουμε τη σωστή απάντηση. Οι ερωτήσεις είναι ίδιες με της έρευνας (άλλο χρώμα, άλλη έκδοση, αξεσουάρ, σετ) και απαντιούνται στον δικό σου υπολογιστή. Τίποτα δεν αλλάζει μόνο του.`));
+      if ((v.models || []).length) {
+        const sec = (ms) => (ms / 1000).toFixed(1).replace('.', ',') + '″';
+        p.appendChild(h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['Μοντέλο', 'Σωστές', 'Είπε «ίδιο» ενώ δεν ήταν', 'Χωρίς απάντηση', 'Χρόνος ανά ερώτηση'].map((x) => h('th', null, x)))),
+          h('tbody', null, v.models.map((m) => h('tr', null, h('td', null, h('b', null, m.model), m.model === v.current ? h('span', { class: 'faint' }, ' · το «Δυνατό» τώρα') : null), h('td', null, `${m.right} από ${m.asked}`), h('td', { class: m.wrongSame ? 'crit' : '' }, fmt.num(m.wrongSame)), h('td', { title: m.error || '' }, fmt.num(m.failed)), h('td', null, m.avgMs ? sec(m.avgMs) : '—')))))));
+        if (v.advice && v.advice.text) p.appendChild(h('div', { class: 'note', style: { margin: '10px 0' } }, v.advice.text));
+        const wrong = v.models.filter((m) => (m.wrong || []).length);
+        if (wrong.length) p.appendChild(h('details', null, h('summary', null, 'Πού έκανε λάθος το καθένα'), wrong.map((m) => h('div', { style: { marginTop: '8px' } }, h('b', null, m.model), h('ul', { class: 'todo-list', style: { margin: '6px 0 0' } }, m.wrong.map((w) => h('li', null, `${w.what}: «${w.our}» και «${w.page}» — σωστό «${VL[w.right] || w.right}», είπε ${w.said ? '«' + (VL[w.said] || w.said) + '»' : (m.error || 'τίποτα')}`)))))));
+        p.appendChild(h('div', { class: 'faint', style: { marginTop: '6px', fontSize: '12.5px' } }, 'Μέτρηση: ' + fmt.dateTime(v.at)));
+      }
+      for (const t of v.tryThese || []) p.appendChild(h('div', { class: 'faint', style: { marginTop: '8px' } }, 'Για δοκιμή: ', h('code', null, t.cmd), ` (${String(t.gb).replace('.', ',')} GB) — ${t.why} `, btn('Αντιγραφή', { cls: 'sm ghost' }, () => App.copyText(t.cmd))));
+      p.appendChild(h('div', { class: 'row', style: { marginTop: '10px' } }, btn((v.models || []).length ? 'Σύγκρινε ξανά' : 'Σύγκρινε τώρα', { cls: 'sm', icon: 'search', title: 'Λίγα λεπτά ανά μοντέλο. Μπορείς να συνεχίσεις τη δουλειά σου.' }, () => POST('/api/ai/compare', {}).then((job) => { toast('Τα μοντέλα απαντούν… λίγα λεπτά το καθένα.'); App.watchJob(job, { done: () => { if (p.isConnected) draw(); } }); }).catch(fail))));
+    };
+    await draw();
+  }
+
   async function hardPanel(box, o) {
     // (9/12) compact: only what was answered and who agrees — the copy / paste is the row «Δύσκολες αντιστοιχίες» of
     // the external AI (one way to send them, one box for every answer)
@@ -103,7 +128,7 @@
 
   // (9/12 «ένωσε») the hard cases live with the rest of the external AI: one screen (#/extai) for copy → paste
   const toExt = () => h('div', { class: 'note' }, 'Δύσκολες περιπτώσεις και κάθε αντιγραφή / επικόλληση σε εξωτερικό AI (Claude, ChatGPT, Gemini): ', h('a', { href: '#/extai' }, 'Εξωτερικό AI →'));
-  App.aiPanels = async (box) => { await rolesPanel(box); box.appendChild(toExt()); };
+  App.aiPanels = async (box) => { await rolesPanel(box); await comparePanel(box); box.appendChild(toExt()); };
   App.aiToExt = toExt;
   App.aiHard = hardPanel;
 })();

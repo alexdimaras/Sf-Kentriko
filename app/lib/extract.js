@@ -238,7 +238,7 @@ function wooGtin(p) {
 }
 async function enrichWoo(out, url, gap, signal) {
   const u = new URL(url);
-  const slug = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() || '');
+  const slug = U.safeDecode(u.pathname.split('/').filter(Boolean).pop() || '');
   if (!slug) return;
   const r = await http.getJson(`${u.origin}/wp-json/wc/store/v1/products?slug=${encodeURIComponent(slug)}`, { retries: 0, timeout: 15000, gap, signal });
   const p = Array.isArray(r.json) ? r.json[0] : null;

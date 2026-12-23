@@ -140,11 +140,13 @@ section('Διορθώσεις και αρχείο CSV');
   ok(sm.words >= 1 && !fixes.approveSure('sf', '', 'owner').count && fixes.compute().items.find((c) => c.id === t1.id).status === 'pending', '30β. οι λέξεις δεν μπαίνουν στο «Έγκριση όλων των σίγουρων» ούτε στις «έτοιμες διορθώσεις» της ημέρας — μόνο «ανά είδος»', JSON.stringify(sm));
   fixes.decide([t1.id, f2.id], 'approved', 'owner');
   const xf = fixes.exportFile('sf', 'owner');
-  const lines = xf.csv.replace(/^﻿/, '').split(/\r?\n/);
-  const head = lines[0];
+  // (23/12) another set of products for each → two files: a blank «Tags» or «Is featured?» would erase what the site has
+  const all = xf.files.map((f) => f.csv).join('');
+  const lines = all.replace(/﻿/g, '').split(/\r?\n/);
+  const head = lines.filter((l) => /^ID,/.test(l)).join(' ');
   ok(/Tags/.test(head) && /Is featured\?/.test(head) && !/Regular price|Name/.test(head), '31. το αρχείο γράφει ΜΟΝΟ τις στήλες που αλλάζουν (Tags, Is featured?)', head);
-  ok(/σημαία, PATCH/.test(xf.csv) && lines.some((l) => /^"?2"?,/.test(l) && /,"?1"?$/.test(l)), '32. ετικέτες με κόμμα, προβεβλημένο = 1', lines.slice(1).join(' | '));
-  { const bad = require('./csvgolden').invariants(xf.csv); ok(bad.length === 0, '33. το CSV κρατά τους κανόνες εισαγωγής του WooCommerce', bad.slice(0, 5).join(' · ')); }
+  ok(/σημαία, PATCH/.test(all) && lines.some((l) => /^"?2"?,/.test(l) && /,"?1"?$/.test(l)), '32. ετικέτες με κόμμα, προβεβλημένο = 1', lines.slice(1).join(' | '));
+  { const bad = require('./csvgolden').invariants(xf.files[0].csv).concat(require('./csvgolden').invariants(xf.files[xf.files.length - 1].csv)); ok(bad.length === 0, '33. το CSV κρατά τους κανόνες εισαγωγής του WooCommerce', bad.slice(0, 5).join(' · ')); }
 }
 
 console.log(`\n${passes} ok, ${fails} failed`);

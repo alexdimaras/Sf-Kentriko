@@ -55,8 +55,8 @@ function finalize(rows, site, extra) {
   return { csv: U.toCSV(rows, used.map((c) => ({ key: c, label: c })), { sep: ',', bom: true }), seo };
 }
 
-function setAttrs(row, attrs) {
-  attrs.slice(0, 4).forEach((a, i) => {
+function setAttrs(row, attrs, max) {
+  attrs.slice(0, max || 4).forEach((a, i) => {
     const n = i + 1;
     row[`Attribute ${n} name`] = a.name;
     row[`Attribute ${n} value(s)`] = (a.values || []).map((v) => String(v).replace(/,/g, '\\,')).join(', ');
@@ -220,9 +220,60 @@ function transfer(from, to, ids) {
 }
 
 // ---------- Update files ----------
+// (23/12, proven on a real WooCommerce: test/woo/) a BLANK cell is not «leave it as it is»: the importer writes the blank.
+// One file with titles for some products and descriptions for others emptied the title of the second and the description
+// of the first; a blank «Published» made every product a draft; blank prices, categories, tags, brand, EAN, SKU were
+// cleared. So an update file has only rows that carry EVERY one of its columns, and changes of different kinds go to
+// different files. A cell is blank only when a caller writes '' itself (a sale that ends, a code that goes away).
+// The two exceptions of the importer: a blank «Images» and the columns of an attribute without a name touch nothing.
+const softColumn = (c) => c === 'Images' || /^Attribute \d+ (name|value\(s\)|visible|global)$/.test(c);
+const KIND = [[/^Name$/, 'titloi', 'Τίτλοι'], [/^Description$/, 'perigrafes', 'Περιγραφές'], [/^Short description$/, 'syntomes', 'Σύντομες περιγραφές'], [/^Categories$/, 'katigories', 'Κατηγορίες'], [/^Brands$|^Attribute /, 'markes', 'Μάρκες'],
+  [/^Images$/, 'fotografies', 'Φωτογραφίες'], [/^GTIN/, 'ean', 'EAN'], [/^SKU$/, 'kodikoi', 'Κωδικοί'], [/price$/, 'times', 'Τιμές'], [/^Tags$/, 'etiketes', 'Λέξεις αναζήτησης'], [/^Is featured/, 'provoli', 'Προβεβλημένα'], [/^Published$/, 'dimosieysi', 'Σε πρόχειρο'], [/gla_visibility/, 'google', 'Google Shopping'], [/^Meta: (?!.*gla)/, 'meta', 'Κείμενο για το Google']];
+/** The kinds of change a set of columns makes → { slug, label } (for the name of the file and the screen). */
+function kindsOf(columns) {
+  const k = KIND.filter(([re]) => columns.some((c) => re.test(c)));
+  return { slug: k.length > 3 ? 'diafora' : k.map((x) => x[1]).join('-') || 'allages', label: k.map((x) => x[2]).join(', ') || 'Αλλαγές' };
+}
+/**
+ * The rows (each only with the columns it changes) → as few files as possible, none with a blank that would erase:
+ * [{ columns, rows, csv, slug, label }]. Either one file per set of columns a product changes, or one per kind of change
+ * — whichever gives fewer files.
+ */
+function updateFiles(rows0, columns) {
+  // one row per product: two rows with the same ID in a file = the second one wins
+  const byId = new Map();
+  for (const r of rows0) byId.set(r.ID, Object.assign(byId.get(r.ID) || {}, r));
+  const rows = [...byId.values()];
+  const has = (r) => columns.filter((c) => r[c] !== undefined);
+  const make = (list, cols) => ({ rows: list, columns: columns.filter((c) => cols.has(c)) });
+  const group = (key) => { const m = new Map(); for (const [k, add] of key()) { if (!m.has(k)) m.set(k, []); m.get(k).push(add); } return m; };
+  // a) products that change exactly the same things together (the soft columns do not count)
+  const byProduct = [...group(function* () { for (const r of rows) yield [has(r).filter((c) => !softColumn(c)).join('|'), r]; }).values()].map((list) => make(list, new Set(list.flatMap(has))));
+  // b) one file per kind of change (columns that go together in every row stay together)
+  const unit = (c) => (/^Attribute \d+ /.test(c) ? 'Attribute' : c);
+  const units = [...new Set(columns.map(unit))];
+  const byKind = [...group(function* () { for (const u of units) { const ids = rows.filter((r) => has(r).some((c) => unit(c) === u)).map((r) => r.ID).join(','); if (ids) yield [ids, u]; } }).values()].map((us) => {
+    const cols = new Set(columns.filter((c) => us.includes(unit(c))));
+    const list = rows.filter((r) => has(r).some((c) => cols.has(c))).map((r) => { const o = { ID: r.ID }; for (const c of cols) if (r[c] !== undefined) o[c] = r[c]; return o; });
+    return make(list, new Set(list.flatMap((r) => columns.filter((c) => r[c] !== undefined))));
+  });
+  const best = byProduct.length <= byKind.length ? byProduct : byKind;
+  return best.filter((f) => f.columns.length).map((f) => Object.assign(f, kindsOf(f.columns), { csv: updateFile(f.rows, f.columns) }));
+}
+/** The columns in which a file already written has a blank that erases (files made before 23/12) → names, [] = safe. */
+function erasingColumns(csvText) {
+  let rows;
+  try { rows = U.parseCSV(String(csvText || '').replace(/^\uFEFF/, ''), ',').rows; } catch (_) { return []; }
+  const head = rows[0] || [];
+  if (head[0] !== 'ID' || head.includes('Type')) return []; // (not an update file: new products)
+  const out = [];
+  head.forEach((c, i) => { if (i && !softColumn(c) && c !== 'Sale price' && c !== 'SKU' && rows.slice(1).some((r) => r[0] && !String(r[i] == null ? '' : r[i]).trim())) out.push(c); });
+  return out;
+}
 function updateFile(rows, columns) {
-  // rows: [{ID, ...}] — only the given columns are touched by the importer
+  // rows: [{ID, ...}] — only the given columns are touched by the importer; never a row without one of them
+  for (const r of rows) for (const c of columns) if (r[c] === undefined && !softColumn(c)) throw new Error(`Το αρχείο δεν φτιάχτηκε: η γραμμή του προϊόντος ${r.ID} δεν έχει τιμή για «${c}» και η εισαγωγή θα το έσβηνε.`);
   return U.toCSV(rows, ['ID'].concat(columns).map((c) => ({ key: c, label: c })), { sep: ',', bom: true });
 }
 
-module.exports = { newProducts, transfer, updateFile, categoryMap, saveCategoryMap, metaDescription, draftRows, seoMode, seoColumns, usesBrandTaxonomy, cats, imgs, setAttrs, GLA };
+module.exports = { newProducts, transfer, updateFile, updateFiles, erasingColumns, categoryMap, saveCategoryMap, metaDescription, draftRows, seoMode, seoColumns, usesBrandTaxonomy, cats, imgs, setAttrs, GLA };

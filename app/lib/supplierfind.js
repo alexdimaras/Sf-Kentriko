@@ -115,7 +115,7 @@ function parseDdg(html) {
     if (!a) continue;
     let url = U.decodeEntities(a[1]);
     const m = url.match(/[?&]uddg=([^&]+)/);
-    if (m) url = decodeURIComponent(m[1]);
+    if (m) url = U.safeDecode(m[1]);
     if (url.startsWith('//')) url = 'https:' + url;
     const sn = block.match(/class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|td)>/);
     out.push({ url, title: cleanText(a[2]), snippet: sn ? cleanText(sn[1]) : '' });
@@ -133,7 +133,7 @@ function parseCompare(re, base) {
       const u = new URL(path, base).toString().split(/[?#]/)[0];
       if (seen.has(u) || out.length >= 8) return;
       seen.add(u);
-      const slug = decodeURIComponent((u.match(/\/([^/]+)\.html$/) || [])[1] || '').replace(/[-_]+/g, ' ');
+      const slug = U.safeDecode((u.match(/\/([^/]+)\.html$/) || [])[1] || '').replace(/[-_]+/g, ' ');
       out.push({ url: u, title: U.collapse(String(text || '').replace(/<[^>]+>/g, ' ')).slice(0, 160) || slug, snippet: '' });
     };
     if (finalUrl && re.test(new URL(finalUrl).pathname)) add(new URL(finalUrl).pathname, '');

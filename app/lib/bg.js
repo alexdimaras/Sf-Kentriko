@@ -56,6 +56,20 @@ async function drain(gen, slice) {
   }
 }
 
+/**
+ * (23/12) For a screen that waits for this very work: the same slices, everybody else is answered between them, but it
+ * never steps aside — with drain() the request that asked counted as «somebody is using a screen» and waited for itself.
+ */
+async function drainNow(gen, slice) {
+  const ms = slice || 25;
+  let t = Date.now();
+  for (;;) {
+    const r = gen.next();
+    if (r.done) return r.value;
+    if (Date.now() - t >= ms) { slices++; await tick(); t = Date.now(); }
+  }
+}
+
 /** The same work in one go (tests, the program on a PC, or when a result is needed at once). */
 function drainSync(gen) {
   for (;;) { const r = gen.next(); if (r.done) return r.value; }
@@ -72,4 +86,4 @@ function stats() { return { active, slices, waitedMs }; }
 /** A machine with little memory (the free cloud plan has 512 MB): what can be let go between uses, is. */
 const small = (typeof process.constrainedMemory === 'function' && process.constrainedMemory() > 0 && process.constrainedMemory() < 1.5e9) || process.env.SFK_SMALL === '1';
 
-module.exports = { request, breathe, drain, drainSync, pacer, tick, stats, small };
+module.exports = { request, breathe, drain, drainNow, drainSync, pacer, tick, stats, small };

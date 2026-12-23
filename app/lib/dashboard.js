@@ -15,7 +15,7 @@ function hoursSince(iso) { return iso ? (Date.now() - new Date(iso).getTime()) /
 let memo = null;
 /** The Today screen. Worked out again only when something was saved, the checks were rebuilt, or the hour changed. */
 function build() {
-  const key = store.stamp() + '|' + require('./engine').status().gen + '|' + new Date().toISOString().slice(0, 13);
+  const key = require('./oldexports').stamp() + '|' + store.stamp() + '|' + require('./engine').status().gen + '|' + new Date().toISOString().slice(0, 13);
   if (memo && memo.key === key) return memo.out;
   const out = buildNow();
   memo = { key, out };
@@ -30,11 +30,20 @@ function buildNow() {
     tasks.push({ level: 'start', title: 'Διάβασε τα προϊόντα από τα δύο sites', text: 'Το πρόγραμμα παίρνει όλα τα δημόσια στοιχεία (τίτλους, τιμές, φωτογραφίες, κατηγορίες). Δεν αλλάζει τίποτα στα sites.', action: { kind: 'sync', label: 'Ανάγνωση τώρα' } });
   } else {
     for (const site of ['sf', 'st']) {
-      const h = hoursSince(sum[site].syncedAt);
+      const h = hoursSince(sum[site].syncedAt), rd = sum[site].read || {};
+      if (rd.state === 'failed' && rd.suspended) { tasks.push({ level: 'critical', first: true, title: `Το ${sum[site].name} είναι κλειστό (σε αναστολή)`, text: `${rd.error} Ο κατάλογος που είχε διαβαστεί κρατιέται.`, action: { kind: 'sync', label: 'Έλεγξε ξανά' } }); continue; }
+      if (rd.state === 'failed' && (rd.fails || 0) >= 2) { tasks.push({ level: 'high', title: `Το ${sum[site].name} δεν διαβάζεται`, text: rd.error, action: { kind: 'sync', label: 'Δοκίμασε ξανά' } }); continue; }
       if (h === Infinity) tasks.push({ level: 'high', title: `Δεν έχουν διαβαστεί τα προϊόντα του ${sum[site].name}`, text: 'Χωρίς αυτά δεν γίνονται οι έλεγχοι ανάμεσα στα δύο sites.', action: { kind: 'sync', label: 'Ανάγνωση' } });
       else if (s.autoSyncHours && h > s.autoSyncHours * 2) tasks.push({ level: 'low', title: `Τα στοιχεία του ${sum[site].name} είναι ${Math.round(h / 24) || 1} ημερών`, text: 'Ανανέωσε για να δεις τις τελευταίες αλλαγές.', action: { kind: 'sync', label: 'Ανανέωση' } });
     }
   }
+
+  // (23/12, B212) correction files of before, with blank cells that erase in WooCommerce: said until a person has seen it
+  try {
+    const old = require('./oldexports').view();
+    if (old && !old.acked) tasks.push({ level: 'critical', first: true, title: old.hurt.length ? `${pl(old.hurt.length, 'προϊόν θέλει', 'προϊόντα θέλουν')} έλεγχο στο site: ίσως άδειασαν πεδία από παλιό αρχείο` : 'Μην ανεβάσεις τα παλιά αρχεία διορθώσεων',
+      text: `${pl(old.files.length, 'παλιό αρχείο διορθώσεων έχει', 'παλιά αρχεία διορθώσεων έχουν')} κενά κελιά, και το WooCommerce σβήνει ό,τι βρίσκει κενό (τίτλο, περιγραφή, τιμή…). Τα νέα αρχεία δεν το κάνουν.`, action: { kind: 'old-exports', label: 'Δες ποια' } });
+  } catch (e) { console.error('old files:', e.message); }
 
   let ck = { checks: [], counts: {} };
   if (synced) {
@@ -132,8 +141,10 @@ function buildNow() {
   if (mk.counts.raise) tasks.push({ level: 'medium', title: `${pl(mk.counts.raise, 'προϊόν πουλιέται πολύ φθηνότερα', 'προϊόντα πουλιούνται πολύ φθηνότερα')} από την αγορά`, text: `Τουλάχιστον ${minShops} καταστήματα το πουλάνε ακριβότερα: χάνεις κέρδος χωρίς λόγο.`, action: { kind: 'view', view: 'market', f: 'raise', label: 'Δες τις προτάσεις' } });
   if (mk.counts.suspect) tasks.push({ level: 'low', title: `${pl(mk.counts.suspect, 'προϊόν έχει', 'προϊόντα έχουν')} ύποπτα χαμηλή τιμή σε ανταγωνιστή`, text: 'Κάτω από το κόστος σας ή πολύ κάτω από τους άλλους (παλιό απόθεμα, λάθος). Δεν μετράνε στις προτάσεις — μόνο για να το ξέρεις.', action: { kind: 'view', view: 'market', f: 'watch', label: 'Δες τα' } });
 
-  const order = { start: 0, critical: 1, high: 2, medium: 3, low: 4 };
-  tasks.sort((a, b) => order[a.level] - order[b.level]);
+  // (23/12: «η πιο σημαντική πρώτη» — a shop that is down, or a file that would erase, stood under three first steps)
+  const order = { start: 1, critical: 2, high: 3, medium: 4, low: 5 };
+  const rank = (t) => (t.first ? 0 : order[t.level]);
+  tasks.sort((a, b) => rank(a) - rank(b));
 
   const L = synced ? catalog.links() : { sfToSt: new Map() };
   const history = store.read('history', []).slice(0, 6);

@@ -161,8 +161,9 @@ function supplierSite() {
   for (const id of oneByOne) fixes.decide([id], 'approved', 'test');
   ok(require(APP + '/lib/knowledge').learned().counts.examples >= 1, 'approved titles are kept as examples of the shop\'s naming (Ρυθμίσεις → Λέξεις καταστήματος)', JSON.stringify(require(APP + '/lib/knowledge').learned().counts));
   const ex = fixes.exportFile('sf', 'test');
-  { const bad = require('./csvgolden').invariants(ex.csv); ok(bad.length === 0, 'the real update file keeps every rule of a WooCommerce import (test/csvgolden.js)', bad.slice(0, 5).join(' · ')); }
-  ok(/^\uFEFFID,Name,/.test(ex.csv) && ex.csv.includes('Cordura 500D') && ex.csv.includes('GTIN, UPC, EAN, or ISBN'), 'one WooCommerce update file with only the changed columns');
+  { const bad = ex.files.flatMap((f) => require('./csvgolden').invariants(f.csv).map((b) => f.name + ': ' + b)); ok(bad.length === 0, 'the real update files keep every rule of a WooCommerce import — no blank cell that would erase (test/csvgolden.js)', bad.slice(0, 5).join(' · ')); }
+  const allCsv = ex.files.map((f) => f.csv).join('');
+  ok(allCsv.includes('Cordura 500D') && allCsv.includes('GTIN, UPC, EAN, or ISBN') && /ID,(SKU,)?Name/.test(allCsv), 'WooCommerce update files with only the changed columns', ex.files.map((f) => f.name + ' ' + f.count).join(' · '));
   ok(fixes.compute().items.filter((c) => c.status === 'exported').length === sure.count + oneByOne.length - fixes.compute().items.filter((c) => c.site === 'st' && c.status === 'approved').length, 'exported fixes are marked');
   {
     // (24/11: «it keeps the old changes, while nothing changed on the site») — the site read again 20 minutes after the

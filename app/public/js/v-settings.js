@@ -5,12 +5,13 @@
 
   App.views.settings = {
     async render(main, p) {
-      const tab = p.tab || 'sites';
+      let tab = p.tab || 'sites';
       const s = await GET('/api/settings');
       main.appendChild(pageHead('Ρυθμίσεις', 'Αλλάζουν μόνο τον τρόπο που δουλεύει το πρόγραμμα. Τίποτα δεν αλλάζει στα sites.'));
       const server = App.MODE === 'server';
       const admin = !server || (App.me && App.me.role === 'admin');
       const tabs = [['sites', 'Sites'], ['prices', 'Τιμές'], ['ads', 'Όπλα και διαφημίσεις'], ['new', 'Νέα προϊόντα'], ['cats', 'Κατηγορίες'], ['words', 'Λέξεις καταστήματος'], ['ai', 'AI'], ['phone', 'Κινητό'], server ? ['users', 'Χρήστες'] : null, server && admin ? ['workers', 'Σύστημα'] : null, server && admin ? ['audit', 'Ιστορικό ενεργειών'] : null, ['security', 'Ασφάλεια'], ['data', 'Δεδομένα']].filter(Boolean);
+      if (!tabs.some(([k]) => k === tab)) tab = 'sites'; // (23/12) an old or mistyped link opened an empty page
       main.appendChild(h('div', { class: 'tabs' }, tabs.map(([k, l]) => h('button', { 'aria-selected': String(k === tab), onclick: () => App.go('settings', { tab: k }) }, l))));
       const box = h('div', { class: 'stack' });
       main.appendChild(box);
@@ -115,9 +116,9 @@
           rules.forEach((r, i) => {
             tb.appendChild(h('tr', null,
               h('td', null, select(Object.entries(KIND), r.kind, (v) => { r.kind = v; })),
-              h('td', null, h('input', { type: 'text', value: r.match, oninput: (e) => { r.match = e.target.value; } })),
+              h('td', null, h('input', { type: 'text', 'aria-label': 'Κείμενο κανόνα', value: r.match, oninput: (e) => { r.match = e.target.value; } })),
               h('td', null, select(Object.entries(LV), r.level, (v) => { r.level = v; })),
-              h('td', null, h('input', { type: 'text', value: r.why || '', placeholder: 'γιατί (φαίνεται στους ελέγχους)', oninput: (e) => { r.why = e.target.value; } })),
+              h('td', null, h('input', { type: 'text', 'aria-label': 'Σημείωση κανόνα', value: r.why || '', placeholder: 'γιατί (φαίνεται στους ελέγχους)', oninput: (e) => { r.why = e.target.value; } })),
               h('td', null, h('button', { class: 'x', title: 'Αφαίρεση', onclick: () => { rules.splice(i, 1); draw(); } }, icon('trash')))));
           });
         };
@@ -593,7 +594,7 @@
             sec.b2b.total ? ok(sec.b2b.sealed === sec.b2b.total, `Κωδικοί B2B: ${sec.b2b.total}${sec.b2b.sealed ? `, κλειδωμένοι και με PIN (${sec.b2b.sealed}/${sec.b2b.total})` : ' — βάλε PIN για επιπλέον κλείδωμα'}.`) : ok(true, 'Κωδικοί B2B προμηθευτών: κανένας αποθηκευμένος.'),
             ok(true, 'Κωδικοί διαχειριστή (admin) των sites: δεν ζητούνται και δεν αποθηκεύονται πουθενά.'))));
         if (admin) {
-          const mins = h('input', { type: 'number', min: 1, max: 480, value: String(sec.lockMinutes), style: { width: '90px' } });
+          const mins = h('input', { type: 'number', 'aria-label': 'Λεπτά ως το κλείδωμα', min: 1, max: 480, value: String(sec.lockMinutes), style: { width: '90px' } });
           box.appendChild(h('div', { class: 'panel' }, h('h2', null, 'Λήξη σύνδεσης'),
             h('div', { class: 'row' }, h('span', null, 'Αποσύνδεση μετά από'), mins, h('span', null, 'λεπτά χωρίς χρήση'),
               btn('Αποθήκευση', { cls: 'sm' }, () => POST('/api/security/minutes', { minutes: mins.value }).then(() => toast('Αποθηκεύτηκε.')).catch(fail)))));
@@ -613,7 +614,7 @@
         const sec = await GET('/api/security/audit');
         const pw = (ph) => h('input', { type: 'password', autocomplete: 'new-password', placeholder: ph || '', inputmode: 'numeric' });
         const cur = pw('τρέχον PIN'), p1 = pw('νέο PIN (τουλάχιστον 6)'), p2 = pw('ξανά το νέο PIN');
-        const mins = h('input', { type: 'number', min: 1, max: 480, value: String(sec.lockMinutes), style: { width: '90px' } });
+        const mins = h('input', { type: 'number', 'aria-label': 'Λεπτά ως το κλείδωμα', min: 1, max: 480, value: String(sec.lockMinutes), style: { width: '90px' } });
         const ok = (b, t) => h('li', { class: b ? 'ok' : 'warn' }, icon(b ? 'check' : 'alert'), ' ', t);
         box.appendChild(h('div', { class: 'panel' }, h('h2', null, icon('shield'), ' Κατάσταση ασφάλειας'),
           h('ul', { class: 'seclist' },

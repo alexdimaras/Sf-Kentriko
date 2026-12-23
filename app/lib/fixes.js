@@ -1483,8 +1483,11 @@ function* proposalsGen() {
   // (the same product on our two sites is one product)
   const one = (k) => { const [st, id] = k.split(':'); const sfId = st === 'st' ? C.L.stToSf.get(Number(id)) : null; return sfId != null ? 'sf:' + sfId : k; };
   // …and so does a code (SKU): one proposed for two of our products is dropped from both
+  // (23/12, B213) …but never what a PERSON wrote or approved: it left the list without a word, and never reached a file —
+  // enough that the research proposed the same code for a similar product. It stays; two approved ones: exportGate says so
+  const decided = (c) => { if (c.manual) return true; const d = C.dec[`${c.site}:${c.pid}:${c.field}`]; return !!d && (d.status === 'approved' || d.status === 'exported') && d.hash === hashOf(c.to); };
   for (const [k, list] of byProduct) for (const c of list) if (c.field === 'gtin' || c.field === 'sku') { const id = c.field + ':' + (c.field === 'sku' ? U.normSku(c.to) : c.to); const a = seenG.get(id) || []; a.push(k); seenG.set(id, a); }
-  for (const [id, keys] of seenG) if (new Set(keys.map(one)).size > 1) { const field = id.split(':')[0]; for (const k of keys) { const l = (byProduct.get(k) || []).filter((c) => c.field !== field); if (l.length) byProduct.set(k, l); else byProduct.delete(k); } }
+  for (const [id, keys] of seenG) if (new Set(keys.map(one)).size > 1) { const field = id.split(':')[0]; for (const k of keys) { const l = (byProduct.get(k) || []).filter((c) => c.field !== field || decided(c)); if (l.length) byProduct.set(k, l); else byProduct.delete(k); } }
   return { at: U.nowIso(), cacheAt: C.ec.at || null, byProduct, tw: C.tw, q, qv, rev: 0, C };
 }
 function proposals() {
@@ -2164,6 +2167,13 @@ function exportGate(site, list) {
   const checks = (store.read('photo-checks', null) || {}).items || {};
   const out = { ok: [], notes: [], held: [], blocked: [] };
   const put = (k, c, why) => out[k].push({ id: c.id, pid: c.pid, name: c.name, field: c.field, label: c.label, why });
+  // (23/12) the same code or EAN approved for TWO products of this very file: the site has it nowhere yet, so the check
+  // above saw nothing, and WooCommerce refuses the second product (or, for an EAN, Google drops both)
+  const codesOf = (c) => (c.field === 'sku' ? [c.to] : []).concat(c.field === 'sku' || c.field === 'varsku' ? (c.vars || []).filter(() => c.site === site).map((v) => v.sku) : []).map(U.normSku).filter(Boolean);
+  const newSku = new Map(), newEan = new Map();
+  const claim = (m, k, pid) => { if (!m.has(k)) m.set(k, new Set()); m.get(k).add(pid); };
+  for (const c of items) { for (const k of codesOf(c)) claim(newSku, k, c.pid); if (c.field === 'gtin') claim(newEan, String(c.to).replace(/\D/g, ''), c.pid); }
+  const twice = (m, k, pid) => [...(m.get(k) || [])].find((x) => x !== pid);
   // (9/12) the own code in a title is held only when the title checks take it out: the model's only name (MH40PRO of
   // «ΦΑΚΟΣ NITECORE MH40PRO», TCH930) stays — before, every such title was held, a caps fix of a Nitecore title too
   let cctx = null;
@@ -2180,10 +2190,15 @@ function exportGate(site, list) {
     if (c.field === 'gtin') {
       if (!validGtin(c.to)) why = `Το EAN ${c.to} δεν έχει σωστό ψηφίο ελέγχου.`;
       else if (others(eanOwner, String(c.to).replace(/\D/g, '')).length) why = `Το EAN ${c.to} το έχει ήδη άλλο προϊόν του site (#${others(eanOwner, String(c.to).replace(/\D/g, ''))[0]}).`;
+      else { const o2 = twice(newEan, String(c.to).replace(/\D/g, ''), c.pid); if (o2) why = `Το ίδιο EAN ${c.to} εγκρίθηκε και για το προϊόν #${o2}: κράτα το μόνο στο ένα.`; }
     } else if (c.field === 'sku') {
       const k = U.normSku(c.to);
       if (!k || U.junkSku(c.to)) why = `«${c.to}» δεν είναι κωδικός.`;
       else if (others(skuOwner, k).length) why = `Τον κωδικό ${c.to} τον έχει ήδη άλλο προϊόν του site (#${others(skuOwner, k)[0]}).`;
+      else { const o2 = codesOf(c).map((x) => twice(newSku, x, c.pid)).find(Boolean); if (o2) why = `Ο ίδιος κωδικός εγκρίθηκε και για το προϊόν #${o2}: κράτα τον μόνο στο ένα.`; }
+    } else if (c.field === 'varsku') {
+      const hit = codesOf(c).map((k) => [k, others(skuOwner, k)[0] || twice(newSku, k, c.pid)]).find((x) => x[1]);
+      if (hit) why = `Τον κωδικό ${hit[0]} τον έχει ή τον παίρνει και το προϊόν #${hit[1]}.`;
     } else if (c.field === 'name') {
       const t = String(c.to || '');
       const code = U.normSku(p.sku || '');
@@ -2293,7 +2308,16 @@ function exportFile(site, by, o) {
       for (const v of vlist) extraRows.push({ ID: v.id, SKU: v.sku });
     }
     else if (c.field === 'brand' && brandTax) set(r, 'Brands', String(c.to).replace(/,/g, '\\,')); // (a comma in a name is escaped)
-    else if (c.field === 'brand') { wx.setAttrs(r, [{ name: brandAttr, values: [c.to], visible: true, global: true }]); for (const k of ['Attribute 1 name', 'Attribute 1 value(s)', 'Attribute 1 visible', 'Attribute 1 global']) cols.add(k); }
+    else if (c.field === 'brand') {
+      // (23/12, proven on a real WooCommerce) the importer REPLACES the product's whole list of attributes: the brand alone
+      // took the sizes and colours away. Every attribute the site shows is written again, the brand in its place
+      const same = (a) => U.foldKey(a.name) === U.foldKey(brandAttr);
+      const own = (p.attrs || []).filter((a) => a && a.name && (a.terms || []).length);
+      const list = own.map((a) => (same(a) ? { name: a.name, values: [c.to], visible: true, global: !!a.taxonomy } : { name: a.name, values: a.terms, visible: true, global: !!a.taxonomy }));
+      if (!own.some(same)) list.unshift({ name: brandAttr, values: [c.to], visible: true, global: true });
+      wx.setAttrs(r, list, 40);
+      for (const k of Object.keys(r)) if (/^Attribute \d+ /.test(k)) cols.add(k);
+    }
     else if (c.field === 'price') {
       if (p.type === 'variable') {
         // every size gets the price of the same size on the reference site
@@ -2311,13 +2335,17 @@ function exportFile(site, by, o) {
   const order = ['SKU', 'Name', 'Published', 'Short description', 'Description', 'Regular price', 'Sale price', 'Categories', 'Brands', 'Images', 'GTIN, UPC, EAN, or ISBN', 'Attribute 1 name', 'Attribute 1 value(s)', 'Attribute 1 visible', 'Attribute 1 global'];
   const columns = order.filter((k) => cols.has(k)).concat([...cols].filter((k) => !order.includes(k)));
   const all = [...rows.values()].filter((r) => Object.keys(r).length > 1).concat(extraRows);
-  if (!all.length) throw new Error('Δεν βγήκε καμία γραμμή για το αρχείο.');
-  const csv = wx.updateFile(all, columns);
-  const name = `diorthoseis-${site}.csv`;
-  const saved = o && typeof o.save === 'function' ? o.save(name, csv) : undefined;
+  // (23/12) changes of different kinds → different files: a blank cell erases (lib/wooexport.js updateFiles)
+  const files = wx.updateFiles(all, columns).map((f, i, L) => ({ name: `diorthoseis-${site}-${L.length > 1 ? `${i + 1}-apo-${L.length}-` : ''}${f.slug}.csv`, label: f.label, count: f.rows.length, csv: f.csv }));
+  if (!files.length) throw new Error('Δεν βγήκε καμία γραμμή για το αρχείο.');
+  const csv = files[0].csv, name = files[0].name;
+  // (an attribute that is neither shown nor used for sizes is not in the public catalog: the program cannot know it)
+  if (!brandTax && items.some((c) => c.field === 'brand')) gate.notes.push({ id: '', pid: 0, name: 'Μάρκες', field: 'brand', label: 'Ιδιότητες', why: `Το ${s.sites[site].name} κρατά τη μάρκα σαν ιδιότητα. Το αρχείο ξαναγράφει όλες τις ιδιότητες που φαίνονται στο site· αν κάποιο προϊόν έχει κρυφή ιδιότητα, κοίτα το πρώτα.` });
+  if (o && typeof o.save === 'function') for (const f of files) f.saved = o.save(f.name, f.csv);
+  const saved = files[0].saved;
   const at = U.nowIso();
   store.update(KEY, {}, (d) => { for (const c of items) d[c.id] = Object.assign({}, d[c.id] || { hash: c.hash }, { status: 'exported', at, by: by || '', exportedAt: at }); return d; });
-  return { saved, csv, count: all.length, products: rows.size, changes: items.length, site, name, gtin: cols.has('GTIN, UPC, EAN, or ISBN'), gate: { ok: gate.ok.length, notes: gate.notes, held: gate.held, blocked: gate.blocked } };
+  return { saved, csv, files, count: new Set(all.map((r) => r.ID)).size, products: rows.size, changes: items.length, site, name, gtin: cols.has('GTIN, UPC, EAN, or ISBN'), gate: { ok: gate.ok.length, notes: gate.notes, held: gate.held, blocked: gate.blocked } };
 }
 
 // ---------- finding the sources (background job: supplier price lists + supplier pages) ----------

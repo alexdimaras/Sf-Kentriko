@@ -15,6 +15,18 @@ let fails = 0, passes = 0;
 function ok(cond, name, detail) { if (cond) passes++; else fails++; console.log((cond ? '  ok   ' : '  FAIL ') + name + (cond || detail === undefined ? '' : ' — ' + detail)); }
 const section = (t) => console.log('\n' + t);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/**
+ * (23/12) «The screen has everything it asked for»: no request in flight for half a second, at most 10″. Playwright's own
+ * «networkidle» counts the live line (/api/events) too, which never closes: every screen waited the whole 10″ (14′ in CI).
+ */
+function watched(page) {
+  const live = new Set(); let last = Date.now();
+  page.on('request', (r) => { if (!/\/api\/events/.test(r.url())) { live.add(r); last = Date.now(); } });
+  const done = (r) => { if (live.delete(r)) last = Date.now(); };
+  page.on('requestfinished', done); page.on('requestfailed', done);
+  page.settled = async () => { const t0 = Date.now(); last = Date.now(); while (Date.now() - t0 < 10000 && (live.size || Date.now() - last < 500)) await sleep(50); };
+  return page;
+}
 const freePort = () => new Promise((r) => { const s = http.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
 const PASS = 'Test-pass-123456';
 
@@ -74,7 +86,7 @@ const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|κ�
     for (const v of VIEWS) for (const scheme of ['light', 'dark']) {
       section(`Όλες οι οθόνες · ${v.name} · ${scheme === 'light' ? 'φωτεινό' : 'σκοτεινό'} θέμα`);
       const ctx = await browser.newContext({ viewport: v.viewport, isMobile: !!v.isMobile, hasTouch: !!v.hasTouch, colorScheme: scheme, locale: 'el-GR' });
-      const page = await ctx.newPage();
+      const page = watched(await ctx.newPage());
       let errs = [];
       page.on('console', (m) => { if (m.type() === 'error') errs.push('κονσόλα: ' + m.text().slice(0, 200)); });
       page.on('pageerror', (e) => errs.push('JS: ' + String(e.message).slice(0, 200)));
@@ -89,7 +101,7 @@ const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|κ�
       for (const r of ROUTES) {
         errs = [];
         await page.goto(BASE + '/#/' + r);
-        await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+        await page.settled();
         await page.waitForTimeout(500);
         if (process.env.SFK_UI_SHOTS) await page.screenshot({ path: path.join(process.env.SFK_UI_SHOTS, `${r.replace(/[^a-z]/g, "-")}-${v.isMobile ? "phone" : "desk"}-${scheme}.png`), fullPage: false }); // (a picture of every screen, when asked)
         const info = await page.evaluate(() => {
@@ -113,7 +125,7 @@ const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|κ�
     section('Λόγια που λένε ό,τι κάνουν');
     {
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'el-GR' });
-      const page = await ctx.newPage();
+      const page = watched(await ctx.newPage());
       await page.goto(BASE + '/');
       await page.locator('input[type=password]').first().waitFor({ timeout: 60000 });
       await page.locator('input[type=text]').first().fill('admin');
@@ -124,7 +136,7 @@ const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|κ�
       ok(JSON.stringify(pl) === JSON.stringify(['1 προϊόν', '2 προϊόντα', '1.234 αλλαγές', '1 λεπτό', '1,5 ώρες', '0 καταστήματα', 'πριν 1 λεπτό']), 'ενικός μόνο για το 1 (και «πριν 1 λεπτό»)', JSON.stringify(pl));
       // Διορθώσεις: the 15 sure changes of this world are all prices — never approved in bulk (fixes.ONE_BY_ONE)
       await page.goto(BASE + '/#/fixes');
-      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+      await page.settled();
       await page.waitForTimeout(800);
       const fx = await page.evaluate(() => ({ bulk: !![...document.querySelectorAll('main button')].find((b) => /Έγκριση όλων των σίγουρων/.test(b.textContent)), text: document.querySelector('main').innerText }));
       // (11/12 «χάος στις Διορθώσεις») one decision = one «Έγκριση»; the cards in groups of the same kind with a heading
@@ -133,7 +145,7 @@ const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|κ�
       ok(!fx.bulk && /ένας-ένας|ένα-ένα/.test(fx.text), 'σίγουρες που είναι μόνο τιμές: κανένα κουμπί «Έγκριση όλων των σίγουρων» (θα ενέκρινε 0), λέει ότι πάνε ένα-ένα');
       // Σύστημα: the total counts the lines that need attention, «not checked yet» apart
       await page.goto(BASE + '/#/settings?tab=workers');
-      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+      await page.settled();
       await page.waitForTimeout(1200);
       const sys = await page.evaluate(() => {
         const all = document.querySelector('.sys-all');
@@ -146,17 +158,17 @@ const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|κ�
       ok(sys && (sys.said === 0 || sys.said <= sys.look + 1) && !/(\d+) γραμμές θέλουν προσοχή/.test(sys.text) === !sys.said, 'Σύστημα: «Συνολικά» μετρά μόνο τις γραμμές που θέλουν προσοχή', sys && JSON.stringify(sys));
       // (10/12) the menu: 8 places, the screens of a place as tabs; the same check never twice on one page
       await page.goto(BASE + '/#/flow');
-      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+      await page.settled();
       await page.waitForTimeout(600);
       const nav = await page.evaluate(() => ({ items: [...document.querySelectorAll('#nav a.nav-item')].map((a) => a.textContent.replace(/\d+$/, '').trim()), here: (document.querySelector('#nav a[aria-current=page]') || {}).textContent || '', tabs: [...document.querySelectorAll('main .hubbar .hub-tab')].map((a) => a.textContent.replace(/\d+$/, '').trim()) }));
       ok(nav.items.slice(0, 10).join('|') === 'Σήμερα|Κέντρο AI|Διορθώσεις|Προϊόντα|Κατάλογος|Μάρκες|Κατηγορίες|Τιμές αγοράς|Αντιπρόσωποι|AI' && /Κέντρο AI/.test(nav.here) && nav.tabs.join('|') === 'Κέντρο AI|Ροή εργασίας', 'μενού με 10 θέσεις (Μάρκες, Κατηγορίες χωριστά, 10/12)· η Ροή εργασίας είναι καρτέλα του Κέντρου AI (11/12)', JSON.stringify(nav));
       await page.goto(BASE + '/#/checks');
-      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+      await page.settled();
       await page.waitForTimeout(600);
       const titles = await page.evaluate(() => [...document.querySelectorAll('main .check-row h3')].map((x) => x.textContent));
       ok(titles.length && new Set(titles).size === titles.length, 'Έλεγχοι: κάθε έλεγχος μία φορά (τα δύο sites στην ίδια γραμμή)', JSON.stringify(titles));
       await page.goto(BASE + '/#/today');
-      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+      await page.settled();
       await page.waitForTimeout(600);
       const today = await page.evaluate(() => document.querySelector('main').innerText);
       ok(!/ένα κλικ για όλες/.test(today) && /έγκριση μία-μία/.test(today), 'Σήμερα: οι σίγουρες τιμές δεν λέγονται «ένα κλικ για όλες»', (today.match(/.{0,60}σίγουρ.{0,80}/) || [''])[0]);
@@ -165,7 +177,7 @@ const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|κ�
       ok(sign && sign.inFoot && sign.pos !== 'fixed' && !/Αποθηκεύεται/.test(sign.text), 'η αποθήκευση: ήσυχη γραμμή στο μενού, όχι «Αποθηκεύεται» συνέχεια', JSON.stringify(sign));
       // (11/12 «με πετάει πάνω πάνω») the same screen drawn again (a button, a job that ended) keeps the reader's place
       await page.goto(BASE + '/#/products');
-      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
+      await page.settled();
       await page.waitForTimeout(600);
       const place = await page.evaluate(async () => {
         const max = document.documentElement.scrollHeight - innerHeight; if (max < 400) return { skip: true };

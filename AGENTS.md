@@ -15,7 +15,7 @@ a programmer: answers to them in Greek, simple, step by step.
 8. `docs/TEST-MATRIX.md` — which test proves which requirement.
 
 ## Rules that never change (summary — the full text is in CLAUDE.md)
-- The program **never writes to the shops**: it makes CSV files the owner imports in WooCommerce.
+- The program **never writes to the shops**: it makes CSV files the owner imports in WooCommerce. A blank cell in an update file ERASES the field (B212, D-23a): write them only through `wooexport.updateFiles`.
 - **Product data changes require owner approval** (Διορθώσεις → Έγκριση); every proposal shows before / after, why, source, how sure. Normal software, test, and documentation work does not need separate approval.
 - **No made-up codes** (never parent code + size, never a «cleaned» junk code, never a brand as a code); a code / EAN
   only from external proof (supplier, or the same code for the same variant in ≥2 independent shops).

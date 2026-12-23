@@ -274,11 +274,22 @@ function list(site, o) {
   const v = verOf(site) + '|' + (opt.withNew !== false);
   const hit = listMemo.get(site + (opt.withNew !== false));
   if (v && hit && hit.v === v) return hit.r;
-  const r = list0(site, opt);
+  const r = require('./bg').drainSync(listGen(site, opt));
   if (v) listMemo.set(site + (opt.withNew !== false), { v, r });
   return r;
 }
-function list0(site, o) {
+/** (23/12) The same for a screen: made in short slices, so nobody else waits (hundreds of categories: seconds). */
+const making = new Map();
+function listSoon(site) {
+  const k = site + 'true', v = verOf(site) + '|true', hit = listMemo.get(k);
+  if (hit && hit.v === v) return Promise.resolve(hit.r);
+  const on = making.get(k);
+  if (on && on.v === v) return on.p;
+  const p = require('./bg').drainNow(listGen(site, {})).then((r) => { if (verOf(site) + '|true' === v) listMemo.set(k, { v, r }); return r; }).finally(() => { if ((making.get(k) || {}).p === p) making.delete(k); });
+  making.set(k, { v, p });
+  return p;
+}
+function* listGen(site, o) {
   const opt = o || {};
   const CS = require('./catstructure');
   const S = CS.structure(site);
@@ -316,11 +327,13 @@ function list0(site, o) {
     const n = (S.byCat.get(c.id) || []).length;
     if (!n) continue;
     add({ id: c.id }, idx.pathOf(c.id).join(' › '), n);
+    yield;
   }
   if (opt.withNew !== false) {
     let nc = [];
     try { nc = CS.newCategories(site).filter((x) => !(x.certainty && x.certainty.provisional)); } catch (_) { nc = []; }
-    for (const x of nc.slice(0, 40)) add({ parentId: x.parentId, name: String(x.name || '').replace(/\s*\(όνομα για απόφαση\)\s*$/, ''), products: x.products || [] }, x.path, (x.products || []).length);
+    yield;
+    for (const x of nc.slice(0, 40)) { yield; add({ parentId: x.parentId, name: String(x.name || '').replace(/\s*\(όνομα για απόφαση\)\s*$/, ''), products: x.products || [] }, x.path, (x.products || []).length); }
   }
   const order = { approved: 0, draft: 1 };
   const qo = { good: 0, fair: 1, thin: 2 };
@@ -367,4 +380,4 @@ function summary(site) {
   } catch (e) { return { site, todo: 0, approved: 0, error: e.message }; }
 }
 
-module.exports = { style, facts, compose, list, decide, summary, parse, keyOf, COUNTRY, STALE_BRANDS };
+module.exports = { listSoon, style, facts, compose, list, decide, summary, parse, keyOf, COUNTRY, STALE_BRANDS };

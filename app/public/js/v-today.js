@@ -1,14 +1,30 @@
 /* Σήμερα — today's task list */
 'use strict';
 (function () {
-  const { h, btn, fmt, GET, go, startSync, siteName, sitePill } = App;
+  const { h, btn, fmt, GET, POST, go, fail, modal, dlgHead, startSync, siteName, sitePill } = App;
 
   function runAction(a, t) {
     if (!a) return;
     if (a.kind === 'sync') return startSync();
     if (a.kind === 'check') return go('checks', { open: a.id });
+    if (a.kind === 'old-exports') return oldExports();
     if (a.kind === 'view') return go(a.view, Object.assign({}, a.tab ? { tab: a.tab } : {}, a.id ? { id: a.id } : {}, a.f ? { f: a.f } : {}, a.group ? { group: a.group } : {}));
     void t;
+  }
+
+  // (23/12) the old correction files that would erase fields, and the products that look hurt on the site now
+  async function oldExports() {
+    let d;
+    try { d = await GET('/api/fixes/old-exports'); } catch (e) { return fail(e); }
+    const row = (x) => h('div', { class: 'file-row' }, h('div', { class: 'file-t' }, h('b', null, x.name || `Προϊόν #${x.id}`), h('div', { class: 'faint' }, `${siteName(x.site)} · ${x.what}`)), App.backendBtn(x.site, x.id));
+    modal.open(h('div', null,
+      dlgHead('Παλιά αρχεία διορθώσεων', 'Φτιάχτηκαν πριν τη διόρθωση της 23/12/2026'),
+      h('div', { class: 'note warn' }, h('b', null, 'Μην τα ανεβάσεις.'), ' Έχουν κενά κελιά, και το WooCommerce σβήνει ό,τι βρίσκει κενό. Τα νέα αρχεία βγαίνουν ένα για κάθε είδος αλλαγής και δεν σβήνουν τίποτα.'),
+      d.hurt.length ? h('div', null, h('h3', { style: { fontSize: '15px', margin: '14px 0 4px' } }, `Θέλουν έλεγχο (${fmt.num(d.hurt.length)})`), h('p', { class: 'faint' }, 'Ήταν μέσα σε τέτοιο αρχείο και τώρα κάτι λείπει στο site. Ίσως υπάρχει άλλος λόγος: άνοιξέ τα στο WordPress και δες.'), h('div', { class: 'file-list' }, d.hurt.slice(0, 200).map(row)))
+        : h('p', null, 'Σε όσα από αυτά τα προϊόντα διαβάστηκαν ξανά μετά το αρχείο δεν φαίνεται να άδειασε κάτι.'),
+      h('details', { class: 'gate-part' }, h('summary', null, `Τα αρχεία (${fmt.num(d.files.length)})`), h('ul', { class: 'gate-list' }, d.files.map((f) => h('li', null, h('span', { class: 'mono' }, f.name), ` · ${fmt.dateTime(f.at)} · ${fmt.pl(fmt.num(f.products), 'προϊόντα')} · σβήνει: ${f.columns.join(', ')}`)))),
+      h('div', { class: 'dlg-foot' }, btn('Κλείσιμο', {}, () => modal.close()),
+        btn('Το είδα', { cls: 'primary' }, () => POST('/api/fixes/old-exports/seen').then(() => { modal.close(); App.kept.forget(/^\/api\/dashboard\b/); go('today'); }).catch(fail)))), { wide: false });
   }
 
   const KIND = { research: 'Έρευνα', prices: 'Τιμές', brands: 'Μάρκες', ai: 'AI', decisions: 'Αποφάσεις', jobs: 'Εργασία', program: 'Πρόγραμμα' };

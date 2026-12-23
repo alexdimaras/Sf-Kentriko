@@ -36,7 +36,16 @@ function fileBackend() {
   const persistWorkers = () => store.write('coord-workers', [...workers.values()]);
   return {
     kind: 'file',
-    async save(j, opt) { load(); jobs.set(j.id, j); if (!(opt && opt.light)) soon(); },
+    // (→ was it written? one process, one object per job: «ifStatus» / a light save of a finished job, as lib/db.js)
+    async save(j, opt) {
+      load();
+      const cur = jobs.get(j.id);
+      if (opt && opt.ifStatus && cur && cur !== j && cur.status !== opt.ifStatus) return false;
+      if (opt && opt.light && cur && cur !== j && (!['assigned', 'running'].includes(cur.status) || cur.workerId !== j.workerId || cur.attempts !== j.attempts)) return false;
+      jobs.set(j.id, j);
+      if (!(opt && opt.light)) soon();
+      return true;
+    },
     async job(id) { load(); return jobs.get(id) || null; },
     async findByKey(key) { load(); return [...jobs.values()].filter((j) => j.dedupKey === key); },
     async live() { load(); return [...jobs.values()].filter((j) => j.status === 'queued' || j.status === 'assigned' || j.status === 'running'); },

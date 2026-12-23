@@ -2,6 +2,13 @@
 
 | Απαίτηση | Τεστ (αρχείο · τι ελέγχει) |
 |---|---|
+| Αρχείο ενημέρωσης: αλλάζει μόνο ό,τι εγκρίθηκε, κανένα κενό που σβήνει | `app/test/bench/woo/run.js` (πραγματικό WooCommerce, με το χέρι) · `app/test/csvgolden.js` · `app/test/durable.js files` |
+| Παλιά ανάμεικτα αρχεία δεν ξαναδίνονται, «Σήμερα» λέει ποια | `app/test/durable.js files` |
+| Έγκριση ανθρώπου δεν χάνεται από τη λίστα | `app/test/durable.js files` |
+| Δεδομένα αντέχουν: κλειδωμένο αρχείο, διακοπή ρεύματος, αρχείο που λείπει, γεμάτος δίσκος | `app/test/durable.js disk`, `db` |
+| Ουρά με αργή βάση: κανένα αποτέλεσμα / «Σταμάτα» δεν αναιρείται | `app/test/durable.js queue`, `db` |
+| Site που αργεί, πέφτει ή είναι σε αναστολή | `app/test/durable.js shops` |
+| Μοντέλα που «σκέφτονται», σύγκριση μοντέλων | `app/test/ai.js` |
 | Ίδιο EAN πριν από «άλλη μάρκα»· μάρκα με άλλη γραφή | `app/test/rules.js` · «the same EAN with the brand written another way…» |
 | Άλλη παραλλαγή (χρώμα) δεν μετρά στην τιμή | `app/test/variants.js` · «the price of another colour does not count…» |
 | Χειροκίνητη τιμή λήγει σε 14 μέρες / «χωρίς λήξη» | `app/test/variants.js` · «a hand-written price counts until its end…» |

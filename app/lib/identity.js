@@ -801,7 +801,7 @@ function understand(p, site, o) {
       if (q) twin = { site: other, id: q.id, name: q.name, brand: q.brandSource === 'title' ? '' : q.brand || '', p: q };
     } catch (_) { twin = null; }
   }
-  const imgWords = new Set((p.images || []).slice(0, 8).flatMap((u) => LW(decodeURIComponent(String(u).split('/').pop().replace(/\.[a-z0-9]+(\?.*)?$/i, '')).replace(/[-_]+/g, ' ').replace(/\d{2,}x\d{2,}/g, ' '))));
+  const imgWords = new Set((p.images || []).slice(0, 8).flatMap((u) => LW(U.safeDecode(String(u).split('/').pop().replace(/\.[a-z0-9]+(\?.*)?$/i, '')).replace(/[-_]+/g, ' ').replace(/\d{2,}x\d{2,}/g, ' '))));
   const imgSays = (name) => { const t = LW(name); return t.length > 0 && t.every((w) => imgWords.has(w)); };
 
   // ---- 1. kind: the shop's own kind words (title), the compounds (ΜΟΝΟΒΟΛΑ → ΦΥΣΙΓΓΙΑ), the category that names one kind

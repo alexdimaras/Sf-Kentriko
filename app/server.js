@@ -42,6 +42,7 @@ const market = require('./lib/market');
 const drafts = require('./lib/drafts');
 const extract = require('./lib/extract');
 const wooexport = require('./lib/wooexport');
+const oldexports = require('./lib/oldexports');
 const localai = require('./lib/localai');
 const dashboard = require('./lib/dashboard');
 const reports = require('./lib/reports');
@@ -275,6 +276,18 @@ function fastAnswer(key, maxAgeMs, make, o) {
   return p;
 }
 
+let adCounts = { v: '', counts: null };
+/** The two shops' automatic reading, when it is due (lib/catalog.js syncDue): never in a pause, never beside heavy work. */
+function autoSync() {
+  try {
+    if (!engine.status().ready || pause.on() || closing || jobs.busy('sync')) return null;
+    let due = catalog.syncDue();
+    // (beside a long research it waits for its end — but not for ever: a reading late by half its time again starts anyway)
+    if (due.length && jobs.running().some((j) => j.heavy)) { const sum = catalog.summary(), h = Number(settings.all().autoSyncHours) || 12; due = due.filter((x) => !sum[x].syncedAt || (Date.now() - new Date(sum[x].syncedAt)) / 36e5 > h * 1.5); }
+    return due.length ? routes['POST /api/sync']({ sites: due }, null, null, { auto: true }) : null;
+  } catch (e) { console.error('auto sync:', e.message); return null; }
+}
+
 const routes = {
   // where the data is kept and whether everything is in: for the sign on every screen
   'GET /api/build': () => buildInfo(),
@@ -438,7 +451,10 @@ const routes = {
     if (b.field) { const n = fixes.sureOf(String(b.field), site).length; if (b.expect != null && Number(b.expect) !== n) { const e = new Error(`Άλλαξαν στο μεταξύ: τώρα είναι ${n}. Ξαναδές τη λίστα.`); e.status = 409; throw e; } }
     return fixes.approveSure(site, b.group || '', ctx.user ? ctx.user.name : '', b.field ? String(b.field) : '');
   },
-  'POST /api/fixes/export': (b, _, ctx) => { const site = b.site === 'st' ? 'st' : 'sf'; const r = fixes.exportFile(site, ctx.user ? ctx.user.name : '', { save: saveExport }); return Object.assign({ count: r.count, products: r.products, changes: r.changes, site, gtin: r.gtin, gate: r.gate }, r.saved); },
+  'POST /api/fixes/export': (b, _, ctx) => { const site = b.site === 'st' ? 'st' : 'sf'; const r = fixes.exportFile(site, ctx.user ? ctx.user.name : '', { save: saveExport }); return Object.assign({ count: r.count, products: r.products, changes: r.changes, site, gtin: r.gtin, gate: r.gate, files: r.files.map((f) => Object.assign({ label: f.label, count: f.count }, f.saved)) }, r.saved); },
+  // correction files of before 23/12 that would erase fields: which, and the products that look hurt now
+  'GET /api/fixes/old-exports': () => oldexports.view() || { files: [], products: 0, hurt: [], acked: true },
+  'POST /api/fixes/old-exports/seen': (b, _, ctx) => oldexports.acknowledge(ctx.user ? ctx.user.name : ''),
   'POST /api/fixes/find': (b) => jobs.start('fixes', 'Αναζήτηση στοιχείων στους αντιπροσώπους', (job) => heldWhile(() => fixes.findSources(job, { maxPages: Math.min(1000, Number(b.maxPages) || 150) })), { heavy: true, resume: { kind: 'route', args: { route: 'POST /api/fixes/find', body: { maxPages: Number(b.maxPages) || 150 } } } }),
   'POST /api/fixes/page': (b) => fixes.fromPage(b.site === 'st' ? 'st' : 'sf', b.id, b.url),
   'POST /api/fixes/translate': (b) => fixes.translate(b.site === 'st' ? 'st' : 'sf', b.id),
@@ -676,6 +692,9 @@ const routes = {
     out.visionOn = (settings.all().localAI || {}).vision !== false;
     return out;
   },
+  // (23/12) «Σύγκρινε τα μοντέλα»: the installed models on the same questions with a known answer (lib/modelbench.js)
+  'GET /api/ai/compare': async () => { let names = []; try { names = ((await localai.roles()).models || []).map((m) => m.name); } catch (_) { /* said by the roles above */ } return require('./lib/modelbench').last(names); },
+  'POST /api/ai/compare': () => jobs.start('ai-compare', 'Σύγκριση των μοντέλων AI', (job) => require('./lib/modelbench').run({ cancelled: () => job.cancelled(), progress: (d, t, m) => job.progress(d, t, m) })),
   'POST /api/ai/vision-round': () => jobs.start('ai-vision', 'Το AI κοιτάζει φωτογραφίες', async (job) => {
     job.progress(0, 1, 'Το AI (όραση) κοιτάζει τις φωτογραφίες που περιμένουν…');
     const r = await require('./lib/photocheck').visionRound(12, {});
@@ -822,11 +841,14 @@ const routes = {
   'POST /api/catmap': (b) => { wooexport.saveCategoryMap(b.from === 'st' ? 'st' : 'sf', b.from === 'st' ? 'sf' : 'st', b.pairs); return { ok: true }; },
 
   // Advertising rules (Google / Meta) and how many products each level catches
-  'GET /api/adrules': () => {
+  'GET /api/adrules': async () => {
     const adrules = require('./lib/adrules');
-    const counts = {};
-    const L = catalog.links();
-    for (const site of catalog.SITES) {
+    const bg = require('./lib/bg'), ver = [catalog.bothVer(), store.ver('settings'), store.ver('links')].join('|');
+    // (both catalogs, product by product: counted once per state of the rules and the catalogs, in slices)
+    const counts = adCounts.v === ver ? adCounts.counts : {};
+    let t = Date.now();
+    const L = adCounts.v === ver ? null : catalog.links();
+    for (const site of L ? catalog.SITES : []) {
       const other = site === 'sf' ? 'st' : 'sf';
       const oc = new Map(catalog.load(other).products.map((p) => [p.id, p]));
       const map = site === 'sf' ? L.sfToSt : L.stToSf;
@@ -835,9 +857,11 @@ const routes = {
         if (p.type === 'variation') continue;
         const oid = map.get(p.id);
         c[catalog.adStatus(site, p, oid ? oc.get(oid) : null, other).level]++;
+        if (Date.now() - t > 25) { await bg.tick(); t = Date.now(); }
       }
       counts[site] = c;
     }
+    if (L) adCounts = { v: ver, counts };
     const cur = settings.all().adRules;
     return { rules: Array.isArray(cur) && cur.length ? cur : adrules.DEFAULT_RULES, custom: Array.isArray(cur) && cur.length > 0, levels: adrules.LEVELS, counts };
   },
@@ -974,7 +998,7 @@ const routes = {
   // (30/11 §2–§6) the understanding of the catalog: the brand registry, the evidence of a product per source, all its colours,
   // the trust of the whole catalog and the person's grouped tasks
   'GET /api/brands/registry': () => require('./lib/brands').view(),
-  'GET /api/brands/audit': () => { const a = require('./lib/brands').audit(); return { names: a.names, groups: a.groups.slice(0, 300), wrong: a.wrong.slice(0, 500), nWrong: a.wrong.length }; },
+  'GET /api/brands/audit': async () => { const a = await require('./lib/brands').auditSoon(); return { names: a.names, groups: a.groups.slice(0, 300), wrong: a.wrong.slice(0, 500), nWrong: a.wrong.length }; },
   'POST /api/brands/decide': (b, _, ctx) => { const r = require('./lib/brands').decide(b || {}, ctx.user ? ctx.user.name : ''); require('./lib/fixes').invalidate(); if (r && r.site && /^official/.test(r.verdict || '')) { try { require('./lib/codefind').remergeSite(r.site); } catch (_) { /* at the next research */ } } return r; },
   'GET /api/product/evidence': (q) => require('./lib/evidence').forProduct(q.site, q.id),
   'GET /api/product/colours': (q) => require('./lib/families').colourMatrix(q.site, q.id),
@@ -1212,7 +1236,7 @@ const routes = {
   'GET /api/categories/merge': (q) => { const site = q.site === 'st' ? 'st' : 'sf'; const r = require('./lib/catmerge').groups(site); return { site, n: r.filter((g) => g.status !== 'no').length, items: r.slice(0, 200) }; },
   'POST /api/categories/merge/decide': (b, _, ctx) => require('./lib/catmerge').decide(b && b.key, b && b.verdict, ctx.user ? ctx.user.name : ''),
   // (9/12) the descriptions of the categories: the shop's style, a text from its own words for the ones without (lib/catdesc.js)
-  'GET /api/catdesc': (q) => { const site = q.site === 'st' ? 'st' : 'sf'; const r = require('./lib/catdesc').list(site); return { site, style: r.style, n: r.items.length, items: r.items.slice(0, 250) }; },
+  'GET /api/catdesc': async (q) => { const site = q.site === 'st' ? 'st' : 'sf'; const r = await require('./lib/catdesc').listSoon(site); return { site, style: r.style, n: r.items.length, items: r.items.slice(0, 250) }; },
   'POST /api/catdesc/decide': (b, _, ctx) => require('./lib/catdesc').decide(b || {}, ctx.user ? ctx.user.name : ''),
   // (14/12) what a brand says of itself on its own site, in Greek, for the descriptions of the categories (lib/brandabout.js)
   'POST /api/brands/about': (b) => startBrandAbout([String((b && b.name) || '')].filter(Boolean), 'Η μάρκα από το επίσημο site της', { force: true }),
@@ -1306,7 +1330,7 @@ function safeEq(a, b) { a = Buffer.from(String(a || '')); b = Buffer.from(String
 function cookieOf(req, name) {
   for (const part of String(req.headers.cookie || '').split(';')) {
     const i = part.indexOf('=');
-    if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
+    if (i > 0 && part.slice(0, i).trim() === name) return U.safeDecode(part.slice(i + 1).trim());
   }
   return '';
 }
@@ -1418,7 +1442,7 @@ function otherInstances() {
 
 /** A report page in a browser tab: only with its own key, never while the program is locked. */
 function serveReport(req, res, url) {
-  const name = path.basename(decodeURIComponent(url.pathname.slice(3)));
+  const name = path.basename(U.safeDecode(url.pathname.slice(3)));
   if (SERVER && !sessionOf(req, false)) return send(res, 401, '<!doctype html><meta charset="utf-8"><p style="font:16px system-ui;padding:40px">Συνδέσου πρώτα στο πρόγραμμα και άνοιξε ξανά την αναφορά.</p>', 'text/html; charset=utf-8');
   const k = reportKeys.get(name);
   if (!k || !safeEq(url.searchParams.get('k'), k)) return send(res, 403, '<!doctype html><meta charset="utf-8"><p style="font:16px system-ui;padding:40px">Ο σύνδεσμος της αναφοράς έληξε. Άνοιξέ την ξανά από το πρόγραμμα.</p>', 'text/html; charset=utf-8');
@@ -2199,11 +2223,14 @@ async function handleApi(req, res, url) {
     const sess = sessionOf(req, false);
     if (SERVER ? !sess : !safeEq(q.t, TOKEN)) return send(res, 403, { error: 'Απαγορεύεται.' });
     if (!SERVER && security.isLocked()) return send(res, 423, { error: 'Το πρόγραμμα είναι κλειδωμένο.', locked: true });
-    const name = decodeURIComponent(url.pathname.slice('/api/export/'.length));
+    const name = U.safeDecode(url.pathname.slice('/api/export/'.length));
     // a copy of all the data only for administrators (it is made only by them, too)
     if (SERVER && /^sf-kentro-antigrafo/.test(path.basename(name)) && sess.user.role !== 'admin') return send(res, 403, { error: 'Μόνο για διαχειριστές.' });
     const p = store.exportPath(path.basename(name));
     if (!fs.existsSync(p)) return send(res, 404, { error: 'Δεν βρέθηκε το αρχείο.' });
+    // (23/12, B212) a correction file of before that would erase fields is not handed out again
+    const bad = oldexports.erases(path.basename(p));
+    if (bad.length) return send(res, 409, { error: `Παλιό αρχείο: έχει κενά κελιά που το WooCommerce θα έσβηνε (${bad.join(', ')}). Φτιάξε νέο από τις Διορθώσεις.` });
     return send(res, 200, fs.readFileSync(p), MIME[path.extname(p).toLowerCase()] || 'application/octet-stream', { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(p))}` });
   }
   const ctx = { ip: clientIp(req), ua: String(req.headers['user-agent'] || ''), client: String(req.headers['x-client'] || '').slice(0, 40), cookies: [],
@@ -2312,7 +2339,19 @@ function sendHealth(req, res, pth) {
   if (pth === '/readyz' && !ready) return send(res, 503, out, null, Object.assign({ 'Retry-After': '3' }, h));
   return send(res, 200, out, null, h);
 }
+/**
+ * (23/12) Every request gets an answer. A request that makes no sense («//», a broken cookie — sent all day by the robots
+ * that try every public address) threw outside any handler: the browser waited in silence until its own time ran out.
+ */
 const server = http.createServer((req, res) => {
+  const failed = (e) => {
+    const bad = e instanceof URIError || (e && e.code === 'ERR_INVALID_URL');
+    if (!bad) { console.error('request ' + req.method + ' ' + String(req.url || '').split('?')[0].slice(0, 120) + ':', e && e.stack ? e.stack.split('\n').slice(0, 4).join(' | ') : e); try { events.record({ severity: 'error', service: 'server', code: 'REQUEST_FAILED', message: `${req.method} ${String(req.url || '').split('?')[0].slice(0, 80)}: ${e && e.message}` }); } catch (_) { /* the answer matters more */ } }
+    try { if (!res.headersSent) send(res, bad ? 400 : 500, { error: bad ? 'Η διεύθυνση δεν στέκει.' : 'Κάτι δεν πήγε καλά: ' + (e && e.message) }); else res.end(); } catch (_) { try { res.destroy(); } catch (_e) { /* closed */ } }
+  };
+  try { const r = onRequest(req, res); if (r && typeof r.catch === 'function') r.catch(failed); } catch (e) { failed(e); }
+});
+function onRequest(req, res) {
   const host = String(req.headers.host || '').toLowerCase();
   // (30/11) the two small, public checks a screen on ANOTHER address may ask (CORS: no cookie, no data of the shop):
   //   /healthz — «the program answers here» (alive; on the cloud's door: the PC's link and how fresh it is)
@@ -2332,13 +2371,13 @@ const server = http.createServer((req, res) => {
     const origin = req.headers.origin;
     if (origin && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) return send(res, 403, 'Forbidden', 'text/plain');
   }
-  const url = new URL(req.url, 'http://127.0.0.1');
+  const url = new URL(String(req.url || '/').replace(/^\/{2,}/, '/'), 'http://127.0.0.1');
   if (url.pathname === '/ping') { const e = engine.status(); return send(res, 200, { app: 'sf-kentro', version: VERSION, sha: build.sha.slice(0, 12), local: require('./lib/localapp').view().current, branch: build.branch, workerRev: WORKER_REV, up: Math.round(process.uptime()), starting, ready: e.ready, busy: e.busy, step: e.step || '', buildMs: e.buildMs || 0, bootMs: e.bootMs, mem: Math.round(process.memoryUsage().rss / 1048576), heap: Math.round(process.memoryUsage().heapUsed / 1048576), ext: Math.round(process.memoryUsage().external / 1048576), lag: lagMax(), store: (() => { const c = cloudsave.status(); return !c.enabled ? 'disk' : c.where === 'βάση δεδομένων' ? (c.error ? 'db-error' : c.loadedAt ? 'db' : 'db-starting') : 'github'; })() }); }
   if (url.pathname.startsWith('/r/')) return serveReport(req, res, url);
   if (url.pathname.startsWith('/api/')) { uiSeen = true; return handleApi(req, res, url); }
   if (url.pathname === '/') uiSeen = true;
   return serveStatic(req, res, url);
-});
+}
 
 function listen(p, tries) {
   server.once('error', async (e) => {
@@ -2522,6 +2561,7 @@ function afterStart() {
   // everything the screens need is loaded (or calculated) now, in the background, in slices
   const t0 = Date.now();
   engine.start().then(() => console.log(`Ready: the screens' data prepared in ${Math.round((Date.now() - t0) / 1000)} s.`));
+  engine.ready().then(() => oldexports.scan()).then((l) => { if (l.length) console.log(`Old correction files that would erase fields: ${l.length}`); }).catch((e) => console.error('old files:', e.message));
   // the photos of the photo proposals, fingerprinted in the background (the same picture under another name: lib/photohash.js)
   if (process.env.SFK_PHOTO_HASH !== '0') engine.ready().then(() => require('./lib/photohash').start()).catch(() => {});
   try {
@@ -2587,11 +2627,10 @@ function afterStart() {
       const meta = store.read('market-meta', {});
       if ((meta.logic || 0) < market.LOGIC_VERSION) { await market.recomputeAsync(); store.write('market-meta', Object.assign({}, store.read('market-meta', {}), { logic: market.LOGIC_VERSION })); }
     } catch (e) { console.error('market recompute:', e.message); }
-    const s = settings.all();
-    const sum = catalog.summary();
-    const stale = ['sf', 'st'].filter((site) => sum[site].source === 'api' && s.autoSyncHours && (!sum[site].syncedAt || (Date.now() - new Date(sum[site].syncedAt)) / 36e5 > s.autoSyncHours));
-    if (stale.length && !process.env.SFK_NO_AUTOSYNC) routes['POST /api/sync']({ sites: stale }, null, null, { auto: true });
+    if (!process.env.SFK_NO_AUTOSYNC) autoSync();
   });
+  // (23/12) …and every 12 hours (settings) while the program stays open, not only when it opens
+  if (!process.env.SFK_NO_AUTOSYNC) setInterval(autoSync, Number(process.env.SFK_AUTOSYNC_LOOK_MS) || 5 * 60 * 1000).unref();
   // daily competitor research: the first time the program is open each day, after the products are read
   if (!process.env.SFK_NO_AUTOSYNC) {
     const tick = () => {

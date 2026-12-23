@@ -22,14 +22,15 @@ const ROLES = {
 const TASK_ROLE = { chat: 'fast', review: 'fast', queries: 'fast', attrs: 'fast', kind: 'fast', judge1: 'fast', judge: 'strong', suggest: 'strong', text: 'strong', describe: 'strong', translate: 'strong', learn: 'strong', photo: 'vision', vision: 'vision' };
 const roleOf = (task) => TASK_ROLE[String(task || '')] || 'strong';
 
-// what is known of the models that suit this kind of computer (Ollama library, Q4 — the size is the download)
+// what is known of the models that suit this kind of computer (Ollama library, Q4 — the size is the download). «trial»:
+// newer, not measured on this shop's questions yet — only offered for «Σύγκρινε τα μοντέλα» (lib/modelbench.js)
 const CATALOG = [
   { name: 'qwen2.5:3b', role: 'fast', gb: 1.9, why: 'γρήγορο, καλό στα ελληνικά και στο JSON· χωράει δίπλα στο 7B στη μνήμη του υπολογιστή' },
   { name: 'qwen2.5:7b', role: 'strong', gb: 4.7, why: 'το σημερινό μοντέλο: η καλύτερη κρίση που χωράει σε κάρτα 6 GB' },
   { name: 'gemma3:4b', role: 'vision', gb: 3.3, why: 'βλέπει εικόνες (Google Gemma 3), καλό στα ελληνικά, χωράει σε κάρτα 6 GB' },
   { name: 'qwen2.5vl:3b', role: 'vision', gb: 3.2, why: 'βλέπει εικόνες (Qwen 2.5 VL)· εναλλακτικό του gemma3:4b' },
+  { name: 'qwen3.5:4b', role: 'vision', gb: 3.3, why: 'νεότερο: βλέπει εικόνες και γράφει κείμενο, χωράει σε κάρτα 6 GB (θέλει ενημερωμένο Ollama)', trial: true },
 ];
-const THINKS = /qwen3|deepseek-r1|magistral|qwq/i;
 const isEmbedding = (n) => /embed|bge-|minilm|e5-|nomic-bert/i.test(n);
 const GB = 1073741824;
 
@@ -101,15 +102,19 @@ function recommend(A, hw) {
   for (const role of ['strong', 'fast', 'vision']) {
     const cur = A[role];
     if (cur && cur.model && !cur.shared) continue;
-    const pick = CATALOG.find((x) => x.role === role && x.gb <= room + 0.2);
+    const pick = CATALOG.find((x) => x.role === role && !x.trial && x.gb <= room + 0.2);
     if (!pick) continue;
     out.push({ role, label: ROLES[role].label, model: pick.name, gb: pick.gb, cmd: 'ollama pull ' + pick.name, why: pick.why });
   }
   return out;
 }
 
-/** The body of a question for Ollama, with what the model needs: a «thinking» model is told not to think aloud. */
-function bodyFor(model, body) { return THINKS.test(model || '') ? Object.assign({ think: false }, body) : body; }
+/**
+ * The body of a question for Ollama: never think aloud. (23/12) Said to EVERY model, not by its name: the newer Ollama
+ * makes a model that can think (Gemma 4, Qwen 3.5 …) do it by itself when it is not told otherwise — minutes instead of
+ * seconds, and an answer cut before it begins. A model that cannot think, and an older Ollama, simply ignore it.
+ */
+function bodyFor(model, body) { return Object.assign({ think: false }, body); }
 
 /**
  * The computer's AI queue: who goes next when several runners wait (one Ollama, one card). The model that is loaded
@@ -133,6 +138,7 @@ function usage(log) {
   const items = (log && log.items) || [];
   const by = {};
   for (const x of items) {
+    if (x.task === 'bench') continue; // (the comparison of the models: not work of the program)
     const r = roleOf(x.task);
     const k = r + '|' + (x.model || '');
     const b = by[k] || (by[k] = { role: r, model: x.model || '', calls: 0, ms: 0, tokens: 0, failed: 0 });
@@ -155,4 +161,4 @@ function parallelFor(hw) {
   if (vram) return vram >= 16000 ? 6 : vram >= 10000 ? 4 : vram >= 6000 ? 3 : 2;
   return ram >= 64000 ? 4 : ram >= 32000 ? 3 : 2;
 }
-module.exports = { parallelFor, ROLES, TASK_ROLE, CATALOG, roleOf, assign, recommend, bodyFor, nextIndex, usage, THINKS, sizeOf };
+module.exports = { parallelFor, ROLES, TASK_ROLE, CATALOG, roleOf, assign, recommend, bodyFor, nextIndex, usage, sizeOf };
