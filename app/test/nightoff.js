@@ -53,13 +53,13 @@ try {
   ok(later('kathe mera'), 'every day at 5: tonight is skipped, tomorrow night runs by itself', JSON.stringify(b['kathe mera']) + r.out);
   ok(later('diko tou bat'), 'a task that runs his own .bat with «shutdown» inside, and «run when missed»: the same', JSON.stringify(b['diko tou bat']));
   ok(later('evdomadiaio'), 'weekly on every day: the same', JSON.stringify(b.evdomadiaio));
-  ok(b['mia fora'] && !b['mia fora'].next, 'once, tonight: it does not run', JSON.stringify(b['mia fora']));
+  ok(b['mia fora'] && b['mia fora'].state === 'Disabled' && /μία φορά/.test(r.out), 'once, tonight: it does not run', JSON.stringify(b['mia fora']));
   ok(b['kathe ora'] && b['kathe ora'].state === 'Disabled' && /πάτα 2/.test(r.out), 'a kind that cannot start later: switched off whole, and it says how to bring it back', JSON.stringify(b['kathe ora']));
   ok(+b.antigrafo.next === +a.antigrafo.next && b.antigrafo.state === 'Ready' && +b.methavrio.next === +a.methavrio.next, 'a task that shuts nothing down, and a shutdown after tomorrow noon: not touched', JSON.stringify([b.antigrafo, b.methavrio]));
   const r2 = bat('test'); const c = info();
   ok(r2.code === 0 && +c['kathe mera'].next === +b['kathe mera'].next, 'a second double click changes nothing more', r2.out);
   const r3 = bat('test-restore'); const d = info();
-  ok(r3.code === 0 && d['kathe ora'].state === 'Ready' && !fs.existsSync(path.join(process.env.ProgramData, 'SF-Kentro-shutdown-off.txt')), '«2» brings back what was switched off', r3.out + JSON.stringify(d['kathe ora']));
+  ok(r3.code === 0 && d['kathe ora'].state === 'Ready' && d['mia fora'].state === 'Disabled' && !fs.existsSync(path.join(process.env.ProgramData, 'SF-Kentro-shutdown-off.txt')), '«2» brings back what was switched off', r3.out + JSON.stringify(d['kathe ora']));
 } finally { clean(); spawnSync('shutdown', ['/a']); try { fs.unlinkSync(own); fs.unlinkSync(BAT); fs.rmdirSync(TMP); } catch (_) { /* a temp folder */ } }
 console.log(`\n${passes} ok, ${fails} failed`);
 process.exit(fails ? 1 : 0);

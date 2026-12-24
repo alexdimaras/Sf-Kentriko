@@ -84,6 +84,7 @@ if ($back) {
     } catch { Say ('Δεν επανήλθε: ' + $n + '. ' + $_.Exception.Message) 'Red' }
   }
   Remove-Item -LiteralPath $state -Force -ErrorAction SilentlyContinue
+  1..5 | ForEach-Object { Start-Sleep -Seconds 2; [void](CancelCountdown) }   # «run when missed» could start it right now
   exit 0
 }
 
@@ -98,11 +99,17 @@ foreach ($t in $tasks) {
   $next = NextRun $t
   if (-not $next -or $next -gt $until) { continue }
   $found++; $done = $false
+  $live = @($t.Triggers | Where-Object { $_.Enabled -ne $false })
+  if ($live.Count -eq 1 -and $live[0].CimClass.CimClassName -eq 'MSFT_TaskTimeTrigger' -and -not ($live[0].Repetition -and $live[0].Repetition.Interval)) {
+    # once, tonight: switched off and never brought back (a missed run could start the moment it is on again)
+    try { Disable-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath | Out-Null; Say ('«' + $t.TaskName + '»: ήταν για μία φορά, στις ' + $next.ToString('HH:mm') + '. Ακυρώθηκε.') 'Green' }
+    catch { $bad++; Say ('«' + $t.TaskName + '» (' + $next.ToString('HH:mm') + '): ΔΕΝ άλλαξε. ' + $_.Exception.Message) 'Red' }
+    continue
+  }
   try {
     $can = $true
     foreach ($tr in $t.Triggers) {
       if ($tr.Enabled -eq $false) { continue }
-      if ($tr.CimClass.CimClassName -eq 'MSFT_TaskTimeTrigger' -and -not ($tr.Repetition -and $tr.Repetition.Interval)) { $tr.Enabled = $false; continue }  # once, tonight
       $s = LaterStart $tr
       if ($s) { $tr.StartBoundary = $s } else { $can = $false }
     }
