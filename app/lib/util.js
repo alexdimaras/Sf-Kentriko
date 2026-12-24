@@ -186,6 +186,18 @@ function fixMixedScript(title, knownLatinWords, dict, greekTitleWords) {
   const suspects = [];
   let changed = false;
   const GREEK_SMALL = { ME: 'ΜΕ', KAI: 'ΚΑΙ', TO: 'ΤΟ', TA: 'ΤΑ', TH: 'ΤΗ', THN: 'ΤΗΝ', TON: 'ΤΟΝ', TOY: 'ΤΟΥ', TOYS: '', MIA: 'ΜΙΑ', ENA: 'ΕΝΑ' };
+  // (24/12, real titles) a word of the shop decides before its neighbour does: «SRC ΜΑ(Y)ΡΟ» became the Latin MAYPO because
+  // SRC stands next to it, «GEN II - (T)ΑΝ» the Greek ΤΑΝ. Only where the caller gives the shop's words (titles).
+  const isGreek = (x) => !!(dict && dict.has(x)) || !!(greekTitleWords && (greekTitleWords.get(x) || 0) >= 3);
+  const one = (x, near) => {
+    if (GREEK_ANY.test(x) && LATIN_ANY.test(x) && /^[A-ZΑ-Ω]+$/.test(x) && !GREEK_ONLY.test(x) && !LATIN_ONLY.test(x)) {
+      const g = x.replace(/[ABEZHIKMNOPTYX]/g, (c) => LAT2GR[c]), l = x.replace(/[ΑΒΕΖΗΙΚΜΝΟΡΤΥΧ]/g, (c) => GR2LAT[c]);
+      if (isGreek(g) !== known.has(l)) return isGreek(g) ? g : l;
+    }
+    // SENSOR-ΚΟΚΚΙΝΟ: a Greek word of the shop after a dash stays, each side is looked at alone
+    if (x.includes('-')) { const p = x.split('-'); if (p.some((q) => /^[Α-Ω]{4,}$/.test(q) && isGreek(q))) return p.map((q) => fixWord(q, ctxGreek, near) || q).join('-'); }
+    return fixWord(x, ctxGreek, near);
+  };
   const out = words.map((w, wi) => {
     // short Greek words typed in Latin between Greek words (… ΤΥΠΟΥ GORETEX ME ΕΠΕΝΔΥΣΗ …)
     if (ctxGreek && GREEK_SMALL[w] && (GREEK_ANY.test(words[wi + 1] || '') || GREEK_ANY.test(words[wi - 1] || ''))) { changed = true; return GREEK_SMALL[w]; }
@@ -196,9 +208,9 @@ function fixMixedScript(title, knownLatinWords, dict, greekTitleWords) {
     const near = a && b ? (a === b ? a : null) : (a || b);
     let f = null;
     if (parts.length > 1) {
-      const fixed = parts.map((x) => (/[,/()+&]/.test(x) ? x : fixWord(x, ctxGreek, near) || x));
+      const fixed = parts.map((x) => (/[,/()+&]/.test(x) ? x : one(x, near) || x));
       f = fixed.join('');
-    } else f = fixWord(w, ctxGreek, near);
+    } else f = one(w, near);
     if (f && f !== w) { changed = true; return f; }
     // A whole word in Latin lookalike letters that is really a Greek word (KONTAKIA → ΚΟΝΤΑΚΙΑ)
     if (greekWords >= 1 && /^[ABEZHIKMNOPTYX]{4,}$/.test(w) && !known.has(w)) {

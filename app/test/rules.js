@@ -1072,6 +1072,19 @@ function shop() {
     ok(r8.ran && !r8.error && right() && store.read('catalog-meta', {}).sf.products === 6350, 'τελικό sync δύο site: σωστά αρχεία και αριθμοί');
   }
 
+  // (24/12, πραγματικοί τίτλοι) λέξη που όλα της τα γράμματα υπάρχουν και στα δύο αλφάβητα, δίπλα σε λατινική λέξη:
+  // «SRC ΜΑYΡΟ» πρότεινε λατινικό MAYPO. Η λέξη του καταστήματος μετράει πριν από τη διπλανή.
+  {
+    const U = require('../lib/util');
+    const known = new Set(['SRC', 'TAN', 'POINT', 'DROP', 'SENSOR']), dict = new Set(['ΜΑΥΡΟ', 'ΚΟΚΚΙΝΟ']), freq = new Map([['ΜΑΥΡΟ', 900], ['ΚΟΚΚΙΝΟ', 40]]);
+    const fix = (t) => U.fixMixedScript(t, known, dict, freq).text;
+    ok(fix('ΠΑΠΟΥΤΣΙΑ PETRI S1P SRC ΜΑ' + 'Y' + 'ΡΟ') === 'ΠΑΠΟΥΤΣΙΑ PETRI S1P SRC ΜΑΥΡΟ', 'ΜΑYΡΟ με ένα λατινικό Y δίπλα σε SRC → ΜΑΥΡΟ στα ελληνικά', fix('ΠΑΠΟΥΤΣΙΑ PETRI S1P SRC ΜΑ' + 'Y' + 'ΡΟ'));
+    ok(fix('ΦΑΚΟΣ 500LM SENSOR-ΚΟΚΚΙΝΟ/ΑΣΠΡΟ') === 'ΦΑΚΟΣ 500LM SENSOR-ΚΟΚΚΙΝΟ/ΑΣΠΡΟ', 'SENSOR-ΚΟΚΚΙΝΟ: δύο σωστές λέξεις με παύλα δεν αλλάζουν', fix('ΦΑΚΟΣ 500LM SENSOR-ΚΟΚΚΙΝΟ/ΑΣΠΡΟ'));
+    ok(fix('ΣΚΟΠΕΥΤΙΚΟ VORTEX GEN II - T' + 'ΑΝ') === 'ΣΚΟΠΕΥΤΙΚΟ VORTEX GEN II - TAN', 'TΑΝ (χρώμα) → TAN στα λατινικά', fix('ΣΚΟΠΕΥΤΙΚΟ VORTEX GEN II - T' + 'ΑΝ'));
+    ok(fix('MOUNT DROP P' + 'ΟΙΝΤ RH-21') === 'MOUNT DROP POINT RH-21', 'PΟΙΝΤ → POINT όπως πριν', fix('MOUNT DROP P' + 'ΟΙΝΤ RH-21'));
+    ok(U.fixMixedScript('PETRI SRC ΜΑ' + 'Y' + 'ΡΟ').text === 'PETRI SRC MAYPO', 'χωρίς λέξεις του καταστήματος (αντιστοίχιση): όπως πριν');
+  }
+
   console.log(`\n${passes} ok, ${fails} failed`);
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* ignore */ }
   process.exit(fails ? 1 : 0);
