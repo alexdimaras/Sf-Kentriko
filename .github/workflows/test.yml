@@ -60,6 +60,8 @@ jobs:
       - run: npm ci
       - name: launcher, lock, tunnel and update on Windows (B23, B24)
         run: node test/launcher.js
+      - name: tonight no shutdown (.bat) on Windows
+        run: node test/nightoff.js
       - name: one server per computer on Windows
         run: node test/single.js
       - name: sign-in and lock-out on Windows
