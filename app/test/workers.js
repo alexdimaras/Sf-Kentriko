@@ -238,7 +238,10 @@ function web() {
     ok(/εργασία .* παραδόθηκε/.test(r1.out()), 'the computer reports that it handed in the result');
 
     section('Έρευνα στο internet από τον υπολογιστή (κωδικός, EAN, φωτογραφίες)');
-    const fx = await until(async () => { const v = await get('/api/fixes?group=codes&q=GLOVE'); const c = (v.cards || [])[0]; return c && c.changes.some((x) => x.field === 'sku') ? c : null; }, 60000);
+    const fx = await until(async () => { const v = await get('/api/fixes?group=codes&q=GLOVE'); const c = (v.cards || [])[0]; return c && c.changes.some((x) => x.field === 'sku') ? c : null; }, 120000);
+    // (25/12: on GitHub's machine this took 5″ or 52″ by the product's place in the queue, once over the 60″ it had;
+    //  when it still does not come, the queue says why)
+    if (!fx) console.log('  the queue now: ' + JSON.stringify((await get('/api/jobs')).filter((x) => x.distributed).map((x) => [x.type, x.status, x.attempts, String(x.message || x.msg || x.error || '').slice(0, 80)])));
     const skuFx = fx && fx.changes.find((x) => x.field === 'sku');
     ok(skuFx && skuFx.to === '56423' && skuFx.level === 'high', 'a product without a code gets the maker\'s code from two shops of the internet → sure, for approval', JSON.stringify(skuFx && [skuFx.to, skuFx.level, skuFx.source && skuFx.source.label]));
     const all6 = await get('/api/fixes?q=GLOVE');
