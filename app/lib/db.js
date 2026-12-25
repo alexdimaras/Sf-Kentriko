@@ -38,7 +38,7 @@ async function connect(url) {
   try { const u = new URL(url); for (const k of [...u.searchParams.keys()]) if (/^ssl/i.test(k)) u.searchParams.delete(k); clean = u.toString(); } catch (_) { /* not a URL: as given */ }
   // Keep the worker/server pool within Supabase's shared connection limit.
   const max = Number(process.env.SFK_DB_POOL) || (local ? 5 : 8);
-  const pool = new Pool({ connectionString: clean, ssl, max, idleTimeoutMillis: 300000, connectionTimeoutMillis: 15000, keepAlive: true, application_name: 'sf-kentro' });
+  const pool = new Pool({ connectionString: clean, ssl, max, idleTimeoutMillis: 300000, connectionTimeoutMillis: Number(process.env.SFK_DB_CONNECT_MS) || 15000, keepAlive: true, application_name: 'sf-kentro' });
   pool.on('error', (e) => console.error('database:', e.message));
   require('./perfstats').wrapPool(pool); // (7/12) every query counted: how many, how long (a counter only)
   guard(pool);
@@ -59,6 +59,8 @@ function isDown(e) {
   const c = String(e.code || ''), m = String(e.message || '');
   return DOWN_CODES.has(c) || /^08/.test(c) || REFUSED.test(m) || /connection to database not available|Connection terminated|timeout exceeded when trying to connect|Client has encountered a connection error|authentication query failed/i.test(m);
 }
+/** Does it refuse (password, circuit breaker)? Asked again and again it keeps the door closed longer. */
+const refused = (e) => REFUSED.test(String((e && e.message) || ''));
 const guards = new WeakMap();
 const waitOf = (fails) => Math.min(5 * 60000, 1000 * Math.pow(2, Math.min(9, fails + 1)));
 function guard(pool) {
@@ -86,6 +88,17 @@ function guard(pool) {
 }
 /** For how long nothing got an answer (0 = it answers) · is it being left alone now? */
 function downMs(pool) { const g = pool && guards.get(pool); return g && g.since ? Date.now() - g.since : 0; }
+/** A person asks now: the pause ends for one question (the others still wait for its answer). */
+function wake(pool) { const g = pool && guards.get(pool); if (g && g.until > Date.now()) g.until = 1; }
+/** Why the database does not answer, in the owner's words (the technical message stays in the log and in Σύστημα). */
+function whyDown(e) {
+  const c = String((e && e.code) || ''), m = String((e && e.message) || e || '');
+  if (REFUSED.test(m) || c === '28P01' || c === '28000') return 'αρνείται τη σύνδεση';
+  if (/ENOTFOUND|EAI_AGAIN/.test(c + m)) return 'δεν βρέθηκε (πιθανό: δεν υπάρχει internet)';
+  if (/connection timeout|timeout exceeded when trying to connect|ETIMEDOUT/i.test(c + m)) return 'δεν απάντησε';
+  if (isDown(e)) return 'έκοψε τη σύνδεση';
+  return 'έδωσε σφάλμα: ' + m.replace(/[.\s]+$/, '');
+}
 function resting(pool) { const g = pool && guards.get(pool); return !!(g && g.until > Date.now()); }
 
 async function migrate(pool) {
@@ -329,4 +342,4 @@ async function size(pool) { return Number((await pool.query('SELECT pg_database_
 /** Tests only: the computers' rows are read from the database again. */
 function _dropWorkers(pool) { const c = workerCaches.get(pool); if (c) for (const x of c.values()) { x.at = 0; } if (c) c.allAt = 0; }
 
-module.exports = { isDown, guard, downMs, resting, waitOf, _dropWorkers, tlsMode, connect, migrate, reset, coordBackend, docList, docGet, docPut, docPutRaw, docGetRaw, docDelete, audit, auditList, size, Conflict, SCHEMA };
+module.exports = { isDown, refused, guard, downMs, resting, wake, whyDown, waitOf, _dropWorkers, tlsMode, connect, migrate, reset, coordBackend, docList, docGet, docPut, docPutRaw, docGetRaw, docDelete, audit, auditList, size, Conflict, SCHEMA };

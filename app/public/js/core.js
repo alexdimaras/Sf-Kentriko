@@ -658,6 +658,8 @@ function saveLook() {
   const hm = (t) => new Date(t).toLocaleTimeString('el-GR', { hour: '2-digit', minute: '2-digit', hour12: false });
   if (saveBusy) return { cls: 'wait', text: 'Αποθηκεύεται…', sub: '' };
   if (!st.enabled) return { cls: 'ok', text: 'Αποθηκευμένα', sub: 'σε αυτόν τον υπολογιστή' };
+  // (25/12, B222) the database is away: the changes ARE kept, on the PC — «Δεν αποθηκεύτηκε» was frightening and not true
+  if (st.away) return { cls: 'late', text: 'Μόνο στο PC', sub: '' };
   if (st.error || st.blocked) return { cls: 'bad', text: 'Δεν αποθηκεύτηκε', sub: '' };
   const since = st.savedAt ? Date.now() - new Date(st.savedAt).getTime() : Infinity;
   const ref = st.loadedAt ? Date.now() - new Date(st.loadedAt).getTime() : Infinity;
@@ -700,10 +702,11 @@ async function saveNow() {
   saveBusy = true; drawSave();
   try {
     const r = await POST('/api/save-now');
-    saveSt = Object.assign({}, saveSt || {}, { savedAt: r.savedAt, pending: r.pending, error: r.error, enabled: r.enabled, where: r.where });
+    saveSt = Object.assign({}, saveSt || {}, { savedAt: r.savedAt, pending: r.pending, error: r.error, blocked: r.blocked, away: r.away, enabled: r.enabled, where: r.where });
     if (!r.enabled) toast('✓ Αποθηκευμένα (σε αυτόν τον υπολογιστή).');
     else if (r.ok) toast(`✓ Αποθηκεύτηκαν όλα ${r.where === 'βάση δεδομένων' ? 'στη βάση δεδομένων' : 'στο GitHub'}` + (r.savedAt ? ' · ' + new Date(r.savedAt).toLocaleTimeString('el-GR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '') + '.');
-    else toast('Δεν αποθηκεύτηκε: ' + (r.error || 'άγνωστο σφάλμα') + '. Τα δεδομένα μένουν στον διακομιστή· ξαναδοκιμάζει μόνο του.', { err: true, ms: 9000 });
+    else if (r.away) toast(`${r.error} Οι αλλαγές σου είναι αποθηκευμένες στο PC και θα ανέβουν μόνες τους μόλις απαντήσει. Αν κρατάει ώρα: supabase.com → το project → «Restore», αν γράφει «Paused».`, { err: true, ms: 14000 });
+    else toast('Δεν αποθηκεύτηκε: ' + String(r.error || 'άγνωστο σφάλμα').replace(/[.\s]+$/, '') + '. Τα δεδομένα μένουν στον διακομιστή· ξαναδοκιμάζει μόνο του.', { err: true, ms: 9000 });
   } catch (e) {
     saveSt = Object.assign({}, saveSt || {}, { error: e && e.message ? e.message : 'Η αποθήκευση δεν επιβεβαιώθηκε.', pending: true });
     fail(e);

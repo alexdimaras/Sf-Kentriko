@@ -19,7 +19,7 @@ const COMP = /^comp-[a-z0-9-]+$/i;
 const NAME_OK = /^[a-z0-9][a-z0-9._-]{0,80}\.json$/i;
 const EVERY = Math.max(10, Number(process.env.SFK_DB_SECONDS) || 30) * 1000;
 
-const state = { enabled: !!URL_, where: 'βάση δεδομένων', loadedAt: null, savedAt: null, error: '', pending: false, blocked: false, files: 0, size: 0, sent: 0, sentSize: 0, conflicts: [], backupAt: null };
+const state = { enabled: !!URL_, where: 'βάση δεδομένων', loadedAt: null, savedAt: null, error: '', pending: false, blocked: false, away: false, detail: '', files: 0, size: 0, sent: 0, sentSize: 0, conflicts: [], backupAt: null };
 const known = new Map(); // 'name.json' → { version, size, mtimeMs }
 let pool = null, restored = false, saving = null, changes = 0;
 
@@ -42,13 +42,18 @@ const keepNames = () => { let extra = []; try { extra = fs.readdirSync(store.dir
 
 // (25/12, B218) one connection at a time, and after a failure a pause (4″ … 5′) before the next try: many parts of the
 //  program ask for it, and Supabase closes the door for longer when it is asked again and again
+//  (B222: a database that is only silent — a cut line, a sleeping project — is asked every 30″; nothing is refused there)
 let connecting = null;
 const cool = { until: 0, fails: 0, error: '' };
 async function getPool(force) {
   if (pool) return pool;
   if (connecting) return connecting;
   if (!force && cool.until > Date.now()) throw Object.assign(new Error(cool.error), { code: 'DB_DOWN' });
-  connecting = db.connect(URL_).then((p) => { pool = p; Object.assign(cool, { until: 0, fails: 0, error: '' }); return p; }, (e) => { cool.fails++; cool.until = Date.now() + db.waitOf(cool.fails); cool.error = String(e.message || e).slice(0, 200); throw e; }).finally(() => { connecting = null; });
+  connecting = db.connect(URL_).then((p) => {
+    pool = p; Object.assign(cool, { until: 0, fails: 0, error: '' });
+    if (state.blocked && !recovering) setImmediate(() => recoverNow()); // (B222: the queue found it — the saving goes on with it, not up to 5′ later)
+    return p;
+  }, (e) => { cool.fails++; cool.until = Date.now() + (db.refused(e) ? db.waitOf(cool.fails) : Math.min(30000, db.waitOf(cool.fails))); cool.error = String(e.message || e).slice(0, 200); throw e; }).finally(() => { connecting = null; });
   return connecting;
 }
 
@@ -59,11 +64,11 @@ async function restore() {
     try { const out = await restoreOnce(); restored = true; return out; } catch (e) {
       if (i >= 4) {
         state.blocked = true; state.blockedAt = Date.now();
-        state.error = 'Η βάση δεν διαβάστηκε: ' + e.message + ' Η αποθήκευση περιμένει· ξαναδοκιμάζει μόνη της κάθε 5′ (τα δεδομένα μένουν στον υπολογιστή).';
+        failed(e);
         recoverLater();
         throw e;
       }
-      await new Promise((x) => setTimeout(x, 3000 * (i + 1)));
+      await new Promise((x) => setTimeout(x, (Number(process.env.SFK_DB_RESTORE_WAIT_MS) || 3000) * (i + 1)));
     }
   }
 }
@@ -71,6 +76,9 @@ async function restoreOnce(o) {
   const keepAfter = (o && o.keepAfter) || 0; // (recovery: a file changed here since then stays as it is here)
   const t0 = Date.now();
   const p = await getPool(true);
+  // (25/12, B222) the program is running: what waits in memory for its turn (store.writeSoon) goes to the disk first —
+  //  «forgetAll» below threw it away, and the person's last change with it
+  if (keepAfter) store.flushSoon();
   const list = (await db.docList(p)).filter((d) => NAME_OK.test(d.name));
   // a restore from a dated copy of GitHub (SFK_RESTORE_FROM=backup-YYYY-MM-DD), once: it replaces what the database holds
   const gh0 = require('./cloudsave');
@@ -127,6 +135,7 @@ async function restoreOnce(o) {
     if (bad) tell('error', 'DATA_REPAIRED', `Το αρχείο δεδομένων «${d.name.replace(/\.json$/, '')}» ήταν χαλασμένο σε αυτόν τον υπολογιστή (διακοπή ρεύματος ή δίσκος) και επανήλθε από τη βάση.`);
     size += r.buf.length;
   }
+  if (keepAfter) store.flushSoon(); // (B222: a change made while it was being read, still in memory)
   store.forgetAll();
   state.loadedAt = new Date().toISOString();
   state.files = list.length; state.size = size; state.restoring = null;
@@ -137,19 +146,38 @@ async function restoreOnce(o) {
  * (2/12 [CRIT]) the reading failed at the start: before, nothing was saved until the next restart (hours). Now it is tried
  * again every 5′; what this program changed meanwhile is kept (never replaced by the database's older copy) and saved.
  */
-let recoverT = null;
+let recoverT = null, recovering = null;
+/** What the screens say while the database is away: its reason, and that nothing is lost. */
+function failed(e) {
+  state.away = db.isDown(e); state.detail = String((e && e.message) || e).slice(0, 200);
+  state.error = `Η βάση (Supabase) ${db.whyDown(e)}.`;
+}
 function recoverLater() {
   if (recoverT) return;
-  recoverT = setTimeout(async () => {
-    recoverT = null;
-    try {
-      await restoreOnce({ keepAfter: state.blockedAt || Date.now() });
-      restored = true; state.blocked = false; state.error = ''; state.recoveredAt = new Date().toISOString();
-      console.log('Database: διαβάστηκε τώρα — η αποθήκευση συνεχίζει.');
-      changes++; save('ανάκαμψη').catch(() => {});
-    } catch (e) { state.error = 'Η βάση δεν διαβάστηκε: ' + e.message + ' Ξαναδοκιμάζει σε 5′.'; recoverLater(); }
-  }, Number(process.env.SFK_DB_RECOVER_MS) || 5 * 60000);
+  recoverT = setTimeout(() => { recoverT = null; recoverNow(); }, Number(process.env.SFK_DB_RECOVER_MS) || 5 * 60000);
   if (recoverT.unref) recoverT.unref();
+}
+/**
+ * (25/12, B222) The reading again now: every 5′, when a person presses «Ξανά» (it showed the old error without asking
+ * the database at all) and the moment the queue finds the database. One at a time. → true: read, and everything saved
+ */
+function recoverNow() {
+  if (recovering) return recovering;
+  clearTimeout(recoverT); recoverT = null;
+  recovering = (async () => {
+    try {
+      db.wake(pool);
+      await restoreOnce({ keepAfter: state.blockedAt || Date.now() });
+      Object.assign(state, { blocked: false, away: false, detail: '', error: '', restoring: null, recoveredAt: new Date().toISOString() });
+      restored = true;
+    } catch (e) { state.restoring = null; failed(e); console.error('database:', e.message); recoverLater(); return false; }
+    console.log('Database: διαβάστηκε τώρα — η αποθήκευση συνεχίζει.');
+    tell('info', 'DB_READ_AGAIN', 'Η βάση διαβάστηκε ξανά: ό,τι άλλαξε στο μεταξύ σε αυτόν τον υπολογιστή αποθηκεύεται εκεί.');
+    changes++;
+    const r = await save('ανάκαμψη', { force: true });
+    return !(r && r.error);
+  })().finally(() => { recovering = null; });
+  return recovering;
 }
 const KNOWN_FILE = () => path.join(store.dir(), '.pg-known');
 function loadKnown() { try { const o = JSON.parse(fs.readFileSync(KNOWN_FILE(), 'utf8')); return o && typeof o === 'object' ? o : {}; } catch (_) { return {}; } }
@@ -175,8 +203,11 @@ function due(f, size, force) {
   const gap = size >= 2e6 ? 15 * 60000 : size >= 3e5 ? 5 * 60000 : 0;
   return !gap || Date.now() - (lastSent.get(f) || 0) >= gap;
 }
+const ASKED = /χειροκίνητα|αυτοεπισκευή/; // (a person's «Ξανά» / the repair: a real try now, whatever the pause)
 function save(reason, opts) {
+  if (state.enabled && state.blocked && ASKED.test(String(reason || ''))) return recoverNow().then((ok) => (ok ? { saved: true, sent: state.sent } : { error: state.error }));
   if (!state.enabled || state.blocked || !restored) return Promise.resolve(null);
+  if (ASKED.test(String(reason || ''))) db.wake(pool);
   const force = !!(opts && opts.force) || /χειροκίνητα|τέλος|αυτοεπισκευή|ανάκληση/.test(String(reason || ''));
   if (saving) return saving;
   const at = changes;
@@ -217,11 +248,12 @@ function save(reason, opts) {
     for (const f of [...known.keys()]) if (!names.includes(f) && !await statOf(f)) await mend(p, f, 'έλειπε');
     if (conflicts.length) { state.conflicts = [...new Set(state.conflicts.concat(conflicts))]; state.error = `Δεν γράφτηκαν ${conflicts.length} αρχεία: άλλαξαν στο μεταξύ από άλλο πρόγραμμα (${conflicts.slice(0, 3).join(', ')}). Κάνε επανεκκίνηση για να φορτωθούν τα νεότερα.`; }
     else state.error = '';
+    state.away = false; state.detail = '';
     state.savedAt = new Date().toISOString();
     state.files = known.size; state.sent = sent; state.sentSize = sentSize;
     state.pending = changes !== at || later;
     return { saved: true, files: known.size, sent, size: sentSize, later };
-  })().catch((e) => { state.error = 'Βάση: ' + e.message; state.pending = true; console.error('database save:', e.message); try { require('./events').record({ severity: 'error', service: 'db', code: 'DB_SAVE_FAILED', message: e.message }); } catch (_) { /* fine */ } return { error: e.message }; })
+  })().catch((e) => { failed(e); state.pending = true; console.error('database save:', e.message); try { require('./events').record({ severity: 'error', service: 'db', code: 'DB_SAVE_FAILED', message: e.message }); } catch (_) { /* fine */ } return { error: state.error }; })
     .finally(() => { saving = null; if (knownDirty) { knownDirty = false; saveKnown(); } });
   return saving;
 }
@@ -272,4 +304,7 @@ function flushKnown() { if (!restored) return; knownDirty = false; saveKnown(); 
 /** The shared database's pool (the coordinator and the audit log use the same one). */
 function poolNow() { return state.enabled ? getPool() : Promise.resolve(null); }
 
-module.exports = { _restoreOnce: (o) => restoreOnce(o), _known: known, recoverLater, restore, save, start, status, inFlight, flushKnown, poolNow, backupNow, KEEP };
+/** Tests only: as a new start (no connection yet). */
+async function _again() { const p = pool; pool = null; restored = false; Object.assign(cool, { until: 0, fails: 0, error: '' }); if (p) await p.end().catch(() => {}); }
+
+module.exports = { _again, _restoreOnce: (o) => restoreOnce(o), _known: known, recoverLater, restore, save, start, status, inFlight, flushKnown, poolNow, backupNow, KEEP };

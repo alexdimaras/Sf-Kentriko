@@ -26,6 +26,61 @@ function memory() {
       worker: q((id) => c(workers.get(id))), workers: q(() => c([...workers.values()])), workerByHash: q((h) => c([...workers.values()].find((w) => w.tokenHash === h))), saveWorker: q((w) => { workers.set(w.id, c(w)); }) };
   };
 }
+/**
+ * (25/12, B222) the database silent at the start («Connection terminated due to connection timeout»): the data of the PC
+ * (lib/pgsave.js), through a door in front of the real PostgreSQL that takes the call and never answers.
+ */
+async function savedAgain(real) {
+  console.log('\nΗ βάση δεν απαντά στο άνοιγμα: «Ξανά», επιστροφή, τίποτα χαμένο (PostgreSQL)');
+  const net = require('net');
+  const u = new URL(process.env.COORD_PG);
+  const gate = { open: false, calls: 0 }, socks = new Set();
+  const srv = net.createServer((s) => {
+    gate.calls++; socks.add(s); s.on('error', () => {}); s.on('close', () => socks.delete(s));
+    if (!gate.open) return; // (silence)
+    const t = net.connect(Number(u.port) || 5432, u.hostname); t.on('error', () => s.destroy()); t.on('close', () => s.destroy()); s.on('close', () => t.destroy()); s.pipe(t); t.pipe(s);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const via = new URL(process.env.COORD_PG); via.hostname = '127.0.0.1'; via.port = srv.address().port;
+  Object.assign(process.env, { SFK_DATABASE_URL: via.toString(), SFK_DB_CONNECT_MS: '200', SFK_DB_RESTORE_WAIT_MS: '10', SFK_GITHUB_DATA: '', SFK_GITHUB_TOKEN: '' });
+  const P = require(APP + '/lib/pgsave');
+  const inDb = async (n) => { const d = await db.docGet(real, n); return d ? JSON.parse(d.text) : null; };
+  const until = async (f) => { for (let i = 0; i < 100; i++) { if (await f()) return true; await sleep(50); } return false; };
+  const NAMES = ['outage-a.json', 'outage-b.json'];
+  for (const n of NAMES) await db.docDelete(real, n);
+  await db.docPut(real, 'outage-a.json', '{"v":"db"}', 0, 'test');
+  // the start: no answer
+  await P.restore().catch(() => {});
+  ok(P.status().blocked && P.status().error, 'no answer at the start: nothing is written to the database before it was read');
+  ok(/δεν απάντησε/.test(P.status().error) && !/\.\.|[a-z] Ξανα/.test(P.status().error), 'the reason in Greek words', P.status().error);
+  store.write('outage-b', { v: 'pc' });
+  // «Ξανά» while it is still silent: a real try, and the truth
+  let n = gate.calls;
+  let r = await P.save('χειροκίνητα');
+  ok(gate.calls > n && r && r.error, '«Ξανά» asks the database at once (before: the old error, without a try)', JSON.stringify([gate.calls - n, r]));
+  n = gate.calls;
+  await Promise.all([P.save('χειροκίνητα'), P.save('χειροκίνητα'), P.save('χειροκίνητα')]);
+  ok(gate.calls - n === 1, 'three clicks together = one try', String(gate.calls - n));
+  // it answers again, and «Ξανά» is pressed; a change still waits in memory (writeSoon)
+  gate.open = true;
+  store.writeSoon('outage-a', { v: 'person' }, 60000);
+  r = await P.save('χειροκίνητα');
+  ok(r && !r.error && !P.status().blocked && !P.status().error, '«Ξανά» when the database is back: saved at once, no 5 minutes', JSON.stringify([r, P.status().error]));
+  ok((await inDb('outage-b.json') || {}).v === 'pc', 'what changed on the PC meanwhile is in the database');
+  ok(store.read('outage-a', {}).v === 'person' && (await inDb('outage-a.json') || {}).v === 'person', 'a change still in memory is not thrown away by the reading (before: lost)', JSON.stringify([store.read('outage-a', {}), await inDb('outage-a.json')]));
+  // nobody presses anything: the queue finds the database (every 30″) → the saving goes on with it
+  await P._again();
+  gate.open = false; for (const s of socks) s.destroy();
+  await P.restore().catch(() => {});
+  store.write('outage-b', { v: 'later' });
+  gate.open = true;
+  const clock = Date.now; Date.now = () => clock() + 31000; // (half a minute later)
+  await P.poolNow().catch(() => {});
+  Date.now = clock;
+  ok(await until(async () => !P.status().blocked && (await inDb('outage-b.json') || {}).v === 'later'), 'the queue finds the database: the saving returns with it, alone (before: up to 5′ later)', JSON.stringify(P.status().error));
+  for (const x of NAMES) await db.docDelete(real, x);
+  await P._again(); srv.close(); for (const s of socks) s.destroy();
+}
 (async () => {
   console.log('\nΗ βάση δεν απαντά: παύσεις στις προσπάθειες');
   {
@@ -94,6 +149,7 @@ function memory() {
   const v = (await coord.workersView()).filter((x) => x.name === 'ΓΡΑΦΕΙΟ');
   ok(v.length === 1 && v[0].id === 'w-new' && v[0].mode === 'always', 'a computer paired again during the outage: one line, with the settings it had', JSON.stringify(v));
   void a; void b;
+  if (real) await savedAgain(real);
   if (real) { await db.reset(real); await real.end(); }
   console.log(`\n${passes} ok, ${fails} failed`);
   process.exit(fails ? 1 : 0);
