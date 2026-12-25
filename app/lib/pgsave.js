@@ -40,7 +40,17 @@ async function bring(p, f) {
 }
 const keepNames = () => { let extra = []; try { extra = fs.readdirSync(store.dir()).filter((f) => f.endsWith('.json') && COMP.test(f.slice(0, -5))).map((f) => f.slice(0, -5)); } catch (_) { /* none */ } return KEEP.concat(extra); };
 
-async function getPool() { if (!pool) pool = await db.connect(URL_); return pool; }
+// (25/12, B218) one connection at a time, and after a failure a pause (4″ … 5′) before the next try: many parts of the
+//  program ask for it, and Supabase closes the door for longer when it is asked again and again
+let connecting = null;
+const cool = { until: 0, fails: 0, error: '' };
+async function getPool(force) {
+  if (pool) return pool;
+  if (connecting) return connecting;
+  if (!force && cool.until > Date.now()) throw Object.assign(new Error(cool.error), { code: 'DB_DOWN' });
+  connecting = db.connect(URL_).then((p) => { pool = p; Object.assign(cool, { until: 0, fails: 0, error: '' }); return p; }, (e) => { cool.fails++; cool.until = Date.now() + db.waitOf(cool.fails); cool.error = String(e.message || e).slice(0, 200); throw e; }).finally(() => { connecting = null; });
+  return connecting;
+}
 
 /** At start: every data file from the database (or, the first time, from GitHub, and then into the database). */
 async function restore() {
@@ -60,7 +70,7 @@ async function restore() {
 async function restoreOnce(o) {
   const keepAfter = (o && o.keepAfter) || 0; // (recovery: a file changed here since then stays as it is here)
   const t0 = Date.now();
-  const p = await getPool();
+  const p = await getPool(true);
   const list = (await db.docList(p)).filter((d) => NAME_OK.test(d.name));
   // a restore from a dated copy of GitHub (SFK_RESTORE_FROM=backup-YYYY-MM-DD), once: it replaces what the database holds
   const gh0 = require('./cloudsave');
@@ -231,7 +241,8 @@ async function backupNow() {
 function start() {
   if (!state.enabled) return;
   store.onWrite((name) => { if (name !== 'sessions') { changes++; state.pending = true; } });
-  setInterval(() => { if (state.pending) save('αλλαγές'); }, EVERY).unref();
+  // (25/12) while the database is being left alone (it refused), nothing is sent: what changed waits, on this PC's disk
+  setInterval(() => { if (state.pending && !db.resting(pool)) save('αλλαγές'); }, EVERY).unref();
   setInterval(() => save('συνδέσεις'), 60 * 60000).unref();
   const gh = require('./cloudsave');
   if (gh.status().enabled) {

@@ -565,6 +565,35 @@ function page(o) {
       ok(net[2].state === 'blocked' && net[2].why === 'down' && first > 50 * 60000 && first < 70 * 60000 && second > 2.5 * 3600000, 'a network that does not connect 3 times in a row → a pause of 1 h; again the same day → 3 h (then 6 h)', JSON.stringify([net[2], Math.round(first / 60000), Math.round(second / 60000)]));
     }
     {
+      // (25/12, B217) Bing gave Wikipedia, banks and Google Support for every product, and each counted as «searched»
+      const junk = ['https://el.wikipedia.org/wiki/Athina|Αθήνα - Βικιπαίδεια', 'https://support.google.com/mail|Gmail Help', 'https://www.zhihu.com/q/1|知乎', 'https://santatracker.google.com/|Santa Tracker', 'https://www.nbg.gr/el/ebanking|Internet Banking', 'https://www.speedtest.net/|Speedtest', 'https://www.booking.com/|Booking', 'https://www.imdb.com/|IMDb'].map((x) => { const [url, title] = x.split('|'); return { url, title, snippet: '' }; });
+      const good = junk.slice(0, 7).concat([{ url: 'https://shop.gr/nitecore-mh40', title: 'Φακός Nitecore', snippet: '' }]);
+      ok(sfw.junkAnswer('NITECORE MH40', junk) && !sfw.junkAnswer('NITECORE MH40', good) && !sfw.junkAnswer('NITECORE MH40', junk.slice(0, 3)) && !sfw.junkAnswer('5172-000', junk.concat([{ url: 'https://a.gr/p', title: 'Shirt 5172000' }])) && !sfw.junkAnswer('site:shop.gr mh40', junk.slice(0, 4).concat([{ url: 'https://shop.gr/p/1', title: 'x' }])) && sfw.junkAnswer('ΦΑΚΟΣ NITECORE MH40', junk.map((x, i) => (i < 4 ? { url: x.url, title: 'Φακός — λεξικό ' + i } : x))), 'an answer of another subject is told apart; one page about the question, or few results, is never thrown away');
+      const jb = http.createServer((q, res) => { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<html><body><ol id="b_results">' + junk.map((x) => `<li class="b_algo"><h2><a href="${x.url}">${x.title}</a></h2><p>x</p></li>`).join('') + '</ol></body></html>'); });
+      const sx = http.createServer((q, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ results: [], unresponsive_engines: [['brave', 'too many requests'], ['duckduckgo', 'CAPTCHA']] })); });
+      await new Promise((x) => jb.listen(0, '127.0.0.1', x)); await new Promise((x) => sx.listen(0, '127.0.0.1', x));
+      const old = [process.env.SFK_SEARCH_BING, process.env.SFK_SEARCH_DDG, process.env.SFK_SEARCH_YAHOO];
+      process.env.SFK_SEARCH_BING = `http://127.0.0.1:${jb.address().port}/bing`;
+      sfw.resetEngineErrors();
+      const apis = { searxng: { url: `http://127.0.0.1:${sx.address().port}` } };
+      const rj = await sfw.searchWide('nitecore mh40 junk', { blocked: new Set(), used: new Set(), apis });
+      const ej = Object.fromEntries((rj.engines || []).map((e) => [e.id, e]));
+      ok(ej.bing.state === 'useless' && ej.bing.why === 'junk' && ej.searxng.state === 'useless' && ej.searxng.why === 'inner' && !rj.some((x) => /wikipedia|nbg/.test(x.url)) && rj.length === 2, 'junk of Bing and a SearXNG whose engines are silent: «no useful answer», nothing of it reaches the research; DuckDuckGo\'s results stay', JSON.stringify([rj.engines, rj.map((x) => x.url)]));
+      // the whole research of a product with only such answers: never «not found»
+      process.env.SFK_SEARCH_DDG = process.env.SFK_SEARCH_BING; process.env.SFK_SEARCH_YAHOO = 'http://127.0.0.1:9/closed';
+      sfw.resetEngineErrors();
+      const cf = require(APP + '/lib/codefind'), st = { blocked: new Set(), used: new Set() };
+      let lk = null; try { lk = await cf.lookUp({ k: 'sf:9', name: 'ΦΑΚΟΣ NITECORE MH40', brand: 'NITECORE', sku: 'MH40', needs: ['price'] }, { own: new Set(), compHosts: new Set(), supplierHosts: new Set(), limits: cf.profileLimits('local-full'), search: (q) => sfw.searchWide(q, st, {}), page: async () => { throw new Error('no page should open'); } }); } catch (e) { lk = { status: e.name || 'blocked', threw: true }; }
+      ok(lk && !['not_found', 'no_results'].includes(lk.status) && (lk.threw || cf.FAILED.has(lk.status)), 'a product with only such answers is «not searched» (tried again), not «not found»', JSON.stringify(lk && [lk.status, lk.coverage, lk.sum && lk.sum.engines]));
+      // again and again → a pause, longer each time; after it 3 useless answers are enough
+      sfw.resetEngineErrors(); let n1 = 0, r1 = 0; while (!r1 && n1 < 50) { r1 = sfw.learnUse('t-eng', true); n1++; }
+      let n2 = 0, r2 = 0; while (!r2 && n2 < 50) { r2 = sfw.learnUse('t-eng', true); n2++; }
+      let r3 = 0; for (let i = 0; i < 40; i++) r3 = r3 || sfw.learnUse('t-ok', i % 3 === 0);
+      ok(n1 === 10 && r1 === 3600000 && n2 === 3 && r2 === 3 * 3600000 && r3 === 0, '10 useless answers → 1 h of pause, then 3 more → 3 h; an engine useless now and then goes on', JSON.stringify([n1, r1, n2, r2, r3]));
+      ok(cf.oldRules({ status: 'not_found', queries: 5, rv: 2, at: '2026-12-25T07:00:00Z' }) && cf.oldRules({ status: 'no_results', queries: 5, rv: 2 }) && !cf.oldRules({ status: 'partial', queries: 5, rv: 2, at: '2026-12-25T07:00:00Z' }) && !cf.oldRules({ status: 'not_found', queries: 5, rv: 3 }), 'the products written «not found» by the older rules are researched again; what was found stays');
+      [process.env.SFK_SEARCH_BING, process.env.SFK_SEARCH_DDG, process.env.SFK_SEARCH_YAHOO] = old; jb.close(); sx.close(); sfw.resetEngineErrors();
+    }
+    {
       // the memory of searches (28/11 §21): a product cut in the middle is taken up again without the same questions
       process.env.SFK_QCACHE = '1'; process.env.SFK_QCACHE_DIR = path.join(require('os').tmpdir(), 'sfk-qcache-' + process.pid);
       sfw.qreset();

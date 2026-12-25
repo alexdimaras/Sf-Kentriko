@@ -332,7 +332,7 @@ function registerCodes() {
       const results = {};
       const items = (payload.items || []).slice(0, 40);
       let i = 0;
-      let rested = 0;
+      let rested = 0, waiting = 0;
       let sent = {};
       for (const it of items) {
         if (api.cancelled()) break;
@@ -357,12 +357,14 @@ function registerCodes() {
             // (7/12) a computer whose worker can give a job back: the products left go back to the queue for a few minutes
             //  (another computer, or this one when the engines open again, takes them) and the runner is free for work
             //  that needs no engine (the competitors' catalogs) — not asleep up to 15′ holding its place
-            if (api.giveBack) { await api.giveBack(BLOCK_REST_MS, 'Οι μηχανές αναζήτησης ζήτησαν παύση· τα υπόλοιπα προϊόντα ξανά στη σειρά σε λίγα λεπτά.'); return { results: {}, givenBack: true }; }
+            // (25/12) first the other products of the group: many are looked for inside the shops, without an engine
+            if (api.giveBack) { waiting++; break; }
             api.progress(i, items.length, 'Οι μηχανές αναζήτησης ζήτησαν παύση· συνεχίζει σε λίγο…');
             await new Promise((x) => setTimeout(x, 60000));
             rested++; state.blocked.clear();
           }
         }
+        if (!r && api.giveBack && waiting && !api.cancelled()) continue;
         if (!r) break; // blocked: what is left stays for later (never written as «nothing found»)
         results[it.k] = r; sent[it.k] = r;
         // handed in as it goes: a computer switched off in the middle loses nothing that was found
@@ -374,6 +376,7 @@ function registerCodes() {
         i++;
       }
       if (api.partial && Object.keys(sent).length) await api.partial({ results: sent });
+      if (waiting && !api.cancelled()) { await api.giveBack(BLOCK_REST_MS, 'Οι μηχανές αναζήτησης είναι σε παύση· τα προϊόντα που τις χρειάζονται ξανά στη σειρά σε λίγα λεπτά.'); return { results: {}, givenBack: true }; }
       if (aiTools && (aiTools.stats.calls || aiTools.stats.skipped || aiTools.stats.failed)) api.log(`AI του υπολογιστή: ${aiTools.stats.calls} ερωτήσεις, ${Math.round(aiTools.stats.ms / 1000)}″, ${aiTools.stats.tokens} tokens` + (aiTools.stats.skipped ? ` · ${aiTools.stats.skipped} χωρίς AI (περίμεναν πολύ τη σειρά τους· η σελίδα μένει «αμφίβολη»)` : '') + (aiTools.stats.failed ? ` · ${aiTools.stats.failed} απέτυχαν` : ''));
       // (2/12: «δεν γράφονται επιδόσεις για AI» — the questions of the research to the AI of the computer were never written
       // down) what this job asked the AI, for the screen of performance

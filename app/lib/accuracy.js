@@ -200,7 +200,8 @@ function scoreboard() {
   }
   const rate = (b) => { const n = b.approved + b.edited + b.rejected; return Object.assign({ n }, wilson(b.approved + b.edited, n)); };
   const K = require('./knowledge').learned(1).counts;
-  const aiRows = Object.values(data().ai || {});
+  const aiRows = Object.values(data().ai || {}).filter((a) => a.verdict !== 'no' || a.v >= AI_V); // (the older «no»: not believed, asked again)
+  const failedExam = (() => { const e = examView(); return !!(e && !e.ok); })();
   const cal = calibration();
   const FIELDS = ['name', 'sku', 'varsku', 'gtin', 'images', 'brand', 'cats', 'desc', 'short', 'price'];
   const wrong = rows.filter((r) => r.verdict === 'no' && r.prog.match === 'exact');
@@ -208,7 +209,7 @@ function scoreboard() {
   return {
     domains: doms, actions: actions(doms), enough: ENOUGH,
     wrongKinds: { all: wrong.length, variant: wrong.filter((r) => r.reason === 'variant').length },
-    ai: Object.assign(tally(aiRows), { agreement: aiAgreement(), last: aiRows.map((a) => a.at).sort().pop() || null, doubts: aiRows.filter((a) => a.verdict === 'no' && !data().items[a.k + '|' + a.url]).length }),
+    ai: Object.assign(tally(aiRows), { agreement: aiAgreement(), last: aiRows.map((a) => a.at).sort().pop() || null, doubts: failedExam ? 0 : aiRows.filter((a) => a.verdict === 'no' && !data().items[a.k + '|' + a.url]).length }),
     calibration: FIELDS.map((f) => ({ field: f, high: cal[f + '|high'] || null, medium: cal[f + '|medium'] || null })).filter((x) => x.high || x.medium),
     calMin: CAL_MIN,
     sample: tally(sampleRows),
@@ -231,15 +232,41 @@ function scoreboard() {
 // than a person can check. Its answers are kept APART from the person's; how far they can be believed is measured by
 // how often the AI agrees with the person on the same matches. Only an AI that has proven itself (≥ 20 common answers,
 // ≥ 90% agreement) counts in what the program learns (the shops it no longer believes by itself).
-const AI_SCHEMA = { type: 'object', properties: { same: { type: 'string', enum: ['yes', 'no', 'unsure'] }, why: { type: 'string' } }, required: ['same', 'why'] };
+// (25/12, B219: 53% «no» in 12.192 answers, while the owner found 84% of a random sample right) the old question let the
+// model say «no» for anything: a shop's own code that differs, a colour written on one side only, Μαύρο / Black. Now it
+// must first SHOW the difference — what each side writes — and the program checks it: a «no» without one is «not sure».
+const AI_KINDS = ['none', 'brand', 'model', 'colour', 'size', 'quantity', 'version', 'accessory'];
+const AI_SCHEMA = { type: 'object', properties: { kind: { type: 'string', enum: AI_KINDS }, a: { type: 'string' }, b: { type: 'string' }, same: { type: 'string', enum: ['yes', 'no', 'unsure'] }, why: { type: 'string' } }, required: ['kind', 'a', 'b', 'same', 'why'] };
+const sideOf = (x) => [x.name, x.sku ? 'κωδικός ' + x.sku : '', x.ean ? 'EAN ' + x.ean : '', x.variant ? 'παραλλαγή ' + x.variant : ''].filter(Boolean).join(' | ');
 function aiPrompt(r) {
-  const side = (x) => [x.name, x.sku ? 'κωδικός ' + x.sku : '', x.ean ? 'EAN ' + x.ean : '', x.variant ? 'παραλλαγή ' + x.variant : ''].filter(Boolean).join(' | ');
-  return `Είναι το ΙΔΙΟ ακριβώς προϊόν; Ίδιο σημαίνει: ίδια μάρκα, ίδιο μοντέλο, ίδιο χρώμα, ίδιο μέγεθος / ποσότητα, ίδια έκδοση.
-Άλλο χρώμα, άλλη έκδοση (PRO, MK2, V2), σετ ή συσκευασία άλλης ποσότητας, άλλο μέγεθος = ΟΧΙ.
-Αν δεν φαίνεται χρώμα ή μέγεθος στο ένα από τα δύο, και τα υπόλοιπα συμφωνούν, απάντησε «yes» μόνο αν ο κωδικός ή το EAN είναι ίδιος· αλλιώς «unsure».
-Α: ${side(r.ours)}
-Β: ${side(r.theirs)}
-Απάντησε JSON: {"same": "yes" | "no" | "unsure", "why": "έως 12 λέξεις στα ελληνικά"}`;
+  return `Δύο καταστήματα γράφουν το ίδιο προϊόν με άλλα λόγια. Βρες αν υπάρχει ΠΡΑΓΜΑΤΙΚΗ διαφορά ανάμεσα στο Α και στο Β.
+Διαφορά (= «no»): άλλη μάρκα, άλλο μοντέλο, άλλο μέγεθος, άλλη ποσότητα ή σετ, αξεσουάρ του προϊόντος. Άλλο χρώμα, άλλη έκδοση (PRO, MK2, V2) = «no».
+ΔΕΝ είναι διαφορά: άλλη γλώσσα ή σειρά λέξεων (Μαύρο = Black), περισσότερα ή λιγότερα λόγια, άλλος κωδικός (κάθε κατάστημα έχει δικούς του), κάτι που γράφει μόνο το ένα (χρώμα, μέγεθος).
+Ίδιος κωδικός κατασκευαστή ή ίδιο EAN και καμία διαφορά = «yes». Ίδια μάρκα και ίδιο μοντέλο και καμία διαφορά = «yes». Δεν φτάνουν τα στοιχεία = «unsure».
+Α: ${sideOf(r.ours)}
+Β: ${sideOf(r.theirs)}
+Πρώτα γράψε τη διαφορά: kind = είδος της («none» αν δεν υπάρχει), a = οι λέξεις του Α που τη δείχνουν, b = οι λέξεις του Β, αντιγραμμένες ακριβώς. Μετά same.
+Απάντησε JSON: {"kind": "${AI_KINDS.join('" | "')}", "a": "", "b": "", "same": "yes" | "no" | "unsure", "why": "έως 12 λέξεις στα ελληνικά"}`;
+}
+const flat = (x) => U.foldKey(String(x || '')).replace(/[^A-Z0-9Α-Ω]/g, '');
+/** Does the «no» stand on something the two texts really say? → '' (yes) or why not. */
+function noDifference(r, o) {
+  const A = flat(sideOf(r.ours)), B = flat(sideOf(r.theirs)), a = flat(o.a), b = flat(o.b), kind = String(o.kind || '').toLowerCase();
+  if (!AI_KINDS.includes(kind) || kind === 'none') return 'δεν έδειξε ποια είναι η διαφορά';
+  if ((a && !A.includes(a)) || (b && !B.includes(b)) || (!a && !b)) return 'η διαφορά που λέει δεν υπάρχει στα κείμενα';
+  if (a === b) return 'έδειξε το ίδιο και στα δύο';
+  // (written on one side only: a difference for a version, a set, an accessory — never for a colour or a size)
+  if (!a || !b) { if (!['version', 'quantity', 'accessory'].includes(kind)) return 'το γράφει μόνο το ένα κατάστημα'; return (a ? B.includes(a) : A.includes(b)) ? 'το γράφουν και τα δύο' : ''; }
+  if (B.includes(a) && A.includes(b)) return 'τα γράφουν και τα δύο';
+  if (kind === 'colour') {
+    const C = require('./market').coloursOf, x = [...C(String(o.a))], y = [...C(String(o.b))];
+    if (x.length && y.length && x.every((c) => y.includes(c)) && y.every((c) => x.includes(c))) return 'το ίδιο χρώμα σε άλλη γλώσσα';
+  }
+  if (kind === 'brand') { try { if (require('./brands').same(String(o.a), String(o.b))) return 'η ίδια μάρκα με άλλη γραφή'; } catch (_) { /* unknown names */ } }
+  // (a code is the shop's own: another one says nothing)
+  const codes = (x) => [x.sku, x.ean].map(flat).filter(Boolean);
+  if (codes(r.ours).includes(a) && codes(r.theirs).includes(b)) return 'άλλος κωδικός καταστήματος δεν είναι διαφορά';
+  return '';
 }
 // (1/12: «δεν έδωσε έγκυρη δομημένη απάντηση» in the matches) a small model writes «ναι» / true / «Yes» too
 // (1/12 audit: «not sure» → no, «ίδιο μοντέλο, άλλο χρώμα» → yes) «unsure» first; a «same model, other colour» is not «yes»
@@ -251,11 +278,17 @@ const sameOf = (v) => {
   return null;
 };
 async function aiJudge(r) {
-  const a = await require('./localai').askJson(aiPrompt(r), AI_SCHEMA, (o) => { const v = o && sameOf(o.same != null ? o.same : o.answer); return v ? { same: v, why: String(o.why || o.reason || o.γιατί || '').slice(0, 200) } : null; }, { maxTokens: 400, task: 'learn' });
+  const a = await require('./localai').askJson(aiPrompt(r), AI_SCHEMA, (o) => {
+    let v = o && sameOf(o.same != null ? o.same : o.answer);
+    if (!v) return null;
+    let why = String(o.why || o.reason || o.γιατί || '').slice(0, 200);
+    if (v === 'no') { const w = noDifference(r, o); if (w) { v = 'unsure'; why = `είπε «όχι» αλλά ${w}`; } }
+    return { same: v, why };
+  }, { maxTokens: 400, task: 'learn' });
   return { verdict: a.data.same, why: a.data.why, model: a.model || '', text: a.text || '', ms: a.ms };
 }
 /** One silent round: n random matches nobody (person or AI) judged → the AI's answers. Stops at the first AI error. */
-const AI_V = 2; // (2/12) answers read with the corrected reading
+const AI_V = 3; // (2/12) answers read with the corrected reading · (25/12) 3: a «no» shows its difference — the older «no» are asked again
 // (11/12 «δυσκολεύεται στις αντιστοιχίες τιμών, που είναι 14 χιλιάδες») the AI's answers were kept for 5.000 matches
 // only: with 14.000 the oldest were dropped and asked AGAIN — the work could never end. Now all of them are kept.
 const AI_MAX = 60000;
@@ -269,6 +302,17 @@ function eanProven(p, c) {
   if (!p || !c || c.match !== 'exact' || c.how !== 'ean' || c.conflict) return false;
   const a = digits(p.ean), b = digits(c.ean || c.gtin);
   return a.length >= 8 && a === b;
+}
+/**
+ * (25/12) The same maker's code on both sides, long enough to be one (≥5, with a digit), found «exact» by it, nothing
+ * against it and no other colour in the titles: proven as well — asking the AI could only take away what is known.
+ */
+function codeProven(p, c) {
+  if (!p || !c || c.match !== 'exact' || c.how !== 'code' || c.conflict) return false;
+  const a = flat(p.sku), b = flat(c.sku);
+  if (a.length < 5 || !/\d/.test(a) || a !== b) return false;
+  const C = require('./market').coloursOf, x = [...C(String(p.name || ''))], y = [...C(String(c.name || ''))];
+  return !x.length || !y.length || x.some((k) => y.includes(k));
 }
 const qKey = (text) => require('crypto').createHash('sha1').update(String(text)).digest('hex').slice(0, 16);
 // the weakest proof first: words only → code → EAN (a wrong match hides among those matched by the words)
@@ -288,14 +332,65 @@ function aiWork() {
     const [site, pid] = k.split(':');
     const p = catalog.byId(site).get(Number(pid));
     if (!p) { total--; continue; }
-    if (eanProven(p, c)) { proven++; done++; continue; }
+    if (eanProven(p, c) || codeProven(p, c)) { proven++; done++; continue; }
     pool.push({ k, c, p });
   }
   return { pool, total, done, proven };
 }
+// ---------- the AI's exam: first the answers the owner already gave (25/12, B219) ----------
+// 24 hours of the AI went into 12.192 answers nobody could use. Before it goes on with thousands, it answers up to 40
+// matches the owner has judged (half right, half wrong ones). Only if its «no» can be believed does the work go on.
+// Asked again only when the question (AI_V), the model or the owner's answers (+10) change.
+const EXAM_MIN = 20, EXAM_N = 40;
+function examCases() {
+  const catalog = require('./catalog'), res = require('./market').results();
+  const yes = [], no = [];
+  for (const it of Object.values(data().items)) {
+    if (it.kind === 'web' || (it.verdict !== 'yes' && it.verdict !== 'no')) continue;
+    const c = ((res[it.k] && res[it.k].competitors) || []).find((x) => x.url === it.url);
+    const [site, id] = String(it.k).split(':');
+    const p = c && catalog.byId(site).get(Number(id));
+    if (p && !eanProven(p, c) && !codeProven(p, c)) (it.verdict === 'yes' ? yes : no).push({ r: view(it.k, p, c), want: it.verdict, at: it.at || '' });
+  }
+  const newest = (l) => l.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, EXAM_N / 2);
+  return { cases: newest(yes).concat(newest(no)), all: yes.length + no.length };
+}
+/** Pure: the answers → can its «no» be believed? */
+function examResult(rows) {
+  const y = rows.filter((x) => x.want === 'yes'), no = rows.filter((x) => x.want === 'no');
+  const wrongNo = y.filter((x) => x.said === 'no').length, caught = no.filter((x) => x.said === 'no').length;
+  const right = y.filter((x) => x.said === 'yes').length + caught, decided = rows.filter((x) => x.said !== 'unsure').length;
+  // a right match called «no» at most 1 in 5, and at least 3 of 10 wrong ones found (when there are ≥5 to judge by)
+  return { n: rows.length, decided, right, yes: y.length, no: no.length, wrongNo, caught, ok: (!y.length || wrongNo / y.length <= 0.2) && (no.length < 5 || caught / no.length >= 0.3) };
+}
+function examView() { const e = data().aiExam; return e && e.v === AI_V ? e : null; }
+const examText = (e) => (e ? `Εξετάστηκε σε ${e.n} δικές σου απαντήσεις: από ${e.yes} σωστές αντιστοιχίες είπε λάθος «όχι» σε ${e.wrongNo}, και από ${e.no} λάθος βρήκε ${e.caught}.` + (e.ok ? '' : ' Δεν είναι αρκετά αξιόπιστο, γι\' αυτό ΔΕΝ συνεχίζει στις υπόλοιπες αντιστοιχίες. Δοκίμασε άλλο μοντέλο (Ρυθμίσεις → AI → «Σύγκρινε τα μοντέλα») και το διάλεξε στο «Δυνατό»· θα εξεταστεί ξανά μόνο του.') : '');
+async function aiExam(judge, model, stop, onStep) {
+  const x = examCases(), had = examView();
+  if (x.cases.length < EXAM_MIN) return null; // (too few answers to judge it by: it goes on as a second opinion)
+  if (had && (!model || had.model === model) && x.all < had.all + 10) return had;
+  const rows = [];
+  let unclear = 0;
+  await require('./aipool').pool(x.cases, async (q) => {
+    if (onStep) onStep(rows.length, x.cases.length, 'Εξέταση: ' + (q.r.ours.name || ''));
+    try { const v = await judge(q.r); rows.push({ want: q.want, said: v.verdict, model: v.model }); } catch (e) { if (e && e.code === 'bad_json' && ++unclear < 5) return; e.fatal = true; throw e; }
+  }, { stop });
+  if (rows.length < Math.min(EXAM_MIN, x.cases.length) || (stop && stop())) return { stopped: true };
+  const e = Object.assign(examResult(rows), { v: AI_V, model: model || (rows[0] && rows[0].model) || '', at: U.nowIso(), all: x.all });
+  store.update(KEY, {}, (d) => { d.aiExam = e; return d; });
+  changed();
+  return e;
+}
 async function aiRound(n, opts) {
   const o = opts || {};
   const judge = o.judge || aiJudge;
+  let exam = null;
+  try {
+    let model = o.model || '';
+    if (!o.judge) { try { model = (await require('./localai').modelFor('learn')) || ''; } catch (_) { model = ''; } }
+    exam = await aiExam(judge, model, o.stop, o.onStep);
+  } catch (e) { return { judged: 0, reused: 0, error: e.message || String(e), left: aiWork().pool.length, proven: 0 }; }
+  if (exam && (exam.stopped || !exam.ok)) { const w0 = aiWork(); return { judged: 0, reused: 0, error: exam.stopped ? '' : examText(exam), left: w0.pool.length, proven: w0.proven, exam }; }
   const w = aiWork();
   const pool = w.pool;
   // random inside each level of proof (the order of the shops / products says nothing), the weakest level first
@@ -333,6 +428,7 @@ async function aiRound(n, opts) {
 }
 /** For the person's check (never part of the random sample): the matches the AI said are NOT the same. */
 function aiDoubts(n) {
+  const ex = examView(); if (ex && !ex.ok) return []; // (an AI that failed its exam sends nothing to the person)
   const catalog = require('./catalog');
   const d = data();
   const market = require('./market');
@@ -352,10 +448,14 @@ function aiDoubts(n) {
 /** How far the AI can be believed: its answers next to the person's on the same matches. */
 function aiAgreement() {
   const d = data();
+  // (25/12) the exam: right and wrong matches alike. The shared answers alone were mostly those the AI had doubted and
+  // the person then opened — a sample that says 19% for any AI
+  const ex = examView();
+  if (ex) return Object.assign({ n: ex.decided, same: ex.right, exam: ex, text: examText(ex), proven: ex.ok && ex.decided >= 20 && ex.right / ex.decided >= 0.9 }, wilson(ex.right, ex.decided));
   let n = 0, same = 0;
   for (const [id, a] of Object.entries(d.ai || {})) {
     const r = d.items[id];
-    if (!r || r.verdict === 'unsure' || a.verdict === 'unsure') continue;
+    if (!r || r.verdict === 'unsure' || a.verdict === 'unsure' || (a.verdict === 'no' && !(a.v >= AI_V))) continue;
     n++; if (r.verdict === a.verdict) same++;
   }
   return Object.assign({ n, same, proven: n >= 20 && same / n >= 0.9 }, wilson(same, n));
@@ -601,4 +701,4 @@ function recent(n) {
   });
 }
 
-module.exports = { aiWork, eanProven, AI_MAX, domains, actions, nextStep, ENOUGH, DOMAINS, migrateVariants, undo, aiRound, aiJudge, aiPrompt, aiDoubts, aiAgreement, calibration, calibrationFor, CAL_MIN, KEY, record, sample, dossier, check, scoreboard, doubtShops, recent, wilson, automatic, DOUBT_MIN, DOUBT_SHARE };
+module.exports = { examResult, examView, examText, examCases, EXAM_MIN, noDifference, codeProven, AI_V, aiWork, eanProven, AI_MAX, domains, actions, nextStep, ENOUGH, DOMAINS, migrateVariants, undo, aiRound, aiJudge, aiPrompt, aiDoubts, aiAgreement, calibration, calibrationFor, CAL_MIN, KEY, record, sample, dossier, check, scoreboard, doubtShops, recent, wilson, automatic, DOUBT_MIN, DOUBT_SHARE };

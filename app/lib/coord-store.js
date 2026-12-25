@@ -68,6 +68,14 @@ function fileBackend() {
     async savePairing(p) { load(); pairings = pairings.filter((x) => x.until > Date.now()).concat([p]); store.write('coord-pairings', pairings); },
     async takePairing(h) { load(); const p = pairings.find((x) => x.hash === h); if (!p) return null; pairings = pairings.filter((x) => x !== p); store.write('coord-pairings', pairings); return p; },
     flush() { if (timer) persistJobs(); },
+    /** (25/12, B218) the queue taken over from the database (it does not answer), or emptied when it is back. */
+    replace(x) {
+      loaded = true;
+      jobs.clear(); workers.clear(); pairings = pairings.filter((p) => p.until > Date.now());
+      for (const j of x.jobs || []) { if (j.status === 'assigned' || j.status === 'running') j.leaseUntil = Date.now() + 90000; jobs.set(j.id, j); }
+      for (const w of x.workers || []) workers.set(w.id, w);
+      persistJobs();
+    },
   };
 }
 

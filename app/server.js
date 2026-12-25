@@ -185,7 +185,7 @@ function supplierCounts() {
   supCounts = { key, counts };
   return counts;
 }
-async function stateView(ctx) { return { version: VERSION, mode: MODE, user: ctx.user || null, dataDir: SERVER ? '' : store.dir(), summary: catalog.summary(), settings: settings.all(), jobs: jobs.running().concat(coordReady ? (await coord.live()).filter((j) => j.type !== 'codes.web' && j.type !== 'market.shop' && j.type !== 'ai.call').map((j) => Object.assign({}, j, { log: (j.log || []).slice(-3), result: undefined })) : []), workers: coordReady && SERVER ? await coord.stats() : null, strategies: settings.STRATEGIES, platform: process.platform, instances: SERVER ? [] : otherInstances(), cloud: cloudsave.status(), engine: engine.status() }; }
+async function stateView(ctx) { return { version: VERSION, mode: MODE, user: ctx.user || null, dataDir: SERVER ? '' : store.dir(), summary: catalog.summary(), settings: settings.all(), jobs: jobs.running().concat(coordReady ? (await coord.live().catch(() => [])).filter((j) => j.type !== 'codes.web' && j.type !== 'market.shop' && j.type !== 'ai.call').map((j) => Object.assign({}, j, { log: (j.log || []).slice(-3), result: undefined })) : []), workers: coordReady && SERVER ? await coord.stats().catch(() => null) : null, strategies: settings.STRATEGIES, platform: process.platform, instances: SERVER ? [] : otherInstances(), cloud: cloudsave.status(), engine: engine.status() }; }
 
 // ---------- API ----------
 // (11/12 «πατάω μια εργασία πχ έλεγξε τις άγνωστες μάρκες και δεν ελέγχει όλες») a person's button checks EVERY name that
@@ -1776,6 +1776,8 @@ function servicesView() {
     else if (id === 'shop' && (x.ok || 0) > 0) { state = 'ok'; text = `Καταστήματα που είχαν ήδη δείξει τη μάρκα ρωτήθηκαν μέσα από τη δική τους αναζήτηση (χωρίς μηχανή): ${x.ok} φορές, ${x.results} σελίδες προϊόντων`; }
     else if (id === 'cache' && (x.ok || 0) > 0) { state = 'ok'; text = `Αναζητήσεις που δεν ξαναγίναν (από τις τελευταίες 3 μέρες): ${x.ok} με ${x.results} αποτελέσματα`; }
     else if ((x.results || 0) > 0) { state = 'ok'; text = `Δίνει αποτελέσματα: ${x.results} σε ${x.ok} αναζητήσεις` + innerText(x); }
+    else if ((x.junk || 0) > 0) { state = 'warn'; text = `Δίνει άσχετα αποτελέσματα (${x.junk} φορές): δεν μετράνε ως έρευνα — μπαίνει μόνη της σε παύση και ξαναδοκιμάζει`; }
+    else if ((x.silent || 0) > 0) { state = 'warn'; text = `Τρέχει, αλλά καμία μηχανή μέσα του δεν απάντησε (${x.silent} φορές): μπαίνει μόνο του σε παύση και ξαναδοκιμάζει`; }
     else if ((x.odd || 0) > 0) { state = 'warn'; text = `Απαντά (HTTP 200) αλλά όχι με σελίδα αποτελεσμάτων (${x.odd} φορές): δεν μετράει ως λειτουργική`; }
     else if ((x.ok || 0) > 0) { state = 'warn'; text = `Απαντά χωρίς κανένα αποτέλεσμα (${x.ok} αναζητήσεις)`; }
     else if ((x.blocked || 0) > 0) { state = 'crit'; text = `Μπλοκάρει (${x.blocked} φορές)`; }
@@ -1917,9 +1919,11 @@ async function systemStatus() {
     if (ids.length) {
       const tot = ids.reduce((a, k) => a + ev[k].ok + ev[k].failed + ev[k].blocked, 0);
       const useful = ids.reduce((a, k) => a + (ev[k].results > 0 ? ev[k].ok : 0), 0);
-      const poor = tot >= 30 && ids.every((k) => ev[k].results < Math.max(1, ev[k].ok) * 0.5);
+      // (25/12) the real search engines only: what the shops' own search and the memory bring does not hide engines that give nothing
+      const eng = ids.filter((k) => !['shop', 'cache', 'skroutz', 'bestprice'].includes(k)), good = eng.reduce((a, k) => a + (ev[k].results > 0 ? ev[k].ok : 0), 0), tried = eng.reduce((a, k) => a + ev[k].ok + ev[k].failed, 0);
+      const poor = tot >= 30 && (ids.every((k) => ev[k].results < Math.max(1, ev[k].ok) * 0.5) || (tried >= 30 && good < tried * 0.2));
       const NAME = { ddg: 'DuckDuckGo', bing: 'Bing', yahoo: 'Yahoo', searxng: 'SearXNG', brave: 'Brave', google: 'Google', cache: 'Μνήμη αναζητήσεων (χωρίς νέα ερώτηση)' };
-      add('engines', 'Μηχανές αναζήτησης (24 ώρες)', !poor, poor ? 'warn' : 'ok', ids.map((k) => { const e = ev[k]; return `${NAME[k] || k}: ${e.ok} απάντησαν (${e.results} αποτελέσματα)` + (e.failed ? ` · ${e.failed} σφάλμα (` + [e.net ? e.net + ' δίκτυο' : '', e.odd ? e.odd + ' χωρίς σελίδα αποτελεσμάτων' : '', e.parse ? e.parse + ' ανάγνωση' : ''].filter(Boolean).join(', ') + ')' : '').replace(' ()', '') + (e.blocked ? ` · ${e.blocked} σε παύση` + (e.rate ? ` (${e.rate} όριο ρυθμού)` : '') : ''); }).join(' · ') + (poor ? ' — οι μηχανές δίνουν λίγα αποτελέσματα. Δωρεάν λύση: δικός σας SearXNG (Ρυθμίσεις → Τιμές → Προαιρετικοί πάροχοι αναζήτησης· docs/RUNBOOKS.md).' : '') + ` (${useful} από ${tot} με αποτελέσματα)`);
+      add('engines', 'Μηχανές αναζήτησης (24 ώρες)', !poor, poor ? 'warn' : 'ok', ids.map((k) => { const e = ev[k]; return `${NAME[k] || k}: ${e.ok} απάντησαν (${e.results} αποτελέσματα)` + (e.failed ? ` · ${e.failed} σφάλμα (` + [e.net ? e.net + ' δίκτυο' : '', e.odd ? e.odd + ' χωρίς σελίδα αποτελεσμάτων' : '', e.parse ? e.parse + ' ανάγνωση' : '', e.junk ? e.junk + ' άσχετα αποτελέσματα' : '', e.silent ? e.silent + ' καμία μηχανή μέσα του δεν απάντησε' : ''].filter(Boolean).join(', ') + ')' : '').replace(' ()', '') + (e.blocked ? ` · ${e.blocked} σε παύση` + (e.rate ? ` (${e.rate} όριο ρυθμού)` : '') : ''); }).join(' · ') + (poor ? ' — οι μηχανές δίνουν λίγα αποτελέσματα. Δωρεάν λύση: δικός σας SearXNG (Ρυθμίσεις → Τιμές → Προαιρετικοί πάροχοι αναζήτησης· docs/RUNBOOKS.md).' : '') + ` (${useful} από ${tot} με αποτελέσματα)`);
     }
   } catch (_) { /* not counted yet */ }
   // one level per line (ok / warn / crit / unknown) and the whole: never green only because nothing was written down
@@ -1950,7 +1954,8 @@ async function healthProbe() {
   const health = require('./lib/health');
   const pgOn = !!process.env.SFK_DATABASE_URL;
   const pool = pgOn && cloudsave.poolNow ? await cloudsave.poolNow().catch(() => null) : null;
-  if (pgOn && !pool) health.set('db', 'crit', 'Δεν γίνεται σύνδεση με τη βάση δεδομένων.');
+  const away = queueSafe && queueSafe.status().mode === 'local' ? ' Η δουλειά συνεχίζει από αυτόν τον υπολογιστή και τα δεδομένα μένουν εδώ· η σύνδεση ξαναδοκιμάζεται μόνη της.' : '';
+  if (pgOn && !pool) health.set('db', 'crit', 'Δεν γίνεται σύνδεση με τη βάση δεδομένων.' + away);
   const gh = require('./lib/cloudsave').status();
   const H = await health.probe({ pool: pgOn ? pool : null, saveStatus: cloudsave.status(), ghEnabled: pgOn && gh.enabled, coord: coordReady ? coord : null });
   // GitHub alone (no database): every save is the copy
@@ -2506,6 +2511,7 @@ function resumeNow(why) {
   return out;
 }
 
+let queueSafe = null; // (the queue that goes on without the database, lib/coord-safe.js)
 function afterStart() {
   cloudsave.start();
   resumeSetup();
@@ -2530,9 +2536,15 @@ function afterStart() {
   }, Number(process.env.SFK_WARM_MS) || 90000).unref();
   // the shared queue: in the database when there is one, else in the data folder
   (async () => {
-    const pool = cloudsave.poolNow ? await cloudsave.poolNow().catch((e) => { console.error('database:', e.message); return null; }) : null;
-    coord.use(pool ? require('./lib/db').coordBackend(pool) : require('./lib/coord-store').fileBackend());
-    if (pool) audit.usePool(Promise.resolve(pool));
+    const file = require('./lib/coord-store').fileBackend();
+    if (process.env.SFK_DATABASE_URL && cloudsave.poolNow) {
+      // (25/12, B218) the database when it answers; when it does not, this PC goes on by itself and returns to it alone
+      queueSafe = require('./lib/coord-safe').create({ file, poolNow: () => cloudsave.poolNow(), make: (p) => require('./lib/db').coordBackend(p), tell: (severity, code, message) => { console.error('queue:', message); events.record({ severity, service: 'db', code, message }); } });
+      await queueSafe.start();
+      coord.use(queueSafe);
+      audit.usePool(() => (queueSafe.status().mode === 'database' ? cloudsave.poolNow() : null));
+      setInterval(() => { queueSafe.tryBack().catch(() => {}); }, Number(process.env.SFK_DB_BACK_MS) || 30000).unref();
+    } else coord.use(file);
     jobtypes.register();
     // what the cloud itself was doing when it stopped goes back to the queue now (not after an hour)
     try { const n = await coord.recoverCloud(); if (n) console.log(`queue: ${n} εργασίες του cloud ξανά στη σειρά μετά την επανεκκίνηση`); } catch (e) { console.error('queue recover:', e.message); }

@@ -520,6 +520,7 @@ async function setMode(id, mode) {
   const w = await backend.worker(id);
   if (!w || w.revoked) return false;
   w.mode = ['always', 'app', 'off'].includes(mode) ? mode : 'always';
+  w.modeAt = iso(); // (a person chose it: kept over an older setting, lib/coord-safe.js)
   await backend.saveWorker(w);
   // switched off by a person: what it was doing goes back to the queue now (another computer or the cloud takes it),
   // without using up a try; its runners learn it at their next «still working» and stop

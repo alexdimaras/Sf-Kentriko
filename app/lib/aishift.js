@@ -465,7 +465,7 @@ function coverage() {
   // 3. the price research's matches (a second opinion; the person's own checks count as looked at)
   try {
     const w = require('./accuracy').aiWork(); // (11/12: same EAN on both sides = proven, no question to the AI)
-    row('matches', 'Αντιστοιχίες έρευνας τιμών', w.total, w.done, Number(process.env.SFK_AI_ROUND_N) || 15, 'Είναι το ίδιο προϊόν στο άλλο κατάστημα;' + (w.proven ? ` ${w.proven} με ίδιο EAN και στις δύο πλευρές: χωρίς ερώτηση.` : ''));
+    row('matches', 'Αντιστοιχίες έρευνας τιμών', w.total, w.done, Number(process.env.SFK_AI_ROUND_N) || 15, 'Είναι το ίδιο προϊόν στο άλλο κατάστημα;' + (w.proven ? ` ${w.proven} με ίδιο EAN ή κωδικό και στις δύο πλευρές: χωρίς ερώτηση.` : '') + (() => { const A = require('./accuracy'), e = A.examView(); return e ? ' ' + A.examText(e) : ''; })());
   } catch (_) { /* not measured */ }
   // 4. the internet research (the search itself, the AI judges only the doubtful pages in it)
   // (14/12 «να μη μπλοκάρει τίποτα», measured on the real catalogs: codefind.status() is a pass over the whole catalog,

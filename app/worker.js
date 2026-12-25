@@ -546,6 +546,14 @@ async function supervise() {
         // a cookie-consent wall (Yahoo in Europe): asking again in 10 minutes gives the same wall — 6 hours, no slower pace
         tell('SEARCH_CONSENT_' + String(m.eng).toUpperCase().replace(/[^A-Z0-9]/g, ''), 'info', `η μηχανή αναζήτησης ${m.eng} δείχνει σελίδα συγκατάθεσης cookies αντί για αποτελέσματα: παύση 6 ωρών (οι άλλες συνεχίζουν)`, 'search');
         pausedUntil[m.eng] = Date.now() + 6 * 3600000; log(`η μηχανή αναζήτησης ${m.eng} ζητά συγκατάθεση cookies: παύση 6 ωρών`);
+      } else if (m.t === 'blocked' && m.why === 'useless') {
+        // (25/12, B217) its answers have nothing to do with the questions (Bing: Wikipedia, banks…), or nobody inside SearXNG
+        // answers: 1 h, 3 h, 6 h the same day. Several runners say it at about the same time: one pause, not three
+        if ((pausedUntil[m.eng] || 0) > Date.now()) return;
+        const dd = (downDay[m.eng] = downDay[m.eng] && Date.now() - downDay[m.eng].at < 864e5 ? downDay[m.eng] : { at: Date.now(), n: 0 }); dd.n++;
+        const hrs = [1, 3, 6][Math.min(2, dd.n - 1)];
+        tell('SEARCH_USELESS_' + String(m.eng).toUpperCase().replace(/[^A-Z0-9]/g, ''), 'warn', m.eng === 'searxng' ? `το SearXNG τρέχει, αλλά οι μηχανές μέσα του δεν απαντούν: παύση ${hrs} ώρ.` : `η μηχανή αναζήτησης ${m.eng} δίνει άσχετα αποτελέσματα: παύση ${hrs} ώρ. (δεν μετράνε ως έρευνα)`, 'search');
+        pausedUntil[m.eng] = Date.now() + hrs * 3600000; log(`η μηχανή αναζήτησης ${m.eng} δεν δίνει χρήσιμες απαντήσεις: παύση ${hrs} ώρ.`);
       } else if (m.t === 'blocked' && m.why === 'down') {
         // «server error» again and again (Yahoo 28/11): an hour for all the runners, then tried again
         tell('SEARCH_DOWN_' + String(m.eng).toUpperCase().replace(/[^A-Z0-9]/g, ''), 'warn', `η μηχανή αναζήτησης ${m.eng} αποτυγχάνει συνέχεια (σφάλμα διακομιστή ή δικτύου): παύση 1–6 ωρών (οι άλλες συνεχίζουν)`, 'search');

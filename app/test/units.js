@@ -246,6 +246,24 @@ const section = (t) => console.log('\n' + t);
     ok(acc.aiDoubts(20).every((r) => /bad\.gr/.test(r.theirs.url) && r.ai.verdict === 'no'), 'the AI\'s «no» are shown to you first (outside the random sample)');
     ok(!acc.aiAgreement().proven, 'the AI does not count in what is learned before it has agreed with you on ≥20 matches');
     const keepAi = store.read('match-checks').ai; store.update('match-checks', {}, (d) => { d.ai = {}; return d; });
+    {
+      const R = (want, said, n) => Array.from({ length: n }, () => ({ want, said }));
+      ok(!acc.examResult(R('yes', 'no', 10).concat(R('yes', 'yes', 10), R('no', 'no', 20))).ok && !acc.examResult(R('yes', 'yes', 20).concat(R('no', 'yes', 20))).ok && acc.examResult(R('yes', 'yes', 17).concat(R('yes', 'no', 3), R('no', 'no', 12), R('no', 'unsure', 8))).ok, 'the exam: «no» for half the right ones, or «yes» for everything → fails; few wrong «no» and the wrong matches found → passes');
+      // 22 matches the owner judged: an AI that always says «no» stops there, a good one goes on
+      const keepAll = store.read('match-checks'), M0 = store.read('market'), ids = Object.keys(M0).slice(0, 1), k0 = ids[0];
+      const M1 = JSON.parse(JSON.stringify(M0)); const urls = Array.from({ length: 22 }, (_, i) => `https://exam${i}.gr/p`);
+      M1[k0].competitors = (M1[k0].competitors || []).concat(urls.map((url, i) => ({ url, shop: `exam${i}.gr`, name: (i % 2 ? 'WRONG ' : 'RIGHT ') + i, price: 10, match: 'exact', how: 'words' })));
+      store.write('market', M1);
+      store.update('match-checks', {}, (d) => { d.ai = {}; urls.forEach((url, i) => { d.items[k0 + '|' + url] = { k: k0, url, host: `exam${i}.gr`, kind: 'price', prog: { match: 'exact' }, verdict: i % 2 ? 'no' : 'yes', at: new Date().toISOString() }; }); return d; });
+      const nCases = acc.examCases().cases.length;
+      let q1 = 0; const no = { model: 'm1', judge: async () => { q1++; return { verdict: 'no', why: '', model: 'm1' }; } };
+      const x1 = await acc.aiRound(50, no), asked1 = q1; const x2 = await acc.aiRound(50, no);
+      ok(nCases >= 20 && x1.judged === 0 && /λάθος «όχι»/.test(x1.error) && asked1 === nCases && q1 === asked1 && x2.judged === 0 && !acc.aiDoubts(20).length && acc.scoreboard().ai.doubts === 0, 'an AI that says «no» to everything: stops after the exam, says why, sends no doubts to the owner, and is not asked again', JSON.stringify([nCases, asked1, q1, x1]));
+      const x3 = await acc.aiRound(50, { model: 'm2', judge: async (r) => ({ verdict: /WRONG|bad\.gr/.test(r.theirs.name + r.theirs.url) ? 'no' : 'yes', why: '', model: 'm2' }) });
+      ok(x3.judged > 0 && !x3.error && acc.aiAgreement().exam.ok, 'another model: examined again, passes, and the work goes on', JSON.stringify([x3, acc.aiAgreement()]));
+      store.write('market', M0); store.write('match-checks', Object.assign({}, keepAll, { ai: {}, aiExam: null }));
+    }
+    ok(acc.codeProven({ sku: 'K16110-01', name: 'KYLER ΜΑΥΡΟ' }, { match: 'exact', how: 'code', sku: 'k16110 01', name: 'Kyler Black' }) && !acc.codeProven({ sku: 'K16110-01', name: 'KYLER ΜΑΥΡΟ' }, { match: 'exact', how: 'code', sku: 'K16110-01', name: 'Kyler Olive' }) && !acc.codeProven({ sku: '3610' }, { match: 'exact', how: 'code', sku: '3610' }), 'the same maker\'s code on both sides is proven (no question); not with another colour, not a short number');
     let bad = 0; const ar2 = await acc.aiRound(5, { judge: async () => { if (++bad >= 2) throw new Error('Ollama off'); return { verdict: 'yes', why: '', model: 'fake' }; } });
     ok(ar2.judged === 1 && /Ollama off/.test(ar2.error), 'an AI that stops answering: the round stops at once and says why');
     store.update('match-checks', {}, (d) => { d.ai = keepAi; return d; });

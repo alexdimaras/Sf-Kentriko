@@ -308,11 +308,15 @@ function shopsFor(brand) {
 //   2 — 28/11: photos tied to OUR variant on every hit, the engines' real states, the memory of searches
 // A result of older rules is researched again ONLY when the product still lacks something (never the whole catalog),
 // after the products never researched, and its old result is kept until the new one comes.
-const RESEARCH_VERSION = 2;
+//   3 — 25/12 (B217): an answer of another subject (Bing: Wikipedia, banks…) or a SearXNG whose engines were all silent
+//                 is no answer — before, such a product was written «not found» / «no results» although nobody had looked
+const RESEARCH_VERSION = 3;
 // («older rules» that change the result: before 25/11 — the photos were not tied to OUR variant then. A result of
 //  25–28/11 without «rv» already followed them: not «old» — seen 28/11: 4.826 «old» was nearly the whole catalog)
 const RULES_FROM = Date.parse('2026-11-25T00:00:00Z');
-const oldRules = (prev) => !!(prev && prev.status && (Number(prev.rv) || 1) < RESEARCH_VERSION && (Number(prev.rv) || 1) < 2 && new Date(prev.runAt || prev.at || 0).getTime() < RULES_FROM);
+// (3: only the results that say «nothing» — what was found by the older rules was found)
+const emptyByOldRules = (prev) => !!(prev && (prev.status === 'not_found' || prev.status === 'no_results') && (prev.queries || 0) > 0 && (Number(prev.rv) || 1) < 3);
+const oldRules = (prev) => emptyByOldRules(prev) || !!(prev && prev.status && (Number(prev.rv) || 1) < RESEARCH_VERSION && (Number(prev.rv) || 1) < 2 && new Date(prev.runAt || prev.at || 0).getTime() < RULES_FROM);
 /**
  * (2/12 «δεν είμαστε σε cloud, στον υπολογιστή μου είμαστε — να μην περιορίζεται») a product the computer may take BEFORE
  * its turn, when it has nothing else to do: something found and something still missing (a second shop, the EAN…) and
@@ -1101,7 +1105,9 @@ async function lookUp(it, io) {
       try { results = await io.search(step.q, { compare: !compared, spare: !full && compared, used }); compared = true; time.search += Date.now() - t1; } catch (e) {
         time.search += Date.now() - t1;
         if (e instanceof sfind.Blocked) {
-          if (!queries) throw e; // nothing done yet: the job waits and asks again for this product
+          // nothing done yet: the job waits and asks again for this product · (25/12) but what the shops' own search / the
+          //  catalogs gave — even «nothing» — is kept as «blocked» (again in 6 h): they are not asked anew every 5′ while the engines rest
+          if (!queries && !hits.length && !(sum.shopSearch || []).length && !sum.opened) throw e;
           status = 'blocked'; stop = 'blocked'; trace.queries.push({ q: step.q, why: step.why, n: 0, engines: e.engines || null, error: 'οι μηχανές αναζήτησης ζήτησαν παύση' }); break;
         }
         if (e && e.cancelled) { status = 'cancelled'; stop = 'cancelled'; break; }
@@ -1112,7 +1118,7 @@ async function lookUp(it, io) {
       queries++;
     }
     const eng = (results && results.engines) || null;
-    if (eng) for (const x of eng) { if (x.id === 'catalog' || x.state === 'skipped') continue; if (x.cached && x.id !== 'cache') { const C = (sum.cachedEng = sum.cachedEng || {}); const c = (C[x.id] = C[x.id] || { ok: 0, results: 0, failed: 0, blocked: 0 }); if (x.state === 'ok') { c.ok++; c.results += x.n || 0; } else if (x.state === 'blocked' || x.state === 'paused' || x.state === 'quota') c.blocked++; else c.failed++; continue; } /* (the engines of a cached answer: for the coverage only, never counted again as live answers) */ const E = sum.engines[x.id] = sum.engines[x.id] || { ok: 0, failed: 0, blocked: 0, results: 0, odd: 0, net: 0, parse: 0, rate: 0 }; if (x.state === 'ok') { E.ok++; E.results += x.n || 0; engineOk++; if (x.inner) { E.inner = E.inner || {}; for (const [k, v] of Object.entries(x.inner)) E.inner[k] = (E.inner[k] || 0) + v; } if ((x.down || []).length) { E.innerDown = E.innerDown || {}; for (const k of x.down) E.innerDown[k] = (E.innerDown[k] || 0) + 1; } } else if (x.state === 'blocked' || x.state === 'paused' || x.state === 'quota') { E.blocked++; if (x.why === 'ratelimit') E.rate = (E.rate || 0) + 1; if (x.why === 'consent') E.consent = (E.consent || 0) + 1; if (x.why === 'down') E.down = (E.down || 0) + 1; } else { E.failed++; if (x.state === 'unrecognized') E.odd = (E.odd || 0) + 1; if (x.kind === 'network') E.net = (E.net || 0) + 1; if (x.kind === 'parser') E.parse = (E.parse || 0) + 1; engineErr++; }
+    if (eng) for (const x of eng) { if (x.id === 'catalog' || x.state === 'skipped') continue; if (x.cached && x.id !== 'cache') { const C = (sum.cachedEng = sum.cachedEng || {}); const c = (C[x.id] = C[x.id] || { ok: 0, results: 0, failed: 0, blocked: 0 }); if (x.state === 'ok') { c.ok++; c.results += x.n || 0; } else if (x.state === 'blocked' || x.state === 'paused' || x.state === 'quota') c.blocked++; else c.failed++; continue; } /* (the engines of a cached answer: for the coverage only, never counted again as live answers) */ const E = sum.engines[x.id] = sum.engines[x.id] || { ok: 0, failed: 0, blocked: 0, results: 0, odd: 0, net: 0, parse: 0, rate: 0 }; if (x.state === 'ok') { E.ok++; E.results += x.n || 0; engineOk++; if (x.inner) { E.inner = E.inner || {}; for (const [k, v] of Object.entries(x.inner)) E.inner[k] = (E.inner[k] || 0) + v; } if ((x.down || []).length) { E.innerDown = E.innerDown || {}; for (const k of x.down) E.innerDown[k] = (E.innerDown[k] || 0) + 1; } } else if (x.state === 'blocked' || x.state === 'paused' || x.state === 'quota') { E.blocked++; if (x.why === 'ratelimit') E.rate = (E.rate || 0) + 1; if (x.why === 'consent') E.consent = (E.consent || 0) + 1; if (x.why === 'down') E.down = (E.down || 0) + 1; } else { E.failed++; if (x.state === 'unrecognized') E.odd = (E.odd || 0) + 1; if (x.state === 'useless') { if (x.why === 'inner') { E.silent = (E.silent || 0) + 1; E.innerDown = E.innerDown || {}; for (const k of x.down || []) E.innerDown[k] = (E.innerDown[k] || 0) + 1; } else E.junk = (E.junk || 0) + 1; } if (x.kind === 'network') E.net = (E.net || 0) + 1; if (x.kind === 'parser') E.parse = (E.parse || 0) + 1; engineErr++; }
       // (the last thing that went wrong, said as it was: «which error» — 28/11 «λέει σφάλμα Yahoo»)
       if (x.state !== 'ok' && x.state !== 'paused') E.last = { state: x.state, why: x.why || x.kind || '', error: String(x.error || '').slice(0, 140) }; }
     else if (!step.known && !step.shops) engineOk++;
@@ -1488,7 +1494,7 @@ function engineStats(results) {
     for (const [id, e] of Object.entries(en)) {
       const a = add[id] || (add[id] = { ok: 0, results: 0, failed: 0, blocked: 0, odd: 0, net: 0, parse: 0, rate: 0, products: 0 });
       for (const f of ['inner', 'innerDown']) if (e[f]) { a[f] = a[f] || {}; for (const [k, v] of Object.entries(e[f])) a[f][k] = (a[f][k] || 0) + v; }
-      a.ok += e.ok || 0; a.results += e.results || 0; a.failed += e.failed || 0; a.blocked += e.blocked || 0; a.odd += e.odd || 0; a.net += e.net || 0; a.parse += e.parse || 0; a.rate += e.rate || 0; a.consent = (a.consent || 0) + (e.consent || 0); a.down = (a.down || 0) + (e.down || 0); a.products++;
+      a.ok += e.ok || 0; a.results += e.results || 0; a.failed += e.failed || 0; a.blocked += e.blocked || 0; a.odd += e.odd || 0; a.net += e.net || 0; a.parse += e.parse || 0; a.rate += e.rate || 0; a.consent = (a.consent || 0) + (e.consent || 0); a.down = (a.down || 0) + (e.down || 0); a.junk = (a.junk || 0) + (e.junk || 0); a.silent = (a.silent || 0) + (e.silent || 0); a.products++;
       if (e.last) a.last = Object.assign({ at: new Date().toISOString() }, e.last);
     }
   }
@@ -1506,7 +1512,7 @@ function engineView() {
   const s = store.read(ENGINE_KEY, { days: {} });
   const days = Object.keys(s.days || {}).sort().slice(-2);
   const out = {};
-  for (const k of days) for (const [id, x] of Object.entries(s.days[k])) { const o = out[id] || (out[id] = { ok: 0, results: 0, failed: 0, blocked: 0, odd: 0, net: 0, parse: 0, rate: 0, consent: 0, down: 0, products: 0 }); for (const f of Object.keys(o)) if (typeof o[f] === 'number') o[f] += x[f] || 0; for (const f of ['inner', 'innerDown']) if (x[f]) { o[f] = o[f] || {}; for (const [n, v] of Object.entries(x[f])) o[f][n] = (o[f][n] || 0) + v; } if (x.last && (!o.last || x.last.at > o.last.at)) o.last = x.last; }
+  for (const k of days) for (const [id, x] of Object.entries(s.days[k])) { const o = out[id] || (out[id] = { ok: 0, results: 0, failed: 0, blocked: 0, odd: 0, net: 0, parse: 0, rate: 0, consent: 0, down: 0, junk: 0, silent: 0, products: 0 }); for (const f of Object.keys(o)) if (typeof o[f] === 'number') o[f] += x[f] || 0; for (const f of ['inner', 'innerDown']) if (x[f]) { o[f] = o[f] || {}; for (const [n, v] of Object.entries(x[f])) o[f][n] = (o[f][n] || 0) + v; } if (x.last && (!o.last || x.last.at > o.last.at)) o.last = x.last; }
   return out;
 }
 function ownHosts() { const s = require('./settings').all(); return new Set(['sf', 'st'].map((x) => hostOf(s.sites[x] && s.sites[x].url)).filter(Boolean)); }

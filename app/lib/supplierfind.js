@@ -223,6 +223,57 @@ function healthy(id) {
   return h.avg >= Math.min(ANCHOR_MIN_AVG, 0.3 * best);
 }
 function healthView() { return Object.fromEntries(Object.entries(health).map(([k, h]) => [k, { avg: h.avg == null ? null : Math.round(h.avg * 10) / 10, seen: h.seen, anchor: healthy(k) }])); }
+// ---------- answers that have nothing to do with the question (25/12, B217) ----------
+// Seen 24–25/12 (5.150 products in a night): Bing answered every search with 10 results of ANOTHER subject — Wikipedia,
+// Google Support, banks, «santatracker» for a 5.11 shirt — and each counted as «Bing answered»: the research said
+// «adequate, not found» for products nobody had looked for. And SearXNG «answered» 21.652 times while none of the
+// engines inside it did. An answer counts only when it speaks of what was asked.
+const GENERIC_WORD = new Set(['ΜΑΥΡΟ', 'ΜΑΥΡΗ', 'ΧΑΚΙ', 'ΛΕΥΚΟ', 'BLACK', 'GREEN', 'BROWN', 'WHITE', 'KHAKI', 'NAVY', 'GOLD', 'BLUE', 'SITE', 'GREECE'].map((x) => U.foldKey(x)));
+const squash = (s) => U.foldKey(String(s || '')).replace(/[^A-Z0-9Α-Ω]/g, '');
+/**
+ * Which results speak of the question at all: { judged, on: [results that do] }. Only a clear case is judged: at least 5
+ * results with titles, and a question with a word (4+ letters / digits, not a colour) to look for. One word of its
+ * brand / model anywhere in the title, the text or the address is enough — whether it is OUR product is decided elsewhere.
+ */
+function onTopic(q, list) {
+  const text = String(q || ''), site = ((text.match(/\bsite:([^\s]+)/i) || [])[1] || '').toLowerCase().replace(/^www\./, '');
+  // the brand and the model are in Latin letters / digits: when the question has them, «ΦΑΚΟΣ» alone (a dictionary's page) says nothing
+  const pick = (t) => [...new Set(U.foldKey(t).split(/[^A-Z0-9Α-Ω]+/).filter((w) => w.length >= 4 && !GENERIC_WORD.has(w)))];
+  const toks = text.replace(/\bsite:[^\s]+/ig, ' ').split(/[\s"]+/), latin = toks.filter((t) => /[A-Za-z0-9]/.test(t) && !/[\u0370-\u03ff]/.test(t));
+  let words = pick(latin.join(' '));
+  // (a code written with dashes: «5172-000» is also 5172000)
+  for (const w of latin) { const c = squash(w); if (/\d/.test(c) && c.length >= 4 && !words.includes(c)) words.push(c); }
+  if (!words.length) words = pick(toks.join(' '));
+  const rows = (list || []).filter((r) => r && r.url);
+  if (rows.length < 5 || !words.length || rows.filter((r) => r.title).length < rows.length * 0.6) return { judged: false, on: rows };
+  const on = rows.filter((r) => {
+    let url = String(r.url); try { url = decodeURIComponent(url); } catch (_) { /* as it is */ }
+    if (site && U.hostOf(r.url).endsWith(site)) return true;
+    const hay = squash(`${r.title} ${r.snippet || ''} ${url}`);
+    return words.some((w) => hay.includes(w));
+  });
+  return { judged: true, on };
+}
+/** An answer of another subject: at most one in ten of its results speaks of the question (one may do so by chance). */
+function junkAnswer(q, list) { const t = onTopic(q, list); return t.judged && t.on.length <= list.length * 0.1; }
+// an engine whose last answers were mostly useless rests: 1 h, then 3 h, then 6 h the same day (the others go on); after a
+// pause three useless answers are enough — it is not asked thousands of times for nothing
+const useless = {};
+const USELESS_N = 10, USELESS_SHARE = 0.8;
+function learnUse(id, bad) {
+  const u = useless[id] || (useless[id] = { last: [], probation: false });
+  u.last.push(!!bad); if (u.last.length > USELESS_N) u.last.shift();
+  if (!bad) u.probation = false;
+  const n = u.last.length, b = u.last.filter(Boolean).length;
+  if (!(u.probation ? n >= 3 && b === n : n >= USELESS_N && b >= n * USELESS_SHARE)) return 0;
+  u.last = []; u.probation = true;
+  return restMs(id);
+}
+function restMs(id) {
+  const today = (downDay[id] = downDay[id] && Date.now() - downDay[id].at < 864e5 ? downDay[id] : { at: Date.now(), n: 0 });
+  today.n++;
+  return [DOWN_MS, 3 * DOWN_MS, 6 * DOWN_MS][Math.min(2, today.n - 1)];
+}
 const OPTIONAL_WAIT_MS = Number(process.env.SFK_OPTIONAL_WAIT_MS) || 1500, COMPARE_WAIT_MS = 4000;
 const SX_MIN = 30, SX_DEAD = 0.9, SX_PROBE_MS = 3600e3, SX_USEFUL = 0.03;
 const sx = { stat: {}, since: Date.now(), probeAt: 0, probing: false };
@@ -376,7 +427,10 @@ function qreset() { qmem = null; qfile = ''; }
 
 async function searchWide(q, state, o) {
   // asked already (this computer, the last 3 days) with results: the same answer, no engine asked again
-  const hit = state.noCache ? null : qget(q);
+  let hit = state.noCache ? null : qget(q);
+  // (25/12) an answer of another subject kept from before is not an answer; a SearXNG that brought nothing did not answer
+  if (hit && junkAnswer(q, hit.list)) hit = null;
+  if (hit && hit.eng) hit = Object.assign({}, hit, { eng: hit.eng.filter((x) => !(x.id === 'searxng' && x.state === 'ok' && !x.n)) });
   if (hit && hit.list.length) { const l = hit.list.map((x) => Object.assign({}, x)); l.engines = [{ id: 'cache', state: 'ok', n: l.length, cached: true }].concat(hit.eng ? hit.eng.map((x) => Object.assign({}, x, { cached: true })) : [{ id: 'cache-old', state: 'ok', n: l.length, cached: true }]); /* (an entry from before 1/12 says no engines: it counts as one answer, as it did — 1/12 review) */ l.cached = true; return l; }
   const list = await searchWide0(q, state, o);
   if (list.length && (list.engines || []).some((e) => e.state === 'ok' && e.n > 0)) qput(q, list);
@@ -438,6 +492,19 @@ async function searchWide0(q, state, o) {
         try { res = eng.parse(r.text, r.url); } catch (pe) { if (pe instanceof Blocked) throw pe; throw Object.assign(new Error('η σελίδα αποτελεσμάτων δεν διαβάστηκε: ' + pe.message), { parser: true }); }
         if (!res.length && eng.known && !eng.known.test(String(r.text || ''))) { learnHealth(eng.id, 0); engines.push({ id: eng.id, state: 'unrecognized', error: `απάντηση ${r.status} χωρίς σελίδα αποτελεσμάτων (${String(r.text || '').length} bytes)` }); return; }
       }
+      // (25/12, B217) not an answer: SearXNG when no engine inside it answered; any engine whose results are of another subject
+      const silent = !res.length && (res.down || []).length > 0, junk = !silent && !eng.compare && junkAnswer(q, res);
+      if (!eng.compare) {
+        const rest = learnUse(eng.id, silent || junk);
+        if (silent || junk) {
+          learnHealth(eng.id, 0);
+          const why = silent ? 'inner' : 'junk';
+          const error = silent ? 'καμία μηχανή μέσα του δεν απάντησε (' + res.down.slice(0, 5).join(', ') + ')' : `${res.length} αποτελέσματα άσχετα με την αναζήτηση`;
+          if (rest) { downUntil[eng.id] = Date.now() + rest; state.blocked.add(eng.id); tellBlocked(eng.id, 'useless'); }
+          engines.push(Object.assign({ id: eng.id, state: 'useless', why, n: 0, error: error + (rest ? `: παύση ${Math.round(rest / 3600000)} ώρ.` : '') }, silent ? { down: res.down } : {}));
+          return;
+        }
+      }
       any = true;
       learnHealth(eng.id, res.length);
       state.used.add(eng.name);
@@ -456,9 +523,7 @@ async function searchWide0(q, state, o) {
       const netErr = !e.status && !(e instanceof Blocked) && (e.network || /άργησε|σύνδεση|δεν βρέθηκε το|ECONN|socket/i.test(String(e.message)));
       if (((e.status >= 500 && e.status < 600) || netErr) && !eng.api && (serverErrs[eng.id] = (serverErrs[eng.id] || 0) + 1) >= DOWN_AFTER) {
         serverErrs[eng.id] = 0;
-        const today = (downDay[eng.id] = downDay[eng.id] && Date.now() - downDay[eng.id].at < 864e5 ? downDay[eng.id] : { at: Date.now(), n: 0 });
-        today.n++;
-        const ms = [DOWN_MS, 3 * DOWN_MS, 6 * DOWN_MS][Math.min(2, today.n - 1)];
+        const ms = restMs(eng.id);
         downUntil[eng.id] = Date.now() + ms; state.blocked.add(eng.id); tellBlocked(eng.id, 'down');
         engines.push({ id: eng.id, state: 'blocked', why: 'down', error: (e.status ? 'HTTP ' + e.status : 'δίκτυο') + ` ${DOWN_AFTER} φορές στη σειρά: παύση ${Math.round(ms / 3600000)} ώρ.` });
       } else if (e.quota) engines.push({ id: eng.id, state: 'quota', error: e.message });
@@ -471,7 +536,10 @@ async function searchWide0(q, state, o) {
       if (state.signal && state.signal.aborted) throw Object.assign(new Error('Σταμάτησε.'), { cancelled: true });
     }
   }));
-  if (!any && all.every((e) => state.blocked.has(e.id))) throw Object.assign(new Blocked('all'), { engines });
+  // (25/12) also when every search engine rests by the supervisor's word («paused»): nothing was asked, so nothing is
+  // «not found» — the product waits for an engine. (Before: an empty list, and the product was written as researched.)
+  const real = all.filter((e) => !e.compare), out1 = (e) => state.blocked.has(e.id) || engines.some((x) => x.id === e.id && (x.state === 'paused' || x.state === 'blocked' || x.state === 'quota'));
+  if (!any && real.length && real.every(out1)) throw Object.assign(new Blocked('all'), { engines });
   // the two lists interleaved by rank: the best of each engine first
   out.sort((a, b) => a.rank - b.rank);
   // (1/12 audit: the query was dropped — two products of an OpenCart shop became one — and http/https, www were not)
@@ -752,4 +820,4 @@ function dismiss(key, undo) {
   return { ok: true };
 }
 
-module.exports = { healthView, COMPARE, parseCompare, sxView, sxLearn, sxEnginesParam, sxReset: () => { sx.stat = {}; sx.probeAt = 0; sx.probing = false; }, resetEngineErrors: () => { for (const o of [serverErrs, downUntil, downDay, health]) for (const k of Object.keys(o)) delete o[k]; }, qget, qreset, QCACHE_MS, downUntil, consentPage, REFUSED, askPermit, apiEngines, MARKETPLACE, parseYahoo, count, targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor, search, searchWide, NEVER, Blocked };
+module.exports = { onTopic, junkAnswer, learnUse, healthView, COMPARE, parseCompare, sxView, sxLearn, sxEnginesParam, sxReset: () => { sx.stat = {}; sx.probeAt = 0; sx.probing = false; }, resetEngineErrors: () => { for (const o of [serverErrs, downUntil, downDay, health, useless]) for (const k of Object.keys(o)) delete o[k]; }, qget, qreset, QCACHE_MS, downUntil, consentPage, REFUSED, askPermit, apiEngines, MARKETPLACE, parseYahoo, count, targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor, search, searchWide, NEVER, Blocked };

@@ -41,9 +41,52 @@ async function connect(url) {
   const pool = new Pool({ connectionString: clean, ssl, max, idleTimeoutMillis: 300000, connectionTimeoutMillis: 15000, keepAlive: true, application_name: 'sf-kentro' });
   pool.on('error', (e) => console.error('database:', e.message));
   require('./perfstats').wrapPool(pool); // (7/12) every query counted: how many, how long (a counter only)
-  await migrate(pool);
+  guard(pool);
+  // (25/12) a connection that failed leaves nothing behind (every new try used to add one more pool)
+  try { await migrate(pool); } catch (e) { pool.end().catch(() => {}); throw e; }
   return pool;
 }
+
+// ---------- a database that does not answer (25/12, B218) ----------
+// 24–25/12: Supabase's «circuit breaker: too many authentication failures» for 8 hours, while the program asked it again
+// thousands of times (10.832 errors) — each refused try can keep the door closed longer. Now: after a refusal the program
+// leaves it alone for a while (4″ … 5′), one single question tries again, and everybody else is told at once.
+const DOWN_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'EHOSTUNREACH', 'ENETUNREACH', '57P01', '57P02', '57P03', '53300', '28P01', '28000', 'DB_DOWN']);
+const REFUSED = /EAUTHQUERY|ECIRCUITBREAKER|circuit breaker|too many authentication|password authentication failed|Tenant or user not found/i;
+/** Is it the database that is away — and not a mistake in the question? */
+function isDown(e) {
+  if (!e) return false;
+  const c = String(e.code || ''), m = String(e.message || '');
+  return DOWN_CODES.has(c) || /^08/.test(c) || REFUSED.test(m) || /connection to database not available|Connection terminated|timeout exceeded when trying to connect|Client has encountered a connection error|authentication query failed/i.test(m);
+}
+const guards = new WeakMap();
+const waitOf = (fails) => Math.min(5 * 60000, 1000 * Math.pow(2, Math.min(9, fails + 1)));
+function guard(pool) {
+  if (guards.has(pool)) return pool;
+  const g = { since: 0, fails: 0, until: 0, error: '' };
+  guards.set(pool, g);
+  const q = pool.query.bind(pool);
+  pool.query = async function (...a) {
+    if (g.until > Date.now()) throw Object.assign(new Error(g.error || 'Η βάση δεν απαντά.'), { code: 'DB_DOWN' });
+    if (g.until) g.until = Date.now() + 20000; // (its time came: this one asks, the others wait for its answer)
+    try {
+      const r = await q(...a);
+      if (g.since) Object.assign(g, { since: 0, fails: 0, until: 0, error: '' });
+      return r;
+    } catch (e) {
+      if (!isDown(e)) { if (g.since) Object.assign(g, { since: 0, fails: 0, until: 0, error: '' }); throw e; }
+      if (!g.since) g.since = Date.now();
+      g.fails++; g.error = String(e.message || e).slice(0, 200);
+      // (one lost connection is nothing: the next question opens a new one)
+      if (g.fails >= 3 || REFUSED.test(g.error)) g.until = Date.now() + waitOf(g.fails);
+      throw e;
+    }
+  };
+  return pool;
+}
+/** For how long nothing got an answer (0 = it answers) · is it being left alone now? */
+function downMs(pool) { const g = pool && guards.get(pool); return g && g.since ? Date.now() - g.since : 0; }
+function resting(pool) { const g = pool && guards.get(pool); return !!(g && g.until > Date.now()); }
 
 async function migrate(pool) {
   await pool.query(`CREATE TABLE IF NOT EXISTS sfk_schema (id int PRIMARY KEY, version int NOT NULL, at timestamptz NOT NULL DEFAULT now())`);
@@ -286,4 +329,4 @@ async function size(pool) { return Number((await pool.query('SELECT pg_database_
 /** Tests only: the computers' rows are read from the database again. */
 function _dropWorkers(pool) { const c = workerCaches.get(pool); if (c) for (const x of c.values()) { x.at = 0; } if (c) c.allAt = 0; }
 
-module.exports = { _dropWorkers, tlsMode, connect, migrate, reset, coordBackend, docList, docGet, docPut, docPutRaw, docGetRaw, docDelete, audit, auditList, size, Conflict, SCHEMA };
+module.exports = { isDown, guard, downMs, resting, waitOf, _dropWorkers, tlsMode, connect, migrate, reset, coordBackend, docList, docGet, docPut, docPutRaw, docGetRaw, docDelete, audit, auditList, size, Conflict, SCHEMA };

@@ -175,12 +175,23 @@ function fakeOllama(state) {
   {
     settings.save({ localAI: { enabled: true, url: ol.url, model: 'qwen2.5' } });
     state.calls.length = 0;
-    state.answer = '{"same":"no","why":"άλλο χρώμα: λαδί αντί για μαύρο"}';
+    state.answer = '{"kind":"colour","a":"ΜΑΥΡΟ","b":"Olive","same":"no","why":"άλλο χρώμα: λαδί αντί για μαύρο"}';
     const acc = require(APP + '/lib/accuracy');
     const v = await acc.aiJudge({ ours: { name: 'ΣΑΚΙΔΙΟ PENTAGON KYLER 36L ΜΑΥΡΟ', sku: 'K16110-01' }, theirs: { name: 'Pentagon Kyler 36L Olive', sku: 'K16110-06' } });
     const pr = state.calls[0] || {};
     ok(v.verdict === 'no' && /λαδί/.test(v.why) && v.model === 'qwen2.5:7b', 'the AI answers in the agreed form (same: yes / no / unsure, why)', JSON.stringify(v));
     ok(/Άλλο χρώμα, άλλη έκδοση/.test(pr.prompt || '') && /K16110-06/.test(pr.prompt || '') && pr.format && pr.format.properties && pr.format.properties.same, 'the question carries the rules of «the same product» and both products, with a fixed answer form (JSON Schema)');
+    {
+      // (25/12, B219: 53% «no», most of them wrong) a «no» must show a difference both texts really have
+      const say = async (ours, theirs, a) => { state.answer = JSON.stringify(Object.assign({ same: 'no', why: 'x' }, a)); return (await acc.aiJudge({ ours, theirs })).verdict; };
+      const K = { name: 'ΣΑΚΙΔΙΟ PENTAGON KYLER 36L ΜΑΥΡΟ', sku: 'K16110-01' };
+      ok(await say(K, { name: 'Pentagon Kyler 36L Black' }, { kind: 'colour', a: 'ΜΑΥΡΟ', b: 'Black' }) === 'unsure', 'Μαύρο / Black: not a difference');
+      ok(await say(K, { name: 'Pentagon Kyler 36L' }, { kind: 'colour', a: 'ΜΑΥΡΟ', b: '' }) === 'unsure', 'a colour only one shop writes: not a difference');
+      ok(await say(K, { name: 'Pentagon Kyler 36L', sku: 'SHOP-778' }, { kind: 'model', a: 'K16110-01', b: 'SHOP-778' }) === 'unsure', 'another shop\'s own code: not a difference');
+      ok(await say(K, { name: 'Pentagon Kyler 36L' }, { kind: 'size', a: '36L', b: '45L' }) === 'unsure', 'a difference the text does not have: not believed');
+      ok(await say(K, { name: 'Pentagon Kyler 36L' }, {}) === 'unsure', 'a «no» without any difference shown: «not sure»');
+      ok(await say(K, { name: 'Pentagon Kyler 45L Black' }, { kind: 'size', a: '36L', b: '45L' }) === 'no' && await say({ name: 'FENIX PD36R' }, { name: 'Fenix PD36R PRO' }, { kind: 'version', a: '', b: 'PRO' }) === 'no', 'a real difference (36L / 45L, PRO) stays «no»');
+    }
     state.answer = 'μάλλον ναι';
     let bad = null; try { await acc.aiJudge({ ours: { name: 'A' }, theirs: { name: 'B' } }); } catch (e) { bad = e; }
     ok(bad && bad.code === 'bad_json', 'an answer outside the form is never taken as a verdict');
@@ -266,7 +277,7 @@ function fakeOllama(state) {
     ok(j.verdict === 'yes', 'αντιστοιχίες: «Ναι» αντί για "yes" διαβάζεται', JSON.stringify(j));
     // (1/12: 182 «failed» AI jobs: «prediction aborted, token repeat limit reached») → asked again, with a penalty on repeats
     state.calls.length = 0;
-    state.answer = (q) => ((q.options || {}).repeat_penalty ? '{"same":"no","why":"άλλο χρώμα"}' : { status: 500, error: 'prediction aborted, token repeat limit reached' });
+    state.answer = (q) => ((q.options || {}).repeat_penalty ? '{"kind":"model","a":"A","b":"B","same":"no","why":"άλλο μοντέλο"}' : { status: 500, error: 'prediction aborted, token repeat limit reached' });
     const j2 = await acc.aiJudge({ ours: { name: 'A' }, theirs: { name: 'B' } });
     ok(j2.verdict === 'no' && state.calls.length === 2 && state.calls[1].options.repeat_penalty > 1, 'το μοντέλο «κόλλησε» σε επανάληψη: ξανά με ποινή στις επαναλήψεις — απάντηση αντί για σφάλμα', JSON.stringify(state.calls.map((c) => c.options)));
     state.answer = () => ({ status: 500, error: 'prediction aborted, token repeat limit reached' });
@@ -315,7 +326,7 @@ function fakeOllama(state) {
     const acc = require(APP + '/lib/accuracy');
     state.answer = '{"same": "not sure", "why": "x"}';
     const u = await acc.aiJudge({ ours: { name: 'A' }, theirs: { name: 'B' } });
-    state.answer = '{"same": "ίδιο μοντέλο, άλλο χρώμα", "why": "x"}';
+    state.answer = '{"kind": "model", "a": "A", "b": "B", "same": "ίδιο μοντέλο, άλλο χρώμα", "why": "x"}';
     const f = await acc.aiJudge({ ours: { name: 'A' }, theirs: { name: 'B' } });
     ok(u.verdict === 'unsure' && f.verdict === 'no', '«not sure» = αβέβαιο (όχι «όχι») · «ίδιο μοντέλο, άλλο χρώμα» = όχι το ίδιο', JSON.stringify([u.verdict, f.verdict]));
     // the strong role: what the screen of roles shows, not «the first of Ollama's list»
