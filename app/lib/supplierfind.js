@@ -232,9 +232,13 @@ const GENERIC_WORD = new Set(['ΜΑΥΡΟ', 'ΜΑΥΡΗ', 'ΧΑΚΙ', 'ΛΕΥΚ�
 const squash = (s) => U.foldKey(String(s || '')).replace(/[^A-Z0-9Α-Ω]/g, '');
 /**
  * Which results speak of the question at all: { judged, on: [results that do] }. Only a clear case is judged: at least 5
- * results with titles, and a question with a word (4+ letters / digits, not a colour) to look for. One word of its
- * brand / model anywhere in the title, the text or the address is enough — whether it is OUR product is decided elsewhere.
+ * results with titles, and a question with a word (4+ letters / digits, not a colour) to look for. A result speaks of it
+ * with two words of the question, or its code; with one plain word (the brand) only where things are sold: a Greek site,
+ * a product's address, or the brand's own site. Whether it is OUR product is decided elsewhere.
+ * (measured 25/12 on the real Bing: it answers only the FIRST word — «PENTAGON K13071» → the Pentagon of the USA, Wikipedia,
+ *  war.gov; «explorer mesh… pentagon» → Ford Explorer — so the brand's word alone proves nothing)
  */
+const SELLS = /\/(product|products|produkt|proion|proionta|shop|store|eshop|p)\b|product_id=|\/item\b/i;
 function onTopic(q, list) {
   const text = String(q || ''), site = ((text.match(/\bsite:([^\s]+)/i) || [])[1] || '').toLowerCase().replace(/^www\./, '');
   // the brand and the model are in Latin letters / digits: when the question has them, «ΦΑΚΟΣ» alone (a dictionary's page) says nothing
@@ -243,14 +247,19 @@ function onTopic(q, list) {
   let words = pick(latin.join(' '));
   // (a code written with dashes: «5172-000» is also 5172000)
   for (const w of latin) { const c = squash(w); if (/\d/.test(c) && c.length >= 4 && !words.includes(c)) words.push(c); }
-  if (!words.length) words = pick(toks.join(' '));
+  const all = [...new Set(pick(toks.join(' ')).concat(words))];
+  if (!words.length) words = all;
   const rows = (list || []).filter((r) => r && r.url);
   if (rows.length < 5 || !words.length || rows.filter((r) => r.title).length < rows.length * 0.6) return { judged: false, on: rows };
   const on = rows.filter((r) => {
     let url = String(r.url); try { url = decodeURIComponent(url); } catch (_) { /* as it is */ }
     if (site && U.hostOf(r.url).endsWith(site)) return true;
     const hay = squash(`${r.title} ${r.snippet || ''} ${url}`);
-    return words.some((w) => hay.includes(w));
+    const got = words.filter((w) => hay.includes(w));
+    if (!got.length) return false;
+    if (got.some((w) => /\d/.test(w)) || all.filter((w) => hay.includes(w)).length >= 2) return true;
+    const host = U.hostOf(r.url);
+    return /\.(gr|eu|cy)$/i.test(host) || SELLS.test(url) || got.some((w) => squash(host).includes(w));
   });
   return { judged: true, on };
 }
@@ -259,9 +268,12 @@ function junkAnswer(q, list) { const t = onTopic(q, list); return t.judged && t.
 // an engine whose last answers were mostly useless rests: 1 h, then 3 h, then 6 h the same day (the others go on); after a
 // pause three useless answers are enough — it is not asked thousands of times for nothing
 const useless = {};
-const USELESS_N = 10, USELESS_SHARE = 0.8;
+const USELESS_N = 10, USELESS_SHARE = 0.8, EMPTY_RUN = 25;
+/** bad: true (useless) · false (it spoke of the question) · null («0 results»: neither — but 25 in a row are not an answer). */
 function learnUse(id, bad) {
-  const u = useless[id] || (useless[id] = { last: [], probation: false });
+  const u = useless[id] || (useless[id] = { last: [], probation: false, empty: 0 });
+  if (bad === null) { if (++u.empty < EMPTY_RUN) return 0; u.empty = 0; u.last = []; u.probation = true; return restMs(id); }
+  if (!bad) { u.empty = 0; u.goodAt = Date.now(); }
   u.last.push(!!bad); if (u.last.length > USELESS_N) u.last.shift();
   if (!bad) u.probation = false;
   const n = u.last.length, b = u.last.filter(Boolean).length;
@@ -269,6 +281,17 @@ function learnUse(id, bad) {
   u.last = []; u.probation = true;
   return restMs(id);
 }
+/** Its last answers were useless: a «0 results» of it now is no answer either. */
+function suspect(id) {
+  const u = useless[id]; if (!u) return false;
+  return u.probation || (u.last.length >= 3 && u.last.filter(Boolean).length >= u.last.length * USELESS_SHARE);
+}
+/**
+ * «0 results» counts only from an engine that gave a real answer within the hour (this process): the real Bing said «no
+ * results» for NITECORE EDC07, sold everywhere — 12 of 16 searches (25/12) — and that is not «nobody sells it».
+ */
+const PROVEN_MS = 3600e3;
+function proven(id) { const u = useless[id]; return !!(u && u.goodAt && Date.now() - u.goodAt < PROVEN_MS); }
 function restMs(id) {
   const today = (downDay[id] = downDay[id] && Date.now() - downDay[id].at < 864e5 ? downDay[id] : { at: Date.now(), n: 0 });
   today.n++;
@@ -493,13 +516,13 @@ async function searchWide0(q, state, o) {
         if (!res.length && eng.known && !eng.known.test(String(r.text || ''))) { learnHealth(eng.id, 0); engines.push({ id: eng.id, state: 'unrecognized', error: `απάντηση ${r.status} χωρίς σελίδα αποτελεσμάτων (${String(r.text || '').length} bytes)` }); return; }
       }
       // (25/12, B217) not an answer: SearXNG when no engine inside it answered; any engine whose results are of another subject
-      const silent = !res.length && (res.down || []).length > 0, junk = !silent && !eng.compare && junkAnswer(q, res);
+      const silent = !res.length && (res.down || []).length > 0, doubt = suspect(eng.id), empty = !silent && !res.length && !eng.compare && (doubt || (!proven(eng.id) && (!eng.api || eng.id === 'searxng'))), junk = !silent && !eng.compare && (empty || junkAnswer(q, res));
       if (!eng.compare) {
-        const rest = learnUse(eng.id, silent || junk);
+        const rest = learnUse(eng.id, silent ? true : !res.length ? (doubt ? true : null) : junk);
         if (silent || junk) {
           learnHealth(eng.id, 0);
           const why = silent ? 'inner' : 'junk';
-          const error = silent ? 'καμία μηχανή μέσα του δεν απάντησε (' + res.down.slice(0, 5).join(', ') + ')' : `${res.length} αποτελέσματα άσχετα με την αναζήτηση`;
+          const error = silent ? 'καμία μηχανή μέσα του δεν απάντησε (' + res.down.slice(0, 5).join(', ') + ')' : empty ? (doubt ? 'κανένα αποτέλεσμα, ενώ οι προηγούμενες απαντήσεις της ήταν άσχετες' : 'κανένα αποτέλεσμα, και δεν έχει δώσει ακόμα καμία χρήσιμη απάντηση') : `${res.length} αποτελέσματα άσχετα με την αναζήτηση`;
           if (rest) { downUntil[eng.id] = Date.now() + rest; state.blocked.add(eng.id); tellBlocked(eng.id, 'useless'); }
           engines.push(Object.assign({ id: eng.id, state: 'useless', why, n: 0, error: error + (rest ? `: παύση ${Math.round(rest / 3600000)} ώρ.` : '') }, silent ? { down: res.down } : {}));
           return;
@@ -820,4 +843,4 @@ function dismiss(key, undo) {
   return { ok: true };
 }
 
-module.exports = { onTopic, junkAnswer, learnUse, healthView, COMPARE, parseCompare, sxView, sxLearn, sxEnginesParam, sxReset: () => { sx.stat = {}; sx.probeAt = 0; sx.probing = false; }, resetEngineErrors: () => { for (const o of [serverErrs, downUntil, downDay, health, useless]) for (const k of Object.keys(o)) delete o[k]; }, qget, qreset, QCACHE_MS, downUntil, consentPage, REFUSED, askPermit, apiEngines, MARKETPLACE, parseYahoo, count, targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor, search, searchWide, NEVER, Blocked };
+module.exports = { onTopic, junkAnswer, learnUse, suspect, proven, healthView, COMPARE, parseCompare, sxView, sxLearn, sxEnginesParam, sxReset: () => { sx.stat = {}; sx.probeAt = 0; sx.probing = false; }, resetEngineErrors: () => { for (const o of [serverErrs, downUntil, downDay, health, useless]) for (const k of Object.keys(o)) delete o[k]; }, qget, qreset, QCACHE_MS, downUntil, consentPage, REFUSED, askPermit, apiEngines, MARKETPLACE, parseYahoo, count, targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor, search, searchWide, NEVER, Blocked };

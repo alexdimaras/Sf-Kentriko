@@ -319,7 +319,7 @@ function registerCodes() {
           if (process.env.SFK_RUNNER && process.send) await sfind.askPermit('site:' + U.siteOf(U.hostOf(url)));
           try { const r = await extract.fromUrl(url, { gap: 1500, signal: state.signal, timeout: 15000, retries: 0, worth: o && o.worth }); hostOk(url); return r; } catch (e) { if (!(state.signal && state.signal.aborted)) hostFailed(url, e); throw e; }
         },
-        skipHost: (h) => hostBad(h),
+        skipHost: (h) => hostBad(h) || require('./shopsearch').resting(h),
         learnedSkip: new Set(payload.skipHosts || []),
         cancelled: api.cancelled, parallel: api.cloud ? 2 : Math.max(1, Math.min(6, Number(process.env.SFK_PAGES_PARALLEL) || 2)) };
       // (what it searches and which pages it opens, now: to the live screen)

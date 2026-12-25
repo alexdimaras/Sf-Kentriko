@@ -513,6 +513,11 @@ function page(o) {
   {
     // (seen 24/11: «Bing ok 218» and nothing found — an answer 200 that is not a page of results is not «0 results»)
     const sfw = require(APP + '/lib/supplierfind');
+    // (25/12, the real Bing: «no results» for products sold everywhere) «0 results» of an engine that has not shown it works is no answer
+    const r00 = await sfw.searchWide('nitecore mh40', { blocked: new Set(), used: new Set() });
+    const b00 = (r00.engines || []).find((e) => e.id === 'bing');
+    ok(b00.state === 'useless' && /δεν έχει δώσει ακόμα/.test(b00.error), '«0 results» of an engine that gave nothing useful yet is not counted as an answer', JSON.stringify(b00));
+    sfw.resetEngineErrors(); sfw.learnUse('bing', false); // (it has just answered well: now its «0» is believed)
     const r = await sfw.searchWide('nitecore mh40', { blocked: new Set(), used: new Set() });
     const st = Object.fromEntries((r.engines || []).map((e) => [e.id, e.state]));
     ok(st.ddg === 'ok' && st.bing === 'ok' && st.yahoo === 'unrecognized', 'search engines: results · its own «no results» page (ok, 0) · a page that is not one of results → «unrecognized», not ok', JSON.stringify(r.engines));
@@ -585,6 +590,29 @@ function page(o) {
       const cf = require(APP + '/lib/codefind'), st = { blocked: new Set(), used: new Set() };
       let lk = null; try { lk = await cf.lookUp({ k: 'sf:9', name: 'ΦΑΚΟΣ NITECORE MH40', brand: 'NITECORE', sku: 'MH40', needs: ['price'] }, { own: new Set(), compHosts: new Set(), supplierHosts: new Set(), limits: cf.profileLimits('local-full'), search: (q) => sfw.searchWide(q, st, {}), page: async () => { throw new Error('no page should open'); } }); } catch (e) { lk = { status: e.name || 'blocked', threw: true }; }
       ok(lk && !['not_found', 'no_results'].includes(lk.status) && (lk.threw || cf.FAILED.has(lk.status)), 'a product with only such answers is «not searched» (tried again), not «not found»', JSON.stringify(lk && [lk.status, lk.coverage, lk.sum && lk.sum.engines]));
+      // (25/12, measured on the real Bing) it answers only the FIRST word: «PENTAGON K13071» → the Pentagon of the USA. The brand's
+      // word is there, so «one word is enough» let all of it pass
+      const T = (l) => l.map((x) => { const [url, title] = x.split('|'); return { url, title, snippet: '' }; });
+      const pent = T(['https://en.wikipedia.org/wiki/The_Pentagon|The Pentagon - Wikipedia', 'https://www.war.gov/Pentagon-Tours/|U.S. Department of War > Pentagon Tours', 'https://en.wikipedia.org/wiki/Pentagon|Pentagon - Wikipedia', 'https://www.war.gov/|Home | U.S. Department of War', 'https://www.youtube.com/watch?v=C2sroZtHI2o|INSIDE The Pentagon - World’s Most Powerful Building', 'https://www.youtube.com/watch?v=Xb35mwMRrTM|Inside the World’s Most Powerful Building - YouTube', 'https://www.usa.gov/agencies/u-s-department-of-defense|U.S. Department of Defense (DOD) | USAGov']);
+      const expl = T(['https://www.microsoft.com/en-us/download/internet-explorer.aspx|Internet Explorer Downloads', 'https://www.ford.com/suvs/explorer/|2026 Ford Explorer SUV', 'https://support.microsoft.com/en-us/windows/explorer|File Explorer in Windows', 'https://www.ford.com/suvs/explorer/2026/|Ford Explorer 2026', 'https://en.wikipedia.org/wiki/Ford_Explorer|Ford Explorer - Wikipedia']);
+      // …and what an engine that works gives: the shops of the brand, also when none of them writes our code
+      const shops = T(['https://www.pentagon-tactical.com/monte-belt-35mm-blk|Monte Belt 35mm', 'https://armyshop.com.gr/monte-belt|Monte Belt 35mm Pentagon', 'https://www.allaboutarmy.gr/proion/zoni-monte|Ζώνη Monte Belt Pentagon', 'https://b2b.pentagon.com.gr/index.php?product_id=3551|MONTE BELT', 'https://www.armyaction.gr/product/x|Ζώνη MONTE BELT Pentagon']);
+      const brandOnly = T(['https://www.haix.com/en/|HAIX Boots', 'https://www.haix.de/|HAIX Schuhe', 'https://a-shop.gr/haix|HAIX μπότες', 'https://b-shop.gr/haix-eagle|Haix', 'https://www.c.com/product/haix-boot|Haix boot']);
+      ok(sfw.junkAnswer('PENTAGON K13071', pent) && sfw.junkAnswer('PENTAGON EXPLORER MESH BB CAP', pent) && sfw.junkAnswer('"PENTAGON" παντελόνι', pent) && sfw.junkAnswer('explorer mesh bb cap pentagon', expl), 'the real answers of Bing (only the first word of the question) are of another subject');
+      ok(!sfw.junkAnswer('ΖΩΝΗ PENTAGON MONTE BELT 35MM', shops) && !sfw.junkAnswer('PENTAGON K17140', shops) && !sfw.junkAnswer('HAIX 331008', brandOnly), 'the shops and the site of the brand are an answer, also without our code in their titles');
+      // «0 results» of an engine that otherwise answers beside the point is no answer either, and never makes it look well
+      { sfw.resetEngineErrors(); let r = 0, n = 0; for (; n < 60 && !r; n++) r = n % 2 ? sfw.learnUse('t-zero', null) : sfw.learnUse('t-zero', true); ok(r === 3600000 && n <= 20, 'useless answers mixed with empty ones → the pause comes all the same', JSON.stringify([r, n])); }
+      { sfw.resetEngineErrors(); let r = 0, n = 0; for (; n < 60 && !r; n++) r = sfw.learnUse('t-none', null); ok(r > 0 && n === 25, '25 empty answers in a row → a pause too', JSON.stringify([r, n])); }
+      { sfw.resetEngineErrors(); for (let i = 0; i < 4; i++) sfw.learnUse('t-s', true); const s1 = sfw.suspect('t-s'); sfw.learnUse('t-s', false); sfw.learnUse('t-s', false); ok(s1 && !sfw.suspect('t-s') && !sfw.suspect('t-new'), 'an engine is suspect while its last answers were useless, and no longer when good ones come'); }
+      // a shop that says «too many requests» is left alone by its search too, not asked again for every product
+      {
+        let n = 0; const lim = http.createServer((q, res) => { n++; res.writeHead(429, { 'Content-Type': 'text/html' }); res.end('slow down'); });
+        await new Promise((x) => lim.listen(0, '127.0.0.1', x));
+        const SS = require(APP + '/lib/shopsearch'), base = 'http://127.0.0.1:' + lim.address().port;
+        const a = await SS.find(base, 'x', {}), after = n, b = await SS.find(base, 'y', {});
+        ok(a.error && after === 1 && b.error && n === 1 && SS.resting(base), 'a shop that asks for a slower pace (429) rests 30 minutes: no second request', JSON.stringify([after, n]));
+        lim.close(); SS.reset();
+      }
       // again and again → a pause, longer each time; after it 3 useless answers are enough
       sfw.resetEngineErrors(); let n1 = 0, r1 = 0; while (!r1 && n1 < 50) { r1 = sfw.learnUse('t-eng', true); n1++; }
       let n2 = 0, r2 = 0; while (!r2 && n2 < 50) { r2 = sfw.learnUse('t-eng', true); n2++; }
@@ -759,7 +787,7 @@ function page(o) {
       const keep = { d: process.env.SFK_SEARCH_DDG, b: process.env.SFK_SEARCH_BING, y: process.env.SFK_SEARCH_YAHOO, f: process.env.SFK_SEARCH_FAST, g: process.env.SFK_SEARCH_GAP_MS };
       Object.assign(process.env, { SFK_SEARCH_DDG: base + '/ddg', SFK_SEARCH_BING: base + '/bing', SFK_SEARCH_YAHOO: base + '/yahoo', SFK_SEARCH_GAP_MS: '2500' });
       delete process.env.SFK_SEARCH_FAST;
-      sf2.resetEngineErrors();
+      sf2.resetEngineErrors(); for (const e of ['bing', 'ddg', 'yahoo']) sf2.learnUse(e, false);
       const st = { blocked: new Set(), used: new Set(), noCache: true };
       const r0 = await sf2.searchWide('kyler slow 1', st);
       const r1 = await sf2.searchWide('kyler slow 2', st);
@@ -983,7 +1011,7 @@ function page(o) {
     const asks = [];
     process.send = (m) => { if (m && m.t === 'permit') { asks.push(m); setImmediate(() => process.emit('message', { t: 'permit', id: m.id, ok: !m.spare, busy: !!m.spare })); } return true; };
     const SF = require(APP + '/lib/supplierfind');
-    SF.resetEngineErrors();
+    SF.resetEngineErrors(); for (const e of ['bing', 'ddg', 'yahoo']) SF.learnUse(e, false);
     const st = { blocked: new Set(), used: new Set(), noCache: true };
     let r1, r2, err = null;
     try {

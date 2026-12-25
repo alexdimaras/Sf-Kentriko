@@ -14,6 +14,12 @@ const http = require('./http');
 const U = require('./util');
 
 const NONE_MS = 24 * 3600e3;
+// (25/12) a shop that asks for a slower pace (429, Cloudflare 1015 — seen on hardgearhellas.gr after a few searches) is
+// left alone for half an hour, its pages too: before, its search went on asking for every product
+const REST_MS = 30 * 60000;
+const rests = new Map(); // host → until
+const restKey = (h) => String(h || '').toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^www\./, '');
+function resting(host) { const t = rests.get(restKey(host)); if (!t) return false; if (t > Date.now()) return true; rests.delete(restKey(host)); return false; }
 const platforms = new Map(); // host → { kind: 'woo' | 'woo-old' | 'shopify' | 'none', at }
 
 // (a host, or — the tests' local shops — a base address with its scheme)
@@ -47,6 +53,7 @@ async function find(host0, q, o) {
   const key = host.replace(/^https?:\/\//, '');
   const opts = o || {};
   if (!host || !q) return { kind: 'none', list: [] };
+  if (resting(key)) return { kind: '', list: [], error: 'το κατάστημα ζήτησε πιο αργό ρυθμό: ξεκουράζεται για μισή ώρα' };
   const known = platforms.get(key);
   if (known && known.kind === 'none' && Date.now() - known.at < NONE_MS) return { kind: 'none', list: [] };
   const tryKinds = known && known.kind !== 'none' ? [known.kind] : ORDER;
@@ -63,6 +70,7 @@ async function find(host0, q, o) {
       if (opts.signal && opts.signal.aborted) throw e;
       lastErr = String(e.message || e).slice(0, 140);
       // a shop that answers 429 / 5xx now may have the search: not «none», only not now
+      if (e.status === 429 || (e.cf && e.cf.kind === 'rate')) rests.set(restKey(key), Date.now() + REST_MS);
       if (e.status === 429 || e.status >= 500) return { kind: known ? known.kind : '', list: [], error: lastErr };
     }
   }
@@ -70,4 +78,4 @@ async function find(host0, q, o) {
   return { kind: 'none', list: [], error: lastErr };
 }
 
-module.exports = { find, platforms, KINDS, NONE_MS };
+module.exports = { resting, reset: () => { rests.clear(); platforms.clear(); }, find, platforms, KINDS, NONE_MS };
