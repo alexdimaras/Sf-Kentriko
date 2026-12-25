@@ -148,6 +148,8 @@ function dueAt(prev) {
     const again = (prev.hits || []).some((h) => h.price > 0) ? 14 : (prev.hits || []).length ? 60 : AGAIN_DAYS;
     return at + again * 864e5;
   }
+  // (25/12, B224) the engines rested: not the product's fault — the same 6 hours each time (its shops are not asked again)
+  if (prev.status === 'blocked') return at + 6 * 36e5;
   if (FAILED.has(prev.status)) return at + Math.min(3 * 864e5, 6 * 36e5 * Math.pow(2, Math.max(0, (prev.fails || 1) - 1)));
   // the lighter research of the small cloud machine left something open: again in 2 days (a computer then does the whole plan)
   if (prev.light && prev.status === 'partial') return at + 2 * 864e5;
@@ -256,9 +258,12 @@ function supplierOf(k, p) {
   for (const x of sup) if (x.host && !supSites.includes(x.host)) supSites.push(x.host);
   return Object.assign(sup.length ? { sup } : {}, supSites.length ? { supSites: supSites.slice(0, 3) } : {});
 }
+const SHOPS_FRESH_MS = 3 * 864e5;
 function itemOf(site, p, prev, needs) {
   const k = site + ':' + p.id;
-  return { k, name: p.name, brand: p.brand || '', cat: (p.catNames || [])[0] || '', sku: p.sku || '', ean: p.ean || '', price: p.price || 0, inStock: p.inStock !== false, needs, round: (prev && prev.rounds) || 0, known: knownPages(k), shops: shopsFor(p.brand || guessBrand(p.name)), ...officialOf(p.brand || guessBrand(p.name)), ...supplierOf(k, p), aiQueries: (prev && prev.aiq && days(prev.aiq.at) < 60 ? prev.aiq.list : []) || [] };
+  // (25/12, B224) cut only because the engines rest, after the shops were asked: next time straight to the engines
+  const only = prev && prev.status === 'blocked' && prev.shopsAt && Date.now() - prev.shopsAt < SHOPS_FRESH_MS && prev.fp === productFp(p) ? { shopsAt: prev.shopsAt } : {};
+  return { k, ...only, name: p.name, brand: p.brand || '', cat: (p.catNames || [])[0] || '', sku: p.sku || '', ean: p.ean || '', price: p.price || 0, inStock: p.inStock !== false, needs, round: (prev && prev.rounds) || 0, known: knownPages(k), shops: shopsFor(p.brand || guessBrand(p.name)), ...officialOf(p.brand || guessBrand(p.name)), ...supplierOf(k, p), aiQueries: (prev && prev.aiq && days(prev.aiq.at) < 60 ? prev.aiq.list : []) || [] };
 }
 // (29/11, έρευνα v2 «στάδιο 2») The shops that showed the SAME products of a brand, proven by EAN or code, again and
 // again (≥3 products): asked directly through their own search before any search engine (lib/shopsearch.js). Never a
@@ -1019,6 +1024,10 @@ async function lookUp(it, io) {
     .concat(shopQ && supSites.length && typeof io.shopSearch === 'function' ? [{ q: shopQ, why: 'sup-shops', shops: supSites, loose: shopLooseOf(it, shopQ) }] : [])
     .concat(known.length ? [{ q: '(κατάλογοι ανταγωνιστών)', why: 'catalog', known }] : [])
     .concat(shopQ && shopHosts.length ? [{ q: shopQ, why: 'shops', shops: shopHosts, loose: shopLooseOf(it, shopQ) }] : []).concat(plan);
+  // (25/12, B224) the shops and the known pages answered already, the engines were resting: only the engines now — before,
+  //  every 6 hours the same shops were asked the same question and the product left again without a search
+  const enginesOnly = !!it.shopsAt && !full && Date.now() - Number(it.shopsAt) < SHOPS_FRESH_MS;
+  if (enginesOnly) { const e = steps.filter((s) => !s.known && !s.shops); if (e.length) steps.splice(0, steps.length, ...e); }
   // 1. what our suppliers' price lists say of it, by EAN or code (no page, no search): the product as they sell it
   for (const x of supFacts) {
     if (!x.host) continue;
@@ -1394,6 +1403,8 @@ function save(results) {
           rv: Number(r.rv) || 1, // (by which rules: older ones are researched again where something is still missing)
           rounds: ((prev && prev.rounds) || 0) + 1,
           fails: FAILED.has(r.status) ? ((prev && prev.fails) || 0) + 1 : 0,
+          // (when its shops were asked: kept while the engines rest, so that they are not asked again meanwhile)
+          ...(r.status === 'blocked' ? { shopsAt: ((r.sum && r.sum.shopSearch) || []).length ? Date.now() : (prev && prev.shopsAt) || 0 } : {}),
           empties: ok && !gotNew ? ((prev && prev.empties) || 0) + 1 : 0,
           runAt: (r.trace && r.trace.at) || now, mode: (r.trace && r.trace.mode) || 'auto', light: !!(r.trace && r.trace.light), stop: r.stop || (r.trace && r.trace.stop) || '', coverage: r.coverage || (r.trace && r.trace.coverage && r.trace.coverage.level) || '',
           // the other variants of the model seen on the way (kept apart: never a value of ours)

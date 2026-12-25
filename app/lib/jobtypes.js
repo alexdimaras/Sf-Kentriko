@@ -376,7 +376,7 @@ function registerCodes() {
         i++;
       }
       if (api.partial && Object.keys(sent).length) await api.partial({ results: sent });
-      if (waiting && !api.cancelled()) { await api.giveBack(BLOCK_REST_MS, 'Οι μηχανές αναζήτησης είναι σε παύση· τα προϊόντα που τις χρειάζονται ξανά στη σειρά σε λίγα λεπτά.'); return { results: {}, givenBack: true }; }
+      if (waiting && !api.cancelled()) { const opens = sfind.opensIn(); await api.giveBack(opens ? Math.min(BLOCK_REST_MS, opens + 3000) : BLOCK_REST_MS, 'Οι μηχανές αναζήτησης είναι σε παύση· τα προϊόντα που τις χρειάζονται ξανά στη σειρά σε λίγα λεπτά.'); return { results: {}, givenBack: true }; }
       if (aiTools && (aiTools.stats.calls || aiTools.stats.skipped || aiTools.stats.failed)) api.log(`AI του υπολογιστή: ${aiTools.stats.calls} ερωτήσεις, ${Math.round(aiTools.stats.ms / 1000)}″, ${aiTools.stats.tokens} tokens` + (aiTools.stats.skipped ? ` · ${aiTools.stats.skipped} χωρίς AI (περίμεναν πολύ τη σειρά τους· η σελίδα μένει «αμφίβολη»)` : '') + (aiTools.stats.failed ? ` · ${aiTools.stats.failed} απέτυχαν` : ''));
       // (2/12: «δεν γράφονται επιδόσεις για AI» — the questions of the research to the AI of the computer were never written
       // down) what this job asked the AI, for the screen of performance

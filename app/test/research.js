@@ -584,6 +584,40 @@ function page(o) {
       const rj = await sfw.searchWide('nitecore mh40 junk', { blocked: new Set(), used: new Set(), apis });
       const ej = Object.fromEntries((rj.engines || []).map((e) => [e.id, e]));
       ok(ej.bing.state === 'useless' && ej.bing.why === 'junk' && ej.searxng.state === 'useless' && ej.searxng.why === 'inner' && !rj.some((x) => /wikipedia|nbg/.test(x.url)) && rj.length === 2, 'junk of Bing and a SearXNG whose engines are silent: «no useful answer», nothing of it reaches the research; DuckDuckGo\'s results stay', JSON.stringify([rj.engines, rj.map((x) => x.url)]));
+      // (25/12, B224, measured on the owner's PC) Google inside SearXNG said «too many requests»: SearXNG itself rests it for 3
+      // minutes, we went on asking (8 times in 13″) and then closed the only engine that worked for 1, 3, 6 hours
+      {
+        let asked = 0, mode = 'limit', lang = '';
+        const gx = http.createServer((q, res) => { asked++; lang = String(q.headers['accept-language'] || ''); res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(mode === 'ok' ? { results: [{ url: 'https://shop.gr/nitecore-mh40', title: 'Nitecore MH40', engine: 'google cse', engines: ['google cse'] }], unresponsive_engines: [['brave', 'Suspended: too many requests']] } : { results: [], unresponsive_engines: [['brave', 'Suspended: access denied'], ['google cse', mode === 'limit' ? 'too many requests' : 'timeout']] })); });
+        await new Promise((x) => gx.listen(0, '127.0.0.1', x));
+        const api2 = { searxng: { url: `http://127.0.0.1:${gx.address().port}` } }, left = () => Math.round(((sfw.downUntil.searxng || 0) - Date.now()) / 1000);
+        const one = async (q) => { const r = await sfw.searchWide(q, st2, {}); return (r.engines || []).find((e) => e.id === 'searxng'); };
+        const st2 = { blocked: new Set(), used: new Set(), apis: api2 };
+        sfw.resetEngineErrors(); mode = 'ok'; await one('nitecore mh40 a1'); mode = 'limit'; asked = 0;
+        const s1 = await one('nitecore mh40 a2'), w1 = left(), s2 = await one('nitecore mh40 a3');
+        ok(s1.state === 'useless' && s1.why === 'inner' && /google cse: too many requests/.test(s1.error) && w1 > 180 && w1 < 240 && s2.state === 'paused' && asked === 1, 'Google inside SearXNG asks for a rest → one rest of ~3 minutes, and nobody asks meanwhile', JSON.stringify([s1, w1, s2, asked]));
+        ok(/^en/.test(lang), 'SearXNG is asked to say its reasons in English (whatever the computer\'s language)', lang);
+        ok(!st2.blocked.has('searxng'), '…the rest of the group\'s products ask it again after the rest');
+        delete sfw.downUntil.searxng; const w2 = (await one('nitecore mh40 a4'), left()); delete sfw.downUntil.searxng; const w3 = (await one('nitecore mh40 a5'), left());
+        delete sfw.downUntil.searxng; mode = 'ok'; const g = await one('nitecore mh40 a6'); mode = 'limit'; const w4 = (await one('nitecore mh40 a7'), left());
+        ok(w2 > w1 && w3 > w2 && w3 <= 3600 && g.state === 'ok' && Math.abs(w4 - w1) < 5, 'still silent after it → a longer one each time; an answer → from the beginning', JSON.stringify([w1, w2, w3, g.state, w4]));
+        sfw.resetEngineErrors(); mode = 'ok'; await one('nitecore mh40 b1'); mode = 'slow'; const w5 = (await one('nitecore mh40 b2'), left());
+        ok(w5 > 5 && w5 <= 30, 'one that was only slow once → half a minute, not three', String(w5));
+        // when nothing else answers either, the product waits for the engines — it is not written as searched
+        sfw.resetEngineErrors(); for (const id of ['bing', 'ddg', 'yahoo']) sfw.downUntil[id] = Date.now() + 60000; mode = 'limit';
+        let thrown = null; try { await sfw.searchWide('nitecore mh40 c1', st2, {}); } catch (e) { thrown = e; }
+        ok(thrown instanceof sfw.Blocked, 'the only engine left asks for a rest → the product waits its turn', String(thrown));
+        // …also when another engine did answer, but beside the point
+        sfw.resetEngineErrors(); for (const id of ['ddg', 'yahoo', 'searxng']) sfw.downUntil[id] = Date.now() + 60000;
+        thrown = null; try { await sfw.searchWide('nitecore mh40 c2', st2, {}); } catch (e) { thrown = e; }
+        ok(thrown instanceof sfw.Blocked && (thrown.engines || []).some((e) => e.id === 'bing' && e.state === 'useless'), '…also while Bing answers beside the point: not «searched, failed»', String(thrown) + JSON.stringify(thrown && thrown.engines));
+        // a day of the model: 6 answers, then «too many requests» for 3 minutes (what the PC measured), one search wanted every 10″
+        const day = (rest) => { let t = 0, left = 6, till = 0, good = 0; while (t < 86400) { const silent = t < till || !left; if (silent && t >= till) { till = t + 180; left = 6; } else if (!silent) { left--; good++; } t += Math.max(10, rest(silent, t) / 1000); } return good; };
+        const RM = require(APP + '/lib/perfstats').restMeter(), now = day((silent, t) => (silent ? RM.silent(t * 1000) : (RM.answered(), 0)));
+        const old1 = day((silent) => { const r = sfw.learnUse('t-day', silent); return r; });
+        ok(now > 1500 && old1 < now / 5, 'a day of such limits: many times more answered searches than with pauses of hours', JSON.stringify({ now, before: old1 }));
+        gx.close(); sfw.resetEngineErrors();
+      }
       // the whole research of a product with only such answers: never «not found»
       process.env.SFK_SEARCH_DDG = process.env.SFK_SEARCH_BING; process.env.SFK_SEARCH_YAHOO = 'http://127.0.0.1:9/closed';
       sfw.resetEngineErrors();
@@ -716,6 +750,19 @@ function page(o) {
     ok(asked[0].startsWith('shop:shop-x.gr:') && asked[1].startsWith('shop:shop-y.gr:') && r2.hits.some((h) => h.host === 'shop-x.gr' && h.how === 'ean'.replace('ean', h.how)) && (r2.sum.shopSearch || []).length === 2,
       'the shops that showed the brand before are asked first through their own search (no search engine), their page read and compared as always', JSON.stringify(asked.slice(0, 3)));
     ok(asked.filter((x) => x === 'engine').length <= 4 && r2.stop === 'stale', '…and the engines stop after the searches that bring nothing new («stale»), not after all 12', JSON.stringify([asked.filter((x) => x === 'engine').length, r2.stop]));
+    {
+      // (25/12, B224) the engines rest: the shops were asked, the product comes back later — then straight to an engine; the
+      //  shops are not asked the same thing again, and with no engine yet it waits in the queue (nothing written)
+      const SFB = require(APP + '/lib/supplierfind').Blocked; asked.length = 0;
+      const io6 = Object.assign({}, io2, { search: async () => { asked.push('engine'); throw new SFB('all'); } });
+      const b1 = await cf2.lookUp(Object.assign({}, it2, { shops: ['shop-y.gr'] }), io6), n1 = asked.filter((x) => x.startsWith('shop:')).length; asked.length = 0;
+      let waits = null; try { waits = await cf2.lookUp(Object.assign({}, it2, { shopsAt: Date.now() - 6 * 3600e3 }), io6); } catch (e) { waits = e; }
+      const none = asked.filter((x) => x.startsWith('shop:')).length; asked.length = 0;
+      await cf2.lookUp(Object.assign({}, it2, { shopsAt: Date.now() - 4 * 864e5 }), io2);
+      ok(b1.status === 'blocked' && n1 >= 1 && waits instanceof SFB && none === 0 && asked[0].startsWith('shop:'), 'the shops asked once while the engines rest; next time only the engines (after 3 days, the shops too)', JSON.stringify([b1.status, n1, String(waits && waits.status || waits), none, asked[0]]));
+      cf2.save({ 'sf:77': Object.assign({ rv: 3 }, b1) }); const e1 = cf2.load ? cf2.load('sf:77') : require(APP + '/lib/store').read('web-codes', {}).products['sf:77'];
+      ok(e1 && e1.status === 'blocked' && Date.now() - e1.shopsAt < 60000, '…kept with the product, for whichever computer takes it next', JSON.stringify(e1 && [e1.status, e1.shopsAt]));
+    }
     // (3/12 «οι έρευνες κινούνται πολύ αργά») the shops of the brand at the same time — their lists in the shops' order —
     // and the time of each part kept with the product
     {
@@ -1020,10 +1067,21 @@ function page(o) {
       for (const k of Object.keys(hitsBy)) delete hitsBy[k];
       r2 = await SF.searchWide('spare test two', st, { spare: true, used: ['bing', 'yahoo'] });
     } catch (e) { err = e; }
+    // (25/12, B224) another runner found Bing useless: only the supervisor knows it rests; DuckDuckGo works, with a line. Before:
+    //  the search «waited» for the closed Bing, skipped the one that works, and the product was «searched, failed» in 0″
+    SF.resetEngineErrors(); for (const e of ['bing', 'ddg', 'yahoo']) SF.learnUse(e, false);
+    process.send = (m) => { if (m && m.t === 'permit') setImmediate(() => process.emit('message', { t: 'permit', id: m.id, ok: m.eng === 'ddg' && m.maxWait == null, busy: m.eng === 'ddg' && m.maxWait != null, rest: m.eng === 'bing' ? 190000 : m.eng === 'yahoo' ? 3600000 : 0 })); return true; };
+    const hitsWere = Object.assign({}, hitsBy);
+    let rr = null; try { rr = await SF.searchWide('resting bing test', { blocked: new Set(), used: new Set(), noCache: true }, {}); } catch (e) { rr = { err: e }; }
+    for (const k of Object.keys(hitsBy)) delete hitsBy[k]; Object.assign(hitsBy, hitsWere);
+    const opens = SF.opensIn();
+    const stR = rr && !rr.err ? Object.fromEntries((rr.engines || []).map((e) => [e.id, e.state])) : {};
     process.send = keepSend; if (!keepSend) delete process.send;
     for (const [k, v] of Object.entries({ SFK_SEARCH_DDG: keep.d, SFK_SEARCH_BING: keep.b, SFK_SEARCH_YAHOO: keep.y, SFK_RUNNER: keep.r })) { if (v == null) delete process.env[k]; else process.env[k] = v; }
     eg.close();
     const st1 = r1 ? Object.fromEntries((r1.engines || []).map((e) => [e.id, e.state])) : {}, st2 = r2 ? Object.fromEntries((r2.engines || []).map((e) => [e.id, e.state])) : {};
+    ok(stR.ddg === 'ok' && stR.bing === 'blocked', 'μηχανή που ο επόπτης έχει σε παύση δεν κρατά την αναζήτηση: περιμένει τη σειρά της αυτή που δουλεύει', JSON.stringify([stR, rr && rr.err && rr.err.message]));
+    ok(opens > 185000 && opens <= 190000, 'η δουλειά που επιστρέφεται ξαναέρχεται όταν ανοίξει η πρώτη μηχανή, όχι πάντα σε 5′', String(opens));
     ok(!err && asks1.every((m) => !m.spare) && Object.values(st1).filter((x) => x !== 'skipped').length >= 2, 'η πρώτη αναζήτηση του προϊόντος: όλες οι μηχανές, καμία ως «έξτρα»', JSON.stringify([err && err.message, asks1, st1]));
     ok(!err && asks[0] && asks[0].eng === 'ddg' && !asks[0].spare && st2.ddg === 'ok', 'οι επόμενες: πρώτα η μηχανή που δεν έχει δει ακόμα το προϊόν (εδώ DuckDuckGo), κανονικά στη σειρά της', JSON.stringify([err && err.message, asks, st2]));
     ok(!err && asks.filter((m) => m.eng !== 'ddg').every((m) => m.spare) && st2.bing === 'skipped' && st2.yahoo === 'skipped' && !hitsBy.bing && !hitsBy.yahoo && hitsBy.ddg === 1,

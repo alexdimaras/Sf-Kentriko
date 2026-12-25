@@ -570,7 +570,7 @@ const section = (t) => console.log('\n' + t);
 
   {
     const W = fs.readFileSync(path.join(APP, 'worker.js'), 'utf8');
-    ok(/FLOOR = \{ ddg: Math\.max\(MIN_GAP, Number\(process\.env\.SFK_DDG_GAP_MS\) \|\| \(process\.env\.SFK_SEARCH_GAP_MS \? 0 : 8000\)\), skroutz: [^}]*3000[^}]*\}, CEIL = \{ ddg: 30000, skroutz: 30000, bestprice: 30000 \}/.test(W) && /Math\.max\(floorOf\(e\)/.test(W), 'DuckDuckGo is asked at most every 8″ (30″ after a refusal), Skroutz / BestPrice every 3″ — never sped up below that (28/11: 47 answers and 5.618 pauses a day at the common pace)');
+    ok(/FLOOR = \{ ddg: Math\.max\(MIN_GAP, Number\(process\.env\.SFK_DDG_GAP_MS\) \|\| \(process\.env\.SFK_SEARCH_GAP_MS \? 0 : 8000\)\), skroutz: [^}]*3000[^}]*\}, CEIL = \{ searxng: 20000, ddg: 30000, skroutz: 30000, bestprice: 30000 \}/.test(W) && /Math\.max\(floorOf\(e\)/.test(W), 'DuckDuckGo is asked at most every 8″ (30″ after a refusal), Skroutz / BestPrice every 3″ — never sped up below that (28/11: 47 answers and 5.618 pauses a day at the common pace)');
   }
   section('Αξιοπιστία πηγών ανά πεδίο (Ε1, 28/11)');
   {

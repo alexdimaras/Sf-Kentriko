@@ -459,10 +459,11 @@ async function supervise() {
   // (per engine: DuckDuckGo turns a computer away at the common pace — seen 28/11: 47 answers, 5.618 pauses in a day.
   //  Asked at most every 8″, slower up to 30″ after a refusal; it then gives results instead of rests)
   // (Skroutz / BestPrice, 29/11: once per product, at most every 3″ each — polite to the two Greek comparisons)
-  const FLOOR = { ddg: Math.max(MIN_GAP, Number(process.env.SFK_DDG_GAP_MS) || (process.env.SFK_SEARCH_GAP_MS ? 0 : 8000)), skroutz: process.env.SFK_SEARCH_GAP_MS ? MIN_GAP : 3000, bestprice: process.env.SFK_SEARCH_GAP_MS ? MIN_GAP : 3000, searxng: process.env.SFK_SEARCH_GAP_MS ? MIN_GAP : 2500 }, CEIL = { ddg: 30000, skroutz: 30000, bestprice: 30000 };
+  const FLOOR = { ddg: Math.max(MIN_GAP, Number(process.env.SFK_DDG_GAP_MS) || (process.env.SFK_SEARCH_GAP_MS ? 0 : 8000)), skroutz: process.env.SFK_SEARCH_GAP_MS ? MIN_GAP : 3000, bestprice: process.env.SFK_SEARCH_GAP_MS ? MIN_GAP : 3000, searxng: process.env.SFK_SEARCH_GAP_MS ? MIN_GAP : 2500 }, CEIL = { searxng: 20000, ddg: 30000, skroutz: 30000, bestprice: 30000 };
   const floorOf = (e) => FLOOR[e] || MIN_GAP, ceilOf = (e) => CEIL[e] || MAX_GAP;
   const gapBy = {};
   let okSince = Date.now();
+  const innerRest = require('./lib/perfstats').restMeter(), steadyFrom = {};
   const lastBy = {}, pausedUntil = {}, engSeen = new Set(), downDay = {};
   let spareGiven = 0, spareSkip = 0; // (10/12) extra engines given / not given (someone else was waiting)
   let stopping = false, paused = false, dormant = false;
@@ -542,6 +543,8 @@ async function supervise() {
       if (m.t === 'mem') r.rss = Number(m.rss) || 0;
       else if (m.t === 'job') { r.job = m.job || null; r.jobAt = r.job ? Date.now() : 0; }
       else if (m.t === 'count') counts.push([Date.now(), String(m.k)]);
+      // (25/12, B224) SearXNG answered: its next rest is a short one again (an answer still on its way during a rest: not)
+      else if (m.t === 'answered') { if (m.eng === 'searxng' && (pausedUntil[m.eng] || 0) <= Date.now()) innerRest.answered(); }
       else if (m.t === 'blocked' && m.why === 'consent') {
         // a cookie-consent wall (Yahoo in Europe): asking again in 10 minutes gives the same wall — 6 hours, no slower pace
         tell('SEARCH_CONSENT_' + String(m.eng).toUpperCase().replace(/[^A-Z0-9]/g, ''), 'info', `η μηχανή αναζήτησης ${m.eng} δείχνει σελίδα συγκατάθεσης cookies αντί για αποτελέσματα: παύση 6 ωρών (οι άλλες συνεχίζουν)`, 'search');
@@ -552,8 +555,18 @@ async function supervise() {
         if ((pausedUntil[m.eng] || 0) > Date.now()) return;
         const dd = (downDay[m.eng] = downDay[m.eng] && Date.now() - downDay[m.eng].at < 864e5 ? downDay[m.eng] : { at: Date.now(), n: 0 }); dd.n++;
         const hrs = [1, 3, 6][Math.min(2, dd.n - 1)];
-        tell('SEARCH_USELESS_' + String(m.eng).toUpperCase().replace(/[^A-Z0-9]/g, ''), 'warn', m.eng === 'searxng' ? `το SearXNG τρέχει, αλλά οι μηχανές μέσα του δεν απαντούν: παύση ${hrs} ώρ.` : `η μηχανή αναζήτησης ${m.eng} δίνει άσχετα αποτελέσματα: παύση ${hrs} ώρ. (δεν μετράνε ως έρευνα)`, 'search');
+        tell('SEARCH_USELESS_' + String(m.eng).toUpperCase().replace(/[^A-Z0-9]/g, ''), 'warn', `η μηχανή αναζήτησης ${m.eng} δίνει άσχετα αποτελέσματα: παύση ${hrs} ώρ. (δεν μετράνε ως έρευνα)`, 'search');
         pausedUntil[m.eng] = Date.now() + hrs * 3600000; log(`η μηχανή αναζήτησης ${m.eng} δεν δίνει χρήσιμες απαντήσεις: παύση ${hrs} ώρ.`);
+      } else if (m.t === 'blocked' && /^inner/.test(String(m.why))) {
+        // (25/12, B224) no engine inside SearXNG answered: Google in it asks for a slower pace and SearXNG rests it 3′ — a
+        // rest of minutes for all the runners, then slower; the pace comes back little by little while it answers
+        if ((pausedUntil[m.eng] || 0) > Date.now()) return;
+        const soft = m.why === 'inner-soft', ms = innerRest.silent(Date.now(), soft);
+        pausedUntil[m.eng] = Date.now() + ms;
+        if (!soft) { gapBy[m.eng] = Math.min(ceilOf(m.eng), (gapBy[m.eng] || Math.max(START_GAP, floorOf(m.eng))) * 2); steadyFrom[m.eng] = pausedUntil[m.eng] + 3 * 60000; }
+        const said = ms < 60000 ? Math.round(ms / 1000) + '″' : Math.round(ms / 60000) + '′';
+        if (ms > 10 * 60000) tell('SEARCH_INNER_' + String(m.eng).toUpperCase().replace(/[^A-Z0-9]/g, ''), 'warn', `οι μηχανές μέσα στο SearXNG δεν απαντούν ακόμα: ξανά σε ${said}`, 'search');
+        log(`οι μηχανές μέσα στο ${m.eng} ζήτησαν πιο αργό ρυθμό: ξανά σε ${said}, μία αναζήτηση κάθε ${Math.round((gapBy[m.eng] || 0) / 100) / 10}″`);
       } else if (m.t === 'blocked' && m.why === 'down') {
         // «server error» again and again (Yahoo 28/11): an hour for all the runners, then tried again
         tell('SEARCH_DOWN_' + String(m.eng).toUpperCase().replace(/[^A-Z0-9]/g, ''), 'warn', `η μηχανή αναζήτησης ${m.eng} αποτυγχάνει συνέχεια (σφάλμα διακομιστή ή δικτύου): παύση 1–6 ωρών (οι άλλες συνεχίζουν)`, 'search');
@@ -579,9 +592,9 @@ async function supervise() {
       else if (m.t === 'permit') {
         engSeen.add(String(m.eng).slice(0, 20));
         // one search at a time per engine for the whole computer, at a steady pace
-        if ((pausedUntil[m.eng] || 0) > Date.now()) { p.send({ t: 'permit', id: m.id, ok: false }); return; }
+        if ((pausedUntil[m.eng] || 0) > Date.now()) { p.send({ t: 'permit', id: m.id, ok: false, rest: pausedUntil[m.eng] - Date.now() }); return; }
         // ten minutes without a refusal: 10% faster (never below the floor)
-        if (Date.now() - okSince > 3 * 60000) { for (const e of Object.keys(gapBy)) gapBy[e] = Math.max(floorOf(e), Math.round(gapBy[e] * 0.85)); okSince = Date.now(); }
+        if (Date.now() - okSince > 3 * 60000) { for (const e of Object.keys(gapBy)) if ((steadyFrom[e] || 0) < Date.now()) gapBy[e] = Math.max(floorOf(e), Math.round(gapBy[e] * 0.85)); okSince = Date.now(); }
         const gap = gapBy[m.eng] || (gapBy[m.eng] = Math.max(START_GAP, floorOf(m.eng)));
         // «only if my turn comes soon» (29/11): a search does not wait 90″ in the line of a slow engine — it goes without it
         if (m.maxWait != null && lane !== QUICK_LANE && Math.max(Date.now(), (lastBy[m.eng] || 0) + gap) - Date.now() > Number(m.maxWait)) { p.send({ t: 'permit', id: m.id, ok: false, busy: true }); return; }

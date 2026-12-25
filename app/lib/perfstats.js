@@ -119,4 +119,28 @@ function spareFree(pend, eng) {
   return !(Array.isArray(l) && l.length > 0);
 }
 
-module.exports = { startLoop, wrapPool, dbQuery, storeWrite, storeSync, jobTimes, partialTaken, count, view, reset, waitMeter, spareFree, pct };
+/**
+ * (25/12, B224) How long to leave SearXNG alone when no engine inside it answered. «Too many requests» is an engine
+ * asking for a slower pace: SearXNG itself rests it for 180″ and answers every question meanwhile with nothing — so one
+ * rest just over that, longer each time it is still silent right after (6′, 12′, 30′, 60′), from the beginning after an
+ * answer. (Before: asked on during those 180″, and then the only engine that worked was closed for 1, 3, 6 hours.)
+ * soft: it was only slow or the line was cut (no rest asked): half a minute, the first time.
+ */
+const INNER_BASE = Number(process.env.SFK_INNER_REST_MS) || 190000; // (tests: shorter)
+const INNER_REST = [1, 1.9, 3.8, 9.5, 19].map((x) => Math.round(x * INNER_BASE)), INNER_SOFT = INNER_BASE / 9.5;
+function restMeter() {
+  let n = 0, slow = 0, until = 0;
+  return {
+    /** → ms to rest from `now` */
+    silent(now, soft) {
+      // (a long time after the last rest: from the beginning)
+      if (until && now - until > 30 * 60000) { n = 0; slow = 0; }
+      const ms = soft && !n && !slow ? (slow++, INNER_SOFT) : INNER_REST[Math.min(INNER_REST.length - 1, n++)];
+      until = now + ms;
+      return ms;
+    },
+    answered() { n = 0; slow = 0; until = 0; },
+  };
+}
+
+module.exports = { restMeter, startLoop, wrapPool, dbQuery, storeWrite, storeSync, jobTimes, partialTaken, count, view, reset, waitMeter, spareFree, pct };

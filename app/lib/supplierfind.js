@@ -292,6 +292,14 @@ function suspect(id) {
  */
 const PROVEN_MS = 3600e3;
 function proven(id) { const u = useless[id]; return !!(u && u.goodAt && Date.now() - u.goodAt < PROVEN_MS); }
+// (25/12, B224) SearXNG with nobody answering inside it is not «useless»: the engines in it ask for a slower pace
+const PERF = require('./perfstats');
+let innerRest = PERF.restMeter();
+/** Only slow / a cut line, of the engines that ever brought something here (the others are silent all day). */
+function softSilence(why) {
+  const all = Object.entries(why || {}), useful = all.filter(([k]) => ((sx.stat[k.toLowerCase()] || {}).ok || 0) > 0), l = useful.length ? useful : all;
+  return !!l.length && l.every(([, w]) => /time ?out|connection|network|crash/i.test(w) && !/suspended/i.test(w));
+}
 function restMs(id) {
   const today = (downDay[id] = downDay[id] && Date.now() - downDay[id].at < 864e5 ? downDay[id] : { at: Date.now(), n: 0 });
   today.n++;
@@ -342,6 +350,8 @@ function apiEngines(cfg) {
       for (const r of j.results || []) for (const e of (Array.isArray(r.engines) && r.engines.length ? r.engines : [r.engine]).filter(Boolean)) inner[String(e).slice(0, 30)] = (inner[String(e).slice(0, 30)] || 0) + 1;
       list.inner = inner;
       list.down = (j.unresponsive_engines || []).map((x) => String(Array.isArray(x) ? x[0] : x).slice(0, 30)).filter(Boolean);
+      // (25/12, B224) and why: «too many requests», «timeout»…
+      list.downWhy = Object.fromEntries((j.unresponsive_engines || []).filter((x) => Array.isArray(x) && x[0]).map((x) => [String(x[0]).slice(0, 30), String(x[1] || '').slice(0, 60)]));
       sxLearn(inner, list.down);
       return list;
     } });
@@ -358,7 +368,8 @@ async function apiSearch(eng, q, state, maxWait, spare, given) {
   underQuota(eng.id, eng.perDay);
   if (eng.own) {
     // the person's own instance may be on the shop's network: asked directly (its address was written by an administrator)
-    const r = await fetch(eng.url(q), { headers: { Accept: 'application/json' }, signal: AbortSignal.any([AbortSignal.timeout(20000)].concat(state.signal ? [state.signal] : [])) });
+    // (its reasons in English, whatever the computer's language: they are read below)
+    const r = await fetch(eng.url(q), { headers: { Accept: 'application/json', 'Accept-Language': 'en' }, signal: AbortSignal.any([AbortSignal.timeout(20000)].concat(state.signal ? [state.signal] : [])) });
     if (r.status === 429) throw new Blocked(eng.name);
     if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
     return eng.parse(await r.json());
@@ -374,14 +385,22 @@ function gapMs() { const g = Number(process.env.SFK_SEARCH_GAP_MS) || 0; return 
 // On a helping computer the searches of all its runners (one process per core) are paced together by the supervisor
 // (app/worker.js): one permit per search, per engine; an engine that turned us away is paused for all of them.
 let permitSeq = 0;
+// (25/12, B224) until when each engine rests, as the supervisor said when it refused a turn
+const restsTo = {};
+/** ms until the first resting engine opens again (0: not known) — a job given back returns then, not a fixed 5′ later */
+function opensIn(now) {
+  const t = now || Date.now(), l = ANCHORS.map((id) => Math.max(restsTo[id] || 0, downUntil[id] || 0)).filter((x) => x > t);
+  return l.length ? Math.min(...l) - t : 0;
+}
 const permits = new Map();
 // maxWait (29/11): «only if your turn comes within this» — the computer answers 'busy' instead of a place far in the line
 function askPermit(eng, maxWait, spare) {
-  if (!permits.size && !askPermit.on) { askPermit.on = true; process.on('message', (m) => { if (m && m.t === 'permit' && permits.has(m.id)) { const f = permits.get(m.id); permits.delete(m.id); f(m.busy ? 'busy' : m.ok !== false); } }); }
+  if (!permits.size && !askPermit.on) { askPermit.on = true; process.on('message', (m) => { if (m && m.t === 'permit' && permits.has(m.id)) { const f = permits.get(m.id); permits.delete(m.id); f(m.busy ? 'busy' : m.ok !== false, Number(m.rest) || 0); } }); }
   const id = ++permitSeq;
-  return new Promise((ok) => { permits.set(id, ok); process.send(Object.assign({ t: 'permit', id, eng }, maxWait != null ? { maxWait } : {}, spare ? { spare: 1 } : {})); });
+  return new Promise((ok) => { permits.set(id, (v, rest) => { if (rest > 0) restsTo[eng] = Date.now() + rest; ok(v); }); process.send(Object.assign({ t: 'permit', id, eng }, maxWait != null ? { maxWait } : {}, spare ? { spare: 1 } : {})); });
 }
 function tellBlocked(eng, why) { if (process.env.SFK_RUNNER && process.send) try { process.send({ t: 'blocked', eng, why: why || '' }); } catch (_) { /* parent gone */ } }
+function tellAnswered(eng) { if (process.env.SFK_RUNNER && process.send) try { process.send({ t: 'answered', eng }); } catch (_) { /* parent gone */ } }
 function count(k) { if (process.env.SFK_RUNNER && process.send) try { process.send({ t: 'count', k }); } catch (_) { /* parent gone */ } }
 // spare (10/12 «να ανέβει δραστικά»): only a turn nobody else is waiting for — an extra engine for a search that has its
 // own already never takes the place of another runner's search (on one computer alone, nothing changes)
@@ -483,6 +502,8 @@ async function searchWide0(q, state, o) {
   const cands = best.slice().sort((a, b) => (used.has(a) ? 1 : 0) - (used.has(b) ? 1 : 0));
   // o.spare: the extra engines of this search only from turns nobody else waits for (the supervisor says)
   const spare = !!(o && o.spare);
+  // (25/12, B224) the engines the supervisor said are resting: only it knows (another runner found out) — never waited for
+  const resting = new Set();
   let anchor = '', granted = '';
   if (cands.length > 1 && process.env.SFK_ANCHOR_SPREAD !== '0') {
     for (const id of cands) {
@@ -491,11 +512,11 @@ async function searchWide0(q, state, o) {
       //  waited for Bing's turn and SearXNG only joined as an extra — now a search whose Bing turn is far takes
       //  SearXNG's free turn instead (only while its answers bring results: healthy). A provider over its daily limit: no.
       if (!eng || (eng.api && !underQuota(eng.id, eng.perDay, true))) continue;
-      try { await paced(eng, state, ANCHOR_SOON_MS[id] || ANCHOR_SOON_MS.other); anchor = id; granted = id; break; } catch (e) { if (e && e.skipped) continue; if (e instanceof Blocked) continue; throw e; }
+      try { await paced(eng, state, ANCHOR_SOON_MS[id] || ANCHOR_SOON_MS.other); anchor = id; granted = id; break; } catch (e) { if (e && e.skipped) continue; if (e instanceof Blocked) { resting.add(id); continue; } throw e; }
     }
   }
   // (none free soon: wait for the best one, as before — never a long line for the sake of variety)
-  if (!anchor) anchor = best[0] || ANCHORS.find((id) => all.some((e) => e.id === id) && !state.blocked.has(id) && !((downUntil[id] || 0) > Date.now())) || '';
+  if (!anchor) anchor = best.find((id) => !resting.has(id)) || ANCHORS.find((id) => !resting.has(id) && all.some((e) => e.id === id) && !state.blocked.has(id) && !((downUntil[id] || 0) > Date.now())) || '';
   await Promise.all(all.map(async (eng) => {
     if (state.blocked.has(eng.id) || (downUntil[eng.id] || 0) > Date.now()) { engines.push({ id: eng.id, state: 'paused' }); return; }
     const maxWait = eng.id === anchor ? null : eng.compare ? COMPARE_WAIT_MS : OPTIONAL_WAIT_MS;
@@ -518,17 +539,24 @@ async function searchWide0(q, state, o) {
       // (25/12, B217) not an answer: SearXNG when no engine inside it answered; any engine whose results are of another subject
       const silent = !res.length && (res.down || []).length > 0, doubt = suspect(eng.id), empty = !silent && !res.length && !eng.compare && (doubt || (!proven(eng.id) && (!eng.api || eng.id === 'searxng'))), junk = !silent && !eng.compare && (empty || junkAnswer(q, res));
       if (!eng.compare) {
-        const rest = learnUse(eng.id, silent ? true : !res.length ? (doubt ? true : null) : junk);
+        const inner = silent && eng.id === 'searxng';
+        // (25/12, B224) a silent SearXNG rests for minutes, not hours; on a helping computer the supervisor decides for all
+        //  its runners (it also slows the pace) — asked again after it, by the same group of products too
+        const softly = inner && softSilence(res.downWhy);
+        const wait = inner ? innerRest.silent(Date.now(), softly) : 0;
+        if (inner) { if (process.env.SFK_RUNNER && process.send) tellBlocked(eng.id, softly ? 'inner-soft' : 'inner'); else downUntil[eng.id] = Date.now() + wait; }
+        const rest = inner ? 0 : learnUse(eng.id, silent ? true : !res.length ? (doubt ? true : null) : junk);
         if (silent || junk) {
-          learnHealth(eng.id, 0);
+          if (!inner) learnHealth(eng.id, 0); // (a rest it asked for says nothing about the quality of its answers)
           const why = silent ? 'inner' : 'junk';
-          const error = silent ? 'καμία μηχανή μέσα του δεν απάντησε (' + res.down.slice(0, 5).join(', ') + ')' : empty ? (doubt ? 'κανένα αποτέλεσμα, ενώ οι προηγούμενες απαντήσεις της ήταν άσχετες' : 'κανένα αποτέλεσμα, και δεν έχει δώσει ακόμα καμία χρήσιμη απάντηση') : `${res.length} αποτελέσματα άσχετα με την αναζήτηση`;
+          const error = silent ? 'καμία μηχανή μέσα του δεν απάντησε (' + res.down.slice(0, 5).map((d) => d + ((res.downWhy || {})[d] ? ': ' + res.downWhy[d].replace(/^Suspended: /i, '') : '')).join(', ') + ')' + (wait ? ` · ξανά σε ~${wait < 60000 ? Math.round(wait / 1000) + '″' : Math.round(wait / 60000) + '′'}` : '') : empty ? (doubt ? 'κανένα αποτέλεσμα, ενώ οι προηγούμενες απαντήσεις της ήταν άσχετες' : 'κανένα αποτέλεσμα, και δεν έχει δώσει ακόμα καμία χρήσιμη απάντηση') : `${res.length} αποτελέσματα άσχετα με την αναζήτηση`;
           if (rest) { downUntil[eng.id] = Date.now() + rest; state.blocked.add(eng.id); tellBlocked(eng.id, 'useless'); }
           engines.push(Object.assign({ id: eng.id, state: 'useless', why, n: 0, error: error + (rest ? `: παύση ${Math.round(rest / 3600000)} ώρ.` : '') }, silent ? { down: res.down } : {}));
           return;
         }
       }
       any = true;
+      if (eng.id === 'searxng') { innerRest.answered(); tellAnswered(eng.id); }
       learnHealth(eng.id, res.length);
       state.used.add(eng.name);
       res.forEach((x, i) => { x.rank = i; x.engine = eng.id; });
@@ -561,7 +589,10 @@ async function searchWide0(q, state, o) {
   }));
   // (25/12) also when every search engine rests by the supervisor's word («paused»): nothing was asked, so nothing is
   // «not found» — the product waits for an engine. (Before: an empty list, and the product was written as researched.)
-  const real = all.filter((e) => !e.compare), out1 = (e) => state.blocked.has(e.id) || engines.some((x) => x.id === e.id && (x.state === 'paused' || x.state === 'blocked' || x.state === 'quota'));
+  // (25/12, B224) …and when SearXNG only rests for some minutes while what the others said was useless or an error (Bing beside
+  //  the point, Yahoo 500): the product waits for it — before, three such searches wrote it «απέτυχε» for 6 hours and more
+  const soon = engines.some((x) => x.id === 'searxng' && (x.why === 'inner' || x.why === 'paused' || x.state === 'paused'));
+  const real = all.filter((e) => !e.compare), out1 = (e) => (soon && engines.some((x) => x.id === e.id && x.state !== 'ok')) || state.blocked.has(e.id) || engines.some((x) => x.id === e.id && (x.state === 'paused' || x.state === 'blocked' || x.state === 'quota' || x.why === 'inner'));
   if (!any && real.length && real.every(out1)) throw Object.assign(new Blocked('all'), { engines });
   // the two lists interleaved by rank: the best of each engine first
   out.sort((a, b) => a.rank - b.rank);
@@ -843,4 +874,4 @@ function dismiss(key, undo) {
   return { ok: true };
 }
 
-module.exports = { onTopic, junkAnswer, learnUse, suspect, proven, healthView, COMPARE, parseCompare, sxView, sxLearn, sxEnginesParam, sxReset: () => { sx.stat = {}; sx.probeAt = 0; sx.probing = false; }, resetEngineErrors: () => { for (const o of [serverErrs, downUntil, downDay, health, useless]) for (const k of Object.keys(o)) delete o[k]; }, qget, qreset, QCACHE_MS, downUntil, consentPage, REFUSED, askPermit, apiEngines, MARKETPLACE, parseYahoo, count, targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor, search, searchWide, NEVER, Blocked };
+module.exports = { onTopic, junkAnswer, learnUse, suspect, proven, healthView, COMPARE, parseCompare, sxView, sxLearn, sxEnginesParam, sxReset: () => { sx.stat = {}; sx.probeAt = 0; sx.probing = false; }, resetEngineErrors: () => { for (const o of [serverErrs, downUntil, downDay, health, useless]) for (const k of Object.keys(o)) delete o[k]; innerRest = PERF.restMeter(); for (const k of Object.keys(restsTo)) delete restsTo[k]; }, opensIn, qget, qreset, QCACHE_MS, downUntil, consentPage, REFUSED, askPermit, apiEngines, MARKETPLACE, parseYahoo, count, targets, run, view, approve, reject, dismiss, weeklyDue, parseDdg, parseBing, score, queriesFor, search, searchWide, NEVER, Blocked };

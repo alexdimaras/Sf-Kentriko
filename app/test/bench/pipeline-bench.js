@@ -1,7 +1,7 @@
 'use strict';
 // SF Κέντρο — the whole research pipeline measured end to end, in a closed world (7/12, docs/BENCHMARK-RESEARCH.md).
 //
-//   node test/bench/pipeline-bench.js [--n 220] [--runs 2] [--db-rtt 50] [--profile boost] [--out <folder>] [--split] [--searxng]
+//   node test/bench/pipeline-bench.js [--n 220] [--runs 2] [--db-rtt 50] [--profile boost] [--out <folder>] [--split] [--searxng] [--as-pc --burst 6]
 //
 // What runs is the REAL program: server.js (queue, feeding, taking results in, saving, sync to PostgreSQL) and
 // worker.js (supervisor + runners, permits, the research codefind.lookUp) — exactly as on the shop's PC. Only the
@@ -132,6 +132,11 @@ function pageHtml(pg, port) {
 const SPLIT = argv.includes('--split');
 // (10/12, D-10d) --searxng: the PC's own SearXNG too (JSON, its own ~70% of the world with --split), set up as on the PC
 const SEARXNG = argv.includes('--searxng');
+// (25/12, B224) --as-pc: the engines as the owner's PC found them — Bing answers about something else, Yahoo 500, the line of
+//  DuckDuckGo is cut, and inside SearXNG only Google works: `--burst` answers (6), then «too many requests» and SearXNG
+//  itself rests it for 180″ (its own setting), answering every question meanwhile with nothing
+const AS_PC = argv.includes('--as-pc'), BURST = Number(arg('burst', 6));
+const goog = { left: BURST, lastAt: 0, till: 0 };
 const hashOf = (s) => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return h; };
 function rank(q, max, eng) {
   const qt = tokens(q.replace(/\bsite:\S+/g, ''));
@@ -151,6 +156,13 @@ function startWorld() {
       const eng = u.pathname.slice(1);
       if (eng === 'searxng/search' && host === '127.0.0.1') {
         C.engine.searxng = (C.engine.searxng || 0) + 1;
+        if (AS_PC) {
+          const t = Date.now(), nothing = (why) => { C.engine.sxSilent = (C.engine.sxSilent || 0) + 1; res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ results: [], unresponsive_engines: [['brave', 'Suspended: access denied'], ['google cse', why]] })); };
+          if (t < goog.till) return nothing('Suspended: too many requests');
+          goog.left = Math.min(BURST, goog.left + (t - (goog.lastAt || t)) / 20000); goog.lastAt = t; // (a place comes back every 20″)
+          if (goog.left < 1) { goog.till = t + 180000; return nothing('too many requests'); }
+          goog.left--; C.engine.sxGood = (C.engine.sxGood || 0) + 1;
+        }
         await sleep(400 + Math.random() * 600); // (it asks its own engines first)
         const q = u.searchParams.get('q') || '';
         const port = srv.address().port;
@@ -162,7 +174,10 @@ function startWorld() {
         await sleep(250 + Math.random() * 450);
         const q = u.searchParams.get('q') || u.searchParams.get('p') || '';
         const port = srv.address().port;
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.writeHead(AS_PC && eng === 'yahoo' ? 500 : 200, { 'Content-Type': 'text/html; charset=utf-8' });
+        if (AS_PC && eng === 'ddg') return res.destroy();
+        if (AS_PC && eng === 'yahoo') return res.end('');
+        if (AS_PC) return res.end('<html><body><ol id="b_results">' + ['The Pentagon - Wikipedia', 'Internet Banking', 'Gmail Help', 'Speedtest', 'Santa Tracker', 'IMDb', 'Booking'].map((t, i) => `<li class="b_algo"><h2><a href="https://site${i}.com/">${t}</a></h2><p>x</p></li>`).join('') + '</ol></body></html>');
         if (eng === 'yahoo') return res.end('<html><body><form action="https://consent.yahoo.com/v2/collectConsent" name="consentUUID">Before you continue</form></body></html>');
         const list = rank(q, 10, eng);
         if (eng === 'bing') return res.end(`<html><body><ol id="b_results">${list.map((pg) => `<li class="b_algo"><h2><a href="http://${pg.host}:${port}${pg.path}">${pg.title.slice(0, 70)}</a></h2><p>${pg.title}</p></li>`).join('') || '<li class="b_no">No results</li>'}</ol></body></html>`);
@@ -298,6 +313,7 @@ async function oneRun(runNo) {
     if (done >= N) break;
   }
   const wall = (Date.now() - t0) / 1000;
+  if (AS_PC) console.log(`  [${LABEL}] Google μέσα στο SearXNG: ${C.engine.sxGood || 0} απαντήσεις, ${C.engine.sxSilent || 0} χωρίς απάντηση σε ${Math.round(wall / 60)}′`);
   const perf = await get('/api/system/perf');
   const jobs = await get('/api/jobs').catch(() => []);
   worker.kill('SIGTERM'); await sleep(500); try { for (const p of tree(worker.pid)) process.kill(p, 'SIGKILL'); } catch (_) { /* gone */ }
