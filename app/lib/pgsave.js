@@ -14,12 +14,20 @@ const db = require('./db');
 
 const URL_ = String(process.env.SFK_DATABASE_URL || '').trim();
 // kept in the database although the daily copies on a PC leave them out (as in the GitHub copy)
-const KEEP = ['sessions', 'enrich-cache', 'types', 'accents', 'catalog-meta', 'derived-checks', 'derived-fixes', 'derived-words', 'derived-meta'];
+const KEEP = ['sessions', 'enrich-cache', 'types', 'accents', 'catalog-meta'];
+// (25/12, B223) worked out again by every start in ~2′ from the data that is here: never in the database (a quarter of all
+//  that was written to it — 40 MB each time anything changed)
+const DERIVED = /^derived-/i;
+// (25/12, B223) what the program finds by itself and can find again (research, prices, photos, catalogs of others): big files
+//  that change all day while research runs. They stay on this PC's disk at every change; the database gets them now and then.
+//  Everything else — a decision, a setting, a person's change, our products — goes there as before (30″ … 15′).
+//  (match-checks, ai-hard, photo-checks, supplier-candidates hold a person's answers too: never in this list — test/outage.js)
+const FOUND = /^(web-codes|web-trace-[\w-]+|market|market-changes|price-history|photo-(hashes|vision)|research-hosts|engine-stats|catalog-(health|trust)|events|ai-(log|findings|cache)|comp-[\w-]+|site-profile-[\w-]+|coord-jobs)\.json$/i;
 const COMP = /^comp-[a-z0-9-]+$/i;
 const NAME_OK = /^[a-z0-9][a-z0-9._-]{0,80}\.json$/i;
 const EVERY = Math.max(10, Number(process.env.SFK_DB_SECONDS) || 30) * 1000;
 
-const state = { enabled: !!URL_, where: 'βάση δεδομένων', loadedAt: null, savedAt: null, error: '', pending: false, blocked: false, away: false, detail: '', files: 0, size: 0, sent: 0, sentSize: 0, conflicts: [], backupAt: null };
+const state = { enabled: !!URL_, where: 'βάση δεδομένων', loadedAt: null, savedAt: null, error: '', pending: false, waiting: 0, room: null, pruned: 0, blocked: false, away: false, detail: '', files: 0, size: 0, sent: 0, sentSize: 0, conflicts: [], backupAt: null };
 const known = new Map(); // 'name.json' → { version, size, mtimeMs }
 let pool = null, restored = false, saving = null, changes = 0;
 
@@ -117,8 +125,10 @@ async function restoreOnce(o) {
   const damaged = new Set((await store.scan()).map((x) => x + '.json'));
   let size = 0, skipped = 0, n = 0;
   state.restoring = { done: 0, of: list.length };
+  for (const [f, k] of Object.entries(pk)) if (k && k.at > (lastSent.get(f) || 0)) lastSent.set(f, k.at); // (a restart does not send everything big again)
   for (const d of list) {
     state.restoring.done = n++;
+    if (DERIVED.test(d.name)) { skipped++; continue; } // (of an older version of the program: made again here)
     const was = pk[d.name], bad = damaged.has(d.name), st0 = bad ? null : await statOf(d.name);
     if (bad) { try { fs.copyFileSync(path.join(store.dir(), d.name), path.join(store.dir(), d.name + '.broken-' + Date.now())); } catch (_) { /* fine */ } }
     if (keepAfter && st0 && st0.mtimeMs >= keepAfter) { known.set(d.name, { version: d.version, size: -1, mtimeMs: -1 }); skipped++; continue; }
@@ -184,7 +194,7 @@ function loadKnown() { try { const o = JSON.parse(fs.readFileSync(KNOWN_FILE(), 
 // (9/12) a file waiting to be written to the database (size -1: changed here since that version) is remembered too —
 //  before, it was left out of «.pg-known», and if the program closed before its turn the next start took the database's
 //  older copy over the change of this PC (seen as a risk with «Τερματισμός» at once; it was there with a crash too)
-function saveKnown() { try { const o = {}; for (const [k, v] of known) if (v && (v.size >= 0 || (v.size === -1 && v.version > 0))) o[k] = v; fs.writeFileSync(KNOWN_FILE(), JSON.stringify(o)); } catch (_) { /* the next save tries again */ } }
+function saveKnown() { try { const o = {}; for (const [k, v] of known) if (v && (v.size >= 0 || (v.size === -1 && v.version > 0))) o[k] = lastSent.has(k) ? Object.assign({}, v, { at: lastSent.get(k) }) : v; fs.writeFileSync(KNOWN_FILE(), JSON.stringify(o)); } catch (_) { /* the next save tries again */ } }
 
 const LOCKED = new Set(['EBUSY', 'EPERM', 'EACCES']);
 /** A data file of this folder is damaged / gone while the program runs: from memory when it is there, else from the database. */
@@ -198,9 +208,15 @@ async function mend(p, f, what) {
 // Large files are paced to avoid repeated full uploads while research is running; small changes save immediately.
 const lastSent = new Map();
 let knownDirty = false;
+function gapOf(f, size) {
+  if (FOUND.test(f)) return size >= 2e6 ? 3 * 3600e3 : size >= 3e5 ? 3600e3 : 15 * 60000;
+  return size >= 2e6 ? 15 * 60000 : size >= 3e5 ? 5 * 60000 : 0;
+}
 function due(f, size, force) {
+  // (almost full: only what a person decided; what can be found again waits on this PC, whoever asks)
+  if (state.room && state.room.level === 'crit' && FOUND.test(f)) return false;
   if (force) return true;
-  const gap = size >= 2e6 ? 15 * 60000 : size >= 3e5 ? 5 * 60000 : 0;
+  const gap = gapOf(f, size);
   return !gap || Date.now() - (lastSent.get(f) || 0) >= gap;
 }
 const ASKED = /χειροκίνητα|αυτοεπισκευή/; // (a person's «Ξανά» / the repair: a real try now, whatever the pause)
@@ -208,13 +224,15 @@ function save(reason, opts) {
   if (state.enabled && state.blocked && ASKED.test(String(reason || ''))) return recoverNow().then((ok) => (ok ? { saved: true, sent: state.sent } : { error: state.error }));
   if (!state.enabled || state.blocked || !restored) return Promise.resolve(null);
   if (ASKED.test(String(reason || ''))) db.wake(pool);
-  const force = !!(opts && opts.force) || /χειροκίνητα|τέλος|αυτοεπισκευή|ανάκληση/.test(String(reason || ''));
+  const force = /χειροκίνητα/.test(String(reason || ''));
+  // (what a person decided goes at once — also after an outage; what the program found, at its own time)
+  const soon = force || !!(opts && opts.force) || /τέλος|αυτοεπισκευή|ανάκληση/.test(String(reason || ''));
   if (saving) return saving;
   const at = changes;
   saving = (async () => {
     const p = await getPool();
-    const names = store.dataFiles(keepNames()).filter((f) => NAME_OK.test(f));
-    let sent = 0, sentSize = 0, later = false;
+    const names = store.dataFiles(keepNames()).filter((f) => NAME_OK.test(f) && !DERIVED.test(f));
+    let sent = 0, sentSize = 0, later = false, waiting = 0;
     const conflicts = [];
     for (const f of names) {
       const st = await statOf(f);
@@ -222,7 +240,7 @@ function save(reason, opts) {
       const k = known.get(f);
       if (k && k.size === st.size && k.mtimeMs === st.mtimeMs) continue;
       if (state.conflicts.includes(f)) continue; // somebody else changed it: not overwritten (see below)
-      if (!due(f, st.size, force)) { later = true; continue; }
+      if (!due(f, st.size, FOUND.test(f) ? force : soon)) { if (FOUND.test(f)) waiting++; else later = true; continue; }
       try {
         const buf = await fs.promises.readFile(path.join(store.dir(), f));
         // (23/12) a damaged file never goes to the database: written again from memory when the program has it, else
@@ -245,13 +263,14 @@ function save(reason, opts) {
     // (23/12) a file that is not in the folder any more NEVER leaves the database: the program never removes a data file
     //  (a removed competitor's is emptied, lib/compcat.js) — one that is gone was taken by something else (the antivirus'
     //  quarantine, a hand). Before, the database's good copy was deleted within 30″. Now it comes back.
-    for (const f of [...known.keys()]) if (!names.includes(f) && !await statOf(f)) await mend(p, f, 'έλειπε');
+    for (const f of [...known.keys()]) if (!DERIVED.test(f) && !names.includes(f) && !await statOf(f)) await mend(p, f, 'έλειπε');
     if (conflicts.length) { state.conflicts = [...new Set(state.conflicts.concat(conflicts))]; state.error = `Δεν γράφτηκαν ${conflicts.length} αρχεία: άλλαξαν στο μεταξύ από άλλο πρόγραμμα (${conflicts.slice(0, 3).join(', ')}). Κάνε επανεκκίνηση για να φορτωθούν τα νεότερα.`; }
     else state.error = '';
     state.away = false; state.detail = '';
     state.savedAt = new Date().toISOString();
     state.files = known.size; state.sent = sent; state.sentSize = sentSize;
     state.pending = changes !== at || later;
+    state.waiting = waiting; // (found by the program, on this PC's disk: their turn comes)
     return { saved: true, files: known.size, sent, size: sentSize, later };
   })().catch((e) => { failed(e); state.pending = true; console.error('database save:', e.message); try { require('./events').record({ severity: 'error', service: 'db', code: 'DB_SAVE_FAILED', message: e.message }); } catch (_) { /* fine */ } return { error: state.error }; })
     .finally(() => { saving = null; if (knownDirty) { knownDirty = false; saveKnown(); } });
@@ -270,11 +289,27 @@ async function backupNow() {
   if (r && !r.error) { state.backupAt = new Date().toISOString(); require('./health').backupDone(state.backupAt); return { ok: true }; }
   return { ok: false, error: (r && r.error) || 'άγνωστο' };
 }
+/** (25/12, B223) every hour: old finished jobs leave the database, and how full it is is known BEFORE it stops taking writes. */
+let roomTold = '';
+async function tidy() {
+  if (!state.enabled || state.blocked || !restored) return null;
+  const p = await getPool();
+  if (db.resting(p)) return null;
+  const n = await db.pruneJobs(p);
+  state.pruned += n;
+  if (n) tell('info', 'DB_TIDY', `Η βάση καθάρισε ${n} παλιές τελειωμένες εργασίες (μένουν οι τελευταίες 300 και ό,τι είναι ως 3 ημερών).`);
+  const r = state.room = await db.room(p);
+  if (r.level !== 'ok' && r.level !== roomTold) tell(r.level === 'crit' ? 'error' : 'warn', 'DB_ROOM', `Η βάση γεμίζει: ${r.dataMB} MB δεδομένα από ${r.limitMB}${r.walMB != null ? ` · ${r.dataMB + r.walMB} MB στον δίσκο από ${r.diskMB}` : ''}.${r.level === 'crit' ? ' Μόνο αποφάσεις, ρυθμίσεις και προϊόντα γράφονται εκεί· τα ευρήματα της έρευνας μένουν σε αυτόν τον υπολογιστή.' : ''}`);
+  roomTold = r.level;
+  return { pruned: n, room: r };
+}
 function start() {
   if (!state.enabled) return;
   store.onWrite((name) => { if (name !== 'sessions') { changes++; state.pending = true; } });
   // (25/12) while the database is being left alone (it refused), nothing is sent: what changed waits, on this PC's disk
-  setInterval(() => { if (state.pending && !db.resting(pool)) save('αλλαγές'); }, EVERY).unref();
+  setInterval(() => { if ((state.pending || state.waiting) && !db.resting(pool)) save('αλλαγές'); }, EVERY).unref();
+  setTimeout(() => tidy().catch(() => {}), 3 * 60000).unref();
+  setInterval(() => tidy().catch(() => {}), 60 * 60000).unref();
   setInterval(() => save('συνδέσεις'), 60 * 60000).unref();
   const gh = require('./cloudsave');
   if (gh.status().enabled) {
@@ -307,4 +342,4 @@ function poolNow() { return state.enabled ? getPool() : Promise.resolve(null); }
 /** Tests only: as a new start (no connection yet). */
 async function _again() { const p = pool; pool = null; restored = false; Object.assign(cool, { until: 0, fails: 0, error: '' }); if (p) await p.end().catch(() => {}); }
 
-module.exports = { _again, _restoreOnce: (o) => restoreOnce(o), _known: known, recoverLater, restore, save, start, status, inFlight, flushKnown, poolNow, backupNow, KEEP };
+module.exports = { _again, tidy, gapOf, _state: state, _restoreOnce: (o) => restoreOnce(o), _known: known, recoverLater, restore, save, start, status, inFlight, flushKnown, poolNow, backupNow, KEEP };

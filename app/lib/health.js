@@ -39,11 +39,11 @@ async function probeDb(pool) {
     const back = await db.docGetRaw(pool, PROBE_DOC);
     const okRead = back && JSON.parse(back.buf.toString('utf8')).at === stamp;
     if (!okRead) return set('db', 'crit', 'Η βάση δέχτηκε την εγγραφή αλλά δεν τη διάβασε πίσω ίδια.', { ping }, Date.now() - t0);
-    let sizeMB = 0;
-    try { sizeMB = Math.round((await db.size(pool)) / 1048576); } catch (_) { /* not allowed: fine */ }
-    const level = sizeMB > 480 ? 'crit' : sizeMB > 400 ? 'warn' : 'ok';
+    let sizeMB = 0, room = null;
+    try { room = await db.room(pool); sizeMB = room.dataMB; } catch (_) { /* not allowed: fine */ }
+    const level = room ? room.level : 'ok';
     const line = busy.max ? ` · συνδέσεις σε χρήση ${busy.inUse}/${busy.max}${busy.waiting ? `, ${busy.waiting} περίμεναν σειρά` : ''}` : '';
-    return set('db', level, `Η βάση απαντά (${ping} ms${line}), γράφει και διαβάζει σωστά${sizeMB ? ` · μέγεθος ${sizeMB} MB από 500 MB${level !== 'ok' ? ' — κοντά στο όριο του δωρεάν πλάνου' : ''}` : ''}.`, { ping, sizeMB, pool: busy }, Date.now() - t0);
+    return set('db', level, `Η βάση απαντά (${ping} ms${line}), γράφει και διαβάζει σωστά${sizeMB ? ` · μέγεθος ${sizeMB} MB από ${room.limitMB} MB${room.walMB != null ? `, δίσκος ${sizeMB + room.walMB} MB από ${room.diskMB} MB` : ''}${level !== 'ok' ? ' — κοντά στο όριο του πλάνου' : ''}` : ''}.`, { ping, sizeMB, pool: busy }, Date.now() - t0);
   } catch (e) {
     if (e && e.conflict) return set('db', 'warn', 'Δοκιμαστική εγγραφή: άλλη εγγραφή στο μεταξύ (ξαναδοκιμάζει).', null, Date.now() - t0);
     return set('db', 'crit', 'Η βάση δεν απαντά ή δεν γράφει: ' + String(e && e.message || e).slice(0, 160), null, Date.now() - t0);

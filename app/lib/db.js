@@ -53,10 +53,15 @@ async function connect(url) {
 // leaves it alone for a while (4″ … 5′), one single question tries again, and everybody else is told at once.
 const DOWN_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'EHOSTUNREACH', 'ENETUNREACH', '57P01', '57P02', '57P03', '53300', '28P01', '28000', 'DB_DOWN']);
 const REFUSED = /EAUTHQUERY|ECIRCUITBREAKER|circuit breaker|too many authentication|password authentication failed|Tenant or user not found/i;
+// (25/12, B223) the provider's disk is (almost) full: the database takes no writes («read-only transaction»), then it stops
+const NO_WRITE = /read-only transaction|No space left on device|could not extend file/i;
+const FULL_TEXT = 'Η βάση δεν δέχεται εγγραφές (μόνο ανάγνωση): συνήθως γέμισε ο δίσκος ή το όριο του πλάνου στο Supabase.';
+function noWrite(e) { return !!e && (String(e.code) === '25006' || String(e.code) === '53100' || NO_WRITE.test(String(e.message || ''))); }
 /** Is it the database that is away — and not a mistake in the question? */
 function isDown(e) {
   if (!e) return false;
   const c = String(e.code || ''), m = String(e.message || '');
+  if (noWrite(e)) return true;
   return DOWN_CODES.has(c) || /^08/.test(c) || REFUSED.test(m) || /connection to database not available|Connection terminated|timeout exceeded when trying to connect|Client has encountered a connection error|authentication query failed/i.test(m);
 }
 /** Does it refuse (password, circuit breaker)? Asked again and again it keeps the door closed longer. */
@@ -65,22 +70,30 @@ const guards = new WeakMap();
 const waitOf = (fails) => Math.min(5 * 60000, 1000 * Math.pow(2, Math.min(9, fails + 1)));
 function guard(pool) {
   if (guards.has(pool)) return pool;
-  const g = { since: 0, fails: 0, until: 0, error: '' };
+  const g = { since: 0, fails: 0, until: 0, error: '', ro: false };
   guards.set(pool, g);
   const q = pool.query.bind(pool);
   pool.query = async function (...a) {
     if (g.until > Date.now()) throw Object.assign(new Error(g.error || 'Η βάση δεν απαντά.'), { code: 'DB_DOWN' });
     if (g.until) g.until = Date.now() + 20000; // (its time came: this one asks, the others wait for its answer)
     try {
+      // (it took no writes: a reading that works does not mean it is well — asked first whether it takes them again)
+      if (g.ro) {
+        const s = await q(`SELECT current_setting('transaction_read_only') AS ro`);
+        if (s && s.rows && s.rows[0] && s.rows[0].ro === 'on') throw Object.assign(new Error(FULL_TEXT), { code: '25006' });
+        g.ro = false;
+      }
       const r = await q(...a);
       if (g.since) Object.assign(g, { since: 0, fails: 0, until: 0, error: '' });
       return r;
     } catch (e) {
       if (!isDown(e)) { if (g.since) Object.assign(g, { since: 0, fails: 0, until: 0, error: '' }); throw e; }
       if (!g.since) g.since = Date.now();
-      g.fails++; g.error = String(e.message || e).slice(0, 200);
+      const full = noWrite(e);
+      if (full) g.ro = true;
+      g.fails++; g.error = full ? FULL_TEXT : String(e.message || e).slice(0, 200);
       // (one lost connection is nothing: the next question opens a new one)
-      if (g.fails >= 3 || REFUSED.test(g.error)) g.until = Date.now() + waitOf(g.fails);
+      if (full || g.fails >= 3 || REFUSED.test(g.error)) g.until = Date.now() + waitOf(g.fails);
       throw e;
     }
   };
@@ -93,6 +106,7 @@ function wake(pool) { const g = pool && guards.get(pool); if (g && g.until > Dat
 /** Why the database does not answer, in the owner's words (the technical message stays in the log and in Σύστημα). */
 function whyDown(e) {
   const c = String((e && e.code) || ''), m = String((e && e.message) || e || '');
+  if (noWrite(e) || m === FULL_TEXT) return 'δεν δέχεται εγγραφές (πιθανό: γέμισε ο δίσκος ή το όριο του πλάνου)';
   if (REFUSED.test(m) || c === '28P01' || c === '28000') return 'αρνείται τη σύνδεση';
   if (/ENOTFOUND|EAI_AGAIN/.test(c + m)) return 'δεν βρέθηκε (πιθανό: δεν υπάρχει internet)';
   if (/connection timeout|timeout exceeded when trying to connect|ETIMEDOUT/i.test(c + m)) return 'δεν απάντησε';
@@ -144,8 +158,35 @@ function meter(k, n) { try { require('./bandwidth').add(k, n); } catch (_) { /* 
 //  LIVE_TTL_MS share one answer (each caller gets its own copy); every write of a job through this program forgets it.
 const LIVE_TTL_MS = Math.max(0, Number(process.env.SFK_DB_LIVE_TTL_MS) || 1000);
 const liveCaches = new WeakMap();
+// (25/12, B223) the jobs' rows were read whole again and again — every waiting job with its list of products (~9 KB each) at
+//  every question of every runner and at every refresh of a screen: 12,4 GB left Supabase in a month (free: 5). Now this
+//  program remembers each row with the version PostgreSQL gives it (xmin) and says which ones it has: the database sends
+//  only the rows that changed since. The answer is always the database's own — nothing is guessed, nothing is older.
+const ROWS_MAX = 600;
+const clone = (x) => JSON.parse(JSON.stringify(x));
+function rowMemory(pool) {
+  const mem = { full: new Map(), light: new Map() }; // id → { x: xmin, data }
+  const put = (kind, id, x, data) => { const m = mem[kind]; m.delete(id); if (!x || !data) return; m.set(id, { x: String(x), data }); if (m.size > ROWS_MAX) m.delete(m.keys().next().value); };
+  return {
+    /** The rows of `tail` (WHERE … ORDER BY …; its parameters start at $3), each its own copy. light: without result / log ·
+     *  of(row): only the remembered rows that can be in the answer are named to the database (the rest would come whole anyway). */
+    async read(tail, params, light, of) {
+      const kind = light ? 'light' : 'full', m = mem[kind], had = new Map(of ? [...m].filter(([, v]) => of(v.data)) : m);
+      const col = light ? `j.data - 'result' - 'log'` : 'j.data';
+      const r = await pool.query(`SELECT j.id, j.xmin::text AS x, k.id IS NOT NULL AS same, CASE WHEN k.id IS NULL THEN ${col} END AS data FROM jobs j LEFT JOIN unnest($1::text[], $2::text[]) AS k(id, x) ON k.id = j.id AND k.x = j.xmin::text ${tail}`, [[...had.keys()], [...had.values()].map((v) => v.x)].concat(params || []));
+      return r.rows.map((o) => { const data = o.same ? had.get(o.id).data : o.data; put(kind, o.id, o.x, data); return clone(data); });
+    },
+    /** A row this program just wrote whole (text: exactly what was sent · r: … RETURNING xmin): known without reading it back. */
+    wrote(id, text, r) { const o = r && r.rows && r.rows[0]; mem.light.delete(id); if (o && o.x) put('full', id, o.x, JSON.parse(text)); else mem.full.delete(id); },
+    /** Only some of its fields were written, over the version `o.was`. */
+    patched(id, patch, r) { const o = r && r.rows && r.rows[0], had = mem.full.get(id); mem.light.delete(id); if (o && had && had.x === String(o.was)) put('full', id, o.x, Object.assign({}, had.data, clone(patch))); else mem.full.delete(id); },
+  };
+}
+const LIVE_SQL = `j.status IN ('queued','assigned','running')`;
+const alive = (x) => x.status === 'queued' || x.status === 'assigned' || x.status === 'running';
 function coordBackend(pool) {
   const row = (r) => (r ? r.data : null);
+  const rows = rowMemory(pool);
   if (!liveCaches.has(pool)) liveCaches.set(pool, { at: 0, p: null });
   const lc = liveCaches.get(pool);
   const forget = () => { lc.at = 0; lc.p = null; };
@@ -169,11 +210,13 @@ function coordBackend(pool) {
   };
   const wrote = (id) => wc.writes.set(id, (wc.writes.get(id) || 0) + 1);
   const seenNow = () => { const s = wc.writes; const m = new Map(s); return { get: (id) => m.get(id) || 0 }; };
-  const put = (j) => (forget(), pool.query(
+  // (text: the job as it is at this moment — it may change here before the connection is free; what is remembered is what was sent)
+  const put = (j, text) => (forget(), pool.query(
     `INSERT INTO jobs (id, type, status, priority, auto, dedup_key, worker_id, lease_until, attempts, created_at, completed_at, idem, data)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-     ON CONFLICT (id) DO UPDATE SET type=$2, status=$3, priority=$4, auto=$5, dedup_key=$6, worker_id=$7, lease_until=$8, attempts=$9, completed_at=$11, idem=$12, data=$13`,
-    [j.id, j.type, j.status, j.priority | 0, !!j.auto, j.dedupKey || '', j.workerId || '', Math.round(j.leaseUntil || 0), j.attempts | 0, j.createdAt, j.completedAt || null, j.idem || '', j]).finally(forget));
+     ON CONFLICT (id) DO UPDATE SET type=$2, status=$3, priority=$4, auto=$5, dedup_key=$6, worker_id=$7, lease_until=$8, attempts=$9, completed_at=$11, idem=$12, data=$13
+     RETURNING xmin::text AS x`,
+    [j.id, j.type, j.status, j.priority | 0, !!j.auto, j.dedupKey || '', j.workerId || '', Math.round(j.leaseUntil || 0), j.attempts | 0, j.createdAt, j.completedAt || null, j.idem || '', text]).then((r) => { rows.wrote(j.id, text, r); return r; }).finally(forget));
   return {
     kind: 'postgres',
     // a «still working» / a lease extended: only the few fields that change are sent (a patch merged into the row), not
@@ -187,38 +230,44 @@ function coordBackend(pool) {
         // (23/12) only while the job is still this computer's, on this try, and not finished: a «still working» that arrives
         //  together with the result, or after the job was given to another, changes nothing (it used to bring a finished
         //  job back to «running» and the whole research was done again). → false: it is not its job any more
-        const r = await pool.query(`UPDATE jobs SET status=$2, lease_until=$4, data = data || $6::jsonb WHERE id=$1 AND status IN ('assigned','running') AND worker_id=$3 AND attempts=$5`, [j.id, j.status, j.workerId || '', Math.round(j.leaseUntil || 0), j.attempts | 0, JSON.stringify(patch)]);
+        // (o: the version it was written over, locked first — the memory of rows goes on from it without reading the row back)
+        const r = await pool.query(`UPDATE jobs j SET status=$2, lease_until=$4, data = j.data || $6::jsonb FROM (SELECT id, xmin::text AS was FROM jobs WHERE id=$1 FOR UPDATE) o WHERE j.id=o.id AND j.status IN ('assigned','running') AND j.worker_id=$3 AND j.attempts=$5 RETURNING j.xmin::text AS x, o.was`, [j.id, j.status, j.workerId || '', Math.round(j.leaseUntil || 0), j.attempts | 0, JSON.stringify(patch)]);
         meter('db.jobs', 200 + JSON.stringify(patch).length);
+        rows.patched(j.id, patch, r);
         forget();
         return r.rowCount === 1;
       }
       // (23/12) o.ifStatus: written only while the row still has this status (a waiting job somebody changes at the very
       //  moment a computer takes it) → false when it was taken meanwhile
       if (o && o.ifStatus) {
-        const r = await pool.query('UPDATE jobs SET status=$2, priority=$3, auto=$4, worker_id=$5, lease_until=$6, attempts=$7, completed_at=$8, data=$9 WHERE id=$1 AND status=$10', [j.id, j.status, j.priority | 0, !!j.auto, j.workerId || '', Math.round(j.leaseUntil || 0), j.attempts | 0, j.completedAt || null, j, o.ifStatus]);
-        meter('db.jobs', 300 + JSON.stringify(j).length);
+        const text = JSON.stringify(j);
+        const r = await pool.query('UPDATE jobs SET status=$2, priority=$3, auto=$4, worker_id=$5, lease_until=$6, attempts=$7, completed_at=$8, data=$9 WHERE id=$1 AND status=$10 RETURNING xmin::text AS x', [j.id, j.status, j.priority | 0, !!j.auto, j.workerId || '', Math.round(j.leaseUntil || 0), j.attempts | 0, j.completedAt || null, text, o.ifStatus]);
+        meter('db.jobs', 300 + text.length);
+        rows.wrote(j.id, text, r);
         forget();
         return r.rowCount === 1;
       }
-      await put(j);
-      meter('db.jobs', 300 + JSON.stringify(j).length);
+      const text = JSON.stringify(j);
+      await put(j, text);
+      meter('db.jobs', 300 + text.length);
       return true;
     },
-    async job(id) { return row((await pool.query('SELECT data FROM jobs WHERE id = $1', [id])).rows[0]); },
-    async findByKey(key) { return (await pool.query('SELECT data FROM jobs WHERE dedup_key = $1 ORDER BY created_at DESC LIMIT 20', [key])).rows.map(row); },
+    async job(id) { return (await rows.read('WHERE j.id = $3', [id], false, (x) => x.id === id))[0] || null; },
+    // (the one still in line / running, and the last finished one: the only two the queue looks at — not the last 20 whole)
+    async findByKey(key) { return rows.read(`WHERE j.dedup_key = $3 AND (${LIVE_SQL} OR j.status = 'completed') ORDER BY (${LIVE_SQL}) DESC, j.completed_at DESC NULLS LAST, j.created_at DESC LIMIT 2`, [key], false, (x) => x.dedupKey === key); },
     async live() {
-      if (!LIVE_TTL_MS) return (await pool.query(`SELECT data FROM jobs WHERE status IN ('queued','assigned','running')`)).rows.map(row);
+      if (!LIVE_TTL_MS) return rows.read('WHERE ' + LIVE_SQL, [], false, alive);
       if (!lc.p || Date.now() - lc.at > LIVE_TTL_MS) {
-        const p = pool.query(`SELECT data FROM jobs WHERE status IN ('queued','assigned','running')`).then((r) => r.rows.map(row));
+        const p = rows.read('WHERE ' + LIVE_SQL, [], false, alive);
         lc.p = p; lc.at = Date.now();
         p.catch(() => { if (lc.p === p) forget(); });
       }
       return copy(await lc.p);
     },
-    async byWorker(id) { return (await pool.query(`SELECT data FROM jobs WHERE worker_id = $1 AND status IN ('assigned','running')`, [id])).rows.map(row); },
+    async byWorker(id) { return rows.read(`WHERE j.worker_id = $3 AND j.status IN ('assigned','running')`, [id], false, alive); },
     // (14/12 perf audit) «light»: for the screens (state, times) — without the results and logs of finished jobs, which
     //  made «Τι κάνει τώρα» read 80 whole research results over the internet (2,7″ on the owner's PC)
-    async recent(n, light) { return (await pool.query(light ? `SELECT data - 'result' - 'log' AS data FROM jobs ORDER BY created_at DESC LIMIT $1` : 'SELECT data FROM jobs ORDER BY created_at DESC LIMIT $1', [n])).rows.map(row); },
+    async recent(n, light) { return rows.read('ORDER BY j.created_at DESC LIMIT $3', [n], light); },
     /**
      * The best queued job that passes `ok`, given out atomically: the update succeeds only while the job is still
      * queued (compare-and-set), so when two computers ask at the same moment one gets it and the other moves on to
@@ -229,13 +278,15 @@ function coordBackend(pool) {
     async takeNext(ok, take, hint) {
       const types = hint && Array.isArray(hint.types) && hint.types.length ? hint.types.map(String) : null;
       const rs = types
-        ? await pool.query(`SELECT data FROM jobs WHERE status = 'queued' AND type = ANY($1::text[]) AND COALESCE(NULLIF(data->>'notBefore', '')::numeric, 0) <= $2 ORDER BY priority DESC, auto, created_at LIMIT 30`, [types, Date.now()])
-        : await pool.query(`SELECT data FROM jobs WHERE status = 'queued' ORDER BY priority DESC, auto, created_at LIMIT 100`);
-      for (const j of rs.rows.map(row)) {
+        ? await rows.read(`WHERE j.status = 'queued' AND j.type = ANY($3::text[]) AND COALESCE(NULLIF(j.data->>'notBefore', '')::numeric, 0) <= $4 ORDER BY j.priority DESC, j.auto, j.created_at LIMIT 30`, [types, Date.now()], false, alive)
+        : await rows.read(`WHERE j.status = 'queued' ORDER BY j.priority DESC, j.auto, j.created_at LIMIT 100`, [], false, alive);
+      for (const j of rs) {
         if (!ok(j)) continue;
         take(j);
         forget();
-        const r = await pool.query(`UPDATE jobs SET status=$2, worker_id=$3, lease_until=$4, attempts=$5, data=$6 WHERE id=$1 AND status = 'queued' RETURNING id`, [j.id, j.status, j.workerId || '', Math.round(j.leaseUntil || 0), j.attempts | 0, j]);
+        const text = JSON.stringify(j);
+        const r = await pool.query(`UPDATE jobs SET status=$2, worker_id=$3, lease_until=$4, attempts=$5, data=$6 WHERE id=$1 AND status = 'queued' RETURNING id, xmin::text AS x`, [j.id, j.status, j.workerId || '', Math.round(j.leaseUntil || 0), j.attempts | 0, text]);
+        rows.wrote(j.id, text, r);
         forget();
         if (r.rowCount === 1) return j;
       }
@@ -336,10 +387,43 @@ async function audit(pool, actor, action, target, detail) {
   await pool.query('INSERT INTO audit_log (actor, action, target, detail) VALUES ($1,$2,$3,$4)', [String(actor || 'πρόγραμμα').slice(0, 80), String(action).slice(0, 80), String(target || '').slice(0, 200), detail == null ? null : detail]);
 }
 async function auditList(pool, n) { return (await pool.query('SELECT id, at, actor, action, target, detail FROM audit_log ORDER BY at DESC LIMIT $1', [n || 200])).rows; }
+// ---------- the room of the database (25/12, B223) ----------
+const KEEP_JOBS = 300, KEEP_JOBS_DAYS = 3;
+/**
+ * Finished jobs older than 3 days leave the database (the last 300 always stay, as on this PC's disk — lib/coord-store.js;
+ * what they found is in the data long ago). They were never removed: with each its list of products, they alone would
+ * fill a free database. A few at a time: one big delete would itself fill the disk with the database's own journal (WAL).
+ */
+async function pruneJobs(pool, o) {
+  const p = o || {}, keep = p.keep != null ? p.keep : KEEP_JOBS, step = p.step || 200, max = p.max || 20000;
+  const before = new Date(Date.now() - (p.days != null ? p.days : KEEP_JOBS_DAYS) * 864e5).toISOString();
+  let n = 0;
+  while (n < max) {
+    const r = await pool.query(`DELETE FROM jobs WHERE id IN (SELECT id FROM jobs WHERE status NOT IN ('queued','assigned','running') AND COALESCE(completed_at, created_at) < $1
+      AND id NOT IN (SELECT id FROM jobs WHERE status NOT IN ('queued','assigned','running') ORDER BY COALESCE(completed_at, created_at) DESC LIMIT $2) LIMIT $3)`, [before, keep, step]);
+    n += r.rowCount || 0;
+    if ((r.rowCount || 0) < step) break;
+    if (p.pause !== 0) await new Promise((x) => setTimeout(x, p.pause || 500));
+  }
+  return n;
+}
+/** The plan's limits (free Supabase: 500 MB of data on a disk of 2 GB; a bigger plan: SFK_DB_LIMIT_MB / SFK_DB_DISK_MB). */
+const limits = () => ({ data: Number(process.env.SFK_DB_LIMIT_MB) || 500, disk: Number(process.env.SFK_DB_DISK_MB) || 2048 });
+/** How full it is: { dataMB, walMB (null: not said), level: ok | warn | crit } — the journal (WAL) is on the same disk. */
+function roomOf(dataMB, walMB) {
+  const L = limits(), d = dataMB / L.data, k = (dataMB + (walMB || 0)) / L.disk;
+  return { dataMB, walMB, limitMB: L.data, diskMB: L.disk, level: d >= 0.96 || k >= 0.9 ? 'crit' : d >= 0.8 || k >= 0.75 ? 'warn' : 'ok' };
+}
+async function room(pool) {
+  const dataMB = Math.round((await size(pool)) / 1048576);
+  let walMB = null;
+  try { walMB = Math.round(Number((await pool.query('SELECT COALESCE(sum(size), 0) AS b FROM pg_ls_waldir()')).rows[0].b) / 1048576); } catch (e) { if (isDown(e)) throw e; /* (not allowed to ask: the data alone) */ }
+  return roomOf(dataMB, walMB);
+}
 /** Storage used, for the screen (free plans: 500 MB). */
 async function size(pool) { return Number((await pool.query('SELECT pg_database_size(current_database()) AS b')).rows[0].b); }
 
 /** Tests only: the computers' rows are read from the database again. */
 function _dropWorkers(pool) { const c = workerCaches.get(pool); if (c) for (const x of c.values()) { x.at = 0; } if (c) c.allAt = 0; }
 
-module.exports = { isDown, refused, guard, downMs, resting, wake, whyDown, waitOf, _dropWorkers, tlsMode, connect, migrate, reset, coordBackend, docList, docGet, docPut, docPutRaw, docGetRaw, docDelete, audit, auditList, size, Conflict, SCHEMA };
+module.exports = { pruneJobs, room, roomOf, noWrite, FULL_TEXT, isDown, refused, guard, downMs, resting, wake, whyDown, waitOf, _dropWorkers, tlsMode, connect, migrate, reset, coordBackend, docList, docGet, docPut, docPutRaw, docGetRaw, docDelete, audit, auditList, size, Conflict, SCHEMA };

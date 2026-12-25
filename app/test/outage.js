@@ -96,6 +96,23 @@ async function savedAgain(real) {
     ok(!db.isDown(Object.assign(new Error('syntax error'), { code: '42601' })) && !db.isDown(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' })), 'a mistake in a question or a slow answer is not «the database is away»');
   }
 
+  console.log('\nΟ δίσκος της βάσης γεμίζει (25/12, B223)');
+  {
+    let ro = true, wrote = 0; const asked = [];
+    const p = db.guard({ query: async (s) => { asked.push(s); if (/transaction_read_only/.test(s)) return { rows: [{ ro: ro ? 'on' : 'off' }] }; if (/^UPDATE/.test(s)) { if (ro) throw Object.assign(new Error('cannot execute UPDATE in a read-only transaction'), { code: '25006' }); wrote++; } return { rows: [] }; } });
+    const e = await p.query('UPDATE x').catch((x) => x), t = Date.now;
+    ok(db.isDown(e) && db.resting(p), 'the database takes no writes: known from the first refusal', e.message);
+    Date.now = () => t() + 6e5; const e2 = await p.query('SELECT 1').catch((x) => x);
+    ok(db.isDown(e2) && /γέμισε ο δίσκος/.test(e2.message) && db.resting(p), 'a reading that works does not mean it is well — and the reason is said in plain words', e2.message);
+    ro = false; Date.now = () => t() + 2e6; await p.query('UPDATE x'); Date.now = t;
+    ok(wrote === 1 && !db.resting(p) && db.downMs(p) === 0, 'it takes writes again: everything as before');
+    ok(db.isDown(Object.assign(new Error('could not extend file "base/1": No space left on device'), { code: '53100' })), 'full disk (53100): the same');
+    const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'parts', 'pgroom.js')], { env: Object.assign({}, process.env, { SFK_DATA: fs.mkdtempSync(path.join(os.tmpdir(), 'sfk-room-')) }), encoding: 'utf8', timeout: 60000 });
+    let o = {}; try { o = JSON.parse(String(r.stdout).trim().split('\n').pop()); } catch (_) { o = { crashed: r.stdout + r.stderr }; }
+    ok(Object.keys(o).length === 14 && !o.crashed, 'every check of what goes to the database ran', Object.keys(o).length + ' ' + (o.crashed || ''));
+    for (const [k, v] of Object.entries(o)) ok(v === true, k, v);
+  }
+
   console.log(`\nΗ βάση πέφτει ενώ δουλεύει, και επιστρέφει (${process.env.COORD_PG ? 'PostgreSQL' : 'στη μνήμη'})`);
   let real = null, make;
   if (process.env.COORD_PG) { real = await db.connect(process.env.COORD_PG); await db.reset(real); make = (p) => db.coordBackend(p); } else make = memory();

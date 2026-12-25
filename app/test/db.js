@@ -33,6 +33,7 @@ const ok = (c, n, d) => { if (c) passes++; else fails++; console.log((c ? '  ok 
   await db.audit(pool, 'alex', 'δοκιμή', 'x', { n: 1 });
   ok((await db.auditList(pool, 5)).some((a) => a.action === 'δοκιμή'), 'the audit log keeps actions');
   ok((await db.size(pool)) > 0, 'the size of the database can be shown (free plan: 500 MB)');
+  await require('./parts/pgqueue')(db, pool, ok); // (25/12, B223)
   // (2/12 [CRIT] «η αποθήκευση είναι σταματημένη: statement timeout») a start brings ONLY what changed in the database;
   // after a failed reading it recovers by itself, never replacing what changed here meanwhile
   {
