@@ -81,6 +81,7 @@ Back office (Node 22, vanilla JS, χωρίς framework) για δύο WooCommerc
 
 - **Απόψε όχι shutdown (24/12)**: `app/launcher/Apopse-Oxi-Shutdown.bat` (Windows, UAC): παραλείπει μόνο το αποψινό προγραμματισμένο κλείσιμο (μεταθέτει το task για μετά το επόμενο μεσημέρι), ακυρώνει αντίστροφες μετρήσεις και κρατά το PC ξύπνιο · τεστ `test/nightoff.js` σε πραγματικά Windows (CI).
 
+- **Ύποπτες αντιστοιχίες χωρίς AI (31/12)**: `lib/titlecheck.js` (`check` / `refresh` / `doubts`, `GET /api/learn/title-doubts`, οθόνη `#/learn?tab=sample&titles=1`, D-31c) · τεστ `test/titlecheck.js`.
 - **Ταχύτητα (31/12)**: `lib/aiturn.js` (ένα μοντέλο Ollama τη φορά, με σειρά) · `lib/recheck.js` («Έλεγχος ξανά») · αυτόματες δουλειές ζητούν `fixes.invalidateSoon()`, ποτέ `invalidate()` · τεστ `test/speed.js`.
 
 ## Master prompt 30/11 «PC-first intelligence» + σύνδεση (δες docs/KNOWLEDGE_IMPLEMENTATION.md)

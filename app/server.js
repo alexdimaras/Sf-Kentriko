@@ -729,6 +729,8 @@ const routes = {
   'GET /api/learn': () => require('./lib/accuracy').scoreboard(),
   'GET /api/learn/sample': (q) => require('./lib/accuracy').sample(q.n, { site: q.site === 'st' ? 'st' : q.site === 'sf' ? 'sf' : '' }),
   'GET /api/learn/product': (q) => require('./lib/accuracy').dossier(q.site === 'st' ? 'st' : 'sf', q.id),
+  // (31/12, B232) the matches whose titles contradict each other, found without the AI (lib/titlecheck.js)
+  'GET /api/learn/title-doubts': (q) => require('./lib/titlecheck').doubts(q.n || 10, Math.max(0, Number(q.skip) || 0)),
   'GET /api/learn/ai-doubts': (q) => ({ rows: require('./lib/accuracy').aiDoubts(q.n || 10) }),
   'POST /api/learn/ai': () => jobs.start('learn-ai', 'Έλεγχος αντιστοιχιών από το AI', async (job) => { job.progress(0, 1, 'Το AI ελέγχει 15 τυχαίες αντιστοιχίες…'); const r = await require('./lib/accuracy').aiRound(15); if (!r.judged && r.error) throw new Error('Το AI δεν απάντησε: ' + r.error); job.progress(1, 1, `Έλεγξε ${r.judged}`); return r; }),
   'GET /api/learn/recent': (q) => ({ rows: require('./lib/accuracy').recent(q.n || 100) }),
@@ -1078,6 +1080,10 @@ const routes = {
           why: !on ? 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI).' : k.error ? `${k.error} (τελευταία προσπάθεια ${ago(k.at)} — ξαναδοκιμάζει μόνο του, ή πάτα το κουμπί)` : '', auto: `βάρδια AI (μικρές παρτίδες όταν το PC είναι ελεύθερο ή νύχτα) — ή «Κάνε τα όλα» για όλα μαζί ως το τέλος`, state: !a.left ? 'done' : (!on || k.error) ? 'waiting' : 'todo', button: 'Κάνε τα όλα' });
       }
     } catch (_) { /* no AI */ }
+    try {
+      const t = require('./lib/titlecheck').doubts(0);
+      if (t.at) out.steps.push({ id: 'titles', title: 'Ύποπτες αντιστοιχίες τιμών: απαντάς εσύ', left: t.left ? `${t.left.toLocaleString('el-GR')} αντιστοιχίες` : '', note: `Άλλο χρώμα στους τίτλους: ${t.colour} · άλλη έκδοση: ${t.version}`, auto: 'τις βρίσκει το πρόγραμμα χωρίς AI, μετά από κάθε έρευνα τιμών', state: t.left ? 'todo' : 'done', button: 'Δες τες', link: 'learn?tab=sample&titles=1' });
+    } catch (e) { console.error('work (titles):', e.message); }
     // (9/12 «θέλω να είναι συγκεντρωμένα όλα στο εργασίες») the catalog's own work: brands to check, the same category twice,
     // descriptions of categories, subcategories the products wait for — each opens HERE (panel), with its buttons
     try {
@@ -2636,6 +2642,11 @@ function afterStart() {
   setTimeout(() => { const pk = updatePackCheck(); if (!pk.ok) events.record({ severity: 'error', service: 'worker', code: 'WORKER_UPDATE_PACK_BROKEN', message: 'Η ενημέρωση των υπολογιστών δεν φτιάχνεται στο cloud: ' + pk.error }); }, 30 * 1000).unref();
   // (answers «Άλλο χρώμα / μέγεθος» kept as «Όχι ίδιο» by the older version → another colour, its price evaluated)
   setTimeout(() => { try { const n = require('./lib/accuracy').migrateVariants(); if (n) events.record({ severity: 'info', service: 'server', code: 'VARIANT_ANSWERS_MOVED', message: `${n} απαντήσεις «Άλλο χρώμα / μέγεθος» μετράνε πλέον ως ένδειξη τιμής` }); } catch (e) { console.error('variant answers:', e.message); } }, 90 * 1000).unref();
+  // (31/12, B232) the titles of the matches, checked without the AI: after the start, then whenever the prices changed
+  {
+    const titles = () => require('./lib/titlecheck').refresh().catch((e) => console.error('title check:', e.message));
+    setTimeout(titles, Number(process.env.SFK_TITLES_MS) || 60 * 1000).unref(); setInterval(titles, Number(process.env.SFK_TITLES_MS) || 10 * 60000).unref();
+  }
   void aiRound; // (the shift does the matches and the photos now)
   // a competitor's price written by hand stops counting at its end date, also when no research runs meanwhile
   setInterval(() => { try { if (market.manualExpired()) market.recomputeAsync().catch((e) => console.error('market recompute:', e.message)); } catch (_) { /* next hour */ } }, 3600 * 1000).unref();

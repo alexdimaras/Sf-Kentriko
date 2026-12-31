@@ -97,7 +97,7 @@
 
   // ---------- what to do now ----------
   function actionsPanel(list) {
-    const GO = { sample: ['Έλεγχος δείγματος', { tab: 'sample' }], photos: ['Έλεγχος φωτογραφιών', { tab: 'photos' }], aidoubts: ['Το AI διαφωνεί', { tab: 'sample', ai: '1' }], product: ['Ένα προϊόν', { tab: 'product' }] };
+    const GO = { sample: ['Έλεγχος δείγματος', { tab: 'sample' }], photos: ['Έλεγχος φωτογραφιών', { tab: 'photos' }], aidoubts: ['Το AI διαφωνεί', { tab: 'sample', ai: '1' }], titles: ['Ύποπτες αντιστοιχίες', { tab: 'sample', titles: '1' }], product: ['Ένα προϊόν', { tab: 'product' }] };
     return h('div', { class: 'panel lr-actions' }, h('h2', null, 'Τι να κάνεις τώρα'),
       h('ol', { class: 'lr-act' }, list.map((a) => h('li', null, h('b', null, a.text), h('div', { class: 'faint' }, 'Γιατί: ' + a.why),
         a.go === 'fixes' ? h('a', { href: '#/fixes' }, 'Διορθώσεις →') : GO[a.go] ? h('button', { type: 'button', class: 'linkish', onclick: () => App.go('learn', GO[a.go][1]) }, GO[a.go][0] + ' →') : null))));
@@ -167,6 +167,7 @@
 
   // ---------- the random sample ----------
   async function sample(box, p) {
+    if (p.titles) return titleDoubts(box);
     if (p.ai) return aiDoubts(box);
     let site = p.site || '';
     let done = 0;
@@ -183,6 +184,29 @@
       list.appendChild(h('p', { class: 'faint' }, `${fmt.num(r.left)} αντιστοιχίες δεν έχουν ελεγχθεί ακόμα.`));
       for (const x of r.rows) list.appendChild(matchCard(x, { sample: true, onAnswer: () => { done++; if (done >= r.rows.length) toast('Τέλος της δεκάδας: η «Μέτρηση» ενημερώθηκε.'); } }));
     };
+    load();
+  }
+
+  // ---------- (31/12) the matches whose titles contradict each other: found by the program, without the AI ----------
+  async function titleDoubts(box) {
+    box.appendChild(h('div', { class: 'note warn' }, 'Οι δύο τίτλοι γράφουν άλλο χρώμα ή άλλη έκδοση (π.χ. 2.0). Τις βρήκε το πρόγραμμα μόνο του, χωρίς AI. Τίποτα δεν αλλάζει αν δεν απαντήσεις: δες τις δύο σελίδες και πες αν είναι ίδιο.'));
+    const list = h('div', { class: 'stack' }), left = h('p', { class: 'faint' });
+    box.appendChild(h('div', { class: 'toolbar' }, btn('Επόμενες 10', { cls: 'sm', icon: 'sync' }, () => { skip += open; load(); }), btn('Τυχαίο δείγμα', { cls: 'sm ghost' }, () => App.go('learn', { tab: 'sample' }))));
+    box.appendChild(left); box.appendChild(list);
+    let skip = 0, open = 0; // (those left unanswered are passed over; at the end, from the beginning)
+    const load = () => App.keepPlace(async () => {
+      let r;
+      try { r = await GET('/api/learn/title-doubts', { n: 10, skip }); if (!r.rows.length && skip) { skip = 0; r = await GET('/api/learn/title-doubts', { n: 10 }); } } catch (e) { clear(list).appendChild(h('div', { class: 'note crit' }, e.message)); return; }
+      clear(list);
+      left.textContent = r.left ? `Μένουν ${fmt.num(r.left)}: ${fmt.num(r.colour)} με άλλο χρώμα (πρώτες), ${fmt.num(r.version)} με άλλη έκδοση. Με ακριβώς τις ίδιες λέξεις: ${fmt.num(r.same)} (δεν ρωτάμε για αυτές).` : '';
+      if (!r.rows.length) { list.appendChild(h('div', { class: 'panel empty' }, h('h3', null, r.at ? 'Καμία ύποπτη αντιστοιχία' : 'Ο έλεγχος δεν έχει γίνει ακόμα'), h('p', null, r.at ? 'Τις έχεις απαντήσει όλες. Νέες εμφανίζονται μόνες τους μετά την έρευνα τιμών.' : 'Ξεκινά μόνος του λίγο μετά το άνοιγμα του προγράμματος.'))); return; }
+      open = r.rows.length;
+      for (const x of r.rows) {
+        const c = matchCard(x, { onAnswer: () => { open = Math.max(0, open - 1); } });
+        c.insertBefore(h('div', { class: 'note', style: { margin: '6px 0' } }, x.title.why), c.children[1] || null);
+        list.appendChild(c);
+      }
+    });
     load();
   }
 

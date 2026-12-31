@@ -212,6 +212,7 @@ function scoreboard() {
     ai: Object.assign(tally(aiRows), { agreement: aiAgreement(), last: aiRows.map((a) => a.at).sort().pop() || null, doubts: failedExam ? 0 : aiRows.filter((a) => a.verdict === 'no' && !data().items[a.k + '|' + a.url]).length }),
     calibration: FIELDS.map((f) => ({ field: f, high: cal[f + '|high'] || null, medium: cal[f + '|medium'] || null })).filter((x) => x.high || x.medium),
     calMin: CAL_MIN,
+    titles: (() => { try { return require('./titlecheck').doubts(0); } catch (_) { return null; } })(),
     sample: tally(sampleRows),
     matches: tally(auto),
     confirmations: tally(rows.filter((r) => r.prog.match && r.prog.match !== 'exact')),
@@ -260,8 +261,12 @@ function onlyIn(x, y) {
 }
 /** The words of each title the other one does not write → { a, b } */
 function diffWords(r) { return { a: onlyIn(titleOf(r.ours), titleOf(r.theirs)), b: onlyIn(titleOf(r.theirs), titleOf(r.ours)) }; }
-const VERSION_WORD = /^(\d\.\d|(MK|V|GEN)\.?\d+|PRO|PLUS|MINI|MAX|ULTRA)$/i;
-const versionDiffers = (r) => { const d = diffWords(r); return d.a.concat(d.b).some((w) => VERSION_WORD.test(w)); };
+// (2.0, 3.0, MK2, PRO — not a measure: «0.9 Λίτρων», «1.5"», «2.0 lt», «Bluetooth 5.1»)
+const VERSION_WORD = /^([2-9]\.0|(MK|V|GEN)\.?\d+|PRO|PLUS|MAX)$/i;
+const isVersion = (w, title) => VERSION_WORD.test(w) && !(/^\d/.test(w) && new RegExp(w.replace('.', '\\.') + '\\s*(["″”]|(l|lt|ltr|ml|m|mm|cm|kg|gr?|v|w|ah|inch|λ|λίτρ\\p{L}*|εκ|χιλ|μέτρ\\p{L}*)(?![\\p{L}\\p{N}]))', 'iu').test(title)) && !new RegExp('bluetooth\\s+' + w.replace('.', '\\.'), 'i').test(title);
+/** The version words only one side writes → { a, b } */
+function versionWords(r) { const d = diffWords(r); return { a: d.a.filter((w) => isVersion(w, titleOf(r.ours))), b: d.b.filter((w) => isVersion(w, titleOf(r.theirs))) }; }
+const versionDiffers = (r) => { const v = versionWords(r); return v.a.length + v.b.length > 0; };
 const colourOneSide = (r) => !coloursIn(titleOf(r.ours)).size !== !coloursIn(titleOf(r.theirs)).size;
 /** A wrong match nobody can see in the two texts: only one shop writes the colour (no other number or version),
  * or both write the same words (the owner saw it in the photo or the price). */
@@ -364,7 +369,8 @@ function aiWork() {
   const ai = d.ai || {};
   const stale = (a) => a && a.verdict === 'no' && !(a.v >= AI_V);
   const pool = [];
-  let total = 0, done = 0, proven = 0;
+  let total = 0, done = 0, proven = 0, titles = 0;
+  const TC = require('./titlecheck');
   for (const { k, c } of automatic()) {
     total++;
     const id = k + '|' + c.url;
@@ -373,9 +379,12 @@ function aiWork() {
     const p = catalog.byId(site).get(Number(pid));
     if (!p) { total--; continue; }
     if (eanProven(p, c) || codeProven(p, c)) { proven++; done++; continue; }
+    // (31/12, B232) the titles say it by themselves: the same words, or a difference that waits for the owner
+    const t = TC.known(k, p, c);
+    if (t && t.v) { titles++; done++; continue; }
     pool.push({ k, c, p });
   }
-  return { pool, total, done, proven };
+  return { pool, total, done, proven, titles };
 }
 // ---------- the AI's exam: first the answers the owner already gave (25/12, B219) ----------
 // 24 hours of the AI went into 12.192 answers nobody could use. Before it goes on with thousands, it answers up to 40
@@ -729,6 +738,10 @@ function actions(ds) {
   if (variant && variant.n >= 3) out.push({ prio: 14, domain: 'Χρώμα', text: `Εντοπίστηκαν ${variant.n} λάθη «άλλο χρώμα / μέγεθος» στις αντιστοιχίες.`, why: 'Το πιο συχνό λάθος: κοίτα αν αφορά συγκεκριμένα καταστήματα ή κατηγορίες (στο «Τι χρειάζεται»).', go: '' });
   // (a known systematic mistake comes before a domain that is only measured too little)
   for (const host of doubtShops().keys()) out.push({ prio: 13, domain: 'Πηγές', text: `Το κατάστημα ${host} έχει χαμηλότερη αξιοπιστία από τα υπόλοιπα.`, why: 'Οι αντιστοιχίες του δεν μετράνε πια μόνες τους· αν το ξέρεις αξιόπιστο, οι «Ίδιο» σου το διορθώνουν.', go: 'product' });
+  try {
+    const t = require('./titlecheck').doubts(0);
+    if (t.left) out.push({ prio: 15, domain: 'Αντιστοιχίες', text: `${t.left} αντιστοιχίες γράφουν άλλο χρώμα ή άλλη έκδοση στους δύο τίτλους.`, why: 'Τις βρήκε το πρόγραμμα από τους τίτλους· αν είναι λάθος, μετράνε λάθος τιμή.', go: 'titles' });
+  } catch (_) { /* not checked yet */ }
   const ag = aiAgreement();
   if (ag.n >= 10 && !ag.proven) out.push({ prio: 3, domain: 'AI', text: `Το AI συμφωνεί μαζί σου ${ag.p}% (${ag.same}/${ag.n}): δεν μετράει ακόμα στην εκμάθηση.`, why: 'Χρειάζεται ≥90% σε ≥20 κοινές απαντήσεις· οι έλεγχοί σου στο «Το AI διαφωνεί» το δείχνουν γρηγορότερα.', go: 'aidoubts' });
   if (!out.length) out.push({ prio: 0, domain: '', text: 'Δεν απαιτείται δική σου ενέργεια — το σύστημα προχωρά μόνο του.', why: 'Όλοι οι τομείς που μετριούνται έχουν επαρκές δείγμα και κανένα γνωστό συστηματικό λάθος.', go: '' });
@@ -745,4 +758,4 @@ function recent(n) {
   });
 }
 
-module.exports = { diffWords, hidden, unseen, examResult, examView, examText, examCases, EXAM_MIN, noDifference, codeProven, AI_V, aiWork, eanProven, AI_MAX, domains, actions, nextStep, ENOUGH, DOMAINS, migrateVariants, undo, aiRound, aiJudge, aiPrompt, aiDoubts, aiAgreement, calibration, calibrationFor, CAL_MIN, KEY, record, sample, dossier, check, scoreboard, doubtShops, recent, wilson, automatic, DOUBT_MIN, DOUBT_SHARE };
+module.exports = { view, coloursIn, versionWords, answered: () => data().items, diffWords, hidden, unseen, examResult, examView, examText, examCases, EXAM_MIN, noDifference, codeProven, AI_V, aiWork, eanProven, AI_MAX, domains, actions, nextStep, ENOUGH, DOMAINS, migrateVariants, undo, aiRound, aiJudge, aiPrompt, aiDoubts, aiAgreement, calibration, calibrationFor, CAL_MIN, KEY, record, sample, dossier, check, scoreboard, doubtShops, recent, wilson, automatic, DOUBT_MIN, DOUBT_SHARE };
