@@ -242,7 +242,7 @@ function save(reason, opts) {
       if (state.conflicts.includes(f)) continue; // somebody else changed it: not overwritten (see below)
       if (!due(f, st.size, FOUND.test(f) ? force : soon)) { if (FOUND.test(f)) waiting++; else later = true; continue; }
       try {
-        const buf = await fs.promises.readFile(path.join(store.dir(), f));
+        const buf = await store.snapshot(path.join(store.dir(), f));
         // (23/12) a damaged file never goes to the database: written again from memory when the program has it, else
         //  brought back from the database (the good copy is there)
         if (!store.whole(buf)) { await mend(p, f, 'χαλασμένο'); continue; }

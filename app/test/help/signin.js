@@ -4,6 +4,7 @@ async function signIn(base) {
   const r = await fetch(base + '/api/session', { headers: { 'X-Client': 'test' } });
   const d = await r.json();
   const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
+  if (!d.user) console.log('  (no user) ' + r.status + ' ' + JSON.stringify(d).slice(0, 400));
   return { status: r.status, user: d.user, csrf: d.csrf, cookie, raw: r.headers.get('set-cookie') || '', H: { Cookie: cookie, 'X-SFK': d.csrf, 'Content-Type': 'application/json' } };
 }
 /** Another device (as it comes through the tunnel), let in by `H` (someone who is already in) → its own headers. */

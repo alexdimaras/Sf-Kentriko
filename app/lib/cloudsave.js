@@ -67,14 +67,10 @@ async function gh(method, p, body, accept) {
 function tmpFile() { return path.join(os.tmpdir(), `sfk-cloud-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.gz`); }
 async function statOf(f) { try { const s = await fs.promises.stat(path.join(store.dir(), f)); return { size: s.size, mtimeMs: s.mtimeMs }; } catch (_) { return null; } }
 /** Hash a data file without reading its full contents synchronously into the server's event loop. */
-function hashFile(file) {
-  return new Promise((resolve, reject) => {
-    const hash = require('crypto').createHash('sha256');
-    const input = fs.createReadStream(file);
-    input.on('error', reject);
-    input.on('data', (chunk) => hash.update(chunk));
-    input.on('end', () => resolve(hash.digest('hex')));
-  });
+async function hashFile(file) {
+  const hash = require('crypto').createHash('sha256');
+  for await (const part of store.inPieces(await store.snapshot(file))) hash.update(part);
+  return hash.digest('hex');
 }
 
 // ---------- at start: the data saved last time ----------
@@ -197,7 +193,7 @@ async function sendPart(name) {
   try {
     // big files a little lighter on the processor (a small cloud machine has a tenth of one)
     const big = ((await statOf(name)) || { size: 0 }).size > 4e6;
-    await pipeline(fs.createReadStream(path.join(store.dir(), name)), zlib.createGzip({ level: big ? 4 : 6 }), fs.createWriteStream(tmp));
+    await pipeline(store.inPieces(await store.snapshot(path.join(store.dir(), name))), zlib.createGzip({ level: big ? 4 : 6 }), fs.createWriteStream(tmp));
     const gz = fs.statSync(tmp).size;
     const r = await sendFile('POST', `/repos/${REPO}/git/blobs`, '{"encoding":"base64","content":"', tmp, '"}');
     if (r.status === 409) return { empty: true };

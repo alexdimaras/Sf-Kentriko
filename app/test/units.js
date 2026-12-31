@@ -764,13 +764,13 @@ const section = (t) => console.log('\n' + t);
       const fs2 = require('fs'), path2 = require('path');
       fs2.rmSync(root, { recursive: true, force: true });
       store.write('locked-thing', { a: 1 });
-      const keepRS = fs2.createReadStream, keepRen = fs2.renameSync;
+      const keepRS = fs2.openSync, keepRen = fs2.renameSync;
       let renTries = 0;
-      fs2.createReadStream = function (f, ...a) { if (/locked-thing\.json$/.test(String(f))) { const st = keepRS.call(fs2, __filename); process.nextTick(() => st.destroy(Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }))); return st; } return keepRS.call(fs2, f, ...a); };
+      fs2.openSync = function (f, ...a) { if (/locked-thing\.json$/.test(String(f))) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }); return keepRS.call(fs2, f, ...a); };
       fs2.renameSync = function (a, b) { if (/\.part$/.test(String(a)) && renTries++ < 2) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); return keepRen.call(fs2, a, b); };
       let err = null;
       try { await store.backupAsync(14); } catch (e) { err = e; }
-      fs2.createReadStream = keepRS; fs2.renameSync = keepRen;
+      fs2.openSync = keepRS; fs2.renameSync = keepRen;
       const L = store.read('backup-last', null);
       const days = store.listBackups();
       ok(!err && days.length === 1 && L && L.ok && L.skipped.includes('locked-thing') && renTries >= 3 && fs2.existsSync(path2.join(root, days[0], 'fixes.json.gz')) && !fs2.existsSync(path2.join(root, days[0], 'locked-thing.json.gz')),

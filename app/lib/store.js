@@ -219,6 +219,36 @@ function syncPath(f) {
   });
 }
 
+/**
+ * (31/12, B239) A data file whole in memory, WITHOUT holding it open between the pieces. Whoever read one as a stream (the
+ * daily copy, the database, GitHub, the check at the start) had it open while the program did other things: a save of the
+ * same file then waited for itself — its short waits stop the very thread that would close the file — and failed with EPERM.
+ * Here each piece is opened, read and closed in one go; a file replaced in between is read again from its beginning.
+ */
+const PIECE = 8 << 20;
+async function snapshot(f) {
+  for (let t = 0; t < 5; t++) {
+    let buf = null, at = 0, id = '';
+    for (;;) {
+      const fd = fs.openSync(f, 'r');
+      try {
+        const s = fs.fstatSync(fd, { bigint: true });
+        const now = s.ino + '|' + s.size + '|' + s.mtimeNs;
+        if (buf === null) { id = now; buf = Buffer.allocUnsafe(Number(s.size)); } else if (now !== id) { buf = null; break; }
+        const end = Math.min(buf.length, at + PIECE);
+        while (at < end) { const n = fs.readSync(fd, buf, at, end - at, at); if (!n) break; at += n; }
+        if (at < end) { buf = null; break; }
+      } finally { fs.closeSync(fd); }
+      if (at >= buf.length) return buf;
+      await new Promise((r) => setImmediate(r));
+    }
+    await new Promise((r) => setImmediate(r));
+  }
+  return fs.readFileSync(f); // (saved again and again: in one go)
+}
+/** The bytes given on piece by piece, so that a hash or a compression never stops the program for long. */
+async function* inPieces(buf) { for (let at = 0; at < buf.length; at += 1 << 20) { yield buf.subarray(at, at + (1 << 20)); await new Promise((r) => setImmediate(r)); } }
+
 // who wants to know about every change (live updates on the other PCs)
 const listeners = new Set();
 function onWrite(fn) { listeners.add(fn); return () => listeners.delete(fn); }
@@ -390,8 +420,9 @@ function writeStreamed(target, value, sync) { const g = streamGen(target, value,
  */
 async function readAsync(name, def, rest) {
   if (cache.has(name)) { const c = cache.get(name); return c === MISSING ? fresh(def) : c; }
-  let fd;
-  try { fd = fs.openSync(file(name), 'r'); } catch (_) { return read(name, def); }
+  let all;
+  try { all = await snapshot(file(name)); } catch (_) { return read(name, def); }
+  if (cache.has(name)) { const c = cache.get(name); return c === MISSING ? fresh(def) : c; } // (saved meanwhile)
   let skeleton = '', cur = null, n = 0, size = 0;
   let parts = []; // the pieces of the line being read (a file saved by an older version is one line of 30 MB)
   const lists = [];
@@ -403,12 +434,11 @@ async function readAsync(name, def, rest) {
     } else if (l.endsWith('[')) { cur = []; lists.push({ key: (l.match(/"((?:[^"\\]|\\.)*)":\[$/) || [])[1], items: cur }); skeleton += l; } else skeleton += l;
   };
   try {
-    const chunk = Buffer.allocUnsafe(1 << 18);
     let t = Date.now();
     for (;;) {
-      const got = fs.readSync(fd, chunk, 0, chunk.length, null);
+      const piece = all.subarray(size, size + (1 << 18)), got = piece.length;
       if (!got) break;
-      const text = dec.write(chunk.subarray(0, got));
+      const text = dec.write(piece);
       let from = 0;
       for (;;) {
         const i = text.indexOf('\n', from);
@@ -420,7 +450,7 @@ async function readAsync(name, def, rest) {
       if (from < text.length) parts.push(from ? text.slice(from) : text);
       size += got;
       // no line breaks at all: a file of an older version, read the plain way (once; the next save writes it in lines)
-      if (!n && !skeleton && size > (1 << 21)) { fs.closeSync(fd); fd = null; if (rest) await rest(); return read(name, def); }
+      if (!n && !skeleton && size > (1 << 21)) { if (rest) await rest(); return read(name, def); }
       if (rest && Date.now() - t >= 12) { await rest(); t = Date.now(); if (cache.has(name)) return cache.get(name) === MISSING ? fresh(def) : cache.get(name); }
     }
     parts.push(dec.end());
@@ -434,7 +464,7 @@ async function readAsync(name, def, rest) {
     return cache.get(name) === MISSING ? fresh(def) : cache.get(name);
   } catch (_) {
     return read(name, def); // anything odd: the plain way decides (and keeps a copy of a broken file)
-  } finally { if (fd != null) { try { fs.closeSync(fd); } catch (_) { /* closed */ } } }
+  }
 }
 
 function update(name, def, fn) {
@@ -559,7 +589,7 @@ async function backupAsync(keep) {
   for (const f of fs.readdirSync(dir())) {
     if (!f.endsWith('.json') || NO_BACKUP.test(f)) continue;
     for (let t = 0; ; t++) {
-      try { await pipeline(fs.createReadStream(path.join(dir(), f)), zlib.createGzip({ level: 6 }), fs.createWriteStream(path.join(tmp, f + '.gz'))); break; } catch (e) {
+      try { await pipeline(inPieces(await snapshot(path.join(dir(), f))), zlib.createGzip({ level: 6 }), fs.createWriteStream(path.join(tmp, f + '.gz'))); break; } catch (e) {
         if (e.code === 'ENOENT') break;
         if (LOCKED.has(e.code) && t < 2) { await wait(400 * (t + 1)); continue; }
         if (LOCKED.has(e.code)) { skipped.push(f.replace(/\.json$/, '')); try { fs.rmSync(path.join(tmp, f + '.gz'), { force: true }); } catch (_) { /* fine */ } break; }
@@ -656,25 +686,14 @@ async function pack(opts) {
   let files = 0;
   for (const f of packNames(allow)) {
     // read in pieces: the program keeps answering while a big catalog is packed
-    let fd, size;
-    try { fd = fs.openSync(path.join(dir(), f), 'r'); size = fs.fstatSync(fd).size; } catch (_) { continue; }
-    try {
-      if (!size) continue;
-      const head = Buffer.from(`${f.slice(0, -5)}\n${size}\n`);
-      hash.update(head);
-      await put(head);
-      for (let at = 0; at < size;) {
-        const chunk = Buffer.allocUnsafe(Math.min(1 << 20, size - at));
-        const n = fs.readSync(fd, chunk, 0, chunk.length, at);
-        if (!n) throw new Error('Το αρχείο ' + f + ' άλλαξε την ώρα της φύλαξης.');
-        const part = chunk.subarray(0, n);
-        hash.update(part);
-        await put(part);
-        at += n;
-        await new Promise((r) => setImmediate(r));
-      }
-      files++;
-    } finally { fs.closeSync(fd); }
+    let all;
+    try { all = await snapshot(path.join(dir(), f)); } catch (_) { continue; }
+    if (!all.length) continue;
+    const head = Buffer.from(`${f.slice(0, -5)}\n${all.length}\n`);
+    hash.update(head);
+    await put(head);
+    for await (const part of inPieces(all)) { hash.update(part); await put(part); }
+    files++;
   }
   gz.end();
   await done;
@@ -839,10 +858,10 @@ async function scan() {
   for (const f of fs.readdirSync(dir())) {
     if (!f.endsWith('.json') || f.startsWith('.')) continue;
     for (let t = 0; t < 4; t++) {
-      try { if (!whole(await fs.promises.readFile(path.join(dir(), f)))) bad.push(f.slice(0, -5)); break; } catch (e) { if (!RENAME_LOCKED.has(e.code)) break; await new Promise((r) => setTimeout(r, 200 * (t + 1))); }
+      try { if (!whole(await snapshot(path.join(dir(), f)))) bad.push(f.slice(0, -5)); break; } catch (e) { if (!RENAME_LOCKED.has(e.code)) break; await new Promise((r) => setTimeout(r, 200 * (t + 1))); }
     }
   }
   return bad;
 }
 
-module.exports = { whole, putFile, scan, _forgetCopyNames: () => { copyNames.set = null; }, renameSync, writeSoon, updateSoon, flushSoon, pendingSoon, verifyBackup, ver, stamp, loaded, dataFiles, kept, forgetAll, writeAsync, readAsync, pack, unpack, restoreFile, isPack, bundle, bundleAsync, unbundle, exists, onWrite, forget, init, dir, setDataDir, read, write, update, exportPath, backup, backupAsync, listBackups, restoreBackup, appConfigDir };
+module.exports = { snapshot, inPieces, whole, putFile, scan, _forgetCopyNames: () => { copyNames.set = null; }, renameSync, writeSoon, updateSoon, flushSoon, pendingSoon, verifyBackup, ver, stamp, loaded, dataFiles, kept, forgetAll, writeAsync, readAsync, pack, unpack, restoreFile, isPack, bundle, bundleAsync, unbundle, exists, onWrite, forget, init, dir, setDataDir, read, write, update, exportPath, backup, backupAsync, listBackups, restoreBackup, appConfigDir };

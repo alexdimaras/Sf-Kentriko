@@ -160,7 +160,7 @@ function web() {
       ok(evs.events.some((e) => /PC-OLD/.test(e.message) && /2026-11-23b/.test(e.message)), 'the log says which computer fetched which version (so a failed update is seen)');
       // (PC-OLD stays «off»: the measurement is queued and said who does it; cancelled at once — no live search here)
       const me = await post('/api/system/measure', { n: 5 });
-      ok(me.id && /(ο υπολογιστής|το cloud)/i.test(me.who || ''), 'the measurement starts anyway and says who does it and why (with no current computer on: the cloud, with the reason)', me.who);
+      ok(me.id && /(ο υπολογιστής|το ίδιο το πρόγραμμα)/i.test(me.who || ''), 'the measurement starts anyway and says who does it and why (with no current computer on: the cloud, with the reason)', me.who);
       await post('/api/jobs/cancel', { id: me.id });
       await post('/api/workers/revoke', { id: pr2.id });
     }
