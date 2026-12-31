@@ -236,6 +236,13 @@ function audit(lists) {
 // brands' registry (the learned decisions, the suppliers)
 let auditMemo = null, auditOn = null;
 const auditVer = () => [require('./catalog').bothVer(), store.ver(KEY), store.ver('suppliers')].join('|');
+/** The same as a generator, for a calculation that already runs in slices (the proposals). */
+function* auditWarm() {
+  const v = auditVer();
+  if (auditMemo && auditMemo.v === v) return;
+  const r = yield* auditGen();
+  if (auditVer() === v) auditMemo = { v, r };
+}
 /** The same for a screen: in short slices (nobody else waits), one at a time. */
 function auditSoon() {
   const v = auditVer();
@@ -827,4 +834,4 @@ function notBrandByPerson() {
   return m;
 }
 
-module.exports = { auditSoon, notBrandByPerson, discoverAsync, discoverReady, indexSig, officialSections, officialSites, officialSiteMap, officialRejected, discoverView, inTitle, setSeed, HOUSE, resolve, coreKey, same, distinct, canon, alts, lookAlike, audit, decide, view, reset, sq, REL, SEED, KEY, wrongBrands, MATERIALS, discover, DISC };
+module.exports = { auditSoon, auditWarm, notBrandByPerson, discoverAsync, discoverReady, indexSig, officialSections, officialSites, officialSiteMap, officialRejected, discoverView, inTitle, setSeed, HOUSE, resolve, coreKey, same, distinct, canon, alts, lookAlike, audit, decide, view, reset, sq, REL, SEED, KEY, wrongBrands, MATERIALS, discover, DISC };

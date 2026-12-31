@@ -21,6 +21,8 @@ process.env.SFK_DATA = path.join(tmp, 'data');
 process.env.APPDATA = path.join(tmp, 'cfg');
 fs.mkdirSync(process.env.SFK_DATA, { recursive: true });
 delete process.env.SFK_OLLAMA_URL;
+// (31/12) its fake Ollamas hold no model in memory: the turns of the models (lib/aiturn.js) have their own test, speed.js
+process.env.SFK_AI_ONE_MODEL = '0';
 
 let fails = 0, passes = 0;
 function ok(cond, name, detail) {
@@ -180,7 +182,7 @@ function fakeOllama(state) {
     const v = await acc.aiJudge({ ours: { name: 'ΣΑΚΙΔΙΟ PENTAGON KYLER 36L ΜΑΥΡΟ', sku: 'K16110-01' }, theirs: { name: 'Pentagon Kyler 36L Olive', sku: 'K16110-06' } });
     const pr = state.calls[0] || {};
     ok(v.verdict === 'no' && /λαδί/.test(v.why) && v.model === 'qwen2.5:7b', 'the AI answers in the agreed form (same: yes / no / unsure, why)', JSON.stringify(v));
-    ok(/Άλλο χρώμα, άλλη έκδοση/.test(pr.prompt || '') && /K16110-06/.test(pr.prompt || '') && pr.format && pr.format.properties && pr.format.properties.same, 'the question carries the rules of «the same product» and both products, with a fixed answer form (JSON Schema)');
+    ok(/άλλο χρώμα στο Α και άλλο στο Β/.test(pr.prompt || '') && /K16110-06/.test(pr.prompt || '') && pr.format && pr.format.properties && pr.format.properties.same, 'the question carries the rules of «the same product» and both products, with a fixed answer form (JSON Schema)');
     {
       // (25/12, B219: 53% «no», most of them wrong) a «no» must show a difference both texts really have
       const say = async (ours, theirs, a) => { state.answer = JSON.stringify(Object.assign({ same: 'no', why: 'x' }, a)); return (await acc.aiJudge({ ours, theirs })).verdict; };

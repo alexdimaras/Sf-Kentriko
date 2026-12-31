@@ -55,11 +55,34 @@ function adviceOf(models, current) {
   return { model: cur.model, text: `Κράτα το ${cur.model}: η διαφορά από το ${best.model} είναι πολύ μικρή για να σημαίνει κάτι.` };
 }
 
+// (31/12, B228) while it runs the AI's own work (matches, photos, titles, the judge of the research) waits: with other
+// questions in between, the one card changed model at every question and the comparison never ended
+let active = null;
+function running() { return !!active; }
+/** Resolves when no comparison runs (at once, normally). */
+async function idle() { while (active) await active; }
+/** The same weights under two names (qwen2.5:7b and qwen2.5:7b-8k: only the settings differ) → [{ name, sameAs }] */
+function distinctOf(list, current) {
+  const out = [];
+  const L = list.slice().sort((a, b) => (b.name === current) - (a.name === current));
+  for (const m of L) {
+    const twin = m.size > 0 && m.family ? out.find((x) => x.family === m.family && x.params === m.params && Math.abs(x.size - m.size) < 65536 && (x.name.startsWith(m.name) || m.name.startsWith(x.name))) : null;
+    if (twin) twin.sameAs.push(m.name); else out.push(Object.assign({}, m, { sameAs: [] }));
+  }
+  return out;
+}
+
 /** Every model, one after another (each is loaded once), the same questions. o: { models (names), cancelled(), progress(done, total, text) } */
 async function run(o) {
-  const op = o || {};
+  if (active) throw new Error('Η σύγκριση των μοντέλων τρέχει ήδη.');
+  let end;
+  active = new Promise((r) => { end = r; });
+  try { return await run0(o || {}); } finally { active = null; end(); }
+}
+async function run0(op) {
   const R = await localai.roles(true);
-  const names = (R.models || []).map((m) => m.name).filter((n) => !op.models || !op.models.length || op.models.includes(n)).slice(0, 8);
+  const list = distinctOf((R.models || []).filter((m) => !op.models || !op.models.length || op.models.includes(m.name)), (R.strong && R.strong.model) || '').slice(0, 8);
+  const names = list.map((m) => m.name);
   if (!names.length) { // (the real reason in words: the computer is closed, Ollama does not answer, nothing installed)
     const bad = (await localai.test()).steps.find((x) => !x.ok && x.id !== 'greek');
     throw new Error((bad && bad.text) || 'Δεν βρέθηκε εγκατεστημένο μοντέλο στο Ollama.');
@@ -71,7 +94,7 @@ async function run(o) {
     let error = '', lost = 0;
     for (const [our, page, right, what] of CASES) {
       if (op.cancelled && op.cancelled()) break;
-      if (op.progress) op.progress(done, total, `${model}: ερώτηση ${rows.length + 1} από ${CASES.length}`);
+      if (op.progress) op.progress(done, total, `${model}: ερώτηση ${rows.length + 1} από ${CASES.length}` + (out.length ? ` · έτοιμα: ${out.map((m) => `${m.model} ${m.right}/${m.asked}`).join(', ')}` : ''));
       const t0 = Date.now();
       let said = '', why = '';
       if (lost < 3) { // (three in a row without an answer: this model does not work here, the rest is not waited for)
@@ -89,7 +112,8 @@ async function run(o) {
     if (op.cancelled && op.cancelled()) break; // (half an exam says nothing)
     // (the first answer waits for the model to load: said apart, not in the average)
     const s = scoreOf(rows), rest = scoreOf(rows.slice(1));
-    out.push(Object.assign({ model }, s, { avgMs: rest.avgMs || s.avgMs, firstMs: rows[0].said ? rows[0].ms : 0, error, wrong: rows.filter((r) => !r.ok) }));
+    const sameAs = list.find((m) => m.name === model).sameAs;
+    out.push(Object.assign({ model }, sameAs.length ? { sameAs } : {}, s, { avgMs: rest.avgMs || s.avgMs, firstMs: rows[0].said ? rows[0].ms : 0, error, wrong: rows.filter((r) => !r.ok) }));
   }
   if (!out.length) return { cancelled: true };
   const v = { at: new Date().toISOString(), questions: CASES.length, models: out, current: (R.strong && R.strong.model) || '' };
@@ -104,4 +128,4 @@ function last(installed) {
   const tryThese = require('./aimodels').CATALOG.filter((x) => x.trial && !have.has(x.name)).map((x) => ({ model: x.name, gb: x.gb, why: x.why, cmd: 'ollama pull ' + x.name }));
   return Object.assign({ questions: CASES.length, tryThese }, store.read('ai-modelbench', null) || {});
 }
-module.exports = { run, last, scoreOf, clearlyBetter, adviceOf, CASES };
+module.exports = { running, idle, distinctOf, run, last, scoreOf, clearlyBetter, adviceOf, CASES };

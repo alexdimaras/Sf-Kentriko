@@ -251,6 +251,36 @@ async function makeBackend() {
     const cA = await coord.newPairing('alex');
     const pcA = await coord.pair(cA.code, 'PC Fence', { cpus: 8, ramMB: 8000, slots: 4 });
     coord.register('test.fence', { label: 'Φράχτης', apply: (j2, r) => { applied.push([j2.id, r.n]); return r; } });
+    {
+      // (31/12, B225) the engines rest again and again: a job given back for that never uses up its tries (26/12 and 31/12:
+      //  after 5 returns every hand-out counted, and the group ended «failed» 2/2 the moment the program closed)
+      coord.register('test.choke', { label: 'choke', maxAttempts: 2, apply: (j2, r2) => r2 }); coord.register('test.rest', { label: 'rest', maxAttempts: 2, apply: (j2, r2) => r2 });
+      const rj = await coord.enqueue('test.rest', { n: 1 }, {});
+      const seen = [];
+      for (let i = 0; i < 9; i++) {
+        const g = (await coord.claim(pcA.id, 4, ['test.rest'])).find((x) => x.id === rj.id);
+        if (!g) { seen.push('no hand-out'); break; }
+        await coord.release(pcA.id, rj.id, g.attempt, 'οι μηχανές είναι σε παύση', 30000);
+        const z = await coord.rawJob(rj.id); seen.push(z.status + z.attempts);
+        later(31000);
+      }
+      ok(seen.length === 9 && seen.every((x) => x === 'queued0'), 'given back 9 times because the engines rest: still in line, no try used', JSON.stringify(seen));
+      await coord.cancel(rj.id);
+    }
+    {
+      // (31/12, B226) the program itself was blocked (its opening): the «still working» waited unread, so silence proves nothing
+      const cj = await coord.enqueue('test.choke', { n: 77 }, {});
+      const g = (await coord.claim(pcA.id, 4, ['test.choke'])).find((x) => x.id === cj.id);
+      await coord.heartbeat(pcA.id, cj.id, { done: 1, total: 5, msg: 'x' }, [], null, g && g.attempt);
+      coord.setAliveCheck(() => null); coord.setChokedCheck(() => true);
+      later(100000); await coord.sweep();
+      const z1 = await coord.rawJob(cj.id);
+      ok(z1.status === 'running' && z1.workerId === pcA.id, 'no news from the computer while the program itself was blocked: the job stays its own', JSON.stringify([z1.status, z1.error]));
+      later(11 * 60000); await coord.sweep();
+      ok((await coord.rawJob(cj.id)).status === 'queued', '…but not for ever: 10 minutes of silence → back to the queue');
+      coord.setChokedCheck(null); coord.setAliveCheck(null);
+      await coord.cancel(cj.id);
+    }
     const fj = await coord.enqueue('test.fence', { n: 70 }, {});
     const g1 = (await coord.claim(pcA.id, 1, ['test.fence'])).find((x) => x.id === fj.id);
     ok(g1 && g1.attempt === 1, 'a computer takes a job: try 1', JSON.stringify(g1 && g1.attempt));

@@ -237,6 +237,7 @@ function cleanResearch(r) {
     out.status = r.status;
     out.queries = Number(r.queries) || 0;
     out.stop = str(r.stop, 10);
+    if (r.status === 'blocked' && Number(r.opensIn) > 0) out.opensIn = Math.min(6 * 36e5, Math.round(Number(r.opensIn))); // (31/12, B225) when an engine opens again
     out.needsLeft = (Array.isArray(r.needsLeft) ? r.needsLeft : []).filter((x) => ['sku', 'ean', 'images', 'brand', 'price'].includes(x));
     if (r.sum && typeof r.sum === 'object') {
       // (3/12) a summary over the size is kept without its detail — it was cut in the middle of the JSON, and the cut text

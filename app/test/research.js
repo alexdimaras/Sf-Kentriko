@@ -762,6 +762,12 @@ function page(o) {
       ok(b1.status === 'blocked' && n1 >= 1 && waits instanceof SFB && none === 0 && asked[0].startsWith('shop:'), 'the shops asked once while the engines rest; next time only the engines (after 3 days, the shops too)', JSON.stringify([b1.status, n1, String(waits && waits.status || waits), none, asked[0]]));
       cf2.save({ 'sf:77': Object.assign({ rv: 3 }, b1) }); const e1 = cf2.load ? cf2.load('sf:77') : require(APP + '/lib/store').read('web-codes', {}).products['sf:77'];
       ok(e1 && e1.status === 'blocked' && Date.now() - e1.shopsAt < 60000, '…kept with the product, for whichever computer takes it next', JSON.stringify(e1 && [e1.status, e1.shopsAt]));
+      // (31/12, B225) an engine that opens again in a minute is worth minutes of waiting, not 6 hours
+      const due = async (opens, n) => { const st0 = require(APP + '/lib/store'); st0.update('web-codes', { products: {} }, (d) => { delete d.products['sf:78']; return d; });
+        for (let i = 0; i < n; i++) { const b = await cf2.lookUp(Object.assign({}, it2, { k: 'sf:78', shops: ['shop-y.gr'] }), Object.assign({}, io6, { opensIn: () => opens })); b.trace.at = new Date(Date.now() + i).toISOString(); cf2.save({ 'sf:78': Object.assign({ rv: 3 }, b) }); }
+        const e = st0.read('web-codes', {}).products['sf:78']; return Math.round((cf2.dueAt(e) - Date.now()) / 60000); };
+      const w1 = await due(60000, 1), w3 = await due(60000, 3), w20 = await due(60000, 20), wl = await due(3 * 3600e3, 1), wu = await due(0, 1);
+      ok(w1 === 5 && w3 === 20 && w20 === 360 && wl === 180 && wu === 360, 'the engine opens in 1′: again in 5′, then 10′, 20′… never over 6 h · opens in 3 h: then · not known: 6 h', JSON.stringify([w1, w3, w20, wl, wu]));
     }
     // (3/12 «οι έρευνες κινούνται πολύ αργά») the shops of the brand at the same time — their lists in the shops' order —
     // and the time of each part kept with the product

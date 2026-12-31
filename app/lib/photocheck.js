@@ -166,7 +166,7 @@ function check(input, by) {
   const verdict = category === 'right' ? 'yes' : category === 'uncertain' ? 'unsure' : 'no';
   const row = { k, url: url.slice(0, 500), host: U.hostOf(url), verdict, category, by: by || '', at: U.nowIso(), sample: !!input.sample, ver: VER, prog: String(input.prog || '').slice(0, 30), cat: catOf(k), src: String(input.src || '').slice(0, 120) };
   store.update(KEY, {}, (d) => { d.items = d.items || {}; const prev = d.items[k + '|' + row.url]; if (prev && prev.sample) row.sample = true; d.items[k + '|' + row.url] = row; return d; });
-  try { require('./fixes').invalidate(); } catch (_) { /* not loaded */ }
+  try { require('./fixes').invalidateSoon(5000); } catch (_) { /* not loaded */ } // (answers one after the other: one rebuild)
   return row;
 }
 /**
@@ -184,7 +184,7 @@ function undo(input) {
   const id = String(input.k || '') + '|' + String(input.url || '').slice(0, 500);
   let had = null;
   store.update(KEY, {}, (d) => { d.items = d.items || {}; had = d.items[id] || null; delete d.items[id]; return d; });
-  try { require('./fixes').invalidate(); } catch (_) { /* not loaded */ }
+  try { require('./fixes').invalidateSoon(5000); } catch (_) { /* not loaded */ } // (answers one after the other: one rebuild)
   return { ok: true, was: had ? had.category : null };
 }
 function catOf(k) { try { const [site, id] = k.split(':'); const p = require('./catalog').byId(site).get(Number(id)); return p ? String((p.catNames || [])[0] || '') : ''; } catch (_) { return ''; } }
@@ -344,7 +344,7 @@ async function visionRound(n, opts) {
   };
   await Promise.all(Array.from({ length: Math.min(K, batch.length) }, lane));
   out.left = Math.max(0, pool.length - out.looked - out.skipped);
-  if (out.looked) { try { require('./fixes').invalidate(); } catch (_) { /* not loaded */ } }
+  if (out.looked) { try { require('./fixes').invalidateSoon(); } catch (_) { /* not loaded */ } }
   // (1/12 «Το μοντέλο gemma3:4b δεν έδωσε απάντηση» — again) an empty answer: WHY, asked once an hour (text? a picture?
   // the Ollama version?) and said with what to do — instead of the same sentence every 5 minutes
   if (out.error && !out.looked && /δεν έδωσε απάντηση|empty/i.test(out.error)) {

@@ -1835,7 +1835,9 @@ function decide(site, id, url, answer, opts) {
   }
   e.competitors = e.competitors.filter((c) => !(c.manual && c.ignored));
   all[key] = compute(site, p, e);
-  store.write('market', all);
+  // (31/12, B229) the answer itself is already on the disk (market-decisions); this 46 MB file is written in slices a few
+  //  seconds later — every «ναι / όχι» stopped the program for ~0,6″ (2–5″ with the computer busy)
+  store.writeSoon('market', all);
   return all[key];
 }
 function toggleIgnore(site, id, url) {

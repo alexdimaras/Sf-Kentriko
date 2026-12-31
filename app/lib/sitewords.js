@@ -92,7 +92,8 @@ function goodWord(w) {
  * Μόνο αντιστοιχίες «ίδιο» (κωδικός / EAN / επιβεβαίωση ανθρώπου / exact) — ποτέ «παρόμοιο».
  * Η λέξη πρέπει να είναι λέξη του ΕΙΔΟΥΣ: μερίδιο στο είδος ≥ 20% και ≥3 φορές πιο συχνή εκεί από όσο σε όλα τα άλλα.
  */
-function learnFromShops(site, catalogProducts, market) {
+function learnFromShops(site, catalogProducts, market) { return require('./bg').drainSync(learnGen(site, catalogProducts, market)); }
+function* learnGen(site, catalogProducts, market) {
   const brands = require('./brands');
   const K = require('./kinds');
   // (14/12, measured on the real catalogs: AGERON, KRYO, NOMEX — a model / material, not what the thing IS) a learned word
@@ -106,6 +107,7 @@ function learnFromShops(site, catalogProducts, market) {
   let all = 0;
   for (const p of catalogProducts) {
     if (p.type === 'variation') continue;
+    yield;
     const e = market[site + ':' + p.id];
     if (!e || !Array.isArray(e.competitors) || !e.competitors.some((c) => c.match === 'exact' && !c.ignored && c.name)) continue;
     const kind = kindKey(p.name);
@@ -152,6 +154,19 @@ function learnFromShops(site, catalogProducts, market) {
   return out;
 }
 
+// (31/12, B229) kept while the catalogs, the prices and the brands are the same: also every click on one product made
+// it again (~0,35″); warmGen: made in slices before the whole list is calculated
+const learnedMemo = new Map(); // site → { sig, v }
+const learnedSig = (site) => { const store = require('./store'), c = require('./catalog').load(site); return [c.syncedAt, c.products.length, store.ver('market'), store.ver(require('./brands').KEY)].join('|'); };
+function* warmGen(sites, market) {
+  for (const site of sites) {
+    const sig = learnedSig(site);
+    if ((learnedMemo.get(site) || {}).sig === sig) continue;
+    const v = yield* learnGen(site, require('./catalog').load(site).products, market || {});
+    if (learnedSig(site) === sig) learnedMemo.set(site, { sig, v });
+  }
+}
+
 /**
  * Το πλαίσιο μία φορά ανά υπολογισμό (Διορθώσεις): οι λέξεις κάθε είδους από όλες τις πηγές.
  * → { site → Map(ΕΙΔΟΣ → [{ w, from: 'owner'|'english'|'shops', n?, shops? }]) }
@@ -161,7 +176,8 @@ function context(sites, market) {
   const owner = ownerWords(), en = english();
   const out = {};
   for (const site of sites) {
-    const learned = learnFromShops(site, catalog.load(site).products, market || {});
+    const had = learnedMemo.get(site);
+    const learned = had && had.sig === learnedSig(site) ? had.v : learnFromShops(site, catalog.load(site).products, market || {});
     out[site] = { owner, en, learned };
   }
   return out;
@@ -235,4 +251,4 @@ function proposalFor(X, p) {
 /** Η τιμή της στήλης «Tags» του WooCommerce (κόμμα μέσα σε ετικέτα → \,). */
 function csvValue(list) { return [].concat(list || []).map((t) => String(t).replace(/,/g, '\\,')).join(', '); }
 
-module.exports = { kindKey, english, ownerWords, learnFromShops, context, kindWords, proposalFor, csvValue, wordsOf, goodWord, LEARN, MAX_NEW };
+module.exports = { warmGen, learnGen, kindKey, english, ownerWords, learnFromShops, context, kindWords, proposalFor, csvValue, wordsOf, goodWord, LEARN, MAX_NEW };

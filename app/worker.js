@@ -477,13 +477,15 @@ async function supervise() {
   const AI_PAR = require('./lib/aimodels').parallelFor({ ramMB: Math.round(os.totalmem() / 1048576), vramMB: gpu.vramMB });
   const aiHeld = new Map(); // runner → model
   let aiBusy = false, aiOwner = null, aiAway = 0;
+  // (31/12, B228) «Σύγκρινε τα μοντέλα» runs in the program: the research asks no AI meanwhile (its pages stay «doubtful»)
+  let aiHold = false;
   presence.start();
   // (30/11) the model loaded now goes first: on a 6 GB card a change of model = unload + load (seconds); nobody waits
   // more than 15″ for that (lib/aimodels.js nextIndex)
   let aiLoaded = '', aiSwaps = 0, aiGiven = 0;
   let ollamaMem = []; // (14/12) what Ollama keeps loaded and where (lib/appclose.ollamaMemory), every 30″
   const nextAi = () => {
-    while (aiHeld.size < AI_PAR && aiQueue.length) {
+    while (!aiHold && aiHeld.size < AI_PAR && aiQueue.length) {
       const k = require('./lib/aimodels').nextIndex(aiQueue.map((x) => ({ model: x[2], at: x[3], first: !!x[4] })), aiLoaded);
       // another model while one is answering: it waits until the AI is free (no second model in memory)
       if (aiHeld.size && aiQueue[Math.max(0, k)][2] && aiLoaded && aiQueue[Math.max(0, k)][2] !== aiLoaded) break;
@@ -716,6 +718,7 @@ async function supervise() {
       if (!lostSince) lostSince = Date.now();
       else if (Date.now() - lostSince > (Number(process.env.SFK_LOST_REST_MS) || 30000)) await rest('το πρόγραμμα δεν απαντά (έκλεισε;)');
     }
+    { const hold = !!(r && r.aiHold); if (hold !== aiHold) { aiHold = hold; if (!hold) nextAi(); } }
     // (9/12) «Παύση» / «Τερματισμός» heard in seconds · the end of the pause (only a rest of this kind ends here; a
     //  computer stopped from Ρυθμίσεις → Υπολογιστές stays stopped)
     // (14/12, D-14e) the program of THIS computer ENDS («Τερματισμός» / its last tab — not «Ενημέρωση», a restart): the

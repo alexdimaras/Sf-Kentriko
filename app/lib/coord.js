@@ -329,8 +329,10 @@ async function releaseNow(workerId, jobId, attempt, why, afterMs) {
   const j = await backend.job(jobId);
   if (!j || j.workerId !== workerId || !LIVE.has(j.status) || staleTry(j, attempt)) return { ok: false };
   if (j.cancel) return finish(j, 'cancelled');
-  j.releases = (j.releases || 0) + 1;
-  if (j.releases <= 5) j.attempts = Math.max(0, (j.attempts || 1) - 1);
+  // (31/12, B225) «again in a few minutes» (the engines rest) is no failure of the job, however often: its wait (≥30″)
+  //  keeps it from turning in a circle. Only a hand-out given back at once is counted (after 5: a try each)
+  if (!(Number(afterMs) > 0)) j.releases = (j.releases || 0) + 1;
+  if (Number(afterMs) > 0 || j.releases <= 5) j.attempts = Math.max(0, (j.attempts || 1) - 1);
   j.error = String(why || 'Ο υπολογιστής την έδωσε πίσω.').slice(0, 200);
   ev({ severity: 'info', service: 'queue', code: 'JOB_RELEASED', message: `${j.label || j.type}: ${j.workerName || workerId} την έδωσε πίσω (${j.error}) — ξανά στη σειρά`, jobId: j.id });
   if (j.attempts >= j.maxAttempts) return finish(j, 'failed');
@@ -371,6 +373,11 @@ async function cancelNow(jobId) {
  */
 let aliveCheck = null;
 function setAliveCheck(fn) { aliveCheck = typeof fn === 'function' ? fn : null; }
+// (31/12, B226) was this program itself blocked in the last minute? Then the «still working» of the computers wait unread
+// behind the sweep, and silence says nothing about them (its opening: 4 researches «failed» in the same moment)
+let chokedCheck = null;
+function setChokedCheck(fn) { chokedCheck = typeof fn === 'function' ? fn : null; }
+function choked() { try { return !!(chokedCheck && chokedCheck()); } catch (_) { return false; } }
 // a computer that says its runner still works on the job, while its «still working» does not arrive (a slow answer of
 // the cloud, a request that hangs): the job waits up to 10 minutes since its last «still working», not 90 seconds
 const ALIVE_GRACE_MS = Number(process.env.SFK_ALIVE_GRACE_MS) || 10 * 60000;
@@ -433,7 +440,7 @@ async function expired(j, t, stalled) {
           return;
         }
       }
-      if (stalled || (still === true && t - (j.beatAt || 0) < ALIVE_GRACE_MS)) { j.leaseUntil = t + LEASE_MS; await backend.save(j, { light: true }); return; }
+      if (stalled || ((still === true || (still === null && choked())) && t - (j.beatAt || 0) < ALIVE_GRACE_MS)) { j.leaseUntil = t + LEASE_MS; await backend.save(j, { light: true }); return; }
     }
     // given out, never started (no «still working» at all): the answer of the hand-out was lost on the way (a restart,
     // the network) — back to the queue at once, WITHOUT using up a try
@@ -748,6 +755,7 @@ async function liveOf(type) { return (await backend.live()).filter((j) => j.type
 async function live() { return (await backend.live()).sort(order).map(view); }
 async function recent(n) { return (await backend.recent(n || 20)).map(view); }
 async function workersView() {
+  if (!backend) return []; // (31/12) a screen that asks before the queue is ready
   const t = now();
   const jobsBy = new Map();
   for (const j of await backend.live()) if (j.workerId) { const a = jobsBy.get(j.workerId) || []; a.push(Object.assign(view(j), { log: undefined, result: undefined })); jobsBy.set(j.workerId, a); }
@@ -786,4 +794,4 @@ async function stats() {
   return { queued: l.filter((j) => j.status === 'queued').length, running: l.filter((j) => j.status !== 'queued').length, workers: ws.length, online: ws.filter((w) => w.online).length };
 }
 
-module.exports = { flush, waitClaim, kick, ready, waiting, types, takeOutWaiting, someoneNow, leftMs, handOver, HANDOVER_MIN_LEFT_MS, snapshot, _setStartedAt: (t) => { startedAt = t; }, heldBy, release, setAliveCheck, healthOf, someoneFor, setActiveCheck, recoverCloud, takePartial, setMode, setPerf, setWhen, cloudRamMB, liveOf, rawJob, use, register, handler, enqueue, claim, heartbeat, complete, fail, cancel, sweep, newPairing, pair, workerByToken, hello, revoke, cloudTick, job, live, recent, workersView, stats, onChange, LEASE_MS, OFFLINE_MS, sha };
+module.exports = { flush, waitClaim, kick, ready, waiting, types, takeOutWaiting, someoneNow, leftMs, handOver, HANDOVER_MIN_LEFT_MS, snapshot, _setStartedAt: (t) => { startedAt = t; }, heldBy, release, setAliveCheck, setChokedCheck, healthOf, someoneFor, setActiveCheck, recoverCloud, takePartial, setMode, setPerf, setWhen, cloudRamMB, liveOf, rawJob, use, register, handler, enqueue, claim, heartbeat, complete, fail, cancel, sweep, newPairing, pair, workerByToken, hello, revoke, cloudTick, job, live, recent, workersView, stats, onChange, LEASE_MS, OFFLINE_MS, sha };

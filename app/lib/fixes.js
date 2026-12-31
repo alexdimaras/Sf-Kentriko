@@ -600,17 +600,24 @@ let onDirty = null;
 let ctx = null;       // what the proposals of one product need (kept to refresh single products)
 let memo = null;      // the proposals with the decisions laid over them
 function setLazy(on, fn) { lazy = !!on; onDirty = fn || null; }
-function invalidate() { dirty = true; ctx = null; if (onDirty) onDirty('fixes'); }
+function invalidate() { dirty = true; ctx = null; if (soonTimer) { clearTimeout(soonTimer); soonTimer = null; } if (onDirty) onDirty('fixes'); } // (one waiting for later is covered by this one)
 /**
  * The same, at most once every `ms` (the research on the internet hands in a few products every few seconds, from
  * 12 runners at once: on the small cloud machine each rebuild of the proposals takes ~90 s — seen 24/11 on /ping as
  * «Έτοιμες διορθώσεις…» without end, the program slow for everyone). Not in the background engine: at once.
  */
-let soonTimer = null;
+// (31/12, B229) the price research (after EVERY shop), the photos and the AI's rounds asked for it at once: on the owner's
+// PC the list was built again and again without end (20–60″ each) and every screen waited behind it. Whatever the program
+// does by itself now asks for it here (without a number: at most every 10 minutes); a sooner wish moves it forward.
+var soonTimer = null, soonAt = 0; // (var: invalidate() above may run before this line)
+const BACK_MS = () => Number(process.env.SFK_WEB_FIXES_MS) || 10 * 60000;
 function invalidateSoon(ms) {
+  if (ms === undefined) ms = BACK_MS();
   if (!lazy || !(ms > 0)) return invalidate();
   dirty = true;
-  if (soonTimer) return;
+  const at = Date.now() + ms;
+  if (soonTimer) { if (soonAt <= at) return; clearTimeout(soonTimer); }
+  soonAt = at;
   soonTimer = setTimeout(() => { soonTimer = null; invalidate(); }, ms);
   if (soonTimer.unref) soonTimer.unref();
 }
@@ -1456,10 +1463,14 @@ function qualityVec(p, s) {
 /** All the proposals, in slices (a generator: run in one go by proposals(), in the background by rebuild()). */
 function* proposalsGen() {
   const catalog = require('./catalog');
+  try { yield* require('./sitewords').warmGen(catalog.SITES.filter((s) => catalog.load(s).syncedAt), require('./market').results()); } catch (_) { /* made with the context, as before */ }
   const C = buildCtx({ later: true });
   yield;
+  // (31/12) the two heavy readings behind the brands and the categories, in slices too (1–1,5″ in one piece each)
+  try { yield* require('./brands').auditWarm(); } catch (_) { /* brandFixes says it */ }
   C.brandFix = brandFixes();
   yield;
+  for (const site of catalog.SITES) if (C.sites[site]) { try { yield* require('./catpredict').warmGen(site); } catch (_) { /* without category proposals, as before */ } }
   const byProduct = new Map(), qv = new Map(), q = {};
   for (const site of catalog.SITES) {
     const S = C.sites[site];

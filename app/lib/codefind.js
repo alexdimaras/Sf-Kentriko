@@ -149,7 +149,9 @@ function dueAt(prev) {
     return at + again * 864e5;
   }
   // (25/12, B224) the engines rested: not the product's fault — the same 6 hours each time (its shops are not asked again)
-  if (prev.status === 'blocked') return at + 6 * 36e5;
+  // (31/12, B225) …but when the engine said it opens in a minute (Google inside SearXNG rests 20″–3′), the product waits
+  //  minutes: 5′, 10′, 20′… for each time in a row, never over the 6 hours (before: 30 of 36 products put off for 6 h)
+  if (prev.status === 'blocked') return at + (prev.opensIn > 0 ? Math.min(6 * 36e5, Math.max(prev.opensIn, 5 * 60000 * Math.pow(2, Math.min(10, Math.max(0, (prev.fails || 1) - 1))))) : 6 * 36e5);
   if (FAILED.has(prev.status)) return at + Math.min(3 * 864e5, 6 * 36e5 * Math.pow(2, Math.max(0, (prev.fails || 1) - 1)));
   // the lighter research of the small cloud machine left something open: again in 2 days (a computer then does the whole plan)
   if (prev.light && prev.status === 'partial') return at + 2 * 864e5;
@@ -430,10 +432,12 @@ function candidates(limit, opts) {
       if (p.type === 'variation' || p.status === 'draft' || p.status === 'private') continue;
       if (site === 'st' && L.stToSf.has(p.id)) continue; // the same product on SpecialForces is looked up once
       const needs = needsOf(p, mk[site + ':' + p.id] || { stats: null }, lim);
-      if (!needs.length) continue;
       const k = site + ':' + p.id;
       const prev = d.products[k];
-      const left = prev && prev.status ? openNeeds(needs, prev.hits, prev) : needs;
+      const owed = (prev && prev.again) || []; // (31/12) a person's «Έλεγχος ξανά» the engines cut short
+      if (!needs.length && !owed.length) continue;
+      const left0 = prev && prev.status ? openNeeds(needs, prev.hits, prev) : needs;
+      const left = owed.length ? [...new Set(owed.concat(left0))] : left0;
       if (!left.length) continue;
       const old = oldRules(prev) && now - new Date(prev.at || 0).getTime() > 864e5;
       const early = pull && dueAt(prev) > now + ahead && pullable(prev, now);
@@ -1343,7 +1347,9 @@ async function lookUp(it, io) {
   // (3/12) the seconds of each part (the AI is inside the pages: it is a part of their time, said apart)
   sum.time = { total: Math.round(trace.ms / 100) / 10, search: Math.round(time.search / 100) / 10, shops: Math.round(time.shops / 100) / 10, pages: Math.round(time.pages / 100) / 10, ai: Math.round(time.ai / 100) / 10 };
   trace.domains = [...domains].slice(0, 120).map(([host, cls]) => ({ host, cls }));
-  return { hits, family, read, queries, status, needsLeft: openNeeds(needs, hits), sum, trace, stop, coverage };
+  // (31/12, B225) when the first resting engine opens again, as this computer knows it (0: not known)
+  const opensIn = status === 'blocked' ? Math.max(0, Number((io.opensIn || sfind.opensIn)()) || 0) : 0;
+  return Object.assign({ hits, family, read, queries, status, needsLeft: openNeeds(needs, hits), sum, trace, stop, coverage }, opensIn ? { opensIn } : {});
 }
 
 /** The pages of before and of now, together: a page found again is the new one; one not read again stays (4 months). */
@@ -1394,7 +1400,7 @@ function save(results) {
       const e = { at: now, hits, read: r.read || 0 };
       // the same research handed in twice (a part during the work, then the whole): counted once
       const again = !!(r.trace && r.trace.at && prev && prev.runAt === r.trace.at);
-      if (r.status && again) { Object.assign(e, { status: prev.status, okAt: prev.okAt, queries: prev.queries, needsLeft: prev.needsLeft, sum: prev.sum, rounds: prev.rounds, fails: prev.fails, empties: prev.empties, runAt: prev.runAt, at: prev.at, family: prev.family, mode: prev.mode, stop: prev.stop, gain: prev.gain, dry: prev.dry }); }
+      if (r.status && again) { Object.assign(e, { status: prev.status, okAt: prev.okAt, queries: prev.queries, needsLeft: prev.needsLeft, sum: prev.sum, rounds: prev.rounds, fails: prev.fails, opensIn: prev.opensIn, shopsAt: prev.shopsAt, again: prev.again, empties: prev.empties, runAt: prev.runAt, at: prev.at, family: prev.family, mode: prev.mode, stop: prev.stop, gain: prev.gain, dry: prev.dry }); }
       else if (r.status) {
         const ok = SUCCESS.has(r.status);
         const gotNew = (r.hits || []).length > 0;
@@ -1404,6 +1410,9 @@ function save(results) {
           rounds: ((prev && prev.rounds) || 0) + 1,
           fails: FAILED.has(r.status) ? ((prev && prev.fails) || 0) + 1 : 0,
           // (when its shops were asked: kept while the engines rest, so that they are not asked again meanwhile)
+          ...(r.status === 'blocked' && Number(r.opensIn) > 0 ? { opensIn: Math.min(6 * 36e5, Number(r.opensIn)) } : {}),
+          // (31/12, B230) a person asked for it («Έλεγχος ξανά») and the engines cut it short: owed until a research ends
+          ...(r.status === 'blocked' && ((r.run && r.run.origin === 'manual' && (r.needsLeft || []).length) || (prev && prev.again)) ? { again: r.run && r.run.origin === 'manual' && (r.needsLeft || []).length ? r.needsLeft : prev.again } : {}),
           ...(r.status === 'blocked' ? { shopsAt: ((r.sum && r.sum.shopSearch) || []).length ? Date.now() : (prev && prev.shopsAt) || 0 } : {}),
           empties: ok && !gotNew ? ((prev && prev.empties) || 0) + 1 : 0,
           runAt: (r.trace && r.trace.at) || now, mode: (r.trace && r.trace.mode) || 'auto', light: !!(r.trace && r.trace.light), stop: r.stop || (r.trace && r.trace.stop) || '', coverage: r.coverage || (r.trace && r.trace.coverage && r.trace.coverage.level) || '',
@@ -1492,7 +1501,9 @@ function save(results) {
   try { require('./market').mergeWeb(merged, mergedFam); } catch (e) { console.error('internet prices:', e.message); }
   // (a research a person asked for is shown at once; the automatic one, in batches — every 10 minutes at most)
   const asked = Object.values(results || {}).some((r) => r && r.trace && r.trace.mode && r.trace.mode !== 'auto');
-  try { const fx = require('./fixes'); if (asked) fx.invalidate(); else fx.invalidateSoon(Number(process.env.SFK_WEB_FIXES_MS) || 10 * 60000); } catch (_) { /* not loaded */ }
+  // (31/12, B229) «Πλήρης έλεγχος» of hundreds of approved products: once a minute, not after each of them
+  const many = Object.values(results || {}).some((r) => r && r.run && r.run.kind === 'recheck');
+  try { const fx = require('./fixes'); if (asked && !many) fx.invalidate(); else fx.invalidateSoon(asked ? 60000 : undefined); } catch (_) { /* not loaded */ }
 }
 /** Each engine per day: searches answered with results / with none, errors, pauses, pages that were not results. */
 const ENGINE_KEY = 'engine-stats';

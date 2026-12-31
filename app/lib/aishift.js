@@ -104,7 +104,7 @@ async function reviewRound(n, onStep) {
   AP.count('review', share.shared, 'shared');
   out.shared = share.shared;
   out.left = Math.max(0, pool.length - out.looked - (out.unclear || 0));
-  if (out.doubt) try { require('./fixes').invalidate(); } catch (_) { /* fine */ }
+  if (out.doubt) try { require('./fixes').invalidateSoon(); } catch (_) { /* fine */ }
   return out;
 }
 /**

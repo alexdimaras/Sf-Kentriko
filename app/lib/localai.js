@@ -68,6 +68,12 @@ async function ollamaFetch(base, path, body0, opts) {
 }
 async function ollamaFetch0(base, path, body, opts) {
   const gen = body && (path === '/api/generate' || path === '/api/chat');
+  // (31/12, B227) one model at a time on a computer that holds one: in turns, the loaded one told to leave (lib/aiturn.js)
+  if (gen && body.model && body.keep_alive !== 0) return require('./aiturn').run(base, body.model, () => ollamaFetchG(base, path, body, opts), { signal: opts && opts.signal });
+  return ollamaFetchG(base, path, body, opts);
+}
+async function ollamaFetchG(base, path, body, opts) {
+  const gen = body && (path === '/api/generate' || path === '/api/chat');
   const send = gen && cpuOnly() ? Object.assign({}, body, { options: Object.assign({}, body.options || {}, { num_gpu: 0 }) }) : body;
   try { return await ollamaFetch1(base, path, send, opts); } catch (e) {
     if (!(e && e.code === 'gpu_crash') || !gen || (send.options && send.options.num_gpu === 0)) throw e;
@@ -246,7 +252,7 @@ async function roles(force) {
   }
   try { require('./aipool').setHardware(hw); } catch (_) { /* only the number of questions at once */ }
   const A = aimodels.assign(details, vision, cfg());
-  const v = Object.assign(A, { models: details.map((m) => ({ name: m.name, gb: m.size ? Math.round((m.size / 1073741824) * 10) / 10 : null, vision: vision.includes(m.name) })), hw, where: where(), recommend: aimodels.recommend(A, hw) });
+  const v = Object.assign(A, { models: details.map((m) => ({ name: m.name, size: m.size || 0, family: m.family || '', params: m.params || '', gb: m.size ? Math.round((m.size / 1073741824) * 10) / 10 : null, vision: vision.includes(m.name) })), hw, where: where(), recommend: aimodels.recommend(A, hw) });
   rolesMemo = { at: Date.now(), v, key };
   return v;
 }
@@ -305,6 +311,8 @@ async function ask(prompt, opts) {
   const o = opts || {};
   const c = cfg();
   if (!c.enabled && !o.force) throw aiError('disabled', 'Το τοπικό AI είναι κλειστό (Ρυθμίσεις → AI: «Ενεργό»).');
+  // (31/12, B228) «Σύγκρινε τα μοντέλα» runs: the program's own questions wait for its end (a person's are answered)
+  if (o.task !== 'bench' && !require('./pause').person()) await require('./modelbench').idle();
   const model = o.model || (await modelFor(o.task || 'text'));
   const t0 = Date.now();
   const body = require('./aimodels').bodyFor(model, Object.assign({ model, prompt, stream: false, keep_alive: '15m', options: Object.assign({ temperature: o.temperature == null ? 0.3 : o.temperature, num_ctx: o.numCtx || ((Array.isArray(o.imageUrls) && o.imageUrls.length) || (Array.isArray(o.images) && o.images.length) ? Math.max(NUM_CTX, 8192) : NUM_CTX), num_predict: o.maxTokens || 1200 }, o.repeatPenalty ? { repeat_penalty: o.repeatPenalty } : {}) }, o.format ? { format: o.format } : {}, o.system ? { system: o.system } : {}, Array.isArray(o.imageUrls) && o.imageUrls.length ? Object.assign({ imageUrls: o.imageUrls.slice(0, 4) }, o.imageSide ? { imageSide: o.imageSide } : {}) : {}, Array.isArray(o.images) && o.images.length ? { images: o.images.slice(0, 2) } : {}));

@@ -34,14 +34,17 @@ function words(t) { return U.foldKey(U.decodeEntities(String(t || ''))).split(/[
 function stemOf(p) { return words(p.name).filter((w) => !COLOUR.test(w) && !SIZE.test(w)).slice(0, 6).join(' '); }
 
 /** The site's tree, the products and what describes each one. input = { idx, products } (tests) or the catalog. */
-function prepare(site, input) {
+function prepare(site, input) { return require('./bg').drainSync(prepareGen(site, input)); }
+function* prepareGen(site, input) {
   const catalog = input ? null : require('./catalog');
   const idx = input ? input.idx : catalog.categoryIndex(site);
   const B = require('./brands');
   const isDefault = (id) => { const c = idx.byId.get(id); return !c || GENERIC.test(String(c.slug || '')) || /^(uncategorized|χωρις κατηγορια)$/i.test(U.stripTonos(c.name || '').toLowerCase()); };
   const products = (input ? input.products : catalog.load(site).products).filter((p) => p.type !== 'variation');
   const anc = (id) => idx.ancestors(id).map((c) => c.id);
-  const rows = products.map((p) => {
+  const rows = [];
+  for (const p of products) {
+    yield;
     const cats = (p.cats || []).filter((id) => idx.byId.has(id) && !isDefault(id));
     const all = new Set(); for (const id of cats) for (const a of anc(id)) all.add(a);
     const ws = words(p.name).filter((w) => w.length >= 3 && !STOP.has(w) && !COLOUR.test(w) && !SIZE.test(w));
@@ -52,8 +55,8 @@ function prepare(site, input) {
     for (const w of ws) f.add('w:' + w);
     for (let i = 0; i + 1 < ws.length; i++) f.add('g:' + ws[i] + ' ' + ws[i + 1]);
     for (const a of p.attrs || []) if (!a.variation) for (const t of (a.terms || []).slice(0, 3)) { const v = words(t).join(' '); if (v && v.length <= 30) f.add('a:' + words(a.name).join(' ') + '=' + v); }
-    return { p, cats, all, f: [...f], stem: stemOf(p) + '|' + (p.brand ? B.coreKey(p.brand) : '') };
-  });
+    rows.push({ p, cats, all, f: [...f], stem: stemOf(p) + '|' + (p.brand ? B.coreKey(p.brand) : '') });
+  }
   return { site, idx, isDefault, rows, anc };
 }
 
@@ -65,11 +68,14 @@ const memo = new Map(); // site → { sig, m }
  * The rules of a site → { rules: Map(antecedent → [{ c, n, N, conf, lb, lift }]), size, pairOf, exclusive(a,b), rows, idx, … }
  * opts.exclude: Set('site:pid') left out of the learning (the measurement hides them); opts.feedback: the decisions.
  */
-function model(site, input, opts) {
+function model(site, input, opts) { return require('./bg').drainSync(modelGen(site, input, opts)); }
+/** (31/12, B229) the same in slices, before a calculation that needs it (~1″ for each site in one piece). */
+function* warmGen(site) { yield* modelGen(site); }
+function* modelGen(site, input, opts) {
   const o = opts || {};
   const sig = !input && !o.exclude && !o.feedback ? site + ':' + catalogVersion(site) + ':' + feedbackSig(site) : null;
   if (sig && memo.has(site) && memo.get(site).sig === sig) return memo.get(site).m;
-  const P = prepare(site, input);
+  const P = yield* prepareGen(site, input);
   const learnRows = o.exclude ? P.rows.filter((r) => !o.exclude.has(r.p.id)) : P.rows;
   // independent products: one per model (the colours / sizes of one product are one decision of the shop)
   const groups = new Map();
@@ -77,6 +83,7 @@ function model(site, input, opts) {
   const G = [...groups.values()];
   const size = new Map(), fcount = new Map(), joint = new Map(), pairJoint = new Map(), pairCount = new Map(), co = new Map();
   for (const g of G) {
+    yield;
     for (const c of g.all) size.set(c, (size.get(c) || 0) + 1);
     for (const x of g.f) fcount.set(x, (fcount.get(x) || 0) + 1);
     const cl = [...g.all];
@@ -85,6 +92,7 @@ function model(site, input, opts) {
   const cand = new Set([...size].filter(([c, n]) => n >= MIN_CAT && !P.isDefault(c)).map(([c]) => c));
   const freq = (x) => (fcount.get(x) || 0) >= MIN_SUP;
   for (const g of G) {
+    yield;
     const fs = [...g.f].filter(freq);
     const cs = [...g.all].filter((c) => cand.has(c));
     for (const x of fs) for (const c of cs) { const k = x + '>' + c; joint.set(k, (joint.get(k) || 0) + 1); }
@@ -104,7 +112,8 @@ function model(site, input, opts) {
     (rules.get(ante) || rules.set(ante, []).get(ante)).push({ c, n, N, conf, lb, lift });
   };
   for (const [k, n] of joint) { const [x, c] = k.split('>'); consider(x, Number(c), n, fcount.get(x)); }
-  for (const [k, n] of pairJoint) { const i = k.lastIndexOf('>'); const ab = k.slice(0, i); consider(ab, Number(k.slice(i + 1)), n, pairCount.get(ab)); }
+  let nPair = 0;
+  for (const [k, n] of pairJoint) { if (!(++nPair % 200)) yield; const i = k.lastIndexOf('>'); const ab = k.slice(0, i); consider(ab, Number(k.slice(i + 1)), n, pairCount.get(ab)); }
   const exclusive = (a, b) => { if (a === b) return false; const k = a < b ? a + '|' + b : b + '|' + a; return !co.get(k) && (size.get(a) || 0) >= EXCL_MIN && (size.get(b) || 0) >= EXCL_MIN; };
   const examples = new Map();
   for (const g of G) for (const c of g.all) { const l = examples.get(c) || examples.set(c, []).get(c); if (l.length < 3) l.push(g.names[0]); }
@@ -389,4 +398,4 @@ function scan(site, input) {
 
 function reset() { memo.clear(); fbMemo.clear(); }
 
-module.exports = { model, suggest, gaps, evaluate, scan, feedback, wilson, reset, MIN_SUP, MIN_CONF, MIN_CAT };
+module.exports = { model, warmGen, suggest, gaps, evaluate, scan, feedback, wilson, reset, MIN_SUP, MIN_CONF, MIN_CAT };

@@ -134,7 +134,7 @@ function check(input, by) {
   // (the market's own memory: a yes / no there is the same answer; «not sure» changes nothing)
   // («another colour / size»: not «the same», not thrown away — its price is evaluated as a sign; lib/market.js variantEval)
   if (verdict !== 'unsure' && c) market.decide(site, Number(id), url, verdict === 'no' && input.reason === 'variant' ? 'variant' : verdict, { by, noRecord: true });
-  if (verdict === 'no') try { require('./fixes').invalidate(); } catch (_) { /* fixes not loaded */ }
+  if (verdict === 'no') try { require('./fixes').invalidateSoon(5000); } catch (_) { /* fixes not loaded */ }
   return row;
 }
 
@@ -238,14 +238,53 @@ function scoreboard() {
 const AI_KINDS = ['none', 'brand', 'model', 'colour', 'size', 'quantity', 'version', 'accessory'];
 const AI_SCHEMA = { type: 'object', properties: { kind: { type: 'string', enum: AI_KINDS }, a: { type: 'string' }, b: { type: 'string' }, same: { type: 'string', enum: ['yes', 'no', 'unsure'] }, why: { type: 'string' } }, required: ['kind', 'a', 'b', 'same', 'why'] };
 const sideOf = (x) => [x.name, x.sku ? 'κωδικός ' + x.sku : '', x.ean ? 'EAN ' + x.ean : '', x.variant ? 'παραλλαγή ' + x.variant : ''].filter(Boolean).join(' | ');
+// (31/12, B231: 0 of 20 wrong matches found) the small model does not SEE a difference: about THESPIS and THESPIS 2.0 it
+// answered «all words are the same». The program finds the words only one side writes; the AI says only what they mean.
+const wordsOf = (t) => String(t || '').replace(/[™®]/g, ' ').split(/[^\p{L}\p{N}.+-]+/u).map((w) => w.replace(/^[.+-]+|[.-]+$/g, '')).filter(Boolean);
+const wordKey = (w) => U.foldKey(w).replace(/[^A-Z0-9Α-Ω.]/g, '');
+const titleOf = (x) => [x.name, x.variant].filter(Boolean).join(' ');
+// (names of colours the makers use and the matching does not know: here they are only shown / asked about)
+const MAKER_COLOUR = /^(KANGAROO|SANDSTONE)$/;
+const coloursIn = (t) => { const C = require('./market').coloursOf; const out = new Set(C(String(t || ''))); for (const w of String(t || '').split(/[^\p{L}\p{N}]+/u)) { const k = wordKey(w); if (MAKER_COLOUR.test(k)) out.add(k); else for (const c of C(w)) out.add(c); } return out; };
+function onlyIn(x, y) {
+  const C = coloursIn;
+  const other = wordsOf(y).map(wordKey), glued = other.join(''), colours = new Set(C(y)), out = [];
+  for (const w of new Set(wordsOf(x))) {
+    const k = wordKey(w);
+    if (!k || (k.length < 2 && !/\d/.test(k)) || other.includes(k) || (k.length >= 3 && glued.includes(k))) continue;
+    const c = [...C(w)];
+    if (c.length && c.every((v) => colours.has(v))) continue; // (Black = Μαύρο)
+    out.push(w);
+  }
+  return out;
+}
+/** The words of each title the other one does not write → { a, b } */
+function diffWords(r) { return { a: onlyIn(titleOf(r.ours), titleOf(r.theirs)), b: onlyIn(titleOf(r.theirs), titleOf(r.ours)) }; }
+const VERSION_WORD = /^(\d\.\d|(MK|V|GEN)\.?\d+|PRO|PLUS|MINI|MAX|ULTRA)$/i;
+const versionDiffers = (r) => { const d = diffWords(r); return d.a.concat(d.b).some((w) => VERSION_WORD.test(w)); };
+const colourOneSide = (r) => !coloursIn(titleOf(r.ours)).size !== !coloursIn(titleOf(r.theirs)).size;
+/** A wrong match nobody can see in the two texts: only one shop writes the colour (no other number or version),
+ * or both write the same words (the owner saw it in the photo or the price). */
+function hidden(r) { const d = diffWords(r); if (!d.a.length && !d.b.length) return true; const num = (l) => l.some((w) => /\d/.test(w)); return colourOneSide(r) && !versionDiffers(r) && !(num(d.a) && num(d.b)); }
+/** Is a «yes» silent about something the texts show? → '' (no) or what. */
+function unseen(r) {
+  if (versionDiffers(r)) return 'την έκδοση τη γράφει μόνο το ένα κατάστημα';
+  const x = [...coloursIn(titleOf(r.ours))], y = [...coloursIn(titleOf(r.theirs))];
+  if (x.length && y.length && !x.some((c) => y.includes(c))) return 'γράφουν άλλο χρώμα';
+  if (colourOneSide(r)) return 'το χρώμα το γράφει μόνο το ένα κατάστημα';
+  return '';
+}
 function aiPrompt(r) {
-  return `Δύο καταστήματα γράφουν το ίδιο προϊόν με άλλα λόγια. Βρες αν υπάρχει ΠΡΑΓΜΑΤΙΚΗ διαφορά ανάμεσα στο Α και στο Β.
-Διαφορά (= «no»): άλλη μάρκα, άλλο μοντέλο, άλλο μέγεθος, άλλη ποσότητα ή σετ, αξεσουάρ του προϊόντος. Άλλο χρώμα, άλλη έκδοση (PRO, MK2, V2) = «no».
-ΔΕΝ είναι διαφορά: άλλη γλώσσα ή σειρά λέξεων (Μαύρο = Black), περισσότερα ή λιγότερα λόγια, άλλος κωδικός (κάθε κατάστημα έχει δικούς του), κάτι που γράφει μόνο το ένα (χρώμα, μέγεθος).
-Ίδιος κωδικός κατασκευαστή ή ίδιο EAN και καμία διαφορά = «yes». Ίδια μάρκα και ίδιο μοντέλο και καμία διαφορά = «yes». Δεν φτάνουν τα στοιχεία = «unsure».
+  const d = diffWords(r);
+  return `Δύο καταστήματα πουλάνε από ένα προϊόν. Μάλλον είναι το ίδιο. Κρίνε τις λέξεις που ΔΕΝ είναι κοινές.
 Α: ${sideOf(r.ours)}
 Β: ${sideOf(r.theirs)}
-Πρώτα γράψε τη διαφορά: kind = είδος της («none» αν δεν υπάρχει), a = οι λέξεις του Α που τη δείχνουν, b = οι λέξεις του Β, αντιγραμμένες ακριβώς. Μετά same.
+Τις γράφει μόνο το Α: ${d.a.join(', ') || 'καμία'}
+Τις γράφει μόνο το Β: ${d.b.join(', ') || 'καμία'}
+Αλλάζουν το προϊόν (= «no»): άλλο μοντέλο, άλλος αριθμός ή έκδοση (2.0, PRO, MK2), άλλο χρώμα στο Α και άλλο στο Β, άλλο μέγεθος, ποσότητα ή σετ, αξεσουάρ του προϊόντος.
+ΔΕΝ το αλλάζουν: το είδος με άλλα λόγια ή σε άλλη γλώσσα, η μάρκα, το όνομα του καταστήματος, περιγραφικά λόγια, άλλος κωδικός (κάθε κατάστημα έχει δικούς του).
+Καμία λέξη δεν το αλλάζει = «yes». Χρώμα ή μέγεθος που γράφει μόνο το ένα, ή δεν φτάνουν τα στοιχεία = «unsure».
+Πρώτα γράψε τη διαφορά: kind = είδος της («none» αν δεν υπάρχει), a = η λέξη του Α που τη δείχνει, b = η λέξη του Β, αντιγραμμένες ακριβώς (κενό αν τη γράφει μόνο το ένα). Μετά same.
 Απάντησε JSON: {"kind": "${AI_KINDS.join('" | "')}", "a": "", "b": "", "same": "yes" | "no" | "unsure", "why": "έως 12 λέξεις στα ελληνικά"}`;
 }
 const flat = (x) => U.foldKey(String(x || '')).replace(/[^A-Z0-9Α-Ω]/g, '');
@@ -283,12 +322,13 @@ async function aiJudge(r) {
     if (!v) return null;
     let why = String(o.why || o.reason || o.γιατί || '').slice(0, 200);
     if (v === 'no') { const w = noDifference(r, o); if (w) { v = 'unsure'; why = `είπε «όχι» αλλά ${w}`; } }
+    else if (v === 'yes') { const w = unseen(r); if (w) { v = 'unsure'; why = `είπε «ίδιο» αλλά ${w}`; } }
     return { same: v, why };
   }, { maxTokens: 400, task: 'learn' });
   return { verdict: a.data.same, why: a.data.why, model: a.model || '', text: a.text || '', ms: a.ms };
 }
 /** One silent round: n random matches nobody (person or AI) judged → the AI's answers. Stops at the first AI error. */
-const AI_V = 3; // (2/12) answers read with the corrected reading · (25/12) 3: a «no» shows its difference — the older «no» are asked again
+const AI_V = 4; // (31/12) 4: the words that differ are given to it · (2/12) answers read with the corrected reading · (25/12) 3: a «no» shows its difference — the older «no» are asked again
 // (11/12 «δυσκολεύεται στις αντιστοιχίες τιμών, που είναι 14 χιλιάδες») the AI's answers were kept for 5.000 matches
 // only: with 14.000 the oldest were dropped and asked AGAIN — the work could never end. Now all of them are kept.
 const AI_MAX = 60000;
@@ -350,7 +390,11 @@ function examCases() {
     const c = ((res[it.k] && res[it.k].competitors) || []).find((x) => x.url === it.url);
     const [site, id] = String(it.k).split(':');
     const p = c && catalog.byId(site).get(Number(id));
-    if (p && !eanProven(p, c) && !codeProven(p, c)) (it.verdict === 'yes' ? yes : no).push({ r: view(it.k, p, c), want: it.verdict, at: it.at || '' });
+    if (p && !eanProven(p, c) && !codeProven(p, c)) {
+      const r = view(it.k, p, c);
+      if (it.verdict === 'no' && hidden(r)) continue; // (nobody can see it in the texts: it would fail every model)
+      (it.verdict === 'yes' ? yes : no).push({ r, want: it.verdict, at: it.at || '' });
+    }
   }
   const newest = (l) => l.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, EXAM_N / 2);
   return { cases: newest(yes).concat(newest(no)), all: yes.length + no.length };
@@ -508,7 +552,7 @@ function undo(input, by) {
   const market = require('./market');
   const e = market.results()[k];
   if (e && (e.competitors || []).some((c) => c.url === url)) market.decide(site, Number(id), url, '', { by, noRecord: true });
-  try { require('./fixes').invalidate(); } catch (_) { /* fixes not loaded */ }
+  try { require('./fixes').invalidateSoon(5000); } catch (_) { /* fixes not loaded */ }
   return { ok: true, was: had ? had.verdict : null };
 }
 
@@ -701,4 +745,4 @@ function recent(n) {
   });
 }
 
-module.exports = { examResult, examView, examText, examCases, EXAM_MIN, noDifference, codeProven, AI_V, aiWork, eanProven, AI_MAX, domains, actions, nextStep, ENOUGH, DOMAINS, migrateVariants, undo, aiRound, aiJudge, aiPrompt, aiDoubts, aiAgreement, calibration, calibrationFor, CAL_MIN, KEY, record, sample, dossier, check, scoreboard, doubtShops, recent, wilson, automatic, DOUBT_MIN, DOUBT_SHARE };
+module.exports = { diffWords, hidden, unseen, examResult, examView, examText, examCases, EXAM_MIN, noDifference, codeProven, AI_V, aiWork, eanProven, AI_MAX, domains, actions, nextStep, ENOUGH, DOMAINS, migrateVariants, undo, aiRound, aiJudge, aiPrompt, aiDoubts, aiAgreement, calibration, calibrationFor, CAL_MIN, KEY, record, sample, dossier, check, scoreboard, doubtShops, recent, wilson, automatic, DOUBT_MIN, DOUBT_SHARE };

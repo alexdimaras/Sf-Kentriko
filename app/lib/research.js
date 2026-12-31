@@ -143,7 +143,7 @@ async function mergeShopNow(compId, catAt, offers) {
   const readable = m.readable();
   meta.progress = { at: U.nowIso(), done: readable.filter((c) => prog.done[c.id] != null).length, of: readable.length, complete: false, stopped: false };
   store.write('market-meta', meta);
-  try { require('./fixes').invalidate(); } catch (_) { /* not loaded */ }
+  try { require('./fixes').invalidateSoon(); } catch (_) { /* not loaded */ }
   return { touched, changes: changes.length };
 }
 

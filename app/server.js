@@ -427,17 +427,18 @@ const routes = {
   // «ΕΠΑΝΕΡΕΥΝΑ / ΕΛΕΓΧΟΣ ΞΑΝΑ» of approved changes: one product, chosen ones, or all (with the filters of the screen)
   'POST /api/fixes/recheck': (b, _, ctx) => {
     const plan = fixes.recheckPlan({ ids: Array.isArray(b.ids) ? b.ids.slice(0, 2000) : [], keys: Array.isArray(b.keys) ? b.keys.slice(0, 2000) : [], site: b.site === 'st' || b.site === 'sf' ? b.site : '', group: b.group ? String(b.group) : '', field: b.field ? String(b.field) : '', full: !!b.full });
-    fixes.invalidate(); // (the rules are checked again at once: titles, categories, descriptions)
+    fixes.invalidateSoon(3000); // (the rules are checked again too — titles, categories, descriptions — right after the answer)
     if (!plan.keys.length) return { queued: 0, skipped: plan.skipped, rules: plan.rules, text: plan.skipped ? `Όλα ερευνήθηκαν ήδη μετά την έγκριση, με τα σημερινά κριτήρια και επαρκή κάλυψη (${plan.skipped}). «Πλήρης έλεγχος» για να ξαναψαχτούν.` : 'Τίποτα για έρευνα: οι κανόνες (τίτλοι, κατηγορίες, περιγραφές) ελέγχθηκαν ξανά τώρα.' };
     const cf = require('./lib/codefind');
-    const items = cf.itemsFor(plan.keys.slice(0, 1500), b.full ? 'full' : '').map((it) => Object.assign(it, { needs: plan.needs[it.k] && plan.needs[it.k].length ? plan.needs[it.k] : it.needs }));
+    const keys = require('./lib/recheck').oldestFirst(plan.keys, (store.read('web-codes', null) || {}).products || {});
+    const items = cf.itemsFor(keys.slice(0, 1500), b.full ? 'full' : '').map((it) => Object.assign(it, { needs: plan.needs[it.k] && plan.needs[it.k].length ? plan.needs[it.k] : it.needs }));
     const by = ctx && ctx.user ? ctx.user.name : '';
     return (async () => {
       const ws = coordReady ? (await coord.workersView()).filter((w) => w.online && (w.caps.types || []).includes('codes.web')) : [];
       const run = { origin: 'manual', kind: 'recheck', by, reason: 'έλεγχος ξανά των εγκεκριμένων' };
       if (ws.length) {
-        for (let i = 0; i < items.length; i += 10) await coord.enqueue('codes.web', webPayload(items.slice(i, i + 10), run), { dedupKey: 'codes.web:recheck:' + items[i].k + ':' + Date.now(), priority: 25, auto: true, label: 'Έλεγχος ξανά εγκεκριμένων (' + items.slice(i, i + 10).length + ')' });
-        return { queued: items.length, skipped: plan.skipped, rules: plan.rules, computers: ws.length };
+        const r = await require('./lib/recheck').queue({ items, coord, payloadOf: (list) => webPayload(list, run) });
+        return { queued: r.queued, already: r.already, more: Math.max(0, plan.keys.length - 1500), skipped: plan.skipped, rules: plan.rules, computers: ws.length };
       }
       jobs.start('codes', `Έλεγχος ξανά εγκεκριμένων (${items.length})`, (job) => webCodes(job, { items: items.slice(0, 60), run: Object.assign({ id: U.uid('r'), at: new Date().toISOString() }, run) }));
       return { queued: Math.min(60, items.length), skipped: plan.skipped, rules: plan.rules, computers: 0 };
@@ -1643,7 +1644,7 @@ async function handleWorker(req, res, url, q, key0) {
       return send(res, 200, { ok: true });
     }
     // (9/12) the answer says «stop» at once (the computer reports every 3″): «Παύση» / «Τερματισμός» reach it in seconds
-    if (key0 === 'POST /api/worker/load') { workerLoad.set(w.id, cleanLoad(b.load)); return send(res, 200, { ok: true, paused: pause.on() || !!closing, closing: !!closing, ending: closingEnd || undefined, active: workerActive(w) }); }
+    if (key0 === 'POST /api/worker/load') { workerLoad.set(w.id, cleanLoad(b.load)); return send(res, 200, { ok: true, paused: pause.on() || !!closing, closing: !!closing, ending: closingEnd || undefined, aiHold: require('./lib/modelbench').running(), active: workerActive(w) }); }
     // a question to its AI is answered whatever the mode; other work only when it is on
     // (9/12) paused: only a question to the AI that a person asked and waits for; closing: nothing
     if (key0 === 'POST /api/worker/claim') {
@@ -2475,6 +2476,9 @@ if (build.sha) {
 const lags = [];
 let lagAt = Date.now();
 require('./lib/perfstats').startLoop();
+// (31/12, B229) on the shop's PC the model's own program (llama-server) runs «above normal» and, with the runners, took the
+// processor from the program that answers the screens: the same priority as the model (one thread; the runners stay below)
+if (process.platform === 'win32' && process.env.SFK_LOCAL === '1') { try { require('os').setPriority(0, require('os').constants.priority.PRIORITY_ABOVE_NORMAL); } catch (_) { /* not allowed: as before */ } }
 setInterval(() => { const now = Date.now(); lags.push([now, Math.max(0, now - lagAt - 500)]); lagAt = now; while (lags.length && now - lags[0][0] > 60000) lags.shift(); }, 500).unref();
 function lagMax() { let m = 0; for (const [, v] of lags) if (v > m) m = v; return m; }
 
@@ -2553,6 +2557,8 @@ function afterStart() {
     // («no runner has it» is said only from a report made well AFTER the job was handed out: a report from before the
     // runner got it says nothing about it)
     coord.setAliveCheck((j) => { const l = workerLoad.get(j.workerId); if (!l || !l.held || Date.now() - l.at > 20000) return null; if (l.held.some((x) => x.id === j.id && (!x.attempt || x.attempt === j.attempts))) return true; return l.at > new Date(j.startedAt || 0).getTime() + 6000 ? false : null; });
+    // (31/12, B226) blocked for ≥8 of the last 60 seconds: the silence of a computer is then ours, not its own
+    coord.setChokedCheck(() => lags.reduce((n, [, v]) => n + v, 0) >= 8000);
     coordReady = true;
     // (14/12) what was left when the program closed goes on — once the screens' data is ready and the first rush is over
     engine.ready().then(() => setTimeout(() => resumeNow('το άνοιγμα'), Number(process.env.SFK_RESUME_MS) || 45000).unref()).catch(() => {});
