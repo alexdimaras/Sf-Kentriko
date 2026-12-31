@@ -35,13 +35,12 @@ jobs:
           COORD_PG: postgres://sfk:sfk-ci@127.0.0.1:5432/sfk
         shell: bash
         run: |
-          set -o pipefail
-          { node test/coord.js && node test/workers.js && node test/db.js && node test/soak.js 300 && node test/durable.js queue db files && node test/outage.js; } 2>&1 | tee "$RUNNER_TEMP/pg.log"
-      # (31/12/2026) which test failed, on the page of the run itself: the full log is shown only to who is signed in
-      - name: what failed on PostgreSQL
-        if: failure()
-        run: "[ -f \"$RUNNER_TEMP/pg.log\" ] && grep -E '^ *FAIL|Error:' \"$RUNNER_TEMP/pg.log\" | head -10 | sed 's/^ */::error::/' || true"
+          # (31/12/2026) all of them, also after a failure; test/help/ci.js names what failed on the page of the run
+          bad=0
+          for t in coord workers db "soak 300" "durable queue db files" outage; do node test/help/ci.js $t || bad=1; done
+          exit $bad
       - name: connection scenarios in a real browser (the cloud suspended, old PC link, start, no internet, restart)
+        if: ${{ !cancelled() }}
         run: npm i --no-save playwright@1.63.0 && npx playwright install --with-deps chromium && SFK_REQUIRE_BROWSER=1 node test/help/ci.js conn && SFK_REQUIRE_BROWSER=1 node test/help/ci.js ui
 
   # (31/12/2026) every button of every screen, pressed for real in a browser, without internet (10–25′: a job of its own)

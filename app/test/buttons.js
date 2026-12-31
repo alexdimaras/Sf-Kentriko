@@ -107,7 +107,9 @@ function inPage() {
       let bad = [], files = [], pops = 0, picker = false, crashed = false; const live = new Set();
       const fresh = async () => {
       page = await ctx.newPage(); crashed = false; page.on('crash', () => { crashed = true; });
-      page.on('pageerror', (e) => bad.push('JS: ' + String(e.message).slice(0, 200)));
+      // (Playwright before 1.66 blocks service workers with a script of its own that fails inside a sandboxed frame — our preview
+      //  of a description, where no script of ours runs)
+      page.on('pageerror', (e) => { if (!/'serviceWorker' property.*sandboxed/.test(e.message)) bad.push('JS: ' + String(e.message).slice(0, 200)); });
       page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_FAILED/.test(m.text())) bad.push('κονσόλα: ' + m.text().slice(0, 200)); });
       page.on('response', async (r) => { if (r.status() < 400 || !r.url().startsWith(base)) return; const t = await r.text().catch(() => ''); bad.push(`HTTP ${r.status()} ${r.request().method()} ${r.url().replace(base, '')} ${t.slice(0, 160)}`); });
       page.on('request', (r) => { if (!/\/api\/events/.test(r.url())) live.add(r); }); const fin = (r) => live.delete(r); page.on('requestfinished', fin); page.on('requestfailed', fin);
