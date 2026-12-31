@@ -10,7 +10,7 @@
       main.appendChild(pageHead('Ρυθμίσεις', 'Αλλάζουν μόνο τον τρόπο που δουλεύει το πρόγραμμα. Τίποτα δεν αλλάζει στα sites.'));
       const server = App.MODE === 'server';
       const admin = !server || (App.me && App.me.role === 'admin');
-      const tabs = [['sites', 'Sites'], ['prices', 'Τιμές'], ['ads', 'Όπλα και διαφημίσεις'], ['new', 'Νέα προϊόντα'], ['cats', 'Κατηγορίες'], ['words', 'Λέξεις καταστήματος'], ['ai', 'AI'], ['phone', 'Κινητό'], server ? ['users', 'Χρήστες'] : null, server && admin ? ['workers', 'Σύστημα'] : null, server && admin ? ['audit', 'Ιστορικό ενεργειών'] : null, ['security', 'Ασφάλεια'], ['data', 'Δεδομένα']].filter(Boolean);
+      const tabs = [['sites', 'Sites'], ['prices', 'Τιμές'], ['ads', 'Όπλα και διαφημίσεις'], ['new', 'Νέα προϊόντα'], ['cats', 'Κατηγορίες'], ['words', 'Λέξεις καταστήματος'], ['ai', 'AI'], ['phone', 'Κινητό'], server ? ['devices', 'Συσκευές'] : null, server && admin ? ['workers', 'Σύστημα'] : null, server && admin ? ['audit', 'Ιστορικό ενεργειών'] : null, ['security', 'Ασφάλεια'], ['data', 'Δεδομένα']].filter(Boolean);
       if (!tabs.some(([k]) => k === tab)) tab = 'sites'; // (23/12) an old or mistyped link opened an empty page
       main.appendChild(h('div', { class: 'tabs' }, tabs.map(([k, l]) => h('button', { 'aria-selected': String(k === tab), onclick: () => App.go('settings', { tab: k }) }, l))));
       const box = h('div', { class: 'stack' });
@@ -525,50 +525,24 @@
           rows.length ? list : h('p', { class: 'faint' }, 'Τίποτα ακόμα.')));
         return;
       }
-      if (tab === 'users' && server) {
+      // (31/12) the devices that are in: no names, no passwords (lib/devices.js)
+      if ((tab === 'devices' || tab === 'users') && server) {
         const me = App.me || {};
-        const cur = h('input', { type: 'password', autocomplete: 'current-password' });
-        const n1 = h('input', { type: 'password', autocomplete: 'new-password' }), n2 = h('input', { type: 'password', autocomplete: 'new-password' });
-        box.appendChild(h('div', { class: 'panel' }, h('h2', null, 'Ο λογαριασμός μου'),
-          h('p', { class: 'muted' }, `${me.name || ''} (${me.user || ''}) · ${me.role === 'admin' ? 'διαχειριστής' : 'χρήστης'}`),
-          h('div', { class: 'grid3' }, field('Τωρινός κωδικός', cur), field('Νέος κωδικός', n1, 'Τουλάχιστον 10 χαρακτήρες'), field('Ξανά ο νέος', n2)),
-          h('div', { class: 'row', style: { marginTop: '10px' } }, btn('Αλλαγή κωδικού', { cls: 'primary', icon: 'lock' }, async () => {
-            if (n1.value !== n2.value) return toast('Οι δύο νέοι κωδικοί δεν είναι ίδιοι.', { err: true });
-            try { await POST('/api/me/password', { current: cur.value, password: n1.value }); cur.value = n1.value = n2.value = ''; toast('Ο κωδικός άλλαξε. Οι άλλες συνδέσεις σου έκλεισαν.'); location.reload(); } catch (e) { fail(e); }
-          }))));
-        if (me.role === 'admin') {
-          const data = await GET('/api/users');
-          const tb = h('div', { class: 'ulist' });
-          for (const u of data.users) {
-            tb.appendChild(h('div', { class: 'urow' }, h('div', { class: 'u-main' }, h('b', null, u.name), h('span', { class: 'faint' }, `${u.user} · τελευταία σύνδεση ${u.lastLoginAt ? fmt.ago(u.lastLoginAt) : 'ποτέ'}`)),
-              h('div', { class: 'u-side' },
-                select([['staff', 'Χρήστης'], ['admin', 'Διαχειριστής']], u.role, (v) => POST('/api/users', { id: u.id, role: v }).then(() => toast('Αποθηκεύτηκε.')).catch((e) => { fail(e); App.route(); }), { 'aria-label': 'Ρόλος' }),
-                btn('Νέος κωδικός', { cls: 'sm' }, async () => {
-                  const pw = prompt('Νέος κωδικός για ' + u.name + ' (τουλάχιστον 10 χαρακτήρες):');
-                  if (pw) POST('/api/users', { id: u.id, password: pw }).then(() => toast('Ο κωδικός άλλαξε· οι συνδέσεις του έκλεισαν.')).catch(fail);
-                }),
-                u.id !== me.id ? btn('Διαγραφή', { cls: 'sm ghost danger' }, async () => { if (await confirmBox('Διαγραφή του ' + u.name + ';', 'Δεν θα μπορεί να συνδεθεί.', 'Διαγραφή', true)) POST('/api/users/delete', { id: u.id }).then(() => App.route()).catch(fail); }) : null)));
-          }
-          const nu = { name: h('input', { type: 'text' }), user: h('input', { type: 'text', autocapitalize: 'none', spellcheck: 'false' }), pw: h('input', { type: 'password', autocomplete: 'new-password' }), role: select([['staff', 'Χρήστης'], ['admin', 'Διαχειριστής']], 'staff', null) };
-          box.appendChild(h('div', { class: 'panel' }, h('h2', null, 'Χρήστες'),
-            h('p', { class: 'muted' }, 'Κάθε άτομο με δικό του όνομα και κωδικό. Ο «Χρήστης» κάνει όλη τη δουλειά· ο «Διαχειριστής» αλλάζει και ρυθμίσεις, ασφάλεια και χρήστες.'),
-            tb,
-            h('h3', { style: { margin: '16px 0 8px', fontSize: '15px' } }, 'Νέος χρήστης'),
-            h('div', { class: 'grid3' }, field('Ονοματεπώνυμο', nu.name), field('Όνομα χρήστη', nu.user, 'Λατινικά, π.χ. maria'), field('Κωδικός', nu.pw, 'Τουλάχιστον 10 χαρακτήρες')),
-            h('div', { class: 'row', style: { marginTop: '10px' } }, nu.role, btn('Προσθήκη', { cls: 'primary', icon: 'new' }, () => POST('/api/users', { name: nu.name.value, user: nu.user.value, password: nu.pw.value, role: nu.role.value }).then(() => { toast('Ο χρήστης προστέθηκε.'); App.route(); }).catch(fail)))));
-          const sb = h('div', { class: 'ulist' });
-          for (const x of data.sessions) {
-            sb.appendChild(h('div', { class: 'urow' }, h('div', { class: 'u-main' }, h('b', null, `${x.user} · ${deviceOf(x.ua)}`),
-              h('span', { class: 'faint' }, [fmt.ago(x.lastSeen), x.ip, x.remembered ? 'μένει συνδεδεμένη έως 30 μέρες χωρίς χρήση' : ''].filter(Boolean).join(' · '))),
-              h('div', { class: 'u-side' }, x.current ? h('span', { class: 'pill' }, 'αυτή η συσκευή') : btn('Αποσύνδεση', { cls: 'sm ghost danger', icon: 'logout' }, async () => {
-                if (await confirmBox('Αποσύνδεση αυτής της συσκευής;', `${x.user} · ${deviceOf(x.ua)}. Για να ξαναμπεί θα χρειαστεί τον κωδικό του. Αν χάθηκε το κινητό, άλλαξε και τον κωδικό του χρήστη.`, 'Αποσύνδεση', true)) POST('/api/users/session-end', { id: x.id }).then(() => { toast('Η συσκευή αποσυνδέθηκε.'); App.route(); }).catch(fail);
-              }))));
-          }
-          box.appendChild(h('div', { class: 'panel' }, h('h2', null, 'Ανοιχτές συνδέσεις'),
-            h('p', { class: 'muted' }, 'Κάθε υπολογιστής και κινητό που είναι συνδεδεμένο τώρα. Χάθηκε ένα κινητό; «Αποσύνδεση» δίπλα του.'),
-            sb,
-            h('div', { class: 'row', style: { marginTop: '10px' } }, btn('Αποσύνδεση όλων', { cls: 'danger sm' }, async () => { if (await confirmBox('Αποσύνδεση όλων των υπολογιστών;', 'Όλοι (και εσύ) θα χρειαστεί να συνδεθούν ξανά.', 'Αποσύνδεση', true)) POST('/api/users/logout-all').then(() => location.reload()).catch(fail); }))));
-        }
+        const nm = inp(me.name || '');
+        if (me.role !== 'admin') { box.appendChild(h('div', { class: 'panel' }, h('h2', null, 'Συσκευές'), h('p', { class: 'muted' }, 'Τις βλέπει ο ιδιοκτήτης.'))); return; }
+        const data = await GET('/api/devices');
+        const local = data.devices.filter((x) => x.local), others = data.devices.filter((x) => !x.local);
+        const row = (x) => h('div', { class: 'urow' }, h('div', { class: 'u-main' }, h('b', null, App.deviceOf(x.ua), x.role === 'staff' ? h('span', { class: 'pill' }, 'υπαλλήλου') : null), h('span', { class: 'faint' }, 'τελευταία χρήση ' + fmt.ago(x.lastSeen) + ' · μέσα από ' + fmt.date(x.since))),
+          h('div', { class: 'u-side' }, x.current ? h('span', { class: 'pill' }, 'αυτή η συσκευή') : btn('Αφαίρεση', { cls: 'sm ghost danger', icon: 'x' }, async () => {
+            if (await confirmBox('Αφαίρεση της συσκευής;', App.deviceOf(x.ua) + '. Βγαίνει αμέσως. Για να ξαναμπεί θα χρειαστεί πάλι ένα «Ναι» από εσένα.', 'Αφαίρεση', true)) POST('/api/devices/remove', { id: x.id }).then(() => { toast('Η συσκευή αφαιρέθηκε.'); App.route(); }).catch(fail);
+          })));
+        box.appendChild(h('div', { class: 'panel' }, h('h2', null, 'Συσκευές που μπαίνουν'),
+          h('p', { class: 'muted' }, 'Δεν υπάρχει κωδικός. Ο κύριος υπολογιστής μπαίνει μόνος του. Κάθε άλλη συσκευή ζητά μία φορά και πατάς «Ναι» εδώ.'),
+          h('div', { class: 'ulist' }, h('div', { class: 'urow' }, h('div', { class: 'u-main' }, h('b', null, 'Ο κύριος υπολογιστής'), h('span', { class: 'faint' }, local.length ? 'τελευταία χρήση ' + fmt.ago(local[0].lastSeen) : 'εδώ τρέχει το πρόγραμμα')), h('div', { class: 'u-side' }, h('span', { class: 'pill ok' }, 'πάντα μέσα'))), others.map(row)),
+          others.length > (others.some((x) => x.current) ? 1 : 0) ? h('div', { class: 'row', style: { marginTop: '10px' } }, btn('Αφαίρεση όλων των άλλων', { cls: 'danger sm' }, async () => { if (await confirmBox('Αφαίρεση όλων των άλλων συσκευών;', 'Μένει μόνο αυτή. Οι υπόλοιπες θα χρειαστούν ξανά ένα «Ναι».', 'Αφαίρεση', true)) POST('/api/devices/remove-others').then(() => { toast('Αφαιρέθηκαν.'); App.route(); }).catch(fail); })) : null));
+        box.appendChild(h('div', { class: 'panel' }, h('h2', null, 'Το όνομα στις αποφάσεις'),
+          h('p', { class: 'muted' }, 'Γράφεται δίπλα σε κάθε έγκριση στα «Πρόσφατα» και στο ιστορικό.'),
+          data.people.map((p) => { const i = p.id === me.id ? nm : inp(p.name); return h('div', { class: 'row', style: { marginTop: '8px' } }, i, h('span', { class: 'faint' }, p.role === 'admin' ? 'ιδιοκτήτης' : 'υπάλληλος'), btn('Αποθήκευση', { cls: 'sm' }, () => POST('/api/devices/name', { id: p.id, name: i.value }).then(() => { toast('Αποθηκεύτηκε.'); App.refreshState(); }).catch(fail))); })));
       }
 
       if (tab === 'security' && server) {
@@ -588,16 +562,12 @@
         box.appendChild(h('div', { class: 'panel' }, h('h2', null, icon('shield'), ' Κατάσταση ασφάλειας (διακομιστής)'),
           h('ul', { class: 'seclist' },
             ok(https, https ? 'Σύνδεση με https: ό,τι στέλνεται είναι κρυπτογραφημένο.' : 'Η σύνδεση ΔΕΝ είναι https. Στο internet βάλε πάντα https (π.χ. Caddy, δες τις οδηγίες εγκατάστασης). Μέσα στο δίκτυο του μαγαζιού είναι αποδεκτό.'),
-            ok(true, 'Κάθε άτομο με δικό του όνομα και κωδικό· οι κωδικοί δεν αποθηκεύονται (μόνο «αποτύπωμα» scrypt).'),
-            ok(true, `Μετά από 5 λάθος κωδικούς μπαίνει αναμονή που διπλασιάζεται. Η σύνδεση λήγει μετά από ${sec.lockMinutes}′ χωρίς χρήση.`),
+            ok(true, 'Χωρίς κωδικό: όποιος κάθεται σε αυτόν τον υπολογιστή ανοίγει το πρόγραμμα. Κλείδωνε τα Windows όταν φεύγεις (πλήκτρο Windows + L).'),
+            ok(true, 'Κάθε άλλη συσκευή χρειάζεται ένα «Ναι» δικό σου. Όσες μπαίνουν φαίνονται στις «Συσκευές» και αφαιρούνται με ένα κουμπί.'),
             ok(true, 'Κάθε σύνδεση έχει δικό της μυστικό κλειδί· άλλες σελίδες του browser δεν μπορούν να μιλήσουν στο πρόγραμμα.'),
             sec.b2b.total ? ok(sec.b2b.sealed === sec.b2b.total, `Κωδικοί B2B: ${sec.b2b.total}${sec.b2b.sealed ? `, κλειδωμένοι και με PIN (${sec.b2b.sealed}/${sec.b2b.total})` : ' — βάλε PIN για επιπλέον κλείδωμα'}.`) : ok(true, 'Κωδικοί B2B προμηθευτών: κανένας αποθηκευμένος.'),
             ok(true, 'Κωδικοί διαχειριστή (admin) των sites: δεν ζητούνται και δεν αποθηκεύονται πουθενά.'))));
         if (admin) {
-          const mins = h('input', { type: 'number', 'aria-label': 'Λεπτά ως το κλείδωμα', min: 1, max: 480, value: String(sec.lockMinutes), style: { width: '90px' } });
-          box.appendChild(h('div', { class: 'panel' }, h('h2', null, 'Λήξη σύνδεσης'),
-            h('div', { class: 'row' }, h('span', null, 'Αποσύνδεση μετά από'), mins, h('span', null, 'λεπτά χωρίς χρήση'),
-              btn('Αποθήκευση', { cls: 'sm' }, () => POST('/api/security/minutes', { minutes: mins.value }).then(() => toast('Αποθηκεύτηκε.')).catch(fail)))));
           const p1 = h('input', { type: 'password', autocomplete: 'new-password' }), p2 = h('input', { type: 'password', autocomplete: 'new-password' }), cur = h('input', { type: 'password', autocomplete: 'off' }), op = h('input', { type: 'password', autocomplete: 'off' });
           box.appendChild(h('div', { class: 'panel' }, h('h2', null, 'PIN για τους κωδικούς B2B'),
             h('p', { class: 'muted' }, 'Στον διακομιστή το PIN κλειδώνει επιπλέον μόνο τους κωδικούς B2B: χωρίς αυτό, ένα αντίγραφο των δεδομένων δεν τους ανοίγει. Μετά από κάθε επανεκκίνηση του διακομιστή, ένας διαχειριστής βάζει το PIN μία φορά, για να διαβάζονται τα B2B στην ημερήσια ενημέρωση.'),
@@ -691,13 +661,6 @@
   };
 
   /** "iPhone · Safari", "Windows · Edge": enough to recognise a device in the list. */
-  function deviceOf(ua) {
-    const u = String(ua || '');
-    const os = /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Windows/.test(u) ? 'Windows' : /Mac OS X/.test(u) ? 'Mac' : /Linux/.test(u) ? 'Linux' : 'Συσκευή';
-    const br = /Edg\//.test(u) ? 'Edge' : /OPR\//.test(u) ? 'Opera' : /Firefox\//.test(u) ? 'Firefox' : /CriOS|Chrome\//.test(u) ? 'Chrome' : /Safari\//.test(u) ? 'Safari' : '';
-    return br ? os + ' · ' + br : os;
-  }
-
   /** Settings → Phone: where phones and the other PCs connect, a QR to scan, and the home-screen steps. */
   async function phoneTab(box, server, admin) {
     if (!server) {
@@ -707,7 +670,7 @@
           h('li', null, 'Κλείσε το πρόγραμμα (Ρυθμίσεις → Δεδομένα → Κλείσιμο προγράμματος).'),
           h('li', null, 'Άνοιξε το ', h('b', null, 'SF-Kentro-Server.cmd'), ' από τον ίδιο φάκελο. Τα δεδομένα είναι τα ίδια: δεν μεταφέρεις τίποτα.'),
           h('li', null, 'Τα Windows ρωτάνε για το τείχος προστασίας: «Ιδιωτικά δίκτυα» → «Να επιτρέπεται».'),
-          h('li', null, 'Την πρώτη φορά φτιάχνεις τον λογαριασμό σου με τον κωδικό που γράφει το μαύρο παράθυρο.'),
+          h('li', null, 'Σε αυτόν τον υπολογιστή ανοίγει μόνο του. Κάθε άλλη συσκευή ζητά άδεια μία φορά και πατάς «Ναι».'),
           h('li', null, 'Έλα ξανά εδώ (Ρυθμίσεις → Κινητό): θα δεις το QR που σκανάρεις με το κινητό.')),
         h('div', { class: 'note', style: { marginTop: '12px' } }, h('b', null, 'Έτσι δουλεύει μέσα στο Wi-Fi του μαγαζιού και όσο είναι ανοιχτός αυτός ο υπολογιστής. '), 'Για να ανοίγει από το άλλο μαγαζί και από το σπίτι, με όλα τα PC κλειστά, υπάρχει δωρεάν διακομιστής στο cloud: οδηγίες στο αρχείο DIAKOMISTIS-CLOUD.txt.')));
       return;
@@ -742,7 +705,7 @@
     box.appendChild(h('div', { class: 'panel' }, h('h2', null, 'Στο κινητό, μία φορά'),
       h('ol', { class: 'steps' },
         h('li', null, h('b', null, 'Σκάναρε το QR'), ' με την κάμερα του κινητού (ή γράψε τη διεύθυνση στον browser).'),
-        h('li', null, h('b', null, 'Συνδέσου'), ' με το όνομα και τον κωδικό σου και τσέκαρε «Μείνε συνδεδεμένος σε αυτή τη συσκευή»: μένεις μέσα ως 30 μέρες χωρίς χρήση. Μόνο στο δικό σου κινητό.'),
+        h('li', null, h('b', null, 'Πάτα «Ζήτα να μπεις»'), ' στο κινητό και «Ναι» σε αυτόν τον υπολογιστή. Μία φορά· μετά μένει μέσα.'),
         h('li', null, h('b', null, 'Βάλ’ το στην αρχική οθόνη'), ' για να ανοίγει σαν εφαρμογή:',
           h('div', { class: 'os-steps' },
             h('div', null, h('b', null, 'iPhone (Safari): '), 'κουμπί Κοινοποίηση (τετράγωνο με βέλος) → «Προσθήκη στην οθόνη Αφετηρίας».'),
@@ -755,8 +718,8 @@
       App.installed() ? h('div', { class: 'note ok', style: { marginTop: '12px' } }, icon('check'), ' Εδώ το έχεις ήδη ανοιχτό σαν εφαρμογή.') : null,
       h('p', { class: 'muted', style: { marginTop: '12px' } }, 'Όλα είναι συγχρονισμένα: ό,τι αλλάζει από ένα κινητό ή PC φαίνεται αμέσως σε όλα, και όταν ξανανοίγεις την εφαρμογή ενημερώνεται μόνη της.')));
     box.appendChild(h('div', { class: 'panel' }, h('h2', null, icon('shield'), ' Αν χαθεί ένα κινητό'),
-      h('p', { class: 'muted' }, admin ? 'Ρυθμίσεις → Χρήστες → «Ανοιχτές συνδέσεις»: «Αποσύνδεση» δίπλα στη συσκευή, και άλλαξε τον κωδικό του χρήστη.' : 'Πες το αμέσως στον διαχειριστή: αποσυνδέει τη συσκευή από τις Ρυθμίσεις → Χρήστες. Και άλλαξε τον κωδικό σου (Ρυθμίσεις → Χρήστες).'),
-      admin ? h('div', { class: 'row' }, btn('Ανοιχτές συνδέσεις', { cls: 'sm', icon: 'user' }, () => App.go('settings', { tab: 'users' }))) : null));
+      h('p', { class: 'muted' }, admin ? 'Ρυθμίσεις → Συσκευές → «Αφαίρεση» δίπλα του. Βγαίνει αμέσως.' : 'Πες το αμέσως στον ιδιοκτήτη: το αφαιρεί με ένα κουμπί.'),
+      admin ? h('div', { class: 'row' }, btn('Συσκευές', { cls: 'sm', icon: 'user' }, () => App.go('settings', { tab: 'devices' }))) : null));
   }
 
   /** All the data in one file: to keep a copy somewhere else, or to move to another PC / to the server. */

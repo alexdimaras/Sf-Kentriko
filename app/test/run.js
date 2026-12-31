@@ -18,6 +18,7 @@ process.env.APPDATA = path.join(tmp, 'cfg');
 fs.mkdirSync(process.env.SFK_DATA, { recursive: true });
 
 let fails = 0, passes = 0;
+const { signIn, admit } = require('./help/signin');
 function ok(cond, name, detail) {
   if (cond) passes++; else fails++;
   console.log((cond ? '  ok   ' : '  FAIL ') + name + (cond || detail === undefined ? '' : ' — ' + detail));
@@ -263,19 +264,16 @@ function supplierSite() {
   const base = `http://127.0.0.1:${port}`;
   try {
     ok((await fetch(base + '/api/state')).status === 401, 'no login → 401');
-    const bad = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: 'admin', password: 'wrong-password' }) });
-    ok(bad.status === 400, 'wrong password refused');
-    const li = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: 'admin', password: 'Test-pass-123456' }) });
-    const cookie = (li.headers.get('set-cookie') || '').split(';')[0];
-    const { csrf } = await li.json();
-    ok(/HttpOnly/.test(li.headers.get('set-cookie')) && /SameSite=Strict/.test(li.headers.get('set-cookie')), 'session cookie HttpOnly + SameSite=Strict');
+    const li = await signIn(base);
+    const cookie = li.cookie, csrf = li.csrf;
+    ok(li.user && li.user.role === 'admin' && /HttpOnly/.test(li.raw) && /SameSite=Strict/.test(li.raw), 'this computer comes in without a password: session cookie HttpOnly + SameSite=Strict');
     ok((await fetch(base + '/api/state', { headers: { Cookie: cookie } })).status === 403, 'cookie without the session token → 403');
     ok((await fetch(base + '/api/state', { headers: { Cookie: cookie, 'X-SFK': csrf } })).status === 200, 'cookie + token → 200');
     ok((await fetch(base + '/api/state', { headers: { Cookie: cookie, 'X-SFK': csrf, Origin: 'https://evil.example' } })).status === 403, 'another site (Origin) → 403');
     const H = { Cookie: cookie, 'X-SFK': csrf, 'Content-Type': 'application/json' };
-    ok((await fetch(base + '/api/users', { method: 'POST', headers: H, body: JSON.stringify({ user: 'maria', name: 'Μαρία', password: 'Piraeus-shop-1' }) })).status === 200, 'admin adds a user');
-    const l2 = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: 'maria', password: 'Piraeus-shop-1' }) });
-    const c2 = (l2.headers.get('set-cookie') || '').split(';')[0], t2 = (await l2.json()).csrf;
+    const m2 = await admit(base, H, 'staff', '198.51.100.31');
+    ok(m2.state === 'yes' && m2.user.role === 'staff', 'a second device comes in after one «Ναι»');
+    const c2 = m2.H.Cookie, t2 = m2.H['X-SFK'];
     ok((await fetch(base + '/api/settings', { method: 'POST', headers: { Cookie: c2, 'X-SFK': t2, 'Content-Type': 'application/json' }, body: '{"vat":10}' })).status === 403, 'a staff user cannot change settings');
     ok((await fetch(base + '/api/fixes', { headers: { Cookie: c2, 'X-SFK': t2 } })).status === 200, 'a staff user works normally');
     const S2 = { Cookie: c2, 'X-SFK': t2, 'Content-Type': 'application/json' };
@@ -284,13 +282,13 @@ function supplierSite() {
     const qr = await (await fetch(base + '/api/qr?text=' + encodeURIComponent('http://192.168.1.20:17321/'), { headers: H })).json();
     ok(qr.size >= 21 && qr.rows.length === qr.size && /^[01]+$/.test(qr.rows[0]), 'QR code for the shop address', JSON.stringify(qr).slice(0, 80));
     ok((await fetch(base + '/api/qr?text=' + encodeURIComponent('javascript:alert(1)'), { headers: H })).status === 400, 'QR only for http(s) addresses');
-    const l3 = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: 'maria', password: 'Piraeus-shop-1', remember: true }) });
-    const c3 = (l3.headers.get('set-cookie') || '').split(';')[0], t3 = (await l3.json()).csrf;
-    let list = (await (await fetch(base + '/api/users', { headers: H })).json()).sessions;
-    const phone = list.find((x) => x.remembered && x.user === 'Μαρία');
-    ok(phone && !phone.current && list.some((x) => x.current), 'the remembered phone and "this device" are shown');
-    ok((await fetch(base + '/api/users/session-end', { method: 'POST', headers: S2, body: JSON.stringify({ id: phone.id }) })).status === 403, 'only an administrator signs out a device');
-    ok((await fetch(base + '/api/users/session-end', { method: 'POST', headers: H, body: JSON.stringify({ id: phone.id }) })).status === 200, 'administrator signs out the lost phone');
+    const m3 = await admit(base, H, 'admin', '198.51.100.32');
+    const c3 = m3.H.Cookie, t3 = m3.H['X-SFK'];
+    const list = (await (await fetch(base + '/api/devices', { headers: H })).json()).devices;
+    const phone = list.find((x) => !x.local && x.role === 'admin');
+    ok(phone && !phone.current && list.some((x) => x.current && x.local), 'the phone and "this computer" are shown');
+    ok((await fetch(base + '/api/devices/remove', { method: 'POST', headers: S2, body: JSON.stringify({ id: phone.id }) })).status === 403, 'only an administrator takes a device away');
+    ok((await fetch(base + '/api/devices/remove', { method: 'POST', headers: H, body: JSON.stringify({ id: phone.id }) })).status === 200, 'administrator takes the lost phone away');
     ok((await fetch(base + '/api/state', { headers: { Cookie: c3, 'X-SFK': t3 } })).status === 401, 'that phone is out at once');
     ok((await fetch(base + '/api/state', { headers: { Cookie: c2, 'X-SFK': t2 } })).status === 200, "the user's other devices stay signed in");
     ok((await fetch(base + '/api/backup/make', { method: 'POST', headers: S2 })).status === 403, 'a staff user cannot take a copy of all the data');
@@ -306,17 +304,15 @@ function supplierSite() {
     const junk = await fetch(base + '/api/backup/upload', { method: 'POST', headers: H, body: JSON.stringify({ base64: Buffer.from('not a copy').toString('base64') }) });
     ok(junk.status === 400 && /αντίγραφο/.test((await junk.json()).error), 'a wrong file is refused and nothing changes');
 
-    await fetch(base + '/api/logout', { method: 'POST', headers: { Cookie: c2, 'X-SFK': t2 } });
-    ok((await fetch(base + '/api/state', { headers: { Cookie: c2, 'X-SFK': t2 } })).status === 401, 'after logout the session is gone');
+    await fetch(base + '/api/devices/remove-others', { method: 'POST', headers: H, body: '{}' });
+    ok((await fetch(base + '/api/state', { headers: { Cookie: c2, 'X-SFK': t2 } })).status === 401, 'after «Αφαίρεση όλων των άλλων» the other device is out');
   } finally { child.kill(); }
 
-  // "stay signed in": 2 hours without use end a normal session, not a remembered one (clock moved forward)
+  // a device stays in while it is used now and then: 200 days yes, 401 no (clock moved forward)
   const users = require(APP + '/lib/users');
-  const adm = users.byId(users.list().find((x) => x.user === 'admin').id);
-  const normal = users.startSession(adm, '127.0.0.1', 'test', false), kept = users.startSession(adm, '127.0.0.1', 'test', true);
+  const dev = users.startSession(users.person('admin'), { ip: '127.0.0.1', ua: 'test' });
   const realNow = Date.now;
-  Date.now = () => realNow() + 2 * 3600e3;
-  try { ok(!users.session(normal.sid) && !!users.session(kept.sid), '«Μείνε συνδεδεμένος»: 2 hours idle end only the normal session'); } finally { Date.now = realNow; }
+  try { Date.now = () => realNow() + 200 * 864e5; const mid = !!users.session(dev.sid); Date.now = () => realNow() + 401 * 864e5; ok(mid && !users.session(dev.sid), 'a device stays in until 400 days without use'); } finally { Date.now = realNow; }
   let msg = '';
   try { require(APP + '/lib/secrets').reveal('aes:' + Buffer.alloc(40, 7).toString('base64')); } catch (e) { msg = e.message; }
   ok(/άλλον υπολογιστή/.test(msg), 'a B2B password saved on another PC asks to be typed again (clear message)', msg);
@@ -371,7 +367,7 @@ function supplierSite() {
     return { c, log: () => lg };
   };
   const stopApp = (a) => new Promise((r) => { a.c.on('exit', r); a.c.kill(process.platform === 'win32' ? 'SIGINT' : 'SIGTERM'); });
-  const loginTo = async (b2) => { const l = await fetch(b2 + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: 'admin', password: 'Test-pass-123456', remember: true }) }); return { cookie: (l.headers.get('set-cookie') || '').split(';')[0], csrf: (await l.json()).csrf }; };
+  const loginTo = async (b2) => { const l = await signIn(b2); return { cookie: l.cookie, csrf: l.csrf }; };
   const setting = (port2, s0, o) => fetch(`http://127.0.0.1:${port2}/api/settings`, { method: 'POST', headers: { Cookie: s0.cookie, 'X-SFK': s0.csrf, 'Content-Type': 'application/json' }, body: JSON.stringify(o) });
   const cloudSave = async (port2, s0) => (await fetch(`http://127.0.0.1:${port2}/api/cloud/save`, { method: 'POST', headers: { Cookie: s0.cookie, 'X-SFK': s0.csrf } })).json();
   const p1 = 19100 + Math.floor(Math.random() * 400);
@@ -414,8 +410,9 @@ function supplierSite() {
   ok(changedAfterRestart.status === 200 && afterRestartSave.saved && afterRestartSave.sent >= 1 && afterRestartSave.sent < afterRestartSave.files && ghState.blobPosts - sent2 === afterRestartSave.sent, 'after restart only the locally changed file is resent, not the whole backup', JSON.stringify({ result: afterRestartSave, newBlobs: ghState.blobPosts - sent2 }));
   // a session taken away stays away, even when the machine is cut off right after (no save on the way out)
   const sB = await loginTo(`http://127.0.0.1:${p2}`);
+  const sBid = (await (await fetch(`http://127.0.0.1:${p2}/api/devices`, { headers: { Cookie: sB.cookie, 'X-SFK': sB.csrf } })).json()).devices.find((x) => x.current).id;
   await cloudSave(p2, s1); // the cloud now knows this device
-  const lo = await (await fetch(`http://127.0.0.1:${p2}/api/logout`, { method: 'POST', headers: { Cookie: sB.cookie, 'X-SFK': sB.csrf } })).json();
+  const lo = await (await fetch(`http://127.0.0.1:${p2}/api/devices/remove`, { method: 'POST', headers: { Cookie: s1.cookie, 'X-SFK': s1.csrf, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: sBid }) })).json();
   ok(lo.saved === true, 'a sign-out is saved outside at once and the answer says so', JSON.stringify(lo));
   await new Promise((r) => { a2.c.on('exit', r); a2.c.kill('SIGKILL'); });
   const pX = p1 + 7;

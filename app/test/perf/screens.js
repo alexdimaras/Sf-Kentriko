@@ -12,9 +12,8 @@ const app = path.join(__dirname, '..', '..'), data = process.argv[2] || process.
   const errs = []; pg.on('pageerror', (e) => errs.push(e.message)); pg.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
   const fails = []; pg.on('response', (r) => { if (r.status() >= 400) fails.push(r.status() + ' ' + r.url().replace(/^https?:\/\/[^/]+/, '')); });
   const base = `http://127.0.0.1:${port}/`;
-  await pg.goto(base); await pg.waitForSelector('#lock input', { timeout: 60000 });
-  const i = await pg.$$('#lock input'); await i[0].fill('alex'); await i[1].fill('Kentro-Test-12345');
-  await pg.click('#lock button[type=submit]'); await pg.waitForTimeout(3000);
+  await pg.goto(base); await pg.waitForSelector('#nav a', { timeout: 60000 });
+  await pg.waitForTimeout(3000);
   for (const hash of ['#/today', '#/flow', '#/fixes', '#/market', '#/products', '#/checks', '#/suppliers', '#/new', '#/settings?tab=data']) {
     const t = Date.now();
     await pg.goto(base + hash);

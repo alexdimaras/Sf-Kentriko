@@ -50,6 +50,7 @@ const supplierinfo = require('./lib/supplierinfo');
 const security = require('./lib/security');
 const supplierfind = require('./lib/supplierfind');
 const users = require('./lib/users');
+const devices = require('./lib/devices');
 const fixes = require('./lib/fixes');
 // the live copy of the data: the shared database when it is set (SFK_DATABASE_URL), else the private GitHub repository
 const cloudsave = process.env.SFK_DATABASE_URL ? require('./lib/pgsave') : require('./lib/cloudsave');
@@ -185,7 +186,7 @@ function supplierCounts() {
   supCounts = { key, counts };
   return counts;
 }
-async function stateView(ctx) { return { version: VERSION, mode: MODE, user: ctx.user || null, dataDir: SERVER ? '' : store.dir(), summary: catalog.summary(), settings: settings.all(), jobs: jobs.running().concat(coordReady ? (await coord.live().catch(() => [])).filter((j) => j.type !== 'codes.web' && j.type !== 'market.shop' && j.type !== 'ai.call').map((j) => Object.assign({}, j, { log: (j.log || []).slice(-3), result: undefined })) : []), workers: coordReady && SERVER ? await coord.stats().catch(() => null) : null, strategies: settings.STRATEGIES, platform: process.platform, instances: SERVER ? [] : otherInstances(), cloud: cloudsave.status(), engine: engine.status() }; }
+async function stateView(ctx) { return { asks: SERVER && ctx.user && ctx.user.role === 'admin' ? devices.waiting().length : 0, version: VERSION, mode: MODE, user: ctx.user || null, dataDir: SERVER ? '' : store.dir(), summary: catalog.summary(), settings: settings.all(), jobs: jobs.running().concat(coordReady ? (await coord.live().catch(() => [])).filter((j) => j.type !== 'codes.web' && j.type !== 'market.shop' && j.type !== 'ai.call').map((j) => Object.assign({}, j, { log: (j.log || []).slice(-3), result: undefined })) : []), workers: coordReady && SERVER ? await coord.stats().catch(() => null) : null, strategies: settings.STRATEGIES, platform: process.platform, instances: SERVER ? [] : otherInstances(), cloud: cloudsave.status(), engine: engine.status() }; }
 
 // ---------- API ----------
 // (11/12 «πατάω μια εργασία πχ έλεγξε τις άγνωστες μάρκες και δεν ελέγχει όλες») a person's button checks EVERY name that
@@ -999,7 +1000,11 @@ const routes = {
   'POST /api/shutdown': () => { if (SERVER) throw new Error('Ο διακομιστής δεν κλείνει από εδώ.'); closeSoon(0, 'κλείσιμο'); return { ok: true, closing: true }; },
 
   // Users and sessions (server mode)
-  'GET /api/session': (q, _, ctx) => ({ mode: MODE, version: VERSION, user: ctx.user || null, csrf: ctx.csrf || '', setup: SERVER && !users.count(), addrs: ctx.user ? knownAddrs() : undefined }),
+  // (31/12) no password: a browser of THIS computer comes in by itself; any other device asks for one «Ναι» (lib/devices.js)
+  'GET /api/session': (q, _, ctx) => {
+    if (SERVER && !ctx.user && ctx.local) { const r = users.startSession(users.person('admin'), { ip: ctx.ip, ua: ctx.ua, local: true }); ctx.setCookie(r.sid); Object.assign(ctx, { user: r.user, csrf: r.csrf }); } else if (SERVER && ctx.user) ctx.setCookie(ctx.sid); // (the device's 400 days start again)
+    return { mode: MODE, version: VERSION, user: ctx.user || null, csrf: ctx.csrf || '', addrs: ctx.user ? knownAddrs() : undefined };
+  },
   // (30/11) what a device kept about its failed connections (cause, time, address) → Συμβάντα, one report
   // (30/11 §2–§6) the understanding of the catalog: the brand registry, the evidence of a product per source, all its colours,
   // the trust of the whole catalog and the person's grouped tasks
@@ -1311,14 +1316,19 @@ const routes = {
     events.record({ severity: 'warn', service: 'connection', code: 'CONN_RETRY', message: `${ctx.user ? ctx.user.name : 'συσκευή'}: ${bad.length} αποτυχημένες προσπάθειες σύνδεσης (${Object.entries(kinds).map(([k, n]) => k + ' ×' + n).join(', ')})` + (conn ? ` · συνδέθηκε σε ${Math.round(conn.ms / 1000)}″` : ''), detail: JSON.stringify(list.slice(-12)).slice(0, 1500) });
     return { ok: true, n: bad.length };
   },
-  'POST /api/login': async (b, _, ctx) => { const r = await users.login(b.user, b.password, ctx.ip, ctx.ua, b.remember === true); ctx.setCookie(r.sid); return { user: r.user, csrf: r.csrf }; },
-  'POST /api/setup': (b, _, ctx) => { const r = users.setup(b, ctx.ip, ctx.ua); ctx.setCookie(r.sid); return { user: r.user, csrf: r.csrf }; },
-  'POST /api/logout': async (b, _, ctx) => { if (ctx.sid) users.end(ctx.sid); ctx.setCookie(''); return { ok: true, saved: await sessionsSaved() }; },
-  'GET /api/users': (q, _, ctx) => ({ users: users.list(), sessions: users.active(ctx.sessionKey) }),
-  'POST /api/users/session-end': async (b) => { users.endById(b.id); return { ok: true, saved: await sessionsSaved() }; },
-  'POST /api/users': (b) => (b.id ? users.update(b.id, b) : users.create(b)),
-  'POST /api/users/delete': (b, _, ctx) => { if (ctx.user && b.id === ctx.user.id) throw new Error('Δεν διαγράφεις τον εαυτό σου.'); users.remove(b.id); return { ok: true }; },
-  'POST /api/users/logout-all': async (b, _, ctx) => { users.endAll(); ctx.setCookie(''); return { ok: true, saved: await sessionsSaved() }; },
+  'POST /api/device/ask': (b, _, ctx) => devices.ask({ ip: ctx.ip, ua: ctx.ua }),
+  'POST /api/device/look': (b, _, ctx) => {
+    const r = devices.look(b.id, b.secret);
+    if (r.state !== 'yes') return { state: r.state };
+    const n = users.startSession(users.person(r.role), { ip: ctx.ip, ua: ctx.ua });
+    ctx.setCookie(n.sid);
+    return { state: 'yes', user: n.user, csrf: n.csrf };
+  },
+  'GET /api/devices': (q, _, ctx) => ({ waiting: devices.waiting(), devices: users.active(ctx.sessionKey), people: users.list() }),
+  'POST /api/devices/decide': (b) => devices.decide(b.id, b.yes === true, b.role),
+  'POST /api/devices/remove': async (b) => { users.endById(b.id); return { ok: true, saved: await sessionsSaved() }; },
+  'POST /api/devices/remove-others': async (b, _, ctx) => { users.endOthers(ctx.sessionKey); return { ok: true, saved: await sessionsSaved() }; },
+  'POST /api/devices/name': (b) => users.rename(String(b.id || ''), b.name),
 
   // Phones and other PCs: the addresses to type (or scan) and a QR code for each
   'GET /api/connect': () => ({ mode: MODE, port, urls: connectUrls() }),
@@ -1327,11 +1337,10 @@ const routes = {
   'POST /api/backup/make': async () => { const tmp = store.exportPath('.pack-' + crypto.randomBytes(6).toString('hex')); const r = await store.pack({ file: tmp }); const name = `sf-kentro-antigrafo-${crypto.randomBytes(6).toString('hex')}.json.gz`; const f = saveExport(name, { fromFile: tmp }); if (SERVER) setTimeout(() => { try { fs.unlinkSync(store.exportPath(f.name)); } catch (_) { /* gone */ } }, 15 * 60 * 1000).unref(); return Object.assign({ files: r.files, size: r.size }, f); },
   'POST /api/cloud/save': () => cloudsave.save('χειροκίνητα'),
   'POST /api/backup/upload': async (b) => { const r = await store.restoreFile(Buffer.from(String(b.base64 || ''), 'base64')); checks.invalidate(); suppliers.resetIndex(); fixes.invalidate(); return r; },
-  'POST /api/me/password': async (b, _, ctx) => { await users.login(ctx.user.user, b.current, ctx.ip, ctx.ua); users.update(ctx.user.id, { password: b.password }); const r = users.startSession(users.byId(ctx.user.id), ctx.ip, ctx.ua); ctx.setCookie(r.sid); return { csrf: r.csrf }; },
 };
 // server mode: open without a session / only for administrators
-const PUBLIC_ROUTES = new Set(['GET /api/session', 'POST /api/login', 'POST /api/setup', 'POST /api/logout']);
-const ADMIN_ROUTES = new Set(['GET /api/system/perf', 'POST /api/tunnel/check', 'POST /api/system/check-update', 'POST /api/system/auto-update', 'POST /api/system/stop', 'GET /api/system/log', 'POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/when', 'POST /api/work/auto', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/analysis/pack', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/users', 'POST /api/users', 'POST /api/users/delete', 'POST /api/users/session-end', 'POST /api/users/logout-all', 'POST /api/competitors/delete']);
+const PUBLIC_ROUTES = new Set(['GET /api/session', 'POST /api/device/ask', 'POST /api/device/look']);
+const ADMIN_ROUTES = new Set(['GET /api/system/perf', 'POST /api/tunnel/check', 'POST /api/system/check-update', 'POST /api/system/auto-update', 'POST /api/system/stop', 'GET /api/system/log', 'POST /api/system/update-now', 'GET /api/workers/live', 'GET /api/search-keys', 'POST /api/search-keys', 'POST /api/workers/mode', 'POST /api/workers/perf', 'POST /api/workers/when', 'POST /api/work/auto', 'POST /api/workers/installer', 'POST /api/system/check', 'GET /api/diagnostics', 'GET /api/diagnostics/bundle', 'GET /api/analysis/pack', 'GET /api/system/repairs', 'POST /api/system/repair', 'POST /api/system/measure', 'GET /api/workers', 'POST /api/workers/pair', 'POST /api/workers/revoke', 'GET /api/audit', 'POST /api/cloud/save', 'POST /api/backup/make', 'POST /api/backup/upload', 'POST /api/unlock', 'POST /api/settings', 'POST /api/backups/restore', 'POST /api/security/pin', 'POST /api/security/remove', 'POST /api/security/minutes', 'GET /api/devices', 'POST /api/devices/decide', 'POST /api/devices/remove', 'POST /api/devices/remove-others', 'POST /api/devices/name', 'POST /api/competitors/delete']);
 
 const OPEN_WHEN_LOCKED = new Set(['GET /api/lock', 'POST /api/unlock', 'POST /api/shutdown', 'GET /api/session', 'GET /api/tab', 'POST /api/tab/bye']);
 function safeEq(a, b) { a = Buffer.from(String(a || '')); b = Buffer.from(String(b || '')); return a.length === b.length && crypto.timingSafeEqual(a, b); }
@@ -1359,7 +1368,7 @@ function clientIp(req) {
 }
 function sessionCookie(req, sid) {
   const secure = isHttps(req) || process.env.SFK_SECURE_COOKIE === '1';
-  return `sfk_sid=${sid ? encodeURIComponent(sid) : ''}; Path=/; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}; Max-Age=${sid ? 30 * 86400 : 0}`;
+  return `sfk_sid=${sid ? encodeURIComponent(sid) : ''}; Path=/; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}; Max-Age=${sid ? 400 * 86400 : 0}`;
 }
 function sessionOf(req, touch) { return SERVER ? users.session(cookieOf(req, 'sfk_sid'), touch) : null; }
 
@@ -1396,7 +1405,7 @@ function sse(res, data) { try { const t = `data: ${JSON.stringify(data)}\n\n`; r
 // a stream whose session ended (logout, idle) is closed: nothing more is told to it
 function alive(st) { if (!SERVER || users.session(st.sid, false)) return true; streams.delete(st); try { st.res.end(); } catch (_) { /* closed */ } return false; }
 function serveEvents(req, res, url) {
-  if (SERVER) { if (!sessionOf(req, false)) return send(res, 401, { error: 'Χρειάζεται σύνδεση.', login: true }); }
+  if (SERVER) { if (!sessionOf(req, false)) return send(res, 401, { error: 'Αυτή η συσκευή χρειάζεται άδεια.', login: true }); }
   else if (!safeEq(url.searchParams.get('t'), TOKEN)) return send(res, 403, { error: 'Απαγορεύεται.' });
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff' });
   res.write('retry: 4000\n\n');
@@ -1453,7 +1462,7 @@ function otherInstances() {
 /** A report page in a browser tab: only with its own key, never while the program is locked. */
 function serveReport(req, res, url) {
   const name = path.basename(U.safeDecode(url.pathname.slice(3)));
-  if (SERVER && !sessionOf(req, false)) return send(res, 401, '<!doctype html><meta charset="utf-8"><p style="font:16px system-ui;padding:40px">Συνδέσου πρώτα στο πρόγραμμα και άνοιξε ξανά την αναφορά.</p>', 'text/html; charset=utf-8');
+  if (SERVER && !sessionOf(req, false)) return send(res, 401, '<!doctype html><meta charset="utf-8"><p style="font:16px system-ui;padding:40px">Άνοιξε πρώτα το πρόγραμμα και μετά ξανά την αναφορά.</p>', 'text/html; charset=utf-8');
   const k = reportKeys.get(name);
   if (!k || !safeEq(url.searchParams.get('k'), k)) return send(res, 403, '<!doctype html><meta charset="utf-8"><p style="font:16px system-ui;padding:40px">Ο σύνδεσμος της αναφοράς έληξε. Άνοιξέ την ξανά από το πρόγραμμα.</p>', 'text/html; charset=utf-8');
   if (!SERVER && security.isLocked()) return send(res, 423, '<!doctype html><meta charset="utf-8"><p style="font:16px system-ui;padding:40px">Το πρόγραμμα είναι κλειδωμένο. Βάλε το PIN στο πρόγραμμα και άνοιξε ξανά την αναφορά.</p>', 'text/html; charset=utf-8');
@@ -1476,7 +1485,7 @@ const AUDITED = {
   'POST /api/fixes/decide': 'απόφαση για διορθώσεις', 'POST /api/work/run': 'Κέντρο εργασιών: εκτέλεση τώρα', 'POST /api/research/web-now': 'έρευνα internet τώρα (όσα μένουν)', 'POST /api/assistant/confirm': 'επιβεβαίωση οδηγίας στον βοηθό AI', 'POST /api/knowledge/adopt': 'κανόνας από τις αλλαγές του', 'POST /api/knowledge/flip': 'κοινό όνομα είδους (φορά)', 'POST /api/fixes/keep-prior': 'κράτησε την παλιά απόφαση (αντίφαση)', 'POST /api/fixes/ack': 'κράτησε τη δική του τιμή (νέο εύρημα)', 'POST /api/fixes/reason': 'λόγος απόρριψης', 'POST /api/catalog-health/measure': 'μέτρηση υγείας καταλόγου', 'POST /api/fixes/take-new': 'δέχτηκε το νέο εύρημα', 'POST /api/fixes/recheck': 'έλεγχος ξανά εγκεκριμένων', 'POST /api/product/restore': 'επαναφορά τιμής από το ιστορικό', 'POST /api/fixes/manual': 'αλλαγή με το χέρι στο προϊόν', 'POST /api/fixes/manual-many': 'ίδια αλλαγή σε πολλά προϊόντα (μάρκα / κατηγορία)', 'POST /api/brands/decide': 'απόφαση μητρώου μαρκών', 'POST /api/categories/merge/decide': 'κατηγορίες: «διαφορετικές» / αναίρεση', 'POST /api/catdesc/decide': 'περιγραφή κατηγορίας (έγκριση / έγινε / αναίρεση)', 'POST /api/brands/check': 'έλεγχος μάρκας στο internet', 'POST /api/brands/check-next': 'διασταύρωση μαρκών στο internet', 'POST /api/brands/about': 'η μάρκα από το επίσημο site της (κείμενο για τις κατηγορίες)', 'POST /api/fixes/ai-desc': 'περιγραφή με AI για προϊόν', 'POST /api/learn/check': 'έλεγχος αντιστοιχίας (ίδιο / όχι)', 'POST /api/learn/ai': 'έλεγχος αντιστοιχιών από το AI', 'POST /api/learn/undo': 'αναίρεση ελέγχου αντιστοιχίας', 'POST /api/learn/photo': 'έλεγχος φωτογραφίας', 'POST /api/learn/photo-undo': 'αναίρεση ελέγχου φωτογραφίας', 'POST /api/fixes/approve-sure': 'έγκριση όλων των σίγουρων', 'POST /api/fixes/export': 'αρχείο διορθώσεων',
   'POST /api/codes/find': 'αναζήτηση κωδικών στο internet', 'POST /api/codes/shop': 'έγκριση / απόρριψη καταστήματος του internet', 'POST /api/families/decide': 'οικογένεια προϊόντων (έγκριση)', 'POST /api/families/export': 'αρχεία οικογένειας προϊόντων', 'POST /api/search-keys': 'κλειδιά αναζήτησης', 'POST /api/market/export': 'αρχείο νέων τιμών', 'POST /api/market/decide': 'ίδιο / όχι ίδιο προϊόν', 'POST /api/drafts/export': 'αρχείο νέων προϊόντων',
   'POST /api/knowledge/rule': 'κανόνας λέξεων του καταστήματος', 'POST /api/knowledge/remove': 'αναίρεση κανόνα λέξεων', 'POST /api/knowledge/forget': 'αναίρεση όσων έμαθε το πρόγραμμα',
-  'POST /api/settings': 'ρυθμίσεις', 'POST /api/users': 'χρήστης (νέος / αλλαγή)', 'POST /api/users/delete': 'διαγραφή χρήστη', 'POST /api/users/session-end': 'αποσύνδεση συσκευής',
+  'POST /api/settings': 'ρυθμίσεις', 'POST /api/devices/decide': 'άδεια σε νέα συσκευή', 'POST /api/devices/remove': 'αφαίρεση συσκευής', 'POST /api/devices/remove-others': 'αφαίρεση όλων των άλλων συσκευών', 'POST /api/devices/name': 'όνομα',
   'POST /api/workers/pair': 'κωδικός σύζευξης υπολογιστή', 'POST /api/workers/revoke': 'αφαίρεση υπολογιστή', 'POST /api/suppliers': 'αντιπρόσωπος', 'POST /api/suppliers/delete': 'διαγραφή αντιπροσώπου',
   'POST /api/backups/restore': 'επαναφορά αντιγράφου', 'POST /api/backup/upload': 'επαναφορά από αρχείο',
 };
@@ -1496,6 +1505,7 @@ function saveSessionsNow() {
   return sessionsSave;
 }
 users.whenEnded(() => { saveSessionsNow(); });
+devices.whenChanged(() => { for (const st of [...streams]) if (alive(st)) sse(st.res, { devices: true }); });
 async function sessionsSaved() { return sessionsSave ? sessionsSave : true; }
 
 // how hard each computer works right now (kept in memory only: it changes every 3 seconds)
@@ -2253,16 +2263,16 @@ async function handleApi(req, res, url) {
     origin: `${String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() || 'http'}://${String(req.headers.host || '').replace(/[^\w.:-]/g, '')}` };
   ctx.setCookie = (sid) => ctx.cookies.push(sessionCookie(req, sid));
   if (SERVER) {
-    // every call needs a logged-in user and the session's own token; settings and users only for administrators
+    ctx.local = !TRUST_PROXY && devices.isLocal(req);
+    // every call needs a device that is in, and the session's own token; settings and users only for administrators
     const sid = cookieOf(req, 'sfk_sid');
     const sess = users.session(sid, req.headers['x-active'] === '1');
     if (sess) Object.assign(ctx, { sid, sessionKey: sess.key, user: sess.user, csrf: sess.csrf });
     if (!PUBLIC_ROUTES.has(key0)) {
-      if (!sess) return send(res, 401, { error: 'Η σύνδεση έληξε. Συνδέσου ξανά.', login: true });
-      if (!safeEq(req.headers['x-sfk'], sess.csrf)) return send(res, 403, { error: 'Απαγορεύεται.' });
+      if (!sess) return send(res, 401, { error: 'Αυτή η συσκευή χρειάζεται άδεια από τον κύριο υπολογιστή.', login: true });
+      // (login: the page asks /api/session once more and goes on — another tab of this browser may have renewed the session)
+      if (!safeEq(req.headers['x-sfk'], sess.csrf)) return send(res, 403, { error: 'Απαγορεύεται.', login: true });
       if (ADMIN_ROUTES.has(key0) && sess.user.role !== 'admin') return send(res, 403, { error: 'Μόνο για διαχειριστές.' });
-    } else if (req.method === 'POST' && key0 !== 'POST /api/logout' && sess && key0 !== 'POST /api/login') {
-      return send(res, 400, { error: 'Είσαι ήδη συνδεδεμένος.' });
     }
   } else {
     if (!safeEq(req.headers['x-sfk'], TOKEN)) return send(res, 403, { error: 'Απαγορεύεται.' });
@@ -2310,7 +2320,7 @@ async function handleApi(req, res, url) {
       events.record({ severity: 'error', service: 'server', code: 'API_ERROR', message: `${key0}: ${e && e.message ? e.message : e}`, rid, detail: e && e.stack ? String(e.stack).split('\n').slice(1, 4).join(' | ') : '' });
       return send(res, 400, { error: (e && e.message ? e.message : String(e)) + ` (κωδικός σφάλματος ${rid})`, rid }, null, Object.assign({ 'X-Request-Id': rid }, ctx.cookies.length ? { 'Set-Cookie': ctx.cookies } : null));
     }
-    send(res, 400, { error: e && e.message ? e.message : String(e) }, null, ctx.cookies.length ? { 'Set-Cookie': ctx.cookies } : null);
+    send(res, e && (e.status === 409 || e.status === 429) ? e.status : 400, { error: e && e.message ? e.message : String(e) }, null, ctx.cookies.length ? { 'Set-Cookie': ctx.cookies } : null);
   } finally { done(); try { require('./lib/reqtime').record(key0, Date.now() - t0, waitMs); } catch (_) { /* a clock only */ } }
 }
 /** The addresses a device should remember to find the program again: the fixed one (named tunnel), the cloud's door,
@@ -2321,7 +2331,7 @@ function knownAddrs() {
   return out;
 }
 // what never needs the products in memory (sign-in, settings, jobs, phones)
-const NO_DATA = /^\/api\/(conn-report|session|login|logout|setup|state|jobs|users|me\/|connect|qr|lock|unlock|security|settings$|events|cloud)/;
+const NO_DATA = /^\/api\/(conn-report|session|device|devices|state|jobs|connect|qr|lock|unlock|security|settings$|events|cloud)/;
 
 function serveStatic(req, res, url) {
   let p = url.pathname === '/' ? '/index.html' : url.pathname;
@@ -2415,8 +2425,7 @@ function listen(p, tries) {
     console.log('  Running at ' + url + (SERVER ? '  (listening on ' + BIND + ':' + p + ')' : ''));
     console.log('  Data folder: ' + store.dir());
     if (SERVER) return cloudData().then(() => {
-      const code = users.ensureAdmin();
-      if (code) { console.log(''); console.log('  FIRST START: open the program in a browser and use this setup code: ' + code); console.log('  ΠΡΩΤΗ ΕΚΚΙΝΗΣΗ: άνοιξε το πρόγραμμα στον browser και γράψε τον κωδικό: ' + code); }
+      users.person('admin'); // (the owner exists from the first start: nothing to type)
       const others = connectUrls();
       if (others.length) { console.log(''); console.log('  Phones and other PCs / Κινητά και άλλοι υπολογιστές:'); for (const u of others) console.log('    ' + u.url + (u.kind === 'lan' ? '   (shop Wi-Fi / Wi-Fi του μαγαζιού)' : '')); console.log('  (QR codes: Settings → Phone / Ρυθμίσεις → Κινητό)'); }
       console.log('');

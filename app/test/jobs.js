@@ -308,7 +308,7 @@ function shop(n, tag) {
   const sf = await shop(250, 'sf'), st = await shop(180, 'st');
   fs.writeFileSync(path.join(process.env.SFK_DATA, 'settings.json'), JSON.stringify({ firstRunDone: true, sites: { sf: { name: 'SpecialForces', url: sf.url }, st: { name: 'Στρατιωτικά Είδη', url: st.url } } }));
   const port = 19000 + Math.floor(Math.random() * 900);
-  const env = Object.assign({}, process.env, { SFK_MODE: 'server', SFK_PORT: String(port), SFK_NO_AUTOSYNC: '1', SFK_ADMIN_USER: 'admin', SFK_ADMIN_PASSWORD: 'Test-pass-123456', SFK_SMALL: '1', NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost' });
+  const env = Object.assign({}, process.env, { SFK_MODE: 'server', SFK_NO_OPEN: '1', SFK_PORT: String(port), SFK_NO_AUTOSYNC: '1', SFK_ADMIN_USER: 'admin', SFK_ADMIN_PASSWORD: 'Test-pass-123456', SFK_SMALL: '1', NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost' });
   let child, log = '';
   const startServer = async () => {
     log = '';
@@ -319,7 +319,7 @@ function shop(n, tag) {
   await startServer();
   const base = `http://127.0.0.1:${port}`;
   let HD = null;
-  const login = async () => { const li = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: 'admin', password: 'Test-pass-123456' }) }); HD = { Cookie: (li.headers.get('set-cookie') || '').split(';')[0], 'X-SFK': (await li.json()).csrf, 'Content-Type': 'application/json' }; };
+  const login = async () => { HD = (await require('./help/signin').signIn(base)).H; };
   const get = async (p) => (await fetch(base + p, { headers: HD })).json();
   const post = async (p, b) => (await fetch(base + p, { method: 'POST', headers: HD, body: JSON.stringify(b || {}) })).json();
   const until = async (fn, ms) => { const t = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t > ms) return null; await sleep(150); } };

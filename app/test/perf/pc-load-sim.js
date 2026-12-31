@@ -17,14 +17,14 @@ const ghSrv = http.createServer((req, res) => { const ch = []; req.on('data', (c
 const port = 17900 + Math.floor(Math.random() * 50);
 function start(dataDir) {
   fs.rmSync(dataDir, { recursive: true, force: true }); fs.mkdirSync(dataDir, { recursive: true });
-  const c = spawn(process.execPath, ['--max-old-space-size=' + (process.env.HEAP || 360), path.join(app, 'server.js')], { env: Object.assign({}, process.env, { SFK_MODE: 'server', SFK_PORT: String(port), SFK_SMALL: '1', SFK_DATA: dataDir, APPDATA: dataDir + '/cfg', SFK_NO_AUTOSYNC: '1', SFK_ADMIN_USER: 'alex', SFK_ADMIN_PASSWORD: 'Kentro-Test-12345', SFK_SECRET_KEY: 'k'.repeat(40), NODE_USE_ENV_PROXY: '1', NODE_EXTRA_CA_CERTS: '/root/.ccr/ca-bundle.crt', NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost', SFK_GITHUB_DATA: 'alexdimaras/sf-kentro-data', SFK_GITHUB_TOKEN: 't', SFK_GITHUB_API: 'http://127.0.0.1:' + ghSrv.address().port }), stdio: ['ignore', 'pipe', 'pipe'] });
+  const c = spawn(process.execPath, ['--max-old-space-size=' + (process.env.HEAP || 360), path.join(app, 'server.js')], { env: Object.assign({}, process.env, { SFK_MODE: 'server', SFK_NO_OPEN: '1', SFK_PORT: String(port), SFK_SMALL: '1', SFK_DATA: dataDir, APPDATA: dataDir + '/cfg', SFK_NO_AUTOSYNC: '1', SFK_ADMIN_USER: 'alex', SFK_ADMIN_PASSWORD: 'Kentro-Test-12345', SFK_SECRET_KEY: 'k'.repeat(40), NODE_USE_ENV_PROXY: '1', NODE_EXTRA_CA_CERTS: '/root/.ccr/ca-bundle.crt', NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost', SFK_GITHUB_DATA: 'alexdimaras/sf-kentro-data', SFK_GITHUB_TOKEN: 't', SFK_GITHUB_API: 'http://127.0.0.1:' + ghSrv.address().port }), stdio: ['ignore', 'pipe', 'pipe'] });
   const st = { c, log: '', peak: 0, exit: null }; c.stdout.on('data', (b) => { st.log += b; }); c.stderr.on('data', (b) => { st.log += b; }); c.on('exit', (code, sig) => { st.exit = code + '/' + sig; });
   st.t = setInterval(() => { try { st.peak = Math.max(st.peak, Number((fs.readFileSync(`/proc/${c.pid}/status`, 'utf8').match(/VmRSS:\s+(\d+)/) || [])[1]) / 1024); } catch (_) { /* gone */ } }, 100);
   return st;
 }
 const B = 'http://127.0.0.1:' + port;
 const wait = async (st) => { for (let i = 0; i < 300 && !/Running at/.test(st.log) && !st.exit; i++) await new Promise((r) => setTimeout(r, 100)); };
-const login = async () => { const l = await fetch(B + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: B }, body: JSON.stringify({ user: 'alex', password: 'Kentro-Test-12345', remember: true }) }); return { Cookie: (l.headers.get('set-cookie') || '').split(';')[0], 'X-SFK': (await l.json()).csrf, 'Content-Type': 'application/json' }; };
+const login = async () => (await require('../help/signin').signIn(B)).H;
 (async () => {
   await new Promise((r) => ghSrv.listen(0, '127.0.0.1', r));
   const D1 = path.join(os.tmpdir(), 'e2e-1');

@@ -17,10 +17,8 @@ const env = Object.assign({}, process.env, { SFK_MODE: 'server', SFK_PORT: Strin
     const ctx = await b.newContext(ctxOpts);
     const pg = await ctx.newPage();
     pg.on('pageerror', (e) => errs.push(name + ': ' + e.message));
-    await pg.goto(B); await pg.waitForSelector('#lock input', { timeout: 60000 });
-    const i = await pg.$$('#lock input'); await i[0].fill('alex'); await i[1].fill('Kentro-Test-12345');
-    await pg.screenshot({ path: path.join(out, name + '-login.png') });
-    await pg.click('#lock button[type=submit]'); await pg.waitForTimeout(1500);
+    await pg.goto(B); await pg.waitForSelector('#nav a', { timeout: 60000 });
+    await pg.waitForTimeout(1500);
     for (const v of views) {
       await pg.goto(B + '#/' + v); await pg.waitForTimeout(1600);
       const file = name + '-' + v.replace(/[^a-z0-9]+/gi, '-');

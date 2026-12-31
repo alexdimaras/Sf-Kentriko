@@ -10,7 +10,7 @@ const [data, secs, ...kv] = process.argv.slice(2);
 const port = 17700 + Math.floor(Math.random() * 200);
 const extra = Object.fromEntries(kv.map((x) => x.split(/=(.*)/s).slice(0, 2)));
 const env = Object.assign({}, process.env, {
-  SFK_MODE: 'server', SFK_PORT: String(port),
+  SFK_MODE: 'server', SFK_NO_OPEN: '1', SFK_PORT: String(port),
   SFK_DATA: data, APPDATA: path.join(data, 'cfg'), SFK_ADMIN_USER: 'alex', SFK_ADMIN_PASSWORD: 'Kentro-Test-12345', SFK_SECRET_KEY: 'k'.repeat(40),
   NODE_OPTIONS: '--max-old-space-size=280', NODE_USE_ENV_PROXY: '1', NODE_EXTRA_CA_CERTS: '/root/.ccr/ca-bundle.crt', NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost',
 }, extra);
@@ -40,7 +40,7 @@ async function tick() {
   if (ms >= 0) {
     worst = Math.max(worst, ms);
     try {
-      if (!H) { const l = await fetch(`http://127.0.0.1:${port}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: 'alex', password: 'Kentro-Test-12345', remember: true }), signal: AbortSignal.timeout(30000) }); H = { Cookie: (l.headers.get('set-cookie') || '').split(';')[0], 'X-SFK': (await l.json()).csrf }; }
+      if (!H) { H = (await require('../help/signin').signIn(`http://127.0.0.1:${port}`)).H; }
       const j = await (await fetch(`http://127.0.0.1:${port}/api/jobs`, { headers: H, signal: AbortSignal.timeout(30000) })).json();
       if (!Array.isArray(j)) H = null; // signed in before the data was back: sign in again
       const run = (Array.isArray(j) ? j : []).filter((x) => x.status === 'running').map((x) => `${x.type}: ${(x.msg || '').slice(0, 60)}`);

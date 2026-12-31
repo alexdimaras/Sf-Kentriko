@@ -8,7 +8,7 @@ const app = path.join(__dirname, '..', '..');
 const [data, ...kv] = process.argv.slice(2);
 const port = 17400 + Math.floor(Math.random() * 200);
 const env = Object.assign({}, process.env, {
-  SFK_MODE: 'server', SFK_PORT: String(port), SFK_NO_AUTOSYNC: '1',
+  SFK_MODE: 'server', SFK_NO_OPEN: '1', SFK_PORT: String(port), SFK_NO_AUTOSYNC: '1',
   SFK_DATA: data, APPDATA: path.join(data, 'cfg'), SFK_ADMIN_USER: 'alex', SFK_ADMIN_PASSWORD: 'Kentro-Test-12345', SFK_SECRET_KEY: 'k'.repeat(40),
   NODE_OPTIONS: '--max-old-space-size=280',
 }, Object.fromEntries(kv.map((x) => x.split(/=(.*)/s).slice(0, 2))));
@@ -30,8 +30,7 @@ const t0 = Date.now();
     await sleep(500);
   }
   console.log(`cold start: first ping after ${(firstPing / 1000).toFixed(1)} s, calm after ${((Date.now() - t0) / 1000).toFixed(1)} s`, (log.match(/Ready[^\n]*/) || [''])[0]);
-  const l = await fetch(B + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: 'alex', password: 'Kentro-Test-12345', remember: true }) });
-  const H = { Cookie: (l.headers.get('set-cookie') || '').split(';')[0], 'X-SFK': (await l.json()).csrf, 'Content-Type': 'application/json' };
+  const { H } = await require('../help/signin').signIn(B);
   const call = async (method, p, body) => {
     const t = Date.now();
     const r = await fetch(B + p, { method, headers: H, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(180000) });

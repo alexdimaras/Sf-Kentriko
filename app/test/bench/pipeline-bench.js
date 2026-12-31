@@ -264,7 +264,7 @@ async function oneRun(runNo) {
   const port = 21000 + Math.floor(Math.random() * 2000);
   const base = `http://127.0.0.1:${port}`;
   const noProxy = '127.0.0.1,localhost,' + SHOPS.join(',');
-  const env = Object.assign({}, process.env, { SFK_MODE: 'server', SFK_PORT: String(port), SFK_DATA: DATA, APPDATA: path.join(tmp, 'cfg'), SFK_NO_AUTOSYNC: '1', SFK_ADMIN_USER: 'admin', SFK_ADMIN_PASSWORD: 'Bench-pass-123456', SFK_SECRET_KEY: 'k'.repeat(40),
+  const env = Object.assign({}, process.env, { SFK_MODE: 'server', SFK_NO_OPEN: '1', SFK_PORT: String(port), SFK_DATA: DATA, APPDATA: path.join(tmp, 'cfg'), SFK_NO_AUTOSYNC: '1', SFK_ADMIN_USER: 'admin', SFK_ADMIN_PASSWORD: 'Bench-pass-123456', SFK_SECRET_KEY: 'k'.repeat(40),
     SFK_DATABASE_URL: proxy.url, NO_PROXY: noProxy, no_proxy: noProxy, SFK_GITHUB_DATA: '', SFK_GITHUB_TOKEN: '', SFK_COMPARE: '0',
     SFK_SEARCH_BING: `http://127.0.0.1:${wport}/bing`, SFK_SEARCH_DDG: `http://127.0.0.1:${wport}/ddg`, SFK_SEARCH_YAHOO: `http://127.0.0.1:${wport}/yahoo`, SFK_OLLAMA_URL: `http://127.0.0.1:${wport}/no-ollama` });
   const server = spawn(process.execPath, [path.join(APP, 'server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -272,8 +272,7 @@ async function oneRun(runNo) {
   let slog = ''; server.stdout.on('data', (b) => { slog += b; if (slog.length > 2e6) slog = slog.slice(-1e6); }); server.stderr.on('data', (b) => { slog += b; });
   for (let i = 0; i < 600 && !/Ready:/.test(slog); i++) await sleep(100);
   await sleep(1500);
-  const li = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: 'admin', password: 'Bench-pass-123456' }) });
-  const H = { Cookie: (li.headers.get('set-cookie') || '').split(';')[0], 'X-SFK': (await li.json()).csrf, 'Content-Type': 'application/json' };
+  const { H } = await require('../help/signin').signIn(base);
   const get = async (p) => (await fetch(base + p, { headers: H })).json();
   const post = async (p, b) => (await fetch(base + p, { method: 'POST', headers: H, body: JSON.stringify(b || {}) })).json();
   // a paired computer (its own home: its own, empty, search memory)

@@ -27,9 +27,8 @@ const rowSel = (cid) => '.fx-change[data-id="' + cid.replace(/"/g, '\\"') + '"]'
   const untilFilled = async (max) => { const t = Date.now(); while (Date.now() - t < (max || 120000)) { if (await filled()) return Date.now() - t; await pg.waitForTimeout(16); } return -1; };
   const line = (l, ms, extra) => console.log(l.padEnd(46), (ms < 0 ? 'ΑΔΕΙΟ' : String(ms).padStart(6) + ' ms'), extra || '');
 
-  await pg.goto(B); await pg.waitForSelector('#lock input', { timeout: 120000 });
-  const i = await pg.$$('#lock input'); await i[0].fill('alex'); await i[1].fill('Kentro-Test-12345');
-  let t = Date.now(); await pg.click('#lock button[type=submit]'); await untilFilled();
+  await pg.goto(B); await pg.waitForSelector('#nav a', { timeout: 120000 });
+  let t = Date.now(); await untilFilled();
   line('σύνδεση → πρώτη οθόνη', Date.now() - t);
   const tabs = ['flow', 'fixes', 'market', 'products', 'today'];
   for (const round of ['πρώτη φορά', 'ξανά']) for (const v of tabs) {

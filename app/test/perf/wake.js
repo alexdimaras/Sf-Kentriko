@@ -12,10 +12,8 @@ const start = () => { const c = spawn(process.execPath, ['--max-old-space-size=2
   const pg = await ctx.newPage(); const errs = []; pg.on('pageerror', (e) => errs.push(e.message)); pg.on('console', (m) => { if (m.type() === 'error') errs.push('console: ' + m.text()); });
   const base = `http://127.0.0.1:${port}/`;
   let t = Date.now();
-  await pg.goto(base); await pg.waitForSelector('#lock input', { timeout: 60000 });
-  const i = await pg.$$('#lock input'); await i[0].fill('alex'); await i[1].fill('Kentro-Test-12345');
-  const rem = await pg.$('#lock input[type=checkbox]'); if (rem) await rem.check();
-  await pg.click('#lock button[type=submit]');
+  await pg.goto(base); await pg.waitForSelector('#nav a', { timeout: 60000 });
+
   await pg.waitForSelector('main .task, main .panel', { timeout: 120000 });
   console.log('first open + login to a full Today screen:', ((Date.now() - t) / 1000).toFixed(1), 's');
   // "leave the app": the program goes to sleep

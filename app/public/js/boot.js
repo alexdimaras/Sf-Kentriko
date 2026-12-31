@@ -13,7 +13,7 @@
   };
   try {
     if (App.MODE === 'server') {
-      // shared program: the sign-in is checked first (the very first time: create the administrator).
+      // shared program: who we are is checked first — this computer is let in at once, a new device asks (lib/devices.js).
       // (30/11) public/js/conn.js: every answer read for what it is — starting / the cloud waking / the cloud's door /
       // the cloud suspended / an old link of the PC / no internet — the other known addresses tried, never «given up»
       const session = window.Conn ? Conn.connect() : fetch('/api/session', { credentials: 'same-origin', headers: { 'X-Client': 'boot' } }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
@@ -33,8 +33,8 @@
         // not signed in (any more): nothing of the shop stays on the screen or on the device
         App.kept.wipe();
         App.clear(document.getElementById('main'));
-        App.showLogin(!!s.setup);
-        await App.whenUnlocked();
+        App.showAsk(); // (the page opens again by itself after the «Ναι»)
+        return;
       } else if (last && last.user && s.user.id !== last.user.id) { App.kept.wipe(); other = true; } // another person signed in here since
       release();
       App.newVersion(s.version);

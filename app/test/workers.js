@@ -78,7 +78,7 @@ function web() {
 
   const port = 19600 + Math.floor(Math.random() * 300);
   const base = `http://127.0.0.1:${port}`;
-  const env = Object.assign({}, process.env, { SFK_MODE: 'server', SFK_PORT: String(port), SFK_DATA: DATA, APPDATA: path.join(tmp, 'cfg'), SFK_NO_AUTOSYNC: '1', SFK_ADMIN_USER: 'admin', SFK_ADMIN_PASSWORD: 'Test-pass-123456', SFK_SECRET_KEY: 'k'.repeat(40),
+  const env = Object.assign({}, process.env, { SFK_MODE: 'server', SFK_NO_OPEN: '1', SFK_PORT: String(port), SFK_DATA: DATA, APPDATA: path.join(tmp, 'cfg'), SFK_NO_AUTOSYNC: '1', SFK_ADMIN_USER: 'admin', SFK_ADMIN_PASSWORD: 'Test-pass-123456', SFK_SECRET_KEY: 'k'.repeat(40),
     SFK_LEASE_MS: '4000', SFK_FEED_MS: '1500', SFK_WEB_FIXES_MS: '3000', SFK_UI_GRACE_MS: '1500', SFK_OFFLINE_MS: '6000', SFK_CLOUD_AFTER_MS: '600000', NO_PROXY: '127.0.0.1,127.0.0.2,localhost', no_proxy: '127.0.0.1,127.0.0.2,localhost', SFK_GITHUB_DATA: '', SFK_GITHUB_TOKEN: '' });
   if (process.env.COORD_PG) {
     // an empty database, as on the first start with Supabase (the data of this test then comes from its folder)
@@ -99,7 +99,7 @@ function web() {
   };
   await startServer();
   let H = null;
-  const login = async () => { const li = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: 'admin', password: 'Test-pass-123456' }) }); H = { Cookie: (li.headers.get('set-cookie') || '').split(';')[0], 'X-SFK': (await li.json()).csrf, 'Content-Type': 'application/json' }; };
+  const login = async () => { H = (await require('./help/signin').signIn(base)).H; };
   const get = async (p) => (await fetch(base + p, { headers: H })).json();
   const post = async (p, b) => (await fetch(base + p, { method: 'POST', headers: H, body: JSON.stringify(b || {}) })).json();
   const until = async (fn, ms) => { const t = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t > ms) return null; await sleep(250); } };
@@ -365,7 +365,8 @@ function web() {
     server.kill('SIGTERM');
     const code0 = await Promise.race([exited, sleep(15000).then(() => 'still running')]);
     const closeMs = Date.now() - tClose;
-    ok(code0 === 0 && closeMs < 7000, `the program closes at once (${Math.round(closeMs / 100) / 10}″, code ${code0}) — before: a full save first, 20″ and more`, String(code0));
+    // (Windows ends the program at once, without telling it: no exit code)
+    ok((code0 === 0 || (process.platform === 'win32' && code0 === null)) && closeMs < 7000, `the program closes at once (${Math.round(closeMs / 100) / 10}″, code ${code0}) — before: a full save first, 20″ and more`, String(code0));
     // (it hears «κλείνει» in its next report if it was working then, else the silence: both are a rest — never work on)
     const rested = await until(() => /(το πρόγραμμα δεν απαντά \(έκλεισε;\)|το πρόγραμμα κλείνει): οι εργάτες σταμάτησαν/.test(r3.out().slice(o3)), 15000);
     ok(rested, 'the program gone: the computer\'s workers rest (nothing of the computer is used for work nobody receives)', r3.out().slice(-400));

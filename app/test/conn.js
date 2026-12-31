@@ -56,13 +56,13 @@ const freePort = () => new Promise((r) => { const s = http.createServer().listen
     if (process.env.SFK_REQUIRE_BROWSER === '1') { fails++; console.log('  FAIL ζητήθηκε browser (SFK_REQUIRE_BROWSER=1)'); }
   }
   if (chromium) {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(process.env.SFK_UI_CHANNEL ? { channel: process.env.SFK_UI_CHANNEL } : {});
   const state = { door: 'app', sessionHits: 0, starting: 0 };
   const proxy = async (route, base) => {
     const req = route.request();
     const u = new URL(req.url());
     if (u.pathname === '/api/session') state.sessionHits++;
-    const headers = Object.assign({}, req.headers()); delete headers.origin; delete headers.host;
+    const headers = Object.assign({}, req.headers()); delete headers.origin; delete headers.host; headers['cf-connecting-ip'] = '198.51.100.20'; // (as the tunnel does)
     try {
       const resp = await route.fetch({ url: `http://127.0.0.1:${port}${u.pathname}${u.search}`, headers });
       await route.fulfill({ response: resp });
@@ -84,7 +84,7 @@ const freePort = () => new Promise((r) => { const s = http.createServer().listen
     const page = await ctx.newPage();
     return { ctx, page };
   }
-  const loginShown = (page, ms) => page.waitForSelector('input[type=password]', { timeout: ms }).then(() => true).catch(() => false);
+  const loginShown = (page, ms) => page.waitForSelector('#lock .ask-body button', { timeout: ms }).then(() => true).catch(() => false);
 
   section('1. Πρόγραμμα ήδη ενεργό: σύνδεση αμέσως, καμία μπάρα «ξυπνάει»');
   {
@@ -186,10 +186,6 @@ const freePort = () => new Promise((r) => { const s = http.createServer().listen
     const ctx = await browser.newContext({ viewport: { width: 390, height: 780 } });
     const page = await ctx.newPage();
     await page.goto(`http://127.0.0.1:${port}/`);
-    await page.waitForSelector('input[name=user], input[type=text]', { timeout: 15000 }).catch(() => null);
-    await page.fill('input[type=text]', 'admin').catch(() => {});
-    await page.fill('input[type=password]', 'Test-pass-123456').catch(() => {});
-    await page.keyboard.press('Enter');
     const inside = await page.waitForSelector('#nav a, #nav button', { timeout: 20000 }).then(() => true).catch(() => false);
     ok(inside, 'σύνδεση χρήστη');
     await page.waitForFunction(() => document.getElementById('conndot').dataset.state === 'ok', null, { timeout: 15000 }).catch(() => null);

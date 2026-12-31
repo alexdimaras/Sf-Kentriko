@@ -256,6 +256,7 @@ const loadLine = {
 const BEHIND = /^\/api\/(jobs\/|save-status|state\b|now\b|events\b|pulse\b|work\/now\b)/;
 async function call(method, path, body, o) {
   await gate;
+  if (lockShown && MODE === 'server') { const e = new Error('Περιμένει άδεια.'); e.locked = true; throw e; }
   const opt = { method, headers: { 'X-SFK': TOKEN, 'X-Client': CLIENT, 'X-Active': Date.now() - lastInput < 60000 ? '1' : '0' }, credentials: 'same-origin' };
   if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   let res;
@@ -298,7 +299,11 @@ async function call(method, path, body, o) {
   let data = null, text = '';
   try { text = await res.text(); data = JSON.parse(text); } catch (_) { data = null; }
   if (res.status === 423) { showLock(); const e = new Error('Το πρόγραμμα είναι κλειδωμένο.'); e.locked = true; throw e; }
-  if (res.status === 401 && data && data.login) { kept.wipe(); showLogin(); const e = new Error(data.error || 'Χρειάζεται σύνδεση.'); e.locked = true; throw e; }
+  // (31/12) not known (any more), or another tab renewed the key: asked once more — this computer comes in by itself, nothing is typed
+  if ((res.status === 401 || res.status === 403) && data && data.login) {
+    if (!(o && o.again) && await renew()) return call(method, path, body, Object.assign({}, o, { again: true }));
+    kept.wipe(); showAsk(); const e = new Error(data.error || 'Χρειάζεται άδεια.'); e.locked = true; throw e;
+  }
   if (!res.ok) throw new Error((data && data.error) || ('Σφάλμα ' + res.status));
   if (method !== 'GET') kept.changed(); // something was changed: what is kept may be old now
   return { data, text };
@@ -449,60 +454,62 @@ function showLock(msg) {
 }
 function whenUnlocked() { return lockShown ? new Promise((r) => lockWaiters.push(r)) : Promise.resolve(); }
 
-// ---------- login (server mode) ----------
-/** The login card; with setup = true, the very first start: create the administrator with the code from the server window. */
-function showLogin(setup) {
+// ---------- a new device: one «Ναι» instead of a password (31/12, lib/devices.js) ----------
+/** Ask the program again who we are (this computer comes in by itself) → true when we are in. One at a time. */
+let renewing = null;
+function renew() {
+  if (!renewing) renewing = fetch('/api/session', { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Client': CLIENT } }).then((r) => (r.ok ? r.json() : null)).then((d) => { if (!d || !d.user) return false; TOKEN = d.csrf; App.me = d.user; return true; }).catch(() => false).finally(() => { renewing = null; });
+  return renewing;
+}
+/** This device is not in: it asks, shows its number and waits. The page opens by itself after the «Ναι». */
+function showAsk() {
   if (lockShown) return;
   lockShown = true;
+  live.stop();
   try { drawer.close(); modal.close(); } catch (_) { /* not ready yet */ }
-  const err = h('div', { class: 'lock-err', role: 'alert' });
-  const field = (label, attrs) => { const i = h('input', attrs); return [h('label', { class: 'field' }, label, i), i]; };
-  const [fCode, code] = field('Κωδικός αρχικής ρύθμισης', { type: 'text', autocomplete: 'off', placeholder: 'XXXX-XXXX-XXXX' });
-  const [fName, name] = field('Ονοματεπώνυμο', { type: 'text', autocomplete: 'name' });
-  const [fUser, user] = field('Όνομα χρήστη', { type: 'text', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false' });
-  const [fPass, pass] = field('Κωδικός', { type: 'password', autocomplete: setup ? 'new-password' : 'current-password' });
-  const [fPass2, pass2] = field('Ξανά ο κωδικός', { type: 'password', autocomplete: 'new-password' });
-  const remember = h('input', { type: 'checkbox', checked: true });
-  const fRemember = h('label', { class: 'check', title: 'Για το κινητό σου: η σύνδεση κρατάει 30 μέρες χωρίς χρήση αντί για τα λεπτά της ασφάλειας. Όχι σε κοινόχρηστο υπολογιστή.' }, remember, 'Μείνε συνδεδεμένος σε αυτή τη συσκευή');
-  // (10/12) Enter in a field of the form fired BOTH its own handler and the form's submit: two sign-ins at once, and the
-  //  page could keep the cookie of one and the token of the other («Απαγορεύεται.» right after signing in). One at a time.
-  let sending = false;
-  const go = async () => {
-    if (sending) return;
-    err.textContent = '';
-    if (setup && pass.value !== pass2.value) { err.textContent = 'Οι δύο κωδικοί δεν είναι ίδιοι.'; return; }
-    sending = true;
-    try {
-      const r = await fetch(setup ? '/api/setup' : '/api/login', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Client': CLIENT }, body: JSON.stringify(setup ? { code: code.value, name: name.value, user: user.value, password: pass.value } : { user: user.value, password: pass.value, remember: remember.checked }) });
-      const d = await r.json().catch(() => ({}));
-      pass.value = ''; pass2.value = '';
-      if (!r.ok) { err.textContent = d.error || 'Δεν έγινε σύνδεση.'; (setup ? code : pass).focus(); return; }
-      TOKEN = d.csrf; App.me = d.user; lastInput = Date.now();
-      box.remove(); lockShown = false;
-      const w = lockWaiters; lockWaiters = []; w.forEach((f) => f());
-      if (App.state) { refreshState().then(() => App.route()).catch(() => {}); }
-      live.start();
-    } catch (e) { err.textContent = 'Ο διακομιστής δεν απαντά.'; } finally { sending = false; }
+  const body = h('div', { class: 'ask-body' });
+  const post = (p, b) => fetch(p, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Client': CLIENT }, body: JSON.stringify(b || {}) }).then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Το πρόγραμμα δεν απαντά.'); return d; });
+  let t = null;
+  const start = (note) => { clearTimeout(t); body.replaceChildren(...[h('p', null, 'Αυτή η συσκευή μπαίνει πρώτη φορά. Δεν χρειάζεται κωδικός: πατάς «Ναι» μία φορά στον κύριο υπολογιστή.'), note ? h('div', { class: 'lock-err', role: 'alert' }, note) : null, btn('Ζήτα να μπεις', { cls: 'primary block' }, ask)].filter(Boolean)); };
+  const ask = async () => {
+    let q; try { q = await post('/api/device/ask'); } catch (e) { start(e.message); return; }
+    body.replaceChildren(h('p', null, 'Στον κύριο υπολογιστή εμφανίστηκε ερώτηση με αυτόν τον αριθμό:'), h('div', { class: 'ask-n', 'aria-live': 'polite' }, q.number), h('p', null, 'Πάτα εκεί «Ναι». Εδώ ανοίγει μόνο του.'), h('p', { class: 'hint' }, h('span', { class: 'spin' }), ` Περιμένω (ισχύει ${q.minutes} λεπτά)`));
+    const look = async () => {
+      let r = null; try { r = await post('/api/device/look', { id: q.id, secret: q.secret }); } catch (_) { r = { state: 'wait' }; } // (the network came and went: ask again)
+      if (r.state === 'yes') { location.reload(); return; }
+      if (r.state === 'no') { start('Η απάντηση ήταν «Όχι».'); return; }
+      if (r.state === 'gone') { start('Η αίτηση έληξε. Ζήτα το ξανά.'); return; }
+      t = setTimeout(look, 2000);
+    };
+    t = setTimeout(look, 1500);
   };
-  for (const i of [code, name, user, pass, pass2]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
-  const box = h('div', { id: 'lock', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Σύνδεση' },
-    h('form', { class: 'lock-card login', onsubmit: (e) => { e.preventDefault(); go(); } },
-      h('div', { class: 'lock-icon' }, icon(setup ? 'shield' : 'lock')),
-      h('h1', null, 'SF Κέντρο'),
-      h('p', null, setup ? 'Πρώτη ρύθμιση: φτιάξε τον λογαριασμό του διαχειριστή. Ο κωδικός αρχικής ρύθμισης φαίνεται στο παράθυρο / στο log του διακομιστή.' : 'Συνδέσου με τον λογαριασμό σου. Τα δεδομένα είναι κοινά για όλους τους υπολογιστές.'),
-      setup ? fCode : null, setup ? fName : null, fUser, fPass, setup ? fPass2 : null, setup ? null : fRemember, err,
-      h('button', { type: 'submit', class: 'btn primary block' }, setup ? 'Δημιουργία και σύνδεση' : 'Σύνδεση'),
-      h('p', { class: 'hint' }, setup ? 'Ο κωδικός θέλει τουλάχιστον 10 χαρακτήρες. Μετά, από τις Ρυθμίσεις → Χρήστες, προσθέτεις τους υπόλοιπους.' : 'Η σύνδεση λήγει μόνη της μετά από αδράνεια (Ρυθμίσεις → Ασφάλεια).')));
-  document.body.appendChild(box);
-  setTimeout(() => (setup ? code : user).focus(), 50);
+  start('');
+  document.body.appendChild(h('div', { id: 'lock', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Νέα συσκευή' }, h('div', { class: 'lock-card' }, h('div', { class: 'lock-icon' }, icon('shield')), h('h1', null, 'SF Κέντρο'), body)));
 }
-async function logout() {
-  try { await POST('/api/logout'); } catch (_) { /* already out */ }
-  kept.wipe();
-  const m = $('#main'); if (m) clear(m);
-  TOKEN = ''; App.me = null; live.stop();
-  showLogin(false);
+/** A short name of a device, from what its browser says. */
+function deviceOf(ua) {
+  const s = String(ua || '');
+  const os = /iPhone/.test(s) ? 'iPhone' : /iPad/.test(s) ? 'iPad' : /Android/.test(s) ? 'Κινητό Android' : /Windows/.test(s) ? 'Υπολογιστής Windows' : /Mac OS/.test(s) ? 'Mac' : /Linux/.test(s) ? 'Linux' : 'Συσκευή';
+  const br = /Edg\//.test(s) ? 'Edge' : /OPR\//.test(s) ? 'Opera' : /Chrome\//.test(s) ? 'Chrome' : /Firefox\//.test(s) ? 'Firefox' : /Safari\//.test(s) ? 'Safari' : '';
+  return os + (br ? ' · ' + br : '');
 }
+/** On every screen of the people who are in: a device that waits for «Ναι». */
+const askBar = {
+  el: null, busy: false,
+  async look() {
+    if (MODE !== 'server' || !App.me || App.me.role !== 'admin' || this.busy) return;
+    this.busy = true;
+    let l = null; try { l = (await call('GET', '/api/devices', undefined, { quiet: true })).data.waiting; } catch (_) { l = null; } finally { this.busy = false; }
+    if (!l) return;
+    if (!l.length) { if (this.el) { this.el.remove(); this.el = null; } return; }
+    const say = (id, yes, role) => POST('/api/devices/decide', { id, yes, role }).then(() => { toast(yes ? 'Η συσκευή μπήκε.' : 'Δεν μπήκε.'); this.look(); if (parseHash().view === 'settings') App.route({ quiet: true }); }).catch((e) => { fail(e); this.look(); });
+    const el = h('div', { class: 'askbar', role: 'alertdialog', 'aria-label': 'Νέα συσκευή' }, l.slice(0, 3).map((x) => h('div', { class: 'ask-one' },
+      h('div', { class: 'grow' }, h('b', null, 'Νέα συσκευή θέλει να μπει'), h('div', null, deviceOf(x.ua), ' · δείχνει τον αριθμό ', h('b', { class: 'ask-num' }, x.number)), h('div', { class: 'hint' }, 'Πες «Ναι» μόνο αν τη βλέπεις μπροστά σου με τον ίδιο αριθμό.')),
+      h('div', { class: 'row tight' }, btn('Ναι, δική μου', { cls: 'primary sm', icon: 'check' }, () => say(x.id, true, 'admin')), btn('Ναι, υπαλλήλου', { cls: 'sm', title: 'Κάνει όλη τη δουλειά, χωρίς ρυθμίσεις' }, () => say(x.id, true, 'staff')), btn('Όχι', { cls: 'sm ghost danger' }, () => say(x.id, false))))));
+    if (this.el) this.el.replaceWith(el); else document.body.appendChild(el);
+    this.el = el;
+  },
+};
 
 // ---------- live updates: what another PC (or the program itself) changes shows up here ----------
 // Each view lists the data it shows; when it changes, the screen refreshes by itself — but never while
@@ -532,6 +539,7 @@ const live = {
     this.es.onmessage = (ev) => {
       let d; try { d = JSON.parse(ev.data); } catch (_) { return; }
       // (a hidden tab does not fetch: it fetches once when it is seen again — every byte the cloud sends counts)
+      if (d.devices) askBar.look();
       if (d.jobs) { if (document.hidden) { App.stale = true; return; } clearTimeout(this.jt); this.jt = setTimeout(() => refreshState().catch(() => {}), 300); }
       if (d.keys && d.keys.length) { d.keys.forEach((k) => this.pendingKeys.add(k)); clearTimeout(this.timer); this.timer = setTimeout(() => this.apply(), 600); }
     };
@@ -1252,7 +1260,6 @@ function renderSyncBox() {
   const s = App.state.summary;
   box.appendChild(h('div', { class: 'syncbox' },
     ['sf', 'st'].map((site) => { const i = readInfo(site); return h('div', { class: 'site ' + i.state, title: i.title + ' — ' + i.text }, h('b', null, h('span', { class: 'dot', 'aria-hidden': 'true' }), s[site].name), h('span', null, i.state === 'running' ? 'διαβάζεται…' : i.state === 'failed' ? 'απέτυχε' : i.state === 'cancelled' ? 'σταμάτησε' : s[site].syncedAt ? fmt.ago(s[site].syncedAt) : 'όχι ακόμα')); }),
-    MODE === 'server' && App.state.user ? h('div', { class: 'whoami' }, icon('user'), h('span', null, App.state.user.name, App.state.user.role === 'admin' ? h('small', null, ' · διαχειριστής') : null), h('button', { type: 'button', class: 'x', title: 'Αποσύνδεση', onclick: logout }, icon('logout'))) : null,
     MODE !== 'server' && App.lockInfo && App.lockInfo.pin ? btn('Κλείδωμα τώρα', { cls: 'sm block', icon: 'lock', title: 'Κλειδώνει το πρόγραμμα· ξεκλειδώνει με το PIN' }, () => POST('/api/lock').then(() => showLock()).catch(() => showLock())) : null,
     pulseBtn(btn('Ανάγνωση από τα sites', { cls: 'sm block', icon: 'sync', title: 'Διαβάζει μόνο ό,τι άλλαξε (δευτερόλεπτα). Μία φορά την εβδομάδα γίνεται μόνη της πλήρης ανάγνωση.' }, () => startSync()), 'sync'),
     h('button', { type: 'button', class: 'linkish', title: 'Ξαναδιαβάζει όλα τα προϊόντα και τις παραλλαγές (λίγα λεπτά)', onclick: () => startSync(null, true) }, 'πλήρης ανάγνωση')));
@@ -1260,6 +1267,7 @@ function renderSyncBox() {
 async function refreshState() {
   App.state = await kept.fetch('/api/state');
   App.me = App.state.user || null;
+  if (App.state.asks || askBar.el) askBar.look();
   preparing.show(App.state.engine);
   renderSyncBox();
   renderInstanceWarning();
@@ -1377,6 +1385,6 @@ function newVersion(v) {
   } else reload();
 }
 
-Object.assign(App, { liveHooks: {}, tabBeat, keepPlace, redrawSoon, summaryRow, startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, patch, whenFree, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
+Object.assign(App, { liveHooks: {}, tabBeat, keepPlace, redrawSoon, summaryRow, startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showAsk, renew, deviceOf, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, patch, whenFree, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
 // a tab seen again after it was hidden: what changed meanwhile, once
 document.addEventListener('visibilitychange', () => { if (!document.hidden && App.stale) { App.stale = false; refreshState().catch(() => {}); } });
