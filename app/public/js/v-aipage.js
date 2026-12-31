@@ -182,7 +182,7 @@
     };
     const send = async () => {
       const text = inp.value.trim();
-      if (!text) return;
+      if (!text) { toast('Γράψε πρώτα τι θέλεις, ή πάτησε ένα από τα παραδείγματα.'); inp.focus(); return; }
       sendBtn.disabled = true;
       try { await POST('/api/assistant/say', { text }); inp.value = ''; } catch (e) { fail(e); }
       sendBtn.disabled = false;

@@ -1698,7 +1698,7 @@ async function handleWorker(req, res, url, q, key0) {
       res.on('close', onGone);
       const jobs = await coord.waitClaim(w.id, b.max, b.types, () => ({ personOnly: pause.on() }), waitMs, () => hung || res.destroyed || held());
       res.off('close', onGone);
-      if (jobs.revoked) return send(res, 401, { error: 'Ο υπολογιστής αφαιρέθηκε. Κάνε ξανά σύζευξη.' });
+      if (jobs.revoked) return send(res, 401, { error: 'Ο υπολογιστής αφαιρέθηκε. Ρυθμίσεις → Σύστημα → «Άλλος υπολογιστής».' });
       // the computer hung up while its job was being handed out (its runner stopped, the program closes): the job goes
       // back to the line at once, without using up a try — never 90″ of a lease nobody holds
       if (jobs.length && (hung || res.destroyed)) { for (const j of jobs) await coord.release(w.id, j.id, j.attempt, 'ο υπολογιστής έκλεισε τη σύνδεση πριν την πάρει').catch(() => null); return; }
@@ -1768,7 +1768,7 @@ async function aiWhy() {
   // a computer is on but its worker is older than this program: it is the folder, not Ollama
   const stale = online.filter((w) => !w.caps.ollamaInfo || (w.caps.rev && w.caps.rev < WORKER_REV));
   if (online.length && stale.length === online.length) return { ok: false, state: 'stale_worker', text: `Ο υπολογιστής ${stale.map((w) => w.name).join(', ')} τρέχει παλιά έκδοση του worker (${stale.map((w) => w.caps.rev || 'πολύ παλιά').join(', ')}· τρέχουσα ${WORKER_REV}). Ollama: ${stale.map((w) => { const i = w.caps.ollamaInfo; return i ? (i.ok ? (i.error ? i.error : 'απαντά') : 'ΔΕΝ απαντά — ' + (i.error || 'δεν βρέθηκε')) : 'άγνωστο (πολύ παλιός worker)'; }).join(' · ')}.` };
-  if (!all.length) return { ok: false, state: 'no_worker', text: 'Δεν υπάρχει υπολογιστής που βοηθά. Το Ollama είναι στο PC σου, όχι στο cloud: Ρυθμίσεις → Υπολογιστές → σύζευξη του PC με το Ollama (SF-Kentro-Worker).' };
+  if (!all.length) return { ok: false, state: 'no_worker', text: 'Δεν υπάρχει υπολογιστής που βοηθά. Κλείσε και άνοιξε ξανά το πρόγραμμα: αυτό το PC συνδέεται μόνο του. Για άλλο PC: Ρυθμίσεις → Σύστημα → «Άλλος υπολογιστής».' };
   if (!online.length) return { ok: false, state: 'offline', text: `Κανένας υπολογιστής δεν είναι ανοιχτός τώρα (${all.map((w) => w.name).join(', ')}). Άνοιξε το PC με το Ollama και τον SF-Kentro-Worker.` };
   const info = online.map((w) => { const i = w.caps.ollamaInfo; return `${w.name}: ${i ? (i.ok ? i.error || 'χωρίς μοντέλο' : i.error || 'δεν βρέθηκε το Ollama') : 'παλιά έκδοση του worker (δεν ελέγχει το Ollama)'}`; });
   const noModel = online.some((w) => w.caps.ollamaInfo && w.caps.ollamaInfo.ok);

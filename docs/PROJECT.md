@@ -1,5 +1,7 @@
 # SF Κέντρο — Project
 
+> 31/12/2026: η σύνδεση με όνομα χρήστη / κωδικό καταργήθηκε (D-31d). Όπου παρακάτω γράφει login, λογαριασμούς ή «μείνε συνδεδεμένος», ισχύει: αυτό το PC μπαίνει μόνο του, κάθε άλλη συσκευή με ένα «Ναι» (`lib/devices.js`, `/api/device/*`, `/api/devices*`).
+
 > Εφαρμογή back office για **specialforces.gr** και **stratiotikaeidi.gr**.
 > Έκδοση **1.6.0** · Node 22 · χωρίς paid AI · ενεργή αρχιτεκτονική PC-first: κύριο PC + Supabase + ιδιωτικό GitHub backup + Cloudflare Tunnel + workers από άλλα PC. Οι παλιές περιγραφές Render πιο κάτω είναι ιστορικό.
 > Τρέχουσα κατάσταση και γνωστά θέματα: **docs/STATE.md** · αποφάσεις: **docs/DECISIONS.md** · κίνδυνοι: **docs/BUGS.md** · τι κάνω όταν…: **docs/RUNBOOKS.md** · χάρτης για κάθε AI: **AGENTS.md**.

@@ -397,7 +397,7 @@ function web() {
       const ta = Date.now();
       const at = await post('/api/ai/test', {});
       const aiMs = Date.now() - ta;
-      ok(at && at.ok && at.where === 'computer' && aiMs < 5000, `a question to the computer's AI is answered at once (${Math.round(aiMs / 100) / 10}″ — before: up to 15″ more, waiting for the next ask)`, JSON.stringify(at && [at.ok, at.where, at.error]));
+      ok(at && at.ok && at.where === 'computer' && aiMs < 5000, `a question to the computer's AI is answered at once (${Math.round(aiMs / 100) / 10}″ — before: up to 15″ more, waiting for the next ask)`, JSON.stringify(at && [at.ok, at.where, at.state, (at.steps || []).filter((x) => !x.ok).map((x) => x.text)]));
       const tq = Date.now();
       const q4 = await post('/api/codes/find', { site: 'sf', id: 105, mode: 'full' });
       const began = await until(async () => { const j = (await get('/api/jobs')).find((x) => x.id === q4.id); return j && j.status !== 'queued' ? j : null; }, 15000);

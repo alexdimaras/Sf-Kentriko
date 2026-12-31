@@ -804,6 +804,7 @@ async function supervise() {
       if (c.battery !== paused) { paused = c.battery; applyPerf(); log(paused ? 'μπαταρία: καμία νέα εργασία' : 'ρεύμα: συνέχεια'); }
       const helloAt = Date.now();
       const h = await api.call('POST', '/api/worker/hello', { caps: c });
+      keepAddrs(conf, h && h.addrs);
       // a newer worker in the cloud: it updates itself (its own files only, checked) and starts again
       if (h && h.rev) {
         const su = require('./lib/selfupdate');
@@ -908,6 +909,15 @@ async function join(addrs) {
     }
   }
   throw new Error('Δεν πατήθηκε «Ναι» στην ώρα του. Ξανατρέξε το αρχείο.');
+}
+/** The addresses the program has now, kept while it answers (its link is a new one at every start): the newest first, the
+ *  older ones behind them. (The computer of the program itself needs none.) */
+function keepAddrs(conf, now) {
+  if (!Array.isArray(now) || !now.length || /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(String(conf.server || ''))) return;
+  const next = cleanAddrs(now.concat(conf.addrs || []));
+  if (next.join() === (conf.addrs || []).join()) return;
+  conf.addrs = next;
+  try { writeConf(Object.assign({}, readConf(), { addrs: next })); } catch (_) { /* tried again at the next hello */ }
 }
 /** Is the program at this address the one this computer belongs to? It must prove it knows the key — the key is not sent. */
 async function isMine(conf, url) {

@@ -72,6 +72,17 @@ const kids = [];
     ok(s1.code === 4 && conf('one').server === moved, 'το βρίσκει μόνος του στη νέα διεύθυνση και ξεκινά ξανά εκεί', s1.code + s1.out.slice(-400));
     ok(asked.length && asked.every(([u, a]) => u === '/api/worker/who' && !a), 'όποιος κάνει πως είναι το πρόγραμμα δεν παίρνει ποτέ το κλειδί', JSON.stringify(asked));
 
+    // while it answers, the computer keeps the addresses the program has now (its link is a new one at every start)
+    const lan = Object.values(require('os').networkInterfaces()).flat().find((x) => x && x.family === 'IPv4' && !x.internal && /^(192\.168|10)\./.test(x.address));
+    if (lan) {
+      const at = `http://${lan.address}:${port}`;
+      fs.writeFileSync(path.join(tmp, 'one', 'worker.json'), JSON.stringify(Object.assign(conf('one'), { server: at, addrs: ['https://old.example'] })));
+      const s2 = worker('one', []);
+      await until(() => (conf('one').addrs || []).length > 1, 15000); s2.p.kill();
+      const got = conf('one').addrs || [];
+      ok(got.includes(at) && got[got.length - 1] === 'https://old.example', 'όσο απαντά, κρατά τις σημερινές διευθύνσεις του προγράμματος πρώτες', JSON.stringify(got));
+    }
+
     section('Αρχείο σύνδεσης από τη διεύθυνση /pc');
     ok((await fetch(base + '/pc')).status === 404, 'μόνο από διεύθυνση που τη φτάνει άλλος υπολογιστής');
 

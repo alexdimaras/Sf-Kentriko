@@ -1775,12 +1775,17 @@ function efficiency(hours) {
   return Object.assign(out, { searchesPerProduct: r(out.searches, out.n), requestsPerProduct: r(out.requests, out.n), pagesPerProduct: r(out.pages, out.n), pageHitPct: out.pages ? Math.round((100 * out.exactPages) / out.pages) : 0, foundPct: out.n ? Math.round((100 * out.found) / out.n) : 0, stopLabels: STOP_LABEL });
 }
 /** How far the search has come (failed researches are counted apart: they are not «looked up»). */
+let waitMemo = { at: 0, n: 0, d: null }; // (31/12) a pass over the whole catalog, 2.4″ on the real one: every opening of «Καταστήματα» stopped the program that long
+function waitingNow(d) {
+  if (waitMemo.d !== d || Date.now() - waitMemo.at > (Number(process.env.SFK_RESEARCH_MEMO_MS) || 120000)) waitMemo = { at: Date.now(), n: candidates(2000).length, d };
+  return waitMemo.n;
+}
 function status() {
   const d = data();
   const all = Object.values(d.products);
   const by = {};
   for (const e of all) { const s = stateWord(e); by[s] = (by[s] || 0) + 1; }
-  return { looked: all.filter((e) => !FAILED.has(e.status)).length, withCode: all.filter((e) => (e.hits || []).length).length, waiting: candidates(2000).length, byStatus: by, failed: all.filter((e) => FAILED.has(e.status)).length, sites: Object.keys(d.shops).length };
+  return { looked: all.filter((e) => !FAILED.has(e.status)).length, withCode: all.filter((e) => (e.hits || []).length).length, waiting: waitingNow(d), byStatus: by, failed: all.filter((e) => FAILED.has(e.status)).length, sites: Object.keys(d.shops).length };
 }
 
 /**

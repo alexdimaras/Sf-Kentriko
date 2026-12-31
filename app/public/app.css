@@ -265,6 +265,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 /* ---------- Toasts ---------- */
 #toasts { position: fixed; bottom: 18px; right: 18px; display: grid; gap: 8px; z-index: 80; max-width: min(460px, 92vw); }
 .toast { background: var(--ranger); color: #F4F1E6; padding: 12px 16px; border-radius: 12px; box-shadow: var(--shadow); font-size: 13.5px; display: flex; gap: 12px; align-items: flex-start; animation: toastin .2s ease-out; }
+body:has(.bulkbar:not(.hidden)) #toasts { bottom: 92px; } /* (31/12) a message never covers the buttons of the selected ones */
 .toast.err { background: #5A2117; }
 .toast .t-body { flex: 1; }
 .toast button { background: none; border: 0; color: inherit; opacity: .7; cursor: pointer; }
@@ -522,6 +523,7 @@ ul.seclist li.warn svg { color: var(--signal); }
   .bulkbar { bottom: calc(68px + env(safe-area-inset-bottom)); }
   .livebar { bottom: calc(72px + env(safe-area-inset-bottom)); }
   #toasts { bottom: calc(122px + env(safe-area-inset-bottom)) !important; }
+  body:has(.bulkbar:not(.hidden)) #toasts { bottom: calc(190px + env(safe-area-inset-bottom)) !important; }
   .fx-card-head { flex-wrap: wrap; }
   .fx-card-head > .grow { flex: 1 1 calc(100% - 70px); }
   .fx-q-part { grid-template-columns: 112px 1fr 40px; }
