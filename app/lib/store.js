@@ -202,10 +202,21 @@ function syncLater(name) {
   syncTimers.set(name, t);
 }
 /** The same without stopping the program (a big file: the disk may take a second). */
-async function syncPath(f) {
-  if (!FSYNC) return;
-  let h = null;
-  try { h = await fs.promises.open(f, 'r+'); await h.sync(); } catch (_) { /* gone / not possible: as before */ } finally { if (h) await h.close().catch(() => {}); }
+// (31/12) Windows does not replace a file that is open — also when WE hold it open. A save that came while this flush was
+// on its way waited 1.7″ for itself (its short waits stop the very thread that would close the file) and then failed with
+// EPERM: the screen stood still and the press was lost. So a save first lets go of the flush of the file it replaces: those
+// bytes are being replaced anyway, and the new ones have their own flush.
+const flushing = new Map(); // path → fd
+function letGo(f) { const fd = flushing.get(f); if (fd === undefined) return; flushing.delete(f); try { fs.closeSync(fd); } catch (_) { /* closed */ } }
+function syncPath(f) {
+  if (!FSYNC) return Promise.resolve();
+  return new Promise((done) => {
+    letGo(f);
+    let fd;
+    try { fd = fs.openSync(f, 'r+'); } catch (_) { return done(); } // (gone / not possible: as before)
+    flushing.set(f, fd);
+    fs.fsync(fd, () => { if (flushing.get(f) === fd) letGo(f); done(); });
+  });
 }
 
 // who wants to know about every change (live updates on the other PCs)
@@ -237,6 +248,7 @@ const RENAME_LOCKED = new Set(['EBUSY', 'EPERM', 'EACCES']);
 const RENAME_WAITS = [5, 10, 20, 40, 80, 120, 200, 300, 400, 500];
 function napSync(ms) { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch (_) { /* no wait: try at once */ } }
 function renameSync(tmp, f) {
+  letGo(f);
   for (let t = 0; ; t++) {
     try { fs.renameSync(tmp, f); return; } catch (e) {
       if (!RENAME_LOCKED.has(e.code) || t >= RENAME_WAITS.length) throw e;
@@ -248,6 +260,7 @@ function renameSync(tmp, f) {
 async function renameAsync(tmp, f, still) {
   for (let t = 0; ; t++) {
     if (still && !still()) { fs.rmSync(tmp, { force: true }); return false; }
+    letGo(f);
     try { fs.renameSync(tmp, f); return true; } catch (e) {
       if (!RENAME_LOCKED.has(e.code) || t >= RENAME_WAITS.length + 8) throw e;
       await new Promise((r) => setTimeout(r, RENAME_WAITS[Math.min(t, RENAME_WAITS.length - 1)] * (t >= RENAME_WAITS.length ? 2 : 1)));

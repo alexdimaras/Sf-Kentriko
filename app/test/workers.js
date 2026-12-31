@@ -391,7 +391,7 @@ function web() {
       await pairWorker(w4);
       for (const x of (await get('/api/workers')).workers) if (x.mode === 'off') await post('/api/workers/mode', { id: x.id, mode: 'always' });
       const r4 = w4.run();
-      await until(async () => (await get('/api/workers')).workers.some((x) => x.online && x.mode === 'always' && (x.caps || {}).rev), 10000);
+      await until(async () => (await get('/api/workers')).workers.some((x) => x.online && x.mode === 'always' && ((x.caps || {}).ollamaInfo || {}).ok), 20000); // (its own first word, not the one of the pairing: 2–4″ on a PC with many cores)
       // (its runners asked once at their start and found nothing: before, the AI lane slept 15″ now)
       await sleep(3000);
       const ta = Date.now();

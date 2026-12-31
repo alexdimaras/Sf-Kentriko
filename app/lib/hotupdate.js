@@ -177,7 +177,7 @@ function putScreens(home, nea, d) {
 /** The last act of a closing program: the folders change places. A refusal of Windows leaves the old one as it was. → '' or why */
 function swap(home, sha) {
   const a = path.join(home, 'app'), n = path.join(home, 'nea', 'app'), old = path.join(home, 'app.palia');
-  const mv = (x, y) => { for (let i = 0; ; i++) { try { return fs.renameSync(x, y); } catch (e) { if (i >= 8) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150); } } };
+  const mv = (x, y) => { for (let i = 0; ; i++) { try { return fs.renameSync(x, y); } catch (e) { if (i >= 30) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150); } } };
   try {
     if (!fs.existsSync(path.join(n, 'server.js'))) throw new Error('λείπει η νέα έκδοση');
     fs.rmSync(old, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -228,6 +228,8 @@ async function run(o) {
     }
     state.step = 'περιμένει ήσυχη στιγμή';
     if (!o.now) await quiet(o);
+    // a newer one came while this one waited: straight to the last, one closing instead of two
+    if (!o.sha && (await newest(o.repo, o.branch).catch(() => sha)) !== sha) return run(o);
     state.step = 'μπαίνει';
     o.say('in', `Μπαίνει η νέα έκδοση ${sha.slice(0, 7)} (${n} αρχεία): το πρόγραμμα ξανανοίγει μόνο του σε λίγα δευτερόλεπτα.`);
     o.restart(sha);

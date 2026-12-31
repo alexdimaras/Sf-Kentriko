@@ -69,6 +69,18 @@ async function disk() {
   ok(!fs.readdirSync(store.dir()).some((f) => /broken/.test(f)), 'ένα κλειδωμένο αρχείο δεν θεωρείται ποτέ χαλασμένο');
   ok(await eventOf('DATA_LOCKED'), 'γράφεται στα Συμβάντα');
 
+  section('Α · Το ίδιο το πρόγραμμα γράφει το αρχείο στον δίσκο τη στιγμή που έρχεται νέα αποθήκευση (31/12)');
+  {
+    const realSync = fs.fsync; let begun = 0;
+    fs.fsync = (fd, cb) => { begun++; setTimeout(() => realSync.call(fs, fd, cb), 2500); }; // (a slow disk)
+    try {
+      store.write('idio', { n: 1 }); store.write('idio', { n: 2 }); // (the second is flushed one second later)
+      const t0 = Date.now(); while (!begun && Date.now() - t0 < 4000) await sleep(20);
+      const t = Date.now(); let e = null; try { store.write('idio', { n: 3 }); } catch (x) { e = x; }
+      ok(begun === 1 && !e && Date.now() - t < 400 && onDisk('idio').n === 3, 'η νέα αποθήκευση μπαίνει αμέσως: ούτε περιμένει τον εαυτό της ούτε χάνεται', `${begun} · ${Date.now() - t}ms · ${e && e.message}`);
+    } finally { fs.fsync = realSync; }
+  }
+
   section('Α · Διακοπή ρεύματος: το αρχείο έμεινε με μηδενικά, μισό ή άδειο');
   dailyCopy('2026-12-20', { decisions: { n: 20 } });
   dailyCopy('2026-12-21', { decisions: { n: 21 } });

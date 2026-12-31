@@ -116,6 +116,8 @@ const page = async () => (/name="sfk-version" content="([^"]+)"/.exec(await text
 
     section('Άλλαξε το ίδιο το πρόγραμμα: κλείνει σε ήσυχη στιγμή και ξανανοίγει νέο');
     let press = true; const presser = (async () => { while (press) { await fetch(B() + '/api/system/none', { method: 'POST', headers: hd, body: '{}' }).catch(() => {}); await fetch(B() + '/api/settings', { method: 'POST', headers: hd, body: '{}' }).catch(() => {}); await sleep(300); } })();
+    commit(v2, { 'app/server.js': before + '\n// proti\n' }); // (a newer one comes while this one waits: straight to the last)
+    await until(() => fetch(B() + '/api/system/status?fresh=1', { headers: hd }).then((r) => r.text()).then((x) => x.includes('περιμένει ήσυχη στιγμή')), 40000);
     const v6 = commit(v2, { 'app/server.js': before + '\n// neo-server\n', 'app/lib/neo.js': "'use strict';\nmodule.exports = 1;\n" }, ['app/lib/greekwords.js.none']);
     await until(() => fetch(B() + '/api/system/status?fresh=1', { headers: hd }).then((r) => r.text()).then((x) => x.includes('περιμένει ήσυχη στιγμή')), 40000);
     await sleep(2500);
