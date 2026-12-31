@@ -935,7 +935,7 @@ const routes = {
     const ws = all.filter((w) => w.online && workerActive(w) && (w.caps.types || []).includes('research.measure') && (w.caps.rev || '') >= '2026-11-23c');
     // who will do it, said plainly: a computer of the current version, else the cloud (and why not the computer)
     const why = ws.length ? `Τη μέτρηση κάνει ο υπολογιστής ${ws[0].name}.`
-      : 'Τη μέτρηση κάνει το cloud (πιο αργά): ' + (all.length ? all.map((w) => `${w.name}: ${!w.online ? 'κλειστός' : (w.caps.rev || '') < '2026-11-23c' ? 'παλιά έκδοση ' + (w.caps.rev || '—') + ' (τρέχουσα ' + WORKER_REV + ')' : !workerActive(w) ? (w.mode === 'off' ? 'σταματημένος' : 'δουλεύει μόνο με ανοιχτό πρόγραμμα') : 'δεν μπορεί'}`).join(' · ') : 'κανένας υπολογιστής συνδεδεμένος') + '.';
+      : 'Τη μέτρηση κάνει το ίδιο το πρόγραμμα (πιο αργά): ' + (all.length ? all.map((w) => `${w.name}: ${!w.online ? 'κλειστός' : (w.caps.rev || '') < '2026-11-23c' ? 'παλιά έκδοση ' + (w.caps.rev || '—') + ' (τρέχουσα ' + WORKER_REV + ')' : !workerActive(w) ? (w.mode === 'off' ? 'σταματημένος' : 'δουλεύει μόνο με ανοιχτό πρόγραμμα') : 'δεν μπορεί'}`).join(' · ') : 'κανένας υπολογιστής συνδεδεμένος') + '.';
     const j = await coord.enqueue('research.measure', { n: Math.max(5, Math.min(100, Number(b.n) || 30)) }, { dedupKey: 'research.measure', priority: 25, by: 'person', label: 'Μέτρηση της έρευνας internet (' + (Number(b.n) || 30) + ' προϊόντα)' });
     return Object.assign(await coord.job(j.id), { who: why });
   },

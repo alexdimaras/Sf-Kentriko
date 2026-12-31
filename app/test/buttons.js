@@ -155,6 +155,7 @@ function inPage() {
         const seen = !!why && await page.evaluate((t) => document.body.innerText.replace(/\s+/g, ' ').includes(t), why.replace(/\s+/g, ' ')).catch(() => false);
         if (r.said.length && !seen && !st.toasts.length && !st.errs.length && !st.win) r.bad.push('το πρόγραμμα είπε όχι και η οθόνη δεν το έδειξε: ' + r.said[0]);
         if (r.did === 'ΤΙΠΟΤΑ' && c.label === 'Αποστολή' && s === 'settings?tab=phone') r.did = 'κοινή χρήση (παράθυρο των Windows)';
+        if (pops && st.toasts.some((t) => /μπλόκαρε/.test(t))) r.bad.push('άνοιξε καρτέλα και λέει ότι δεν άνοιξε');
         if (r.did === 'ΤΙΠΟΤΑ') r.bad.push('δεν έγινε τίποτα που να φαίνεται');
         results.push(r);
         if (st.moved) return null;
@@ -166,6 +167,7 @@ function inPage() {
         await open([]);
         if (job.todo) { for (const x of job.todo) await press(x.trail, x.c); }
         const first = job.todo ? [] : (await page.evaluate(() => window.__T.list())).filter((c) => { if (!/DIV\.tabs$/.test(c.sig) || !s.startsWith('settings')) return true; if (sharedDone.has(c.sig)) return false; sharedDone.add(c.sig); return true; });
+        first.sort((a, b) => /^Παύση/.test(a.label) - /^Παύση/.test(b.label)); // (last: while paused, every «τώρα» only says that it is paused)
         const doneIn = new Set(first.map((c) => c.sig));
         for (const c of first) {
           const inside = await press([], c);

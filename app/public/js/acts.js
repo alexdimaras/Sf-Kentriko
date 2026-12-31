@@ -191,7 +191,7 @@
         return POST('/api/brands/decide', a.body).then((rec) => {
           done(ctx, a.done || 'Καταγράφηκε στο μητρώο μαρκών.', rec && rec.id ? { ms: 9000, action: { label: 'Αναίρεση', fn: () => POST('/api/brands/decide', { verdict: 'undo', id: rec.id, names: a.body.names }).then(() => done(ctx, 'Αναιρέθηκε.')).catch(fail) } } : undefined);
         }).catch((e) => { lock(b, false); fail(e); });
-      case 'link': { const w = window.open(a.url, '_blank', 'noopener'); if (!w) toast('Ο browser μπλόκαρε το νέο παράθυρο: ' + a.url, { ms: 12000 }); return null; }
+      case 'link': { const w = window.open('about:blank', '_blank'); if (w) { w.opener = null; w.location.href = a.url; } else toast('Ο browser μπλόκαρε το νέο παράθυρο: ' + a.url, { ms: 12000 }); return null; }
       case 'copy': return copyText(a.text || '').then((ok) => toast(ok ? (a.done || 'Αντιγράφηκε.') : 'Δεν έγινε αντιγραφή: επίλεξε το κείμενο με το χέρι.', { err: !ok, ms: 7000 }));
       case 'catmerge':
         lock(b, true);
