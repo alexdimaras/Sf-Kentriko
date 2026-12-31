@@ -50,21 +50,22 @@ function ask(o) {
   const used = new Set([...asks.values()].map((a) => a.number));
   let number; do { number = String(crypto.randomInt(10, 100)); } while (used.has(number));
   const id = crypto.randomBytes(9).toString('base64url'), secret = crypto.randomBytes(24).toString('base64url');
-  asks.set(id, { id, secret: sha(secret), number, ip, ua: String((o && o.ua) || '').slice(0, 160), at: Date.now(), state: 'wait' });
+  // (kind 'pc': not a person's screen but a computer that offers to work for the program — lib of the worker, «join»)
+  asks.set(id, { id, secret: sha(secret), number, ip, kind: o && o.kind === 'pc' ? 'pc' : 'screen', name: String((o && o.name) || '').replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 60), ua: String((o && o.ua) || '').slice(0, 160), at: Date.now(), state: 'wait' });
   told();
   return { id, secret, number, minutes: LIVE_MS / 60000 };
 }
 /** The device looks: { state: 'wait' | 'yes' | 'no' | 'gone', role }. A «yes» is taken once. */
-function look(id, secret) {
+function look(id, secret, kind) {
   sweep();
   const a = asks.get(String(id || ''));
-  if (!a || !crypto.timingSafeEqual(a.secret, sha(secret || ''))) return { state: 'gone' };
+  if (!a || a.kind !== (kind || 'screen') || !crypto.timingSafeEqual(a.secret, sha(secret || ''))) return { state: 'gone' };
   if (a.state === 'wait') return { state: 'wait' };
   asks.delete(a.id);
   return { state: a.state, role: a.role || 'admin' };
 }
 /** What waits for a person's «Ναι». */
-function waiting() { sweep(); return [...asks.values()].filter((a) => a.state === 'wait').sort((a, b) => a.at - b.at).map((a) => ({ id: a.id, number: a.number, ip: a.ip, ua: a.ua, at: new Date(a.at).toISOString() })); }
+function waiting() { sweep(); return [...asks.values()].filter((a) => a.state === 'wait').sort((a, b) => a.at - b.at).map((a) => ({ id: a.id, kind: a.kind, name: a.name, number: a.number, ip: a.ip, ua: a.ua, at: new Date(a.at).toISOString() })); }
 function decide(id, yes, role) {
   sweep();
   const a = asks.get(String(id || ''));
@@ -73,6 +74,6 @@ function decide(id, yes, role) {
   a.role = role === 'staff' ? 'staff' : 'admin';
   if (a.state === 'no') rest.set(a.ip, Date.now() + REST_MS);
   told();
-  return { ok: true, state: a.state };
+  return { ok: true, state: a.state, kind: a.kind, name: a.name };
 }
 module.exports = { isLocal, ask, look, waiting, decide, whenChanged, _reset: () => { asks.clear(); rest.clear(); } };

@@ -128,7 +128,7 @@ function web() {
     const compItem = sys.items && sys.items.find((x) => x.id === 'computer');
     ok(compItem && (compItem.state === 'offline' || /σταματημένος|κλειστός/.test(compItem.text)), 'Σύστημα: the computer is shown (stopped / closed), in one place with the program, data, AI, research', JSON.stringify(sys.items && sys.items.map((x) => x.id + ':' + x.state)));
     const inst = await post('/api/workers/installer');
-    ok(inst.name === 'SF-Kentro-Egkatastasi.cmd' && /set "CODE=[A-Z0-9]{4}-[A-Z0-9]{4}"/.test(inst.text) && inst.text.includes('set "SERVER=' + base + '"') && inst.hours === 24, 'one-click installer: this program\'s address and a one-time code (24 hours) inside', inst.name);
+    ok((inst.name === 'SF-Kentro-Ypologistis.cmd' && /join %SERVERS%/.test(inst.text) && !/127\.0\.0\.1/.test(inst.text)) || /διεύθυνση που να τη φτάνει/.test(inst.error || ''), 'the file for another computer: addresses it can reach, no code (or said plainly that there is none yet)', JSON.stringify(inst).slice(0, 200));
     const chk = await post('/api/system/check');
     ok(chk.checked && chk.steps.some((x) => x.id === 'queue' && x.ok) && (process.env.COORD_PG
       ? chk.steps.some((x) => x.id === 'db' && x.ok && /γράφει και διαβάζει/.test(x.text)) && chk.steps.some((x) => x.id === 'save' && ['ok', 'unknown'].includes(x.state))

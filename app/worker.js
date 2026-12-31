@@ -4,7 +4,8 @@
 // back the result. It never decides which data is right and never holds the database password: it only talks to the
 // cloud program, with its own token (given once, with a pairing code from Settings → Υπολογιστές).
 //
-//   node worker.js pair <address> <code>    once: e.g. node worker.js pair https://kentro.specialforces.gr ABCD-2345
+//   node worker.js join <address> [<address>…] once: asks to come in, a person presses «Ναι» on the main computer (31/12)
+//   node worker.js pair <address> <code>    once, with a code: e.g. node worker.js pair https://kentro.specialforces.gr ABCD-2345
 //   node worker.js                           works (in the background: low priority, steps aside on battery)
 //   node worker.js status [--all]            what it is (and, with --all, what it tells the cloud)
 //   node worker.js ai-test [model]           the AI (Ollama) of this computer, step by step, with a real answer
@@ -466,6 +467,7 @@ async function supervise() {
   const innerRest = require('./lib/perfstats').restMeter(), steadyFrom = {};
   const lastBy = {}, pausedUntil = {}, engSeen = new Set(), downDay = {};
   let spareGiven = 0, spareSkip = 0; // (10/12) extra engines given / not given (someone else was waiting)
+  let soughtAt = 0;
   let stopping = false, paused = false, dormant = false;
   // one question to this computer's Ollama at a time, whichever runner asks (it is one program, one memory)
   const aiQueue = [];
@@ -716,7 +718,15 @@ async function supervise() {
       if (e.fatal) { stopping = true; for (const x of runners.values()) x.p.kill(); process.exit(3); }
       // (9/12) the program does not answer: after 30″ the workers rest (their work could not be delivered anyway)
       if (!lostSince) lostSince = Date.now();
-      else if (Date.now() - lostSince > (Number(process.env.SFK_LOST_REST_MS) || 30000)) await rest('το πρόγραμμα δεν απαντά (έκλεισε;)');
+      else if (Date.now() - lostSince > (Number(process.env.SFK_LOST_REST_MS) || 30000)) {
+        await rest('το πρόγραμμα δεν απαντά (έκλεισε;)');
+        // (31/12) it may have opened again at another of its addresses: looked for every minute, taken only if it proves itself
+        if (conf.addrs && Date.now() - soughtAt > 60000) {
+          soughtAt = Date.now();
+          const u = await findAgain(conf);
+          if (u) { log('το πρόγραμμα βρέθηκε στη διεύθυνση ' + u); writeConf(Object.assign({}, readConf(), { server: u })); stopping = true; for (const x of runners.values()) x.p.kill(); process.exit(4); }
+        }
+      }
     }
     { const hold = !!(r && r.aiHold); if (hold !== aiHold) { aiHold = hold; if (!hold) nextAi(); } }
     // (9/12) «Παύση» / «Τερματισμός» heard in seconds · the end of the pause (only a rest of this kind ends here; a
@@ -857,6 +867,64 @@ async function pair(server, code) {
   console.log(`Έτοιμο: ο υπολογιστής «${j.name}» δουλεύει πλέον για το SF Κέντρο (${url}).`);
 }
 
+const plainOk = (u) => /^https:\/\//.test(u) || /^http:\/\/(127\.0\.0\.1|localhost|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(u);
+const cleanAddrs = (l) => [...new Set((l || []).map((x) => String(x || '').trim().replace(/\/+$/, '')).filter((x) => /^https?:\/\/[\w.:-]+$/.test(x) && plainOk(x)))].slice(0, 8);
+async function postTo(url, p, body, ms) {
+  const r = await fetch(url + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms || 15000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || 'HTTP ' + r.status), { status: r.status });
+  return j;
+}
+/** The first of these addresses where the program answers → '' if none. */
+async function whichAnswers(list) {
+  const hits = await Promise.all(list.map(async (u) => { try { const j = await (await fetch(u + '/ping', { signal: AbortSignal.timeout(12000) })).json(); return j && j.app === 'sf-kentro' ? u : ''; } catch (_) { return ''; } }));
+  return hits.find(Boolean) || '';
+}
+/**
+ * (31/12) «node worker.js join <addresses>»: no code. It shows a number, the main computer shows the same one, a person
+ * presses «Ναι» there. Already in, and still known → nothing to do.
+ */
+async function join(addrs) {
+  const list = cleanAddrs(addrs);
+  if (!list.length) throw new Error('Δεν δόθηκε σωστή διεύθυνση του κύριου υπολογιστή.');
+  const url = await whichAnswers(list);
+  if (!url) throw new Error('Ο κύριος υπολογιστής δεν απαντά. Άνοιξε εκεί το «SF Kentro» και ξαναδοκίμασε. Αν ξεκίνησε ξανά από τότε που κατέβηκε αυτό το αρχείο, κατέβασε νέο.');
+  const c = readConf();
+  if (c && c.token && (c.server === url || (await isMine(c, url)))) {
+    try { await client(Object.assign({}, c, { server: url })).call('POST', '/api/worker/hello', { caps: caps() }); writeConf(Object.assign({}, c, { server: url, addrs: list })); console.log('Ήδη συνδεδεμένος ως «' + c.name + '».'); return; } catch (e) { if (!e.fatal) throw e; }
+  }
+  const q = await postTo(url, '/api/worker/ask', { name: os.hostname() });
+  console.log('\n   Στον κύριο υπολογιστή εμφανίστηκε μια ερώτηση με τον αριθμό:\n\n            ' + q.number + '\n\n   Πάτα εκεί «Ναι». Εδώ συνεχίζει μόνο του (περιμένει ' + q.minutes + ' λεπτά).\n');
+  const end = Date.now() + q.minutes * 60000;
+  while (Date.now() < end) {
+    await new Promise((r) => setTimeout(r, Number(process.env.SFK_JOIN_MS) || 1500));
+    let a; try { a = await postTo(url, '/api/worker/look', { id: q.id, secret: q.secret, name: os.hostname(), caps: caps() }); } catch (e) { if (e.status && e.status < 500) throw e; continue; } // (a moment without a line)
+    if (a.state === 'no') throw new Error('Ο κύριος υπολογιστής απάντησε «Όχι».');
+    if (a.state === 'gone') break;
+    if (a.state === 'yes') {
+      writeConf({ server: url, addrs: cleanAddrs(list.concat(a.addrs || [])), id: a.id, name: a.name, token: secrets.protect(a.token), pairedAt: new Date().toISOString() });
+      console.log('Έτοιμο: ο υπολογιστής «' + a.name + '» δουλεύει για το SF Κέντρο.');
+      return;
+    }
+  }
+  throw new Error('Δεν πατήθηκε «Ναι» στην ώρα του. Ξανατρέξε το αρχείο.');
+}
+/** Is the program at this address the one this computer belongs to? It must prove it knows the key — the key is not sent. */
+async function isMine(conf, url) {
+  try {
+    const nonce = crypto.randomBytes(24).toString('hex');
+    const j = await postTo(url, '/api/worker/who', { id: conf.id, nonce });
+    const h = crypto.createHash('sha256').update(secrets.reveal(conf.token)).digest('hex');
+    const want = Buffer.from(crypto.createHmac('sha256', h).update('sfk-who:' + nonce).digest('hex')), got = Buffer.from(String(j.proof || ''));
+    return want.length === got.length && crypto.timingSafeEqual(want, got);
+  } catch (_) { return false; }
+}
+/** The program moved (its link changes when it starts again): the other addresses it gave are tried → the new one, or ''. */
+async function findAgain(conf) {
+  for (const u of cleanAddrs(conf.addrs).filter((x) => x !== conf.server)) if (await isMine(conf, u)) return u;
+  return '';
+}
+
 /**
  * «node worker.js ensure <address> <code>» (the installer): already paired with this program and still known there →
  * nothing to do (the code stays unused); else a new pairing with the code.
@@ -936,6 +1004,7 @@ else if (cmd === 'ollama') {
   writeConf(c);
   console.log('Ollama: ' + (u || 'η συνηθισμένη διεύθυνση (127.0.0.1:11434)') + '. Ξεκίνα ξανά τον worker.');
 }
+else if (cmd === 'join') join(process.argv.slice(3)).catch((e) => { console.error('\n   ' + e.message); process.exit(1); });
 else if (cmd === 'pair') pair(a1, a2).catch((e) => { console.error(e.message); process.exit(1); });
 else if (cmd === 'ensure') ensure(a1, a2).catch((e) => { console.error(e.message); process.exit(1); });
 else if (cmd === 'rev') console.log(require('./lib/workerrev'));

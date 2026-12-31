@@ -337,7 +337,7 @@
         const installer = () => POST('/api/workers/installer').then((r) => {
           const a = h('a', { href: URL.createObjectURL(new Blob([r.text], { type: 'application/octet-stream' })), download: r.name });
           document.body.appendChild(a); a.click(); a.remove();
-          toast(`Κατέβηκε το «${r.name}». Στο PC: διπλό κλικ → κάνει τα πάντα μόνο του (ισχύει ${fmt.pl(r.hours, 'ώρες')}, μία φορά).`);
+          toast(`Κατέβηκε το «${r.name}». Πήγαινέ το στον άλλον υπολογιστή, διπλό κλικ, και πάτα εδώ «Ναι».`, { ms: 9000 });
         }).catch(fail);
         sys.appendChild(h('div', { class: 'sys-head' }, h('h2', { style: { margin: 0 } }, 'Κατάσταση συστήματος'),
           h('div', { class: 'sys-actions' },
@@ -345,7 +345,7 @@
               clear(sysOut).appendChild(h('span', { class: 'muted' }, 'Έλεγχος… (το AI την πρώτη φορά φορτώνει: έως 1–2 λεπτά)'));
               POST('/api/system/check').then((r) => { drawSys(r); const good = r.steps.every((x) => x.ok || x.state === 'disabled'); clear(sysOut).appendChild(h('div', { class: 'note ' + (good ? 'ok' : r.steps.some((x) => x.state === 'crit' || x.state === 'generation_failed' || x.state === 'unreachable') ? 'crit' : 'warn') }, h('b', null, good ? 'Όλα δουλεύουν (ελέγχθηκαν τώρα).' : 'Κάτι θέλει προσοχή:'), h('ul', { class: 'todo-list', style: { margin: '6px 0 0' } }, r.steps.map((x) => h('li', { class: x.ok ? '' : 'crit' }, (x.ok ? '✓ ' : '✗ ') + x.text))))); }).catch((e) => clear(sysOut).appendChild(h('div', { class: 'note crit' }, e.message)));
             }),
-            btn('Εγκατάσταση PC', { cls: 'sm', icon: 'download', title: 'Αρχείο εγκατάστασης υπολογιστή: ένα αρχείο για το PC: διπλό κλικ → κατεβάζει, συνδέεται, ξεκινά με τα Windows (σταματημένο)' }, installer),
+            btn('Άλλος υπολογιστής', { cls: 'sm', icon: 'download', title: 'Ένα αρχείο για κάθε άλλο PC: διπλό κλικ εκεί, «Ναι» εδώ, και δουλεύει' }, installer),
             btn('Μέτρηση έρευνας', { cls: 'sm', icon: 'search', title: 'Ο υπολογιστής ψάχνει 30 πραγματικά προϊόντα με τις πραγματικές μηχανές αναζήτησης και λέει τι βρήκε (10–30 λεπτά)' }, () => POST('/api/system/measure', { n: 30 }).then((job) => { toast('Η μέτρηση ξεκίνησε (10–30 λεπτά). ' + (job.who || '') + ' Το αποτέλεσμα θα φανεί εδώ και στα Συμβάντα.'); if (App.watchJob) App.watchJob(job, { done: () => GET('/api/system/status?fresh=1').then(drawSys) }); }).catch(fail)))));
         sys.appendChild(sysList);
         sys.appendChild(sysOut);
@@ -478,24 +478,18 @@
           evList));
 
         // 6: a new computer (folded: it is done once)
-        const pairBox = h('div');
-        const addBox = h('div');
         box.appendChild(h('div', { class: 'panel' }, h('details', { class: 'lv-more' }, h('summary', null, h('b', null, 'Προσθήκη υπολογιστή')),
           h('ol', { class: 'steps' },
-            h('li', null, 'Πάτα «Εγκατάσταση PC» (πάνω) και πήγαινε το αρχείο στο PC (Windows 10/11).'),
-            h('li', null, 'Διπλό κλικ στο αρχείο. Κατεβάζει το πρόγραμμα, συνδέεται, ξεκινά με τα Windows — χωρίς τίποτα άλλο. Αν τα Windows ρωτήσουν «Να εκτελεστεί;», πάτα «Περισσότερα» → «Εκτέλεση».'),
-            h('li', null, 'Εμφανίζεται εδώ σταματημένος. Διάλεξε «Πάντα» ή «Με ανοιχτό πρόγραμμα» όταν θέλεις να δουλεύει.')),
-          h('details', null, h('summary', null, 'Με το χέρι (φάκελος zip και κωδικός)'), addBox,
-            h('div', { class: 'row' }, btn('Νέος κωδικός', { cls: 'primary', icon: 'new' }, () => POST('/api/workers/pair').then((r) => {
-              clear(pairBox);
-              pairBox.appendChild(h('div', { class: 'pair-code' }, h('div', { class: 'faint' }, 'Διεύθυνση'), h('b', { class: 'mono' }, location.origin), h('div', { class: 'faint' }, `Κωδικός (ισχύει ${fmt.pl(nz(r && r.minutes), 'λεπτά')})`), h('b', { class: 'mono big' }, (r && r.code) || '—')));
-            }).catch(fail))), pairBox))));
+            h('li', null, 'Κατέβασε το αρχείο: ', btn('Αρχείο για άλλον υπολογιστή', { cls: 'sm', icon: 'download' }, installer), ' Το ίδιο κάνει για όλους και δεν λήγει.'),
+            h('li', null, 'Στον άλλον υπολογιστή: διπλό κλικ. Αν τα Windows ρωτήσουν, πάτα «Περισσότερα» → «Εκτέλεση».'),
+            h('li', null, 'Εκεί φαίνεται ένας αριθμός. Εδώ εμφανίζεται ο ίδιος: πάτα «Ναι». Δουλεύει αμέσως και ξεκινά με τα Windows.')),
+          h('p', { class: 'muted' }, 'Αυτός ο υπολογιστής δεν χρειάζεται τίποτα: συνδέεται μόνος του.'))));
         const storeLine = h('p', { class: 'faint', style: { margin: 0 } });
         box.appendChild(storeLine);
 
         // one refresh for the computers, the queue and the research (10″, 30″ in economy, nothing while hidden);
         // the system lines every 20″ (60″), the events every 30″
-        let failed = 0, addDrawn = false;
+        let failed = 0;
         const tick = async () => {
           if (!document.body.contains(pcs)) return; // left the screen: no more updates
           if (!document.hidden) {
@@ -504,7 +498,6 @@
               lastLive = live; lastW = ws; App.economy = !!live.economy; failed = 0;
               drawPcs(); drawSys();
               storeLine.textContent = 'Τα δεδομένα φυλάγονται ' + (ws.store || '—') + '.';
-              if (!addDrawn && ws.download) { addDrawn = true; addBox.appendChild(h('div', { class: 'row', style: { marginBottom: '8px' } }, h('a', { class: 'btn primary', href: ws.download, target: '_blank', rel: 'noopener' }, '⬇ Ο φάκελος του υπολογιστή (zip)'), h('span', { class: 'faint mono', style: { wordBreak: 'break-all', fontSize: '12px' } }, ws.download))); }
             } catch (e) { if (++failed === 3) toast('Οι υπολογιστές δεν απαντούν προς το παρόν· δοκιμάζει ξανά.', { err: true }); pcHead.lastChild.textContent = 'δεν απαντά τώρα · ξανά σε λίγο'; }
           }
           setTimeout(tick, App.economy ? 30000 : 10000);

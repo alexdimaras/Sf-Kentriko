@@ -1,26 +1,28 @@
 'use strict';
-// SF Κέντρο — the one-click installer of a computer: a small .cmd file made by the program for one computer, with the
-// address of the program and a one-time pairing code inside. Double click → it downloads the program (GitHub zip, with
-// its own Node), connects to the cloud, sets itself to start with Windows, and starts STOPPED (it uses nothing until a
-// person switches it on in Ρυθμίσεις → Σύστημα). Later versions come by themselves (lib/selfupdate.js).
+// SF Κέντρο — the one file that connects another computer: a small .cmd with the addresses of the program inside and NO
+// code or key (31/12: it never expires, the same file for every computer). Double click → it downloads the program (GitHub
+// zip, with its own Node) and asks to come in; the main computer shows the same number and a person presses «Ναι»; from that
+// moment it works, starts with Windows and updates itself (lib/selfupdate.js).
 // No administrator rights: everything under %LOCALAPPDATA%\SF-Kentro and the user's Startup folder.
 
 const SAFE = /^[\w:/.%-]+$/;
 
 /** → the text of the .cmd (Windows line ends). Throws when a value could break out of the script. */
-function cmdText({ server, code, zip, until }) {
-  for (const [k, v] of Object.entries({ server, code, zip })) if (!v || !SAFE.test(String(v))) throw new Error('Άκυρη τιμή για το αρχείο εγκατάστασης: ' + k);
-  if (!/^https:\/\//.test(server) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(server)) throw new Error('Η διεύθυνση του προγράμματος πρέπει να είναι https.');
+const LAN = /^http:\/\/(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)[\d.]+(:\d+)?$/; // (the shop's own network, Tailscale)
+function cmdText({ servers, zip }) {
+  const list = (servers || []).map((s) => String(s || '').replace(/\/+$/, '')).filter(Boolean);
+  if (!list.length) throw new Error('Δεν υπάρχει ακόμη διεύθυνση που να τη φτάνει άλλος υπολογιστής. Περίμενε λίγο να ανοίξει ο σύνδεσμος (Ρυθμίσεις → Κινητό) και ξαναπάτα.');
+  for (const v of list.concat(zip)) if (!v || !SAFE.test(String(v))) throw new Error('Άκυρη διεύθυνση για το αρχείο εγκατάστασης.');
+  for (const v of list) if (!/^https:\/\//.test(v) && !LAN.test(v)) throw new Error('Η διεύθυνση του προγράμματος πρέπει να είναι https ή του τοπικού δικτύου.');
   if (!/^https:\/\/github\.com\//.test(zip)) throw new Error('Το πρόγραμμα κατεβαίνει μόνο από το GitHub.');
   const L = [
     '@echo off',
     'rem SF Kentro - aytomati egkatastasi kai syndesi aytou tou ypologisti me to programma.',
-    `rem Periexei kodiko syzeuxis mias xrisis (isxyei mexri ${String(until || '').replace(/[^\w:. -]/g, '')}). Mi to steileis se allous.`,
+    'rem Den periexei kodiko. To idio arxeio kanei gia kathe ypologisti kai den ligei.',
     'rem Den xreiazetai diaxeiristis ton Windows. Den grafei pote sta sites.',
     'title SF Kentro - Egkatastasi',
     'chcp 65001 >nul',
-    `set "SERVER=${server}"`,
-    `set "CODE=${code}"`,
+    `set "SERVERS=${list.join(' ')}"`,
     `set "ZIPURL=${zip}"`,
     'set "DEST=%LOCALAPPDATA%\\SF-Kentro"',
     'set "TMPZ=%TEMP%\\sf-kentro-setup.zip"',
@@ -39,8 +41,8 @@ function cmdText({ server, code, zip, until }) {
     'del /q "%TMPZ%" >nul 2>&1',
     'rmdir /s /q "%TMPD%" >nul 2>&1',
     ':connect',
-    'echo  2/3 Syndesi me to programma...',
-    '"%DEST%\\runtime\\node.exe" "%DEST%\\app\\worker.js" ensure "%SERVER%" "%CODE%"',
+    'echo  2/3 Syndesi: koita ton kyrio ypologisti kai patise NAI...',
+    '"%DEST%\\runtime\\node.exe" "%DEST%\\app\\worker.js" join %SERVERS%',
     'if errorlevel 1 goto fail',
     'echo  3/3 Ekkinisi me ta Windows, sto paraskinio...',
     '> "%STARTUP%" echo Set sh = CreateObject("WScript.Shell")',
@@ -52,8 +54,7 @@ function cmdText({ server, code, zip, until }) {
     'start "" wscript.exe "%STARTUP%"',
     'echo.',
     'echo  ETOIMO. O ypologistis syndethike me to programma.',
-    'echo  Einai STAMATIMENOS: den xrisimopoiei poroys mexri na ton anoixeis',
-    'echo  sto programma: Rythmiseis - Systima - "Na doulevei".',
+    'echo  Doulevei idi, sto paraskinio. Den xreiazetai na kaneis tipota allo.',
     'echo  Oi nees ekdoseis erxontai mones tous.',
     'echo.',
     'pause',
@@ -65,8 +66,8 @@ function cmdText({ server, code, zip, until }) {
     'goto connect',
     ':fail',
     'echo.',
-    'echo  Den oloklirothike. Elegxe to internet kai ksanatrexe to arxeio.',
-    'echo  An o kodikos elixe: sto programma, Rythmiseis - Systima - "Arxeio egkatastasis" ksana.',
+    'echo  Den oloklirothike. Elegxe oti to programma einai anoixto ston kyrio ypologisti kai ksanatrexe to arxeio.',
+    'echo  An allakse i dieythynsi: katevase neo arxeio apo to programma (Rythmiseis - Systima - Allos ypologistis).',
     'echo.',
     'pause',
     'exit /b 1',

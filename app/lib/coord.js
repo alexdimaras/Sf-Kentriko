@@ -508,6 +508,15 @@ async function workerByToken(token) {
   const a = Buffer.from(w.tokenHash), b = Buffer.from(h);
   return a.length === b.length && crypto.timingSafeEqual(a, b) ? w : null;
 }
+/** (31/12) Does the program know this computer? 'yes' | 'removed' (a person took it away) | '' */
+async function knows(id) { const w = await backend.worker(String(id || '')); return !w ? '' : w.revoked ? 'removed' : 'yes'; }
+/** (31/12) «Is this really my program?» — asked by a computer before it sends its key to a NEW address: only the program that
+ *  knows the key can answer; the key itself is never sent for it. */
+async function prove(id, nonce) {
+  const w = await backend.worker(String(id || ''));
+  if (!w || w.revoked || !/^[\w-]{16,80}$/.test(String(nonce || ''))) return '';
+  return crypto.createHmac('sha256', w.tokenHash).update('sfk-who:' + nonce).digest('hex');
+}
 async function touchWorker(w, caps) {
   const t = now();
   const before = w.online;
@@ -794,4 +803,4 @@ async function stats() {
   return { queued: l.filter((j) => j.status === 'queued').length, running: l.filter((j) => j.status !== 'queued').length, workers: ws.length, online: ws.filter((w) => w.online).length };
 }
 
-module.exports = { flush, waitClaim, kick, ready, waiting, types, takeOutWaiting, someoneNow, leftMs, handOver, HANDOVER_MIN_LEFT_MS, snapshot, _setStartedAt: (t) => { startedAt = t; }, heldBy, release, setAliveCheck, setChokedCheck, healthOf, someoneFor, setActiveCheck, recoverCloud, takePartial, setMode, setPerf, setWhen, cloudRamMB, liveOf, rawJob, use, register, handler, enqueue, claim, heartbeat, complete, fail, cancel, sweep, newPairing, pair, workerByToken, hello, revoke, cloudTick, job, live, recent, workersView, stats, onChange, LEASE_MS, OFFLINE_MS, sha };
+module.exports = { knows, prove, flush, waitClaim, kick, ready, waiting, types, takeOutWaiting, someoneNow, leftMs, handOver, HANDOVER_MIN_LEFT_MS, snapshot, _setStartedAt: (t) => { startedAt = t; }, heldBy, release, setAliveCheck, setChokedCheck, healthOf, someoneFor, setActiveCheck, recoverCloud, takePartial, setMode, setPerf, setWhen, cloudRamMB, liveOf, rawJob, use, register, handler, enqueue, claim, heartbeat, complete, fail, cancel, sweep, newPairing, pair, workerByToken, hello, revoke, cloudTick, job, live, recent, workersView, stats, onChange, LEASE_MS, OFFLINE_MS, sha };

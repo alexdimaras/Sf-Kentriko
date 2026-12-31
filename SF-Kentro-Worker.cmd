@@ -18,17 +18,15 @@ if exist "%APPDATA%\SF-Kentro-Worker\worker.json" goto paired
 
 :pair
 echo.
-echo  1. Sto programma: Rythmiseis - Ypologistes - "Neos kodikos".
-echo  2. Grapse edo ti dieythynsi kai ton kodiko pou deixnei.
+echo  1. Anoikse to programma ston kyrio ypologisti.
+echo  2. Grapse edo ti dieythynsi tou kai patise ekei NAI.
 echo.
 set "ADDR="
-set "CODE="
 set /p ADDR=  Dieythynsi (p.x. http://ONOMA-I-IP-TOU-KYRIOU-PC:17321 i Cloudflare Tunnel):
-set /p CODE=  Kodikos (p.x. ABCD-2345):
-"%NODE%" "%~dp0app\worker.js" pair "%ADDR%" "%CODE%"
+"%NODE%" "%~dp0app\worker.js" join "%ADDR%"
 if errorlevel 1 (
   echo.
-  echo  Den egine. Elegxe ti dieythynsi kai ton kodiko ^(isxyei 15 lepta, mia fora^).
+  echo  Den egine. Elegxe ti dieythynsi kai oti to programma einai anoixto.
   pause
   exit /b 1
 )
@@ -39,7 +37,7 @@ echo.
 "%NODE%" "%~dp0app\worker.js" status
 echo.
 echo  1 = Na doulevei ^(ksekinaei me ta Windows, sto paraskinio^)
-echo  2 = Nea syzeuxi ^(allo programma i neos kodikos^)
+echo  2 = Nea syzeuxi ^(allo programma^)
 echo  3 = Na stamatisei kai na mi ksekinaei pia
 echo  4 = Mono tora, se afto to parathyro (kleineis to parathyro = stamatai)
 echo  5 = Dokimi tou AI ^(Ollama^) se afton ton ypologisti, me pragmatiki apantisi

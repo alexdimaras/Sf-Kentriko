@@ -185,4 +185,4 @@ function start(opts) {
   timer = setInterval(tick, 5 * 60000); timer.unref();
 }
 
-module.exports = { touch, autoPlan, HOME, phoneLink, quickLink, fixedLink, tunnelToken, logTail, isLocal, canRestart, ensureLauncher, ensureWorkerStartup, workerStartupPath, launcherText, checkUpdate, view, start, state, REPO, BRANCH };
+module.exports = { touch, autoPlan, HOME, phoneLink, quickLink, fixedLink, tunnelToken, logTail, isLocal, canRestart, ensureLauncher, ensureWorkerStartup, workerStartupPath, workerStartupText, launcherText, checkUpdate, view, start, state, REPO, BRANCH };

@@ -208,14 +208,17 @@ async function makeBackend() {
     coord.setActiveCheck(null);
 
     const inst = require(APP + '/lib/installer');
-    const txt = inst.cmdText({ server: 'https://kentro.specialforces.gr', code: 'ABCD-EF23', zip: 'https://github.com/a/b/archive/refs/heads/x.zip', until: '24/11' });
-    ok(/set "CODE=ABCD-EF23"/.test(txt) && /worker\.js" ensure/.test(txt) && /SF-Kentro-Worker\.vbs/.test(txt) && /\r\n/.test(txt) && /STAMATIMENOS/.test(txt), 'installer: address + one-time code, «ensure» (no second pairing), starts with Windows, says it starts stopped');
+    const ZIP = 'https://github.com/a/b/archive/refs/heads/x.zip';
+    const txt = inst.cmdText({ servers: ['https://kentro.specialforces.gr', 'http://192.168.1.10:17321'], zip: ZIP });
+    ok(/set "SERVERS=https:\/\/kentro\.specialforces\.gr http:\/\/192\.168\.1\.10:17321"/.test(txt) && /worker\.js" join %SERVERS%/.test(txt) && /SF-Kentro-Worker\.vbs/.test(txt) && /\r\n/.test(txt) && !/CODE|kodiko syz/.test(txt), 'the file for another computer: every address of the program, no code inside, starts with Windows');
     // (seen 24/11: run again on an installed computer, it did not download — the old worker stayed)
     ok(!/goto connect\r\n[\s\S]*Katevasma/.test(txt.split(':connect')[0].replace(/:nodl[\s\S]*/, '')) && !/if exist "%DEST%\\runtime\\node\.exe" if exist/.test(txt) && txt.indexOf('Invoke-WebRequest') < txt.indexOf(':connect'), 'installer: always downloads the current program, also over an older installation');
-    let bad = null; try { inst.cmdText({ server: 'https://x.gr" & del *', code: 'A', zip: 'https://github.com/a' }); } catch (e) { bad = e; }
+    let bad = null; try { inst.cmdText({ servers: ['https://x.gr" & del *'], zip: ZIP }); } catch (e) { bad = e; }
     ok(bad, 'installer: a value that could break out of the script is refused');
-    let bad2 = null; try { inst.cmdText({ server: 'https://x.gr', code: 'ABCD', zip: 'https://evil.example/x.zip' }); } catch (e) { bad2 = e; }
+    let bad2 = null; try { inst.cmdText({ servers: ['https://x.gr'], zip: 'https://evil.example/x.zip' }); } catch (e) { bad2 = e; }
     ok(bad2, 'installer: the program is downloaded only from GitHub');
+    let bad3 = 0; for (const u of ['http://example.com', 'http://127.0.0.1:17321', 'http://8.8.8.8']) { try { inst.cmdText({ servers: [u], zip: ZIP }); } catch (_) { bad3++; } }
+    ok(bad3 === 3, 'installer: only https or the shop\'s own network (never this computer\'s own 127.0.0.1, useless elsewhere)');
 
     const su = require(APP + '/lib/selfupdate');
     const rev = require(APP + '/lib/workerrev');

@@ -914,12 +914,8 @@ const routes = {
     return { workers: ws, stats: await coord.stats(), queue: { waiting: lq.filter((j) => j.status === 'queued').length, running: lq.filter((j) => j.status !== 'queued').length }, workerRev: WORKER_REV, download: workerZip(), research: researchView(ws.filter((w) => w.load).map((w) => w.load), lq), store: storeName() };
   },
   'POST /api/workers/pair': (b, _q, ctx) => coord.newPairing(ctx.user ? ctx.user.name : ''),
-  // the one-click installer of a computer: a .cmd with this program's address and a one-time code (valid 24 hours)
-  'POST /api/workers/installer': async (b, _q, ctx) => {
-    const pr = await coord.newPairing(ctx.user ? ctx.user.name : '', 24 * 60);
-    const until = new Date(Date.now() + pr.minutes * 60000).toLocaleString('el-GR', { timeZone: 'Europe/Athens' });
-    return { name: 'SF-Kentro-Egkatastasi.cmd', text: require('./lib/installer').cmdText({ server: ctx.origin, code: pr.code, zip: workerZip(), until }), until, hours: pr.minutes / 60 };
-  },
+  // the file that connects another computer: the program's addresses, no code (31/12: a «Ναι» here lets it in)
+  'POST /api/workers/installer': () => ({ name: 'SF-Kentro-Ypologistis.cmd', text: require('./lib/installer').cmdText({ servers: pcAddrs(), zip: workerZip() }) }),
   // the whole system in one look (and one check): the program, its data, the computers, the AI, the research
   'GET /api/system/status': (q) => (q && q.fresh === '1' ? systemStatus().then((v) => { fastMemo.set('status', { at: Date.now(), v, p: null }); return v; }) : fastAnswer('status', 15000, systemStatus, { keep: 'status-last' })),
   // (7/12) where the time goes: queries to the database, whole-file saves, event-loop delay, queue waits, and the waits
@@ -1616,6 +1612,20 @@ async function handleWorker(req, res, url, q, key0) {
       audit.record('υπολογιστής ' + r.name, 'σύζευξη υπολογιστή', r.id, null).catch(() => {});
       return send(res, 200, r);
     }
+    // (31/12) a computer that asks to work for the program: no code — a person here presses «Ναι» next to its number
+    if (key0 === 'POST /api/worker/ask') { const b = await readBody(req, 8 * 1024); return send(res, 200, devices.ask({ ip: clientIp(req), kind: 'pc', name: b.name })); }
+    if (key0 === 'POST /api/worker/look') {
+      const b = await readBody(req, 64 * 1024);
+      const a = devices.look(b.id, b.secret, 'pc');
+      if (a.state !== 'yes') return send(res, 200, { state: a.state });
+      const pr = await coord.newPairing('ένα «Ναι»');
+      const r = await coord.pair(pr.code, b.name, b.caps);
+      await coord.setMode(r.id, 'always');
+      audit.record('υπολογιστής ' + r.name, 'σύνδεση υπολογιστή', r.id, null).catch(() => {});
+      feedSoon();
+      return send(res, 200, Object.assign({ state: 'yes', addrs: pcAddrs() }, r));
+    }
+    if (key0 === 'POST /api/worker/who') { const b = await readBody(req, 4 * 1024); return send(res, 200, { app: 'sf-kentro', proof: await coord.prove(b.id, b.nonce) }); }
     const tok = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
     const w = await coord.workerByToken(tok);
     if (!w) return send(res, 401, { error: 'Άγνωστος υπολογιστής.' });
@@ -1663,7 +1673,7 @@ async function handleWorker(req, res, url, q, key0) {
       // (9/12) «Παύση» / «Τερματισμός»: stop now — the jobs it holds go back to the queue (they go on from there later)
       const stopNow = pause.on() || !!closing;
       const holds = !stopNow && w.mode === 'app' && !workerActive(w) ? await coord.heldBy(w.id) : 0;
-      return send(res, 200, { ok: true, version: VERSION, name: w.name, mode: w.mode || 'off', perf: w.perf || 'normal', when: require('./lib/userpresence').normWhen(w.when), active: workerActive(w) || holds > 0, finishing: holds, paused: stopNow, closing: !!closing, rev: WORKER_REV }); }
+      return send(res, 200, { ok: true, version: VERSION, name: w.name, mode: w.mode || 'off', perf: w.perf || 'normal', when: require('./lib/userpresence').normWhen(w.when), active: workerActive(w) || holds > 0, finishing: holds, paused: stopNow, closing: !!closing, rev: WORKER_REV, addrs: pcAddrs() }); }
     // what went wrong on a computer, into the program's log (said with the computer's name; never trusted as more than text)
     if (key0 === 'POST /api/worker/event') {
       const sv = ['worker', 'search', 'ai'].includes(b.service) ? b.service : 'worker';
@@ -2338,6 +2348,8 @@ function knownAddrs() {
   try { const la = require('./lib/localapp'); const v = la.view(); if (v.phone) out.pc = v.phone; if (la.fixedLink()) out.fixed = la.fixedLink(); } catch (_) { /* not on the PC */ }
   return out;
 }
+/** (31/12) Where another computer finds this program: the fixed address, this start's link, the shop's own network. */
+function pcAddrs() { const k = knownAddrs(); return [...new Set([k.fixed, k.pc, ...connectUrls().map((x) => x.url.replace(/\/$/, ''))].filter(Boolean))].slice(0, 8); }
 // what never needs the products in memory (sign-in, settings, jobs, phones)
 const NO_DATA = /^\/api\/(conn-report|session|device|devices|state|jobs|connect|qr|lock|unlock|security|settings$|events|cloud)/;
 
@@ -2414,6 +2426,12 @@ function onRequest(req, res) {
     if (origin && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) return send(res, 403, 'Forbidden', 'text/plain');
   }
   const url = new URL(String(req.url || '/').replace(/^\/{2,}/, '/'), 'http://127.0.0.1');
+  // (31/12) on the other computer: this address + /pc gives the file that connects it (only addresses that are really ours)
+  if (SERVER && url.pathname === '/pc') {
+    const mine = pcAddrs().find((x) => x.replace(/^https?:\/\//, '') === host);
+    if (!mine) return send(res, 404, 'Not found', 'text/plain');
+    return send(res, 200, require('./lib/installer').cmdText({ servers: [mine, ...pcAddrs().filter((x) => x !== mine && x.startsWith('https:'))], zip: workerZip() }), 'application/octet-stream', { 'Content-Disposition': 'attachment; filename="SF-Kentro-Ypologistis.cmd"' });
+  }
   if (url.pathname === '/ping') { const e = engine.status(); return send(res, 200, { app: 'sf-kentro', version: VERSION, sha: build.sha.slice(0, 12), local: require('./lib/localapp').view().current, branch: build.branch, workerRev: WORKER_REV, up: Math.round(process.uptime()), starting, ready: e.ready, busy: e.busy, step: e.step || '', buildMs: e.buildMs || 0, bootMs: e.bootMs, mem: Math.round(process.memoryUsage().rss / 1048576), heap: Math.round(process.memoryUsage().heapUsed / 1048576), ext: Math.round(process.memoryUsage().external / 1048576), lag: lagMax(), store: (() => { const c = cloudsave.status(); return !c.enabled ? 'disk' : c.where === 'βάση δεδομένων' ? (c.error ? 'db-error' : c.loadedAt ? 'db' : 'db-starting') : 'github'; })() }); }
   if (url.pathname.startsWith('/r/')) return serveReport(req, res, url);
   if (url.pathname.startsWith('/api/')) { uiSeen = true; return handleApi(req, res, url); }
@@ -2595,6 +2613,13 @@ function afterStart() {
     // (31/12, B226) blocked for ≥8 of the last 60 seconds: the silence of a computer is then ours, not its own
     coord.setChokedCheck(() => lags.reduce((n, [, v]) => n + v, 0) >= 8000);
     coordReady = true;
+    // (31/12) the worker of this very computer: there by itself, connected again if the program lost it (lib/localworker.js)
+    setTimeout(() => {
+      const la = require('./lib/localapp');
+      require('./lib/localworker').ensure({ home: la.HOME, port, coord, text: la.workerStartupText })
+        .then((r) => { if (r === 'made') { events.record({ severity: 'info', service: 'worker', code: 'LOCAL_WORKER', message: 'Αυτός ο υπολογιστής συνδέθηκε μόνος του για τις έρευνες.' }); feedSoon(); } })
+        .catch((e) => events.record({ severity: 'warn', service: 'worker', code: 'LOCAL_WORKER_FAILED', message: 'Αυτός ο υπολογιστής δεν συνδέθηκε μόνος του για τις έρευνες: ' + e.message }));
+    }, 4000).unref();
     // (14/12) what was left when the program closed goes on — once the screens' data is ready and the first rush is over
     engine.ready().then(() => setTimeout(() => resumeNow('το άνοιγμα'), Number(process.env.SFK_RESUME_MS) || 45000).unref()).catch(() => {});
     // (14/12) «Αυτόματα, συνεχώς» on by default: never chosen by the owner yet (no aiAuto in the stored settings) → every

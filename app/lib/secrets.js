@@ -63,4 +63,5 @@ function open(s) {
   return '';
 }
 
-module.exports = { protect, reveal };
+// (protectWin: for the worker of this computer — another program, that never knows the PIN)
+module.exports = { protect, protectWin, reveal };

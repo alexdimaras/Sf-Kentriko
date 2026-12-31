@@ -502,8 +502,10 @@ const askBar = {
     let l = null; try { l = (await call('GET', '/api/devices', undefined, { quiet: true })).data.waiting; } catch (_) { l = null; } finally { this.busy = false; }
     if (!l) return;
     if (!l.length) { if (this.el) { this.el.remove(); this.el = null; } return; }
-    const say = (id, yes, role) => POST('/api/devices/decide', { id, yes, role }).then(() => { toast(yes ? 'Η συσκευή μπήκε.' : 'Δεν μπήκε.'); this.look(); if (parseHash().view === 'settings') App.route({ quiet: true }); }).catch((e) => { fail(e); this.look(); });
-    const el = h('div', { class: 'askbar', role: 'alertdialog', 'aria-label': 'Νέα συσκευή' }, l.slice(0, 3).map((x) => h('div', { class: 'ask-one' },
+    const say = (id, yes, role) => POST('/api/devices/decide', { id, yes, role }).then((r) => { toast(!yes ? 'Δεν μπήκε.' : r.kind === 'pc' ? 'Ο υπολογιστής συνδέθηκε και δουλεύει.' : 'Η συσκευή μπήκε.'); this.look(); if (parseHash().view === 'settings') App.route({ quiet: true }); }).catch((e) => { fail(e); this.look(); });
+    const el = h('div', { class: 'askbar', role: 'alertdialog', 'aria-label': 'Νέα συσκευή' }, l.slice(0, 3).map((x) => x.kind === 'pc' ? h('div', { class: 'ask-one' },
+      h('div', { class: 'grow' }, h('b', null, 'Υπολογιστής θέλει να βοηθά στις έρευνες'), h('div', null, x.name || 'Υπολογιστής', ' · δείχνει τον αριθμό ', h('b', { class: 'ask-num' }, x.number)), h('div', { class: 'hint' }, 'Πες «Ναι» μόνο αν είναι δικός σου και δείχνει τον ίδιο αριθμό.')),
+      h('div', { class: 'row tight' }, btn('Ναι, να δουλεύει', { cls: 'primary sm', icon: 'check' }, () => say(x.id, true)), btn('Όχι', { cls: 'sm ghost danger' }, () => say(x.id, false)))) : h('div', { class: 'ask-one' },
       h('div', { class: 'grow' }, h('b', null, 'Νέα συσκευή θέλει να μπει'), h('div', null, deviceOf(x.ua), ' · δείχνει τον αριθμό ', h('b', { class: 'ask-num' }, x.number)), h('div', { class: 'hint' }, 'Πες «Ναι» μόνο αν τη βλέπεις μπροστά σου με τον ίδιο αριθμό.')),
       h('div', { class: 'row tight' }, btn('Ναι, δική μου', { cls: 'primary sm', icon: 'check' }, () => say(x.id, true, 'admin')), btn('Ναι, υπαλλήλου', { cls: 'sm', title: 'Κάνει όλη τη δουλειά, χωρίς ρυθμίσεις' }, () => say(x.id, true, 'staff')), btn('Όχι', { cls: 'sm ghost danger' }, () => say(x.id, false))))));
     if (this.el) this.el.replaceWith(el); else document.body.appendChild(el);
