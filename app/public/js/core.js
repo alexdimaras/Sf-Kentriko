@@ -540,6 +540,7 @@ const live = {
       let d; try { d = JSON.parse(ev.data); } catch (_) { return; }
       // (a hidden tab does not fetch: it fetches once when it is seen again — every byte the cloud sends counts)
       if (d.devices) askBar.look();
+      if (d.ui) newVersion(d.ui);
       if (d.jobs) { if (document.hidden) { App.stale = true; return; } clearTimeout(this.jt); this.jt = setTimeout(() => refreshState().catch(() => {}), 300); }
       if (d.keys && d.keys.length) { d.keys.forEach((k) => this.pendingKeys.add(k)); clearTimeout(this.timer); this.timer = setTimeout(() => this.apply(), 600); }
     };
@@ -1370,13 +1371,32 @@ function shell() {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 /** A new version of the program is running: fetch its files and open it (once), when nobody is in the middle of something. */
+/** After a page refreshed itself for new screens: said once, briefly. */
+function saidNew() {
+  let was = null; try { was = JSON.parse(sessionStorage.getItem('sfk:new') || 'null'); sessionStorage.removeItem('sfk:new'); } catch (_) { /* no storage */ }
+  if (!was) return;
+  toast('Μπήκε η νέα έκδοση του προγράμματος.');
+  // (the same place as before: never thrown to the top)
+  const t0 = Date.now();
+  const back = () => {
+    if (location.hash !== was.at || Date.now() - t0 > 8000 || lastInput > t0) return;
+    const nav = document.getElementById('nav');
+    if (nav && was.n) nav.scrollTop = was.n;
+    if (was.y && document.documentElement.scrollHeight - window.innerHeight < was.y) return void setTimeout(back, 200);
+    if (was.y) window.scrollTo(0, was.y);
+  };
+  setTimeout(back, 200);
+}
+/** Is something being typed, or picked for a bulk action? */
+function writing() { const a = document.activeElement; return !!(a && a.matches && a.matches('input:not([type=checkbox]):not([type=radio]), textarea, [contenteditable]') && (a.value || a.textContent)) || !!document.querySelector('.bulkbar:not(.hidden)'); }
 function newVersion(v) {
   const mine = (document.querySelector('meta[name="sfk-version"]') || {}).content || '';
   if (!v || !mine || v === mine || mine.startsWith('__')) return;
   let tried = ''; try { tried = sessionStorage.getItem('sfk:upd') || ''; } catch (_) { /* no storage */ }
   if (tried === v) return;
   try { sessionStorage.setItem('sfk:upd', v); } catch (_) { /* no storage */ }
-  const reload = () => { const go = () => { if (drawer.isOpen() || modal.isOpen() || Date.now() - lastInput < 4000) return setTimeout(go, 3000); location.reload(); }; go(); };
+  // (never while something is being written or read in a window: it waits for that to end)
+  const reload = () => { const go = () => { if (drawer.isOpen() || modal.isOpen() || lockShown || writing() || Date.now() - lastInput < 2500) return setTimeout(go, 1500); try { sessionStorage.setItem('sfk:new', JSON.stringify({ at: location.hash, y: window.scrollY, n: (document.getElementById('nav') || {}).scrollTop || 0 })); } catch (_) { /* no storage */ } location.reload(); }; go(); };
   if (navigator.serviceWorker && navigator.serviceWorker.controller) {
     const ch = new MessageChannel();
     ch.port1.onmessage = reload;
@@ -1385,6 +1405,6 @@ function newVersion(v) {
   } else reload();
 }
 
-Object.assign(App, { liveHooks: {}, tabBeat, keepPlace, redrawSoon, summaryRow, startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showAsk, renew, deviceOf, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, patch, whenFree, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
+Object.assign(App, { liveHooks: {}, tabBeat, keepPlace, redrawSoon, summaryRow, startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, saidNew, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showAsk, renew, deviceOf, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, patch, whenFree, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
 // a tab seen again after it was hidden: what changed meanwhile, once
 document.addEventListener('visibilitychange', () => { if (!document.hidden && App.stale) { App.stale = false; refreshState().catch(() => {}); } });

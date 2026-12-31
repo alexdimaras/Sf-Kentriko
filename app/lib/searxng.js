@@ -85,7 +85,7 @@ function settingsText(secret) {
 }
 
 function home() { return path.join(require('./localapp').HOME, 'searxng'); }
-const can = () => process.platform === 'win32' && require('./localapp').isLocal() && process.env.SFK_SEARXNG !== '0';
+const can = () => process.platform === 'win32' && process.env.SFK_TRYOUT !== '1' && require('./localapp').isLocal() && process.env.SFK_SEARXNG !== '0';
 
 async function download(url, dest) {
   const r = await fetch(url, { headers: { 'User-Agent': 'sf-kentro' }, signal: AbortSignal.timeout(10 * 60000) });

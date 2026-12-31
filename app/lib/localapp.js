@@ -143,7 +143,8 @@ async function checkUpdate(opts) {
  * (02:00–05:30 Athens) with no action for 30′. Never in the middle of someone's work; it can be turned off (Ρυθμίσεις →
  * Σύστημα); the launcher does what «Ενημέρωση τώρα» does (download, check, start again — the queue goes on after it).
  */
-function touch(method) { const t = Date.now(); state.usedAt = t; if (method === 'POST') state.postAt = t; }
+// (what a page sends by itself — «I am here», its connection's report — is no action of a person)
+function touch(method, key) { const t = Date.now(); state.usedAt = t; if (method === 'POST' && !/ \/api\/(tab|conn-report|device|lock)\b/.test(key || '')) state.postAt = t; }
 function autoPlan(now) {
   const t = now || Date.now();
   const cur = current();
@@ -169,11 +170,15 @@ function start(opts) {
   try { ensureWorkerStartup(); } catch (_) { /* the worker keeps the line it has */ }
   if (!canRestart()) return;
   state.usedAt = state.postAt = Date.now(); // (a fresh start: somebody may be about to use it)
+  // (31/12) the new version comes in within seconds by itself (lib/hotupdate.js); what follows is the old way, kept for
+  //  the day the quick one cannot (its folder, GitHub's list of files): a quiet hour and the launcher
+  if (o.hot && current()) require('./hotupdate').start(Object.assign({ home: HOME, repo: REPO, branch: BRANCH, current, postAt: () => state.postAt, enabled: () => !o.enabled || o.enabled() }, o.hot));
   const tick = () => { checkUpdate().then(() => {
     if (!o.update || (o.enabled && !o.enabled())) { state.auto = o.update ? 'κλειστή (Ρυθμίσεις)' : ''; return; }
     const pl = autoPlan();
     state.auto = pl.why;
-    if (pl.due) o.update(pl.why);
+    const H = require('./hotupdate').state;
+    if (pl.due && !H.bad[state.latest] && !H.step) o.update(pl.why);
   }).catch(() => {}); };
   // (soon after the start and every 10′: «is there a newer one?» is answered, not left for half an hour — 28/11)
   setTimeout(tick, 5000).unref();

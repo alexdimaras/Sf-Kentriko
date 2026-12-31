@@ -276,6 +276,9 @@
               const r = await POST(a.post).catch(fail);
               if (!r) return;
               if (r.error) { toast('Ο έλεγχος δεν έγινε: ' + r.error, { err: true }); return; }
+              if (r.did === 'screens') { toast('Μπήκε η νέα έκδοση.'); return; } // (31/12: the page refreshes itself)
+              if (r.did === 'restart' || r.did === 'launcher') { waitRestart('Νέα έκδοση'); return; }
+              if (r.did === 'bad') { toast('Η νέα έκδοση δεν ξεκινά και δεν μπήκε: ' + r.why + '. Συνεχίζεις με αυτή που έχεις.', { err: true, ms: 12000 }); return; }
               if (r.newer) { if (await confirmBox('Υπάρχει νέα έκδοση', `Έχεις την ${r.current}, υπάρχει η ${r.latest}. Ενημέρωση τώρα; Το πρόγραμμα κλείνει, ενημερώνεται και ξανανοίγει μόνο του (1–3 λεπτά). Ό,τι τρέχει συνεχίζει μετά.`, 'Ενημέρωση τώρα')) { await POST('/api/system/update-now').catch(fail); waitRestart('Ενημέρωση'); } }
               else toast(r.current ? `Έχεις την τελευταία έκδοση (${r.current}).` : 'Η έκδοση που τρέχει δεν είναι γνωστή: πάτα «Επανεκκίνηση» — κατεβαίνει η τελευταία.');
               GET('/api/system/status?fresh=1').then(drawSys).catch(() => {});

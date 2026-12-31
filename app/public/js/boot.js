@@ -37,7 +37,8 @@
         return;
       } else if (last && last.user && s.user.id !== last.user.id) { App.kept.wipe(); other = true; } // another person signed in here since
       release();
-      App.newVersion(s.version);
+      App.newVersion(s.ui || s.version);
+      App.saidNew();
     } else {
       // with a PIN, nothing is shown before it is entered
       App.lockInfo = await App.GET('/api/lock').catch(() => null);

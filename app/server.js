@@ -186,7 +186,7 @@ function supplierCounts() {
   supCounts = { key, counts };
   return counts;
 }
-async function stateView(ctx) { return { asks: SERVER && ctx.user && ctx.user.role === 'admin' ? devices.waiting().length : 0, version: VERSION, mode: MODE, user: ctx.user || null, dataDir: SERVER ? '' : store.dir(), summary: catalog.summary(), settings: settings.all(), jobs: jobs.running().concat(coordReady ? (await coord.live().catch(() => [])).filter((j) => j.type !== 'codes.web' && j.type !== 'market.shop' && j.type !== 'ai.call').map((j) => Object.assign({}, j, { log: (j.log || []).slice(-3), result: undefined })) : []), workers: coordReady && SERVER ? await coord.stats().catch(() => null) : null, strategies: settings.STRATEGIES, platform: process.platform, instances: SERVER ? [] : otherInstances(), cloud: cloudsave.status(), engine: engine.status() }; }
+async function stateView(ctx) { return { asks: SERVER && ctx.user && ctx.user.role === 'admin' ? devices.waiting().length : 0, version: VERSION, ui: uiRev(), mode: MODE, user: ctx.user || null, dataDir: SERVER ? '' : store.dir(), summary: catalog.summary(), settings: settings.all(), jobs: jobs.running().concat(coordReady ? (await coord.live().catch(() => [])).filter((j) => j.type !== 'codes.web' && j.type !== 'market.shop' && j.type !== 'ai.call').map((j) => Object.assign({}, j, { log: (j.log || []).slice(-3), result: undefined })) : []), workers: coordReady && SERVER ? await coord.stats().catch(() => null) : null, strategies: settings.STRATEGIES, platform: process.platform, instances: SERVER ? [] : otherInstances(), cloud: cloudsave.status(), engine: engine.status() }; }
 
 // ---------- API ----------
 // (11/12 «πατάω μια εργασία πχ έλεγξε τις άγνωστες μάρκες και δεν ελέγχει όλες») a person's button checks EVERY name that
@@ -964,7 +964,15 @@ const routes = {
     return { ok: true, closing: true };
   },
   // «Έλεγχος για ενημέρωση»: asked now, answered plainly (the newest, or which one is newer)
-  'POST /api/system/check-update': async () => require('./lib/localapp').checkUpdate(),
+  'POST /api/system/check-update': async () => {
+    const la = require('./lib/localapp');
+    // (31/12) pressed by a person: a newer version comes in now, without another question
+    if (la.canRestart() && la.view().current) {
+      const r = await require('./lib/hotupdate').look(Object.assign({ home: la.HOME, repo: la.REPO, branch: la.BRANCH, current: la.current, now: true, postAt: () => 0 }, hotWays())).catch((e) => ({ did: 'error', error: e.message }));
+      if (r.did !== 'error') return Object.assign(await la.checkUpdate(), { did: r.did, why: r.why || '', files: r.files || 0 });
+    }
+    return la.checkUpdate();
+  },
   'POST /api/system/auto-update': () => { const on = settings.all().localAutoUpdate === false; settings.save({ localAutoUpdate: on }); return { on }; },
   'GET /api/system/log': (q) => ({ text: q && q.which === 'searxng' ? require('./lib/searxng').logTail(null, 300) : require('./lib/localapp').logTail(400) }),
   'POST /api/system/repair': (b, _q, ctx) => require('./lib/repair').run(String(b.id || ''), repairDeps(), { force: true, by: ctx.user ? 'διαχειριστή' : '' }),
@@ -1003,7 +1011,7 @@ const routes = {
   // (31/12) no password: a browser of THIS computer comes in by itself; any other device asks for one «Ναι» (lib/devices.js)
   'GET /api/session': (q, _, ctx) => {
     if (SERVER && !ctx.user && ctx.local) { const r = users.startSession(users.person('admin'), { ip: ctx.ip, ua: ctx.ua, local: true }); ctx.setCookie(r.sid); Object.assign(ctx, { user: r.user, csrf: r.csrf }); } else if (SERVER && ctx.user) ctx.setCookie(ctx.sid); // (the device's 400 days start again)
-    return { mode: MODE, version: VERSION, user: ctx.user || null, csrf: ctx.csrf || '', addrs: ctx.user ? knownAddrs() : undefined };
+    return { mode: MODE, version: VERSION, ui: uiRev(), user: ctx.user || null, csrf: ctx.csrf || '', addrs: ctx.user ? knownAddrs() : undefined };
   },
   // (30/11) what a device kept about its failed connections (cause, time, address) → Συμβάντα, one report
   // (30/11 §2–§6) the understanding of the catalog: the brand registry, the evidence of a product per source, all its colours,
@@ -1897,9 +1905,9 @@ async function systemStatus() {
       { label: 'Τερματισμός', kind: 'stop', post: '/api/system/stop', confirm: 'Τερματισμός του προγράμματος; Κλείνει σε λίγα δευτερόλεπτα — όλα μένουν σωσμένα και οι έρευνες συνεχίζουν από εκεί που έμειναν. Για να ξανανοίξει: το εικονίδιο «SF Kentro».', done: 'Το πρόγραμμα κλείνει (όλα σωσμένα).' },
       { label: 'Αρχείο καταγραφής', get: '/api/system/log' },
       settings.all().localAutoUpdate !== false
-        ? { label: 'Κλείσε την αυτόματη ενημέρωση', post: '/api/system/auto-update', confirm: 'Να μην ενημερώνεται μόνο του σε ήσυχη ώρα; Θα χρειάζεται «Ενημέρωση τώρα» με το χέρι.', done: 'Η αυτόματη ενημέρωση έκλεισε.' }
-        : { label: 'Άνοιξε την αυτόματη ενημέρωση', post: '/api/system/auto-update', done: 'Ενημερώνεται μόνο του σε ήσυχη ώρα (κανείς στην οθόνη 20′, ή νύχτα).' }];
-    if (pl && lv.canRestart) pl.text += settings.all().localAutoUpdate !== false ? ` · αυτόματη ενημέρωση σε ήσυχη ώρα: ναι${lv.newer && lv.auto ? ' (' + lv.auto + ')' : ''}` : ' · αυτόματη ενημέρωση: κλειστή';
+        ? { label: 'Κλείσε την αυτόματη ενημέρωση', post: '/api/system/auto-update', confirm: 'Να μην ενημερώνεται μόνο του; Θα χρειάζεται «Ενημέρωση τώρα» με το χέρι.', done: 'Η αυτόματη ενημέρωση έκλεισε.' }
+        : { label: 'Άνοιξε την αυτόματη ενημέρωση', post: '/api/system/auto-update', done: 'Κάθε νέα έκδοση μπαίνει μόνη της, μέσα σε ένα λεπτό περίπου.' }];
+    if (pl && lv.canRestart) pl.text += settings.all().localAutoUpdate !== false ? ` · κάθε νέα έκδοση μπαίνει μόνη της${hotText()}` : ' · αυτόματη ενημέρωση: κλειστή';
     if (lv.local && lv.phone) {
       const tv = require('./lib/tunnel').view();
       const fixedTxt = tv.fixed ? 'σταθερή διεύθυνση' : 'αλλάζει σε κάθε άνοιγμα του προγράμματος — για σταθερή: docs/RUNBOOKS.md «Σταθερή διεύθυνση κινητού»';
@@ -2292,7 +2300,7 @@ async function handleApi(req, res, url) {
   }
   const fn = routes[key0];
   if (!fn) return send(res, 404, { error: 'Άγνωστη λειτουργία.' });
-  try { require('./lib/localapp').touch(req.method); } catch (_) { /* a clock only */ }
+  try { require('./lib/localapp').touch(req.method, key0); } catch (_) { /* a clock only */ }
   let done = () => {};
   const rid = crypto.randomBytes(4).toString('hex'); // the request's id: an error on the screen and in the log share it
   const cpu0 = process.cpuUsage();
@@ -2333,6 +2341,15 @@ function knownAddrs() {
 // what never needs the products in memory (sign-in, settings, jobs, phones)
 const NO_DATA = /^\/api\/(conn-report|session|device|devices|state|jobs|connect|qr|lock|unlock|security|settings$|events|cloud)/;
 
+/** (31/12) Which screens are served now: the version and a fingerprint of the files of public/. A page that is open with
+ *  other screens refreshes itself (core.js newVersion). Read again after new screens were put in place. */
+let uiRevNow = '';
+function uiRev() {
+  if (uiRevNow) return uiRevNow;
+  const h = crypto.createHash('sha1');
+  try { for (const d of ['', 'js']) for (const f of fs.readdirSync(path.join(PUBLIC, d)).sort()) if (/\.(js|css|html)$/.test(f)) h.update(f).update(fs.readFileSync(path.join(PUBLIC, d, f))); } catch (_) { /* the version alone */ }
+  return (uiRevNow = VERSION + '-' + h.digest('hex').slice(0, 10));
+}
 function serveStatic(req, res, url) {
   let p = url.pathname === '/' ? '/index.html' : url.pathname;
   p = path.normalize(p).replace(/^([/\\])+/, '');
@@ -2344,7 +2361,7 @@ function serveStatic(req, res, url) {
     if (ext === '.html') {
       // server mode: the page carries the token of the logged-in session (none before login)
       const sess = SERVER ? sessionOf(req, false) : null;
-      data = Buffer.from(String(data).replace('__SFK_TOKEN__', SERVER ? (sess ? sess.csrf : '') : TOKEN).replace('__SFK_VERSION__', VERSION).replace('__SFK_MODE__', MODE));
+      data = Buffer.from(String(data).replace('__SFK_TOKEN__', SERVER ? (sess ? sess.csrf : '') : TOKEN).replace('__SFK_VERSION__', uiRev()).replace('__SFK_MODE__', MODE));
     }
     send(res, 200, data, MIME[ext] || 'application/octet-stream', ext === '.woff2' ? { 'Cache-Control': 'max-age=31536000' } : { 'Content-Security-Policy': "default-src 'self'; img-src * data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://*.trycloudflare.com https://*.specialforces.gr https://*.stratiotikaeidi.gr; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" });
   });
@@ -2602,7 +2619,7 @@ function afterStart() {
   if (process.env.SFK_PHOTO_HASH !== '0') engine.ready().then(() => require('./lib/photohash').start()).catch(() => {});
   try {
     require('./lib/localapp').start({ enabled: () => settings.all().localAutoUpdate !== false,
-      update: (why) => { events.record({ severity: 'info', service: 'server', code: 'LOCAL_AUTO_UPDATE', message: 'Αυτόματη ενημέρωση του προγράμματος: ' + why }); routes['POST /api/system/update-now']().catch((e) => console.error('auto update:', e.message)); } });
+      update: (why) => { events.record({ severity: 'info', service: 'server', code: 'LOCAL_AUTO_UPDATE', message: 'Αυτόματη ενημέρωση του προγράμματος: ' + why }); closeSoon(4, 'ενημέρωση'); }, hot: hotWays() });
   } catch (_) { /* never stops the program */ }
   // (the PC is the program: its phone link to the database, for the cloud's fixed door)
   // (30/11) the phone's link watched end to end (PC → Cloudflare → PC) and brought back by itself (lib/tunnel.js)
@@ -2764,6 +2781,33 @@ async function workersHeard(since, ms) {
   }
   return want.length;
 }
+/** Said in Σύστημα: what the quick update does now, or how the last one went. */
+function hotText() {
+  const H = require('./lib/hotupdate').state;
+  if (H.step && H.step !== 'κοιτάζει') return ` (${H.step})`;
+  if (H.bad[H.sha]) return ` — η ${H.sha.slice(0, 7)} δεν μπήκε: ${H.bad[H.sha]}`;
+  return H.error ? ` (ο τελευταίος έλεγχος δεν έγινε: ${H.error})` : '';
+}
+/** (31/12) What the quick update (lib/hotupdate.js) asks of the program. */
+let swapTo = '';
+function hotWays() {
+  return {
+    say: (kind, text) => events.record({ severity: kind === 'bad' ? 'error' : 'info', service: 'server', code: kind === 'bad' ? 'UPDATE_REFUSED' : 'UPDATE_IN', message: text }),
+    done: (sha) => { process.env.SFK_LOCAL_SHA = sha; build.sha = sha; },
+    reload: () => { uiRevNow = ''; const v = uiRev(); for (const st of streams) { try { st.res.write(`data: ${JSON.stringify({ ui: v })}\n\n`); } catch (_) { /* closed */ } } },
+    restart: (sha) => { swapTo = sha; closeSoon(4, 'νέα έκδοση ' + sha.slice(0, 7)); },
+    launcher: () => closeSoon(4, 'ενημέρωση'),
+  };
+}
+/** The very end: the new version takes its place (only when it was tried), then out. */
+function leave(code) {
+  if (swapTo && code === 4) {
+    const sha = swapTo; swapTo = '';
+    const why = require('./lib/hotupdate').swap(require('./lib/localapp').HOME, sha);
+    console.log(why ? `νέα έκδοση: η αλλαγή φακέλων δεν έγινε (${why}) — την παίρνει ο εκκινητής` : `νέα έκδοση ${sha.slice(0, 7)}: στη θέση της`);
+  }
+  process.exit(code);
+}
 async function closeNow(code, why) {
   if (closing) return;
   closing = Date.now();
@@ -2774,7 +2818,7 @@ async function closeNow(code, why) {
   try { coord.kick(); } catch (_) { /* no queue */ }
   flushLocal();
   // (never longer than this, whatever hangs)
-  setTimeout(() => { flushLocal(); process.exit(code); }, Number(process.env.SFK_CLOSE_MAX_MS) || 6000).unref();
+  setTimeout(() => { flushLocal(); leave(code); }, Number(process.env.SFK_CLOSE_MAX_MS) || 6000).unref();
   try { require('./lib/aishift').halt(); } catch (_) { /* not started */ }
   try { jobs.stopAuto(); } catch (_) { /* fine */ }
   try { require('./lib/searxng').stop(); } catch (_) { /* not started */ }
@@ -2794,7 +2838,7 @@ async function closeNow(code, why) {
   try { await Promise.all(waits.map((p) => Promise.resolve(p).catch(() => null))); } catch (_) { /* out anyway */ }
   try { if (cloudsave.flushKnown) cloudsave.flushKnown(); } catch (_) { /* the next start reads what it can */ }
   flushLocal();
-  process.exit(code);
+  leave(code);
 }
 /** After the answer of the request has gone out (the screen hears «κλείνει» at once). */
 /** (9/12) «Παύση» for the screens: { on, at, by, closing, text } */
