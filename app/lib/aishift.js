@@ -79,6 +79,9 @@ async function reviewRound(n, onStep) {
   const AP = require('./aipool');
   const model = await localai.modelFor('review').catch(() => '');
   out.model = model;
+  // (31/12) a model whose «no» means nothing is not asked thousands of times more: the card is free for the photos
+  const mn = modelNo(model);
+  if (mn.useless) { out.useless = true; out.left = 0; out.note = `Το μοντέλο ${model} διαφώνησε με ${mn.no} από ${mn.n} εγκεκριμένους τίτλους: η γνώμη του δεν μετράει εδώ. Ο έλεγχος τίτλων ξαναρχίζει με άλλο μοντέλο.`; return out; }
   let fails = 0, seen = 0;
   const batch = pool.slice(0, n || 10);
   const share = AP.sharer();
@@ -135,7 +138,24 @@ function rereadReviews() {
 // a contradiction: an old «disagrees» is not believed — the title is asked again with the right reading (v2)
 const REVIEW_V = 2;
 const believed = (x) => x && !(x.ok === false && !(x.v >= REVIEW_V));
-function reviewOf(c) { const x = ((store.read(REVIEW, null) || {}).items || {})[c.id]; return x && x.hash === hashOf(c) && believed(x) ? x : null; }
+// (31/12) measured on the real answers: qwen2.5:3b said «αντίφαση» for 4.216 of 4.346 approved titles — with reasons like
+// «ΟΠΤΙΚΟ ΒΟΗΘΗΜΑ δεν είναι ΔΙΟΠΤΡΑ». A model that disagrees with almost every title the owner approved says nothing about
+// any of them: its «no» is not shown (its answers stay, and count again by themselves if a better model answers).
+const NO_MAX = 0.35, NO_MIN_N = 40;
+let noMemo = { items: null, by: new Map() };
+function modelNo(model) {
+  const items = (store.read(REVIEW, null) || {}).items || {};
+  if (noMemo.items !== items) {
+    const by = new Map();
+    for (const x of Object.values(items)) { if (!x || x.ok == null || !believed(x)) continue; const e = by.get(x.model || '') || { n: 0, no: 0 }; e.n++; if (x.ok === false) e.no++; by.set(x.model || '', e); }
+    noMemo = { items, by };
+  }
+  const e = noMemo.by.get(model || '') || { n: 0, no: 0 };
+  return { n: e.n, no: e.no, useless: e.n >= NO_MIN_N && e.no / e.n > NO_MAX };
+}
+/** the AI's answer for this title as it was given (counts as «looked at», also when its «no» is not shown) */
+function answerOf(c) { const x = ((store.read(REVIEW, null) || {}).items || {})[c.id]; return x && x.hash === hashOf(c) && believed(x) ? x : null; }
+function reviewOf(c) { const x = ((store.read(REVIEW, null) || {}).items || {})[c.id]; return x && x.hash === hashOf(c) && believed(x) && !(x.ok === false && modelNo(x.model).useless) ? x : null; }
 
 // ---------- the shift ----------
 // (1/12 «να βλέπω οπτικά την πρόοδο του AI … να φαίνεται στο κουμπί») what the AI does THIS moment: which work, item i
@@ -460,7 +480,7 @@ function coverage() {
   // 2. the approved / exported titles against their category and brand
   try {
     const titles = items.filter((c) => c.field === 'name' && (c.status === 'approved' || c.status === 'exported') && typeof c.to === 'string');
-    row('review', 'Εγκεκριμένοι τίτλοι (αντιφάσεις)', titles.length, titles.filter((c) => { const r = reviewOf(c); return r && !r.unclear; }).length, 10, 'Τίτλος ↔ κατηγορία ↔ μάρκα του προϊόντος.');
+    row('review', 'Εγκεκριμένοι τίτλοι (αντιφάσεις)', titles.length, titles.filter((c) => { const r = answerOf(c); return r && !r.unclear; }).length, 10, 'Τίτλος ↔ κατηγορία ↔ μάρκα του προϊόντος.');
   } catch (_) { /* not measured */ }
   // 3. the price research's matches (a second opinion; the person's own checks count as looked at)
   try {
@@ -491,4 +511,4 @@ function view() {
     kinds: KINDS.map((k) => Object.assign({ id: k.id, label: k.label, what: k.what }, (d.kinds || {})[k.id] || {})) };
 }
 
-module.exports = { resumeAll, _RUN: RUN, stopLine, queueView, order, eta, nudge, shiftStep, queued, rereadReviews, current, startKind, startAll, stopAll, halt, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };
+module.exports = { modelNo, resumeAll, _RUN: RUN, stopLine, queueView, order, eta, nudge, shiftStep, queued, rereadReviews, current, startKind, startAll, stopAll, halt, runAll, clean, runKind, coverage, tick, start, view, reviewOf, reviewRound, reviewPool, KINDS, KEY, REVIEW, setDeps: (d) => { deps = d; } };

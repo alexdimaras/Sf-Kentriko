@@ -81,9 +81,10 @@ function recent(o) {
   const q = o || {};
   const words = String(q.q || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/\s+/).filter(Boolean);
   const fold = (t) => String(t || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const kinds = new Set(String(q.field || '').split(',').map((x) => x.trim()).filter(Boolean));
   const out = [];
   for (const k of months(3)) for (const r of (store.read(k, null) || {}).rows || []) {
-    if (q.field && r.field !== q.field) continue;
+    if (kinds.size && !kinds.has(r.field)) continue; // (31/12: one or more kinds, by comma)
     if (q.site && r.site !== q.site) continue;
     if (q.by && r.by !== q.by) continue;
     if (words.length) { const n = fold(r.name); if (!words.every((w) => n.includes(w))) continue; }
@@ -92,7 +93,11 @@ function recent(o) {
   out.sort((a, b) => (a.at < b.at ? 1 : -1));
   const rows = annotate(out);
   // (1/12 audit: the readers that learn asked 2.000 / 3.000 and got 1.000) up to 5.000 for them, 1.000 for the screens
-  return (q.open ? rows.filter((r) => r.canUndo) : rows).slice(0, Math.min(q.learn ? 5000 : 1000, q.n || 100));
+  const l = q.open ? rows.filter((r) => r.canUndo) : rows;
+  let n = Math.min(q.learn ? 5000 : 1000, q.n || 100);
+  // (31/12) a bulk approval is never cut in the middle: «Αναίρεση όλων» took back 393 of 662
+  if (!q.learn) for (const e = l[n - 1]; e && l[n] && l[n].at === e.at && l[n].status === e.status && l[n].by === e.by;) n++;
+  return l.slice(0, n);
 }
 /**
  * What each line is NOW (asked 29/11: «να κοιτάω τι άλλαξα πρόσφατα … να μπορώ να το αναιρέσω εύκολα»): the newest line

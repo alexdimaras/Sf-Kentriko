@@ -80,7 +80,7 @@ const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|κ�
   const srv = startServer(path.join(tmp, 'data'), port);
   const BASE = `http://127.0.0.1:${port}`;
   ok(await waitReady(port, 60000), `ο server ξεκίνησε με ${n} προϊόντα`, srv.out.slice(-400));
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(process.env.SFK_UI_CHANNEL ? { channel: process.env.SFK_UI_CHANNEL } : {}); // (SFK_UI_CHANNEL=chrome: the Chrome of this computer)
   try {
     const VIEWS = [{ name: 'υπολογιστής', viewport: { width: 1440, height: 900 } }, { name: 'κινητό', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }];
     for (const v of VIEWS) for (const scheme of ['light', 'dark']) {
@@ -143,6 +143,27 @@ const ONE_PLURAL = /(?<![\d.,])1 (προϊόντα|αλλαγές|λεπτά|κ�
       const fx2 = await page.evaluate(() => ({ twice: [...document.querySelectorAll('.fx-card')].filter((c) => c.querySelectorAll('.fx-change[data-id]').length === 1 && [...c.querySelectorAll('button')].filter((b) => /Έγκριση/.test(b.textContent)).length > 1).length, groups: document.querySelectorAll('.fx-grp').length, compact: document.querySelectorAll('.fx-card.compact').length }));
       ok(fx2.twice === 0 && fx2.groups > 0 && fx2.compact > 0, 'Διορθώσεις: ένα «Έγκριση» ανά απόφαση, κάρτες ανά είδος με επικεφαλίδα, απλές αλλαγές σε μία γραμμή', JSON.stringify(fx2));
       ok(!fx.bulk && /ένας-ένας|ένα-ένα/.test(fx.text), 'σίγουρες που είναι μόνο τιμές: κανένα κουμπί «Έγκριση όλων των σίγουρων» (θα ενέκρινε 0), λέει ότι πάνε ένα-ένα');
+      // (31/12) the box says it before any press; the menu at the left: whole in every tab, also when everything is approved
+      const menu = () => page.evaluate(() => { const a = document.querySelector('.fx-facets'); const r = a && a.getBoundingClientRect(); return a ? { w: Math.round(r.width), rows: a.querySelectorAll('.fc-kinds .fc-row').length } : { w: 0, rows: 0 }; });
+      const jsErr = []; page.on('pageerror', (e) => jsErr.push(e.message));
+      const seen = [];
+      for (const k of ['recent', 'approved', 'exported', 'rejected', 'pending']) { await page.locator('.fx-tabs [data-k="' + k + '"]').click(); await page.settled(); seen.push(await menu()); }
+      ok(seen.every((m) => m.w > 200 && m.rows >= 10), 'Διορθώσεις: το αριστερό μενού ολόκληρο σε κάθε καρτέλα', JSON.stringify(seen));
+      await page.goto(BASE + '/#/fixes?site=sf'); await page.settled();
+      const left = await page.evaluate(async () => { const r = await App.GET('/api/fixes', { site: 'sf', status: 'pending', per: 100 }); const ids = r.cards.flatMap((c) => c.changes.map((x) => x.id)); await App.POST('/api/fixes/decide', { ids, status: 'approved' }); return ids.length; });
+      await page.reload(); await page.locator('.fx-tabs').waitFor(); await page.settled(); await page.waitForTimeout(400);
+      const m1 = await menu();
+      const said = await page.locator('main').innerText();
+      ok(left > 0 && m1.w > 200 && m1.rows >= 10 && /Τελείωσαν όλες/.test(said) && /Κατέβασε το αρχείο SF/.test(said) && !jsErr.length, 'SpecialForces, όλα εγκεκριμένα: το μενού μένει, λέει «Τελείωσαν όλες» και τι κάνεις μετά', JSON.stringify([left, m1, jsErr, said.slice(0, 300)]));
+      // the menu of the program: where the person left it, whatever is redrawn
+      await page.setViewportSize({ width: 1366, height: 520 });
+      const navTop = () => page.evaluate(() => document.querySelector('#nav').scrollTop);
+      await page.evaluate(() => { document.querySelector('#nav').scrollTop = 9999; });
+      const n0 = await navTop();
+      await page.evaluate(() => App.refreshBadges()); await page.settled(); const n1 = await navTop();
+      await page.goto(BASE + '/#/settings'); await page.settled(); const n2 = await navTop();
+      ok(n0 > 0 && n1 === n0 && n2 === n0, 'το μενού μένει εκεί που το άφησες (ανανέωση, αλλαγή οθόνης)', JSON.stringify([n0, n1, n2]));
+      await page.setViewportSize({ width: 1440, height: 900 });
       // Σύστημα: the total counts the lines that need attention, «not checked yet» apart
       await page.goto(BASE + '/#/settings?tab=workers');
       await page.settled();

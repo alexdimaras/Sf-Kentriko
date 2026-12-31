@@ -33,6 +33,54 @@ function add(el, kids) {
   return el;
 }
 function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
+/**
+ * (31/12 «σέρνω το μενού κάτω και πάει μόνο του πάνω») The children of `el` become `nodes` WITHOUT emptying it: a child that
+ * is already the same stays as it is, a link to the same place gets the new numbers inside the same element, only the rest is
+ * replaced. So a menu keeps its scroll, its focus and the press of the finger while its numbers change.
+ */
+function patch(el, nodes) {
+  const want = nodes.flat(Infinity).filter(Boolean);
+  want.forEach((n, i) => {
+    const cur = el.children[i];
+    if (!cur) { el.appendChild(n); return; }
+    if (cur.isEqualNode(n)) return;
+    const same = cur.tagName === 'A' && n.tagName === 'A' && cur.getAttribute('href') === n.getAttribute('href');
+    if (!same) { cur.replaceWith(n); return; }
+    for (const a of [...cur.attributes]) if (!n.hasAttribute(a.name)) cur.removeAttribute(a.name);
+    for (const a of [...n.attributes]) if (cur.getAttribute(a.name) !== a.value) cur.setAttribute(a.name, a.value);
+    cur.replaceChildren(...n.childNodes);
+  });
+  while (el.children.length > want.length) el.lastElementChild.remove();
+  return el;
+}
+/**
+ * (31/12 «θέλω να δουλεύουν όλα τα κουμπιά») A press is lost when its button is drawn again between the finger going down and
+ * up (the browser sends no click to an element that left the page): numbers that refresh by themselves did that every 0,8″
+ * while a job ran. What refreshes by itself waits for the finger (whenFree); and if a screen still replaced the button, the
+ * press goes to the SAME button drawn in its place — same words, same row — never to another one.
+ */
+const press = { on: false, el: null, sig: '', x: 0, y: 0, later: new Map() };
+const PRESSABLE = 'button, a, summary, [role=button]';
+const pressSig = (el) => { const row = el.closest('[data-id], [data-sig], li, tr, .panel'); return [el.tagName, el.textContent, el.getAttribute('aria-label') || '', el.getAttribute('href') || '', row ? row.textContent : (el.closest('[id]') || {}).id || ''].join('|'); };
+function whenFree(key, fn) { if (press.on) { press.later.set(key, fn); return false; } fn(); return true; }
+function pressEnd() {
+  if (!press.on) return;
+  press.on = false;
+  const { el, sig, x, y } = press;
+  press.el = null;
+  setTimeout(() => {
+    if (el && !el.isConnected) {
+      const at = document.elementFromPoint(x, y), now = at && at.closest(PRESSABLE);
+      if (now && !now.disabled && pressSig(now) === sig) now.click();
+    }
+    const todo = [...press.later.values()]; press.later.clear();
+    for (const f of todo) { try { f(); } catch (e) { console.error(e); } }
+  }, 0);
+}
+document.addEventListener('pointerdown', (e) => { if (e.button) return; const el = e.target.closest ? e.target.closest(PRESSABLE) : null; Object.assign(press, { on: true, el, sig: el ? pressSig(el) : '', x: e.clientX, y: e.clientY }); }, true);
+document.addEventListener('pointerup', (e) => { press.x = e.clientX; press.y = e.clientY; pressEnd(); }, true);
+document.addEventListener('pointercancel', () => { press.el = null; pressEnd(); }, true);
+window.addEventListener('blur', () => { press.el = null; pressEnd(); });
 const $ = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
 
@@ -252,7 +300,7 @@ async function call(method, path, body, o) {
   if (res.status === 423) { showLock(); const e = new Error('Το πρόγραμμα είναι κλειδωμένο.'); e.locked = true; throw e; }
   if (res.status === 401 && data && data.login) { kept.wipe(); showLogin(); const e = new Error(data.error || 'Χρειάζεται σύνδεση.'); e.locked = true; throw e; }
   if (!res.ok) throw new Error((data && data.error) || ('Σφάλμα ' + res.status));
-  if (method !== 'GET') kept.touched = Date.now(); // something was changed: what is kept may be old now
+  if (method !== 'GET') kept.changed(); // something was changed: what is kept may be old now
   return { data, text };
 }
 
@@ -268,8 +316,20 @@ const kept = {
   opening: 0, touched: 0, routeAt: 0, timer: null,
   pre: 'sfk:k:', days: 3, budget: 1500000,
   disk() { return MODE === 'server'; },
-  put(path, text) {
-    this.mem.set(path, { text, at: Date.now() });
+  /**
+   * (31/12 «να δουλεύουν όλα τα κουμπιά») a press changed something: every answer asked for before it is old. Before, an answer read
+   * less than 1,5″ before the press was given again right after it — the button looked as if it had done nothing.
+   */
+  changed() {
+    this.touched = Date.now();
+    if (!this.disk()) return;
+    try { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith(this.pre) && k !== this.pre + '/api/state') localStorage.removeItem(k); } } catch (_) { /* no storage */ }
+  },
+  put(path, text, asked) {
+    const was = this.mem.get(path);
+    if (was && asked && was.asked > asked) return; // (a slow older answer never lands on a newer one)
+    this.mem.set(path, { text, at: Date.now(), asked: asked || Date.now() });
+    if ((asked || Date.now()) < this.touched) return; // asked before the change: not kept on the device
     if (!this.disk() || !ON_DEVICE.test(path) || text.length > 400000) return;
     try {
       localStorage.setItem(this.pre + path, JSON.stringify({ at: Date.now(), text }));
@@ -304,13 +364,13 @@ const kept = {
     this.mem.clear(); this.used.clear();
     try { for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k.startsWith(this.pre)) localStorage.removeItem(k); } } catch (_) { /* no storage */ }
   },
-  async fetch(path, o) { const r = await call('GET', path, undefined, o); if (r.text) this.put(path, r.text); return r.data; },
+  async fetch(path, o) { const t = Date.now(); const r = await call('GET', path, undefined, o); if (r.text) this.put(path, r.text, t); return r.data; },
   /** Ask again behind the screen; if the answer changed, the screen is drawn again (or a small bar offers it). */
   refresh(path, token) {
-    const before = (this.mem.get(path) || {}).text;
+    const before = (this.mem.get(path) || {}).text, t = Date.now();
     return call('GET', path, undefined, { quiet: true }).then((r) => {
       if (!r.text) return false;
-      this.put(path, r.text);
+      this.put(path, r.text, t);
       if (r.text === before) return false;
       if (token === this.opening || token === this.routeToken) this.redraw(true);
       return true;
@@ -342,7 +402,7 @@ function GET(p, q, o) {
   if (!KEEPABLE.test(p)) return call('GET', path, undefined, o).then((r) => r.data);
   kept.used.add(path);
   const hit = kept.mem.get(path);
-  if (hit) {
+  if (hit && !(hit.asked < kept.touched)) {
     const age = Date.now() - hit.at;
     // just read (the redraw after a fresh answer), or a screen is opening: the kept answer now, the fresh one behind
     if (age < 1500) return Promise.resolve(JSON.parse(hit.text));
@@ -975,10 +1035,13 @@ function resultNote(r) {
 // One time estimate only: if the job's own message already carries one (the server measured it), the screen adds
 // none — otherwise two estimates with different numbers appeared on the same card.
 const MSG_HAS_ETA = /(ακόμα|λεπτ|ώρ\.|′)/;
-function renderJobs() {
+function renderJobs() { whenFree('jobs', renderJobsNow); }
+let jobsShown = -1;
+function renderJobsNow() {
   const box = $('#jobs');
   clear(box);
-  try { renderNav(parseHash().view); } catch (_) { /* before start */ }
+  // (the menu shows only HOW MANY jobs run: it is touched when that changes, not at every step of a job)
+  if (jobsShown !== watching.size) { jobsShown = watching.size; try { renderNav(parseHash().view); } catch (_) { /* before start */ } }
   for (const w of watching.values()) {
     const job = w.job;
     const pct = job.total ? Math.min(100, Math.round(job.done / job.total * 100)) : 0;
@@ -1100,7 +1163,7 @@ function hubBar(view) {
   }));
 }
 function renderNav(active) {
-  const nav = clear($('#nav'));
+  const nav = $('#nav'), items = [];
   const { params } = parseHash();
   // «Σύστημα» is the computers / AI / health / events page of the settings (server, administrator)
   const sysOn = MODE === 'server' && App.me && App.me.role === 'admin';
@@ -1108,23 +1171,25 @@ function renderNav(active) {
   const hereHub = hubOf(active);
   for (const hub of HUBS) {
     const b = hubBadge(hub);
-    nav.appendChild(h('a', { class: 'nav-item', href: '#/' + hub.views[0][0], 'aria-current': hereHub === hub ? 'page' : null }, icon(hub.icon), h('span', { title: hub.label }, hub.label), b ? h('span', { class: 'badge ' + (b.cls || '') }, b.n) : null));
+    items.push(h('a', { class: 'nav-item', href: '#/' + hub.views[0][0], 'aria-current': hereHub === hub ? 'page' : null }, icon(hub.icon), h('span', { title: hub.label }, hub.label), b ? h('span', { class: 'badge ' + (b.cls || '') }, b.n) : null));
   }
-  nav.appendChild(h('div', { class: 'nav-group' }, 'Σύστημα'));
-  if (sysOn) nav.appendChild(h('a', { class: 'nav-item', href: '#/settings?tab=workers', 'aria-current': sys ? 'page' : null }, icon('shield'), h('span', null, 'Υπολογιστές & υγεία')));
-  nav.appendChild(h('a', { class: 'nav-item', href: '#/settings', 'aria-current': active === 'settings' && !sys ? 'page' : null }, icon('settings'), h('span', null, 'Ρυθμίσεις')));
+  items.push(h('div', { class: 'nav-group' }, 'Σύστημα'));
+  if (sysOn) items.push(h('a', { class: 'nav-item', href: '#/settings?tab=workers', 'aria-current': sys ? 'page' : null }, icon('shield'), h('span', null, 'Υπολογιστές & υγεία')));
+  items.push(h('a', { class: 'nav-item', href: '#/settings', 'aria-current': active === 'settings' && !sys ? 'page' : null }, icon('settings'), h('span', null, 'Ρυθμίσεις')));
+  patch(nav, items);
   const tb = $('#tabbar');
   if (tb) {
-    clear(tb);
+    const tabs = [];
     for (const id of TABS) {
       const hub = HUBS.find((x) => x.id === id);
       const b = hubBadge(hub);
-      tb.appendChild(h('a', { href: '#/' + hub.views[0][0], 'aria-current': hereHub === hub ? 'page' : null }, h('span', { class: 'ic' }, icon(hub.icon), b ? h('span', { class: 'badge ' + (b.cls || '') }, b.n) : null), h('span', null, SHORT[id])));
+      tabs.push(h('a', { href: '#/' + hub.views[0][0], 'aria-current': hereHub === hub ? 'page' : null }, h('span', { class: 'ic' }, icon(hub.icon), b ? h('span', { class: 'badge ' + (b.cls || '') }, b.n) : null), h('span', null, SHORT[id])));
     }
     const rest = HUBS.filter((x) => !TABS.includes(x.id));
     const other = rest.includes(hereHub) || active === 'settings';
     const moreBadge = rest.map(hubBadge).find(Boolean);
-    tb.appendChild(h('button', { type: 'button', 'aria-current': other ? 'page' : null, 'aria-label': 'Όλο το μενού', onclick: () => menu.toggle() }, h('span', { class: 'ic' }, icon('menu'), moreBadge ? h('span', { class: 'badge dot ' + (moreBadge.cls || '') }) : null), h('span', null, 'Μενού')));
+    tabs.push(h('button', { type: 'button', 'aria-current': other ? 'page' : null, 'aria-label': 'Όλο το μενού', onclick: () => menu.toggle() }, h('span', { class: 'ic' }, icon('menu'), moreBadge ? h('span', { class: 'badge dot ' + (moreBadge.cls || '') }) : null), h('span', null, 'Μενού')));
+    patch(tb, tabs);
   }
   const mb = $('#mbar');
   if (mb) {
@@ -1312,6 +1377,6 @@ function newVersion(v) {
   } else reload();
 }
 
-Object.assign(App, { liveHooks: {}, tabBeat, keepPlace, redrawSoon, summaryRow, startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
+Object.assign(App, { liveHooks: {}, tabBeat, keepPlace, redrawSoon, summaryRow, startSaveSign, saveNow, wpEditUrl, backendBtn, productName, readInfo, readsCard, renderNav, renderSyncBox, kept, keep, setToken, setGate, shell, newVersion, preparing, waking, qrSvg, installed, menu, MODE, live, showLogin, logout, openUrl, openFile, showLock, whenUnlocked, reportButtons, adPill, AD, h, add, clear, patch, whenFree, $, $$, icon, btn, fmt, api, GET, POST, toast, fail, drawer, modal, dlgHead, confirmBox, fileReady, fileToBase64, dropZone, thumb, lightbox, fieldEditor, EDIT_FIELDS, sandboxPreview, copyText, debounce, select, seg, pageHead, watchJob, startSync, go, refreshState, refreshBadges, siteName, sitePill, SITE_SHORT, parseHash });
 // a tab seen again after it was hidden: what changed meanwhile, once
 document.addEventListener('visibilitychange', () => { if (!document.hidden && App.stale) { App.stale = false; refreshState().catch(() => {}); } });

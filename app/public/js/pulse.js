@@ -57,7 +57,8 @@
   }
   function notify() { App.pulse.listeners = (App.pulse.listeners || []).filter((f) => { try { return f(data) !== false; } catch (_) { return false; } }); }
 
-  function render() {
+  const render = () => { App.whenFree('pulse', render0); }; // (never under the finger: the press would be lost)
+  function render0() {
     const el = host();
     if (!el || !data) return;
     clear(el);

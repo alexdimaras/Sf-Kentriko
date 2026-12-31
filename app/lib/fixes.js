@@ -292,6 +292,8 @@ function brandName(raw, known) {
   const R = require('./brands');
   const r0 = R.resolve(raw);
   if (r0 && ['manufacturer', 'distributor'].includes(r0.rel)) return null;
+  // (31/12) the NAME of the shop read as a brand («OYK SHOP | ΣΤΡΑΤΙΩΤΙΚΑ ΕΙΔΗ» for a tourniquet): never a brand
+  if (!r0 && /[|]|\b(?:E-?SHOP|SHOP|STORE)\b|\.(?:GR|COM|EU|NET)\b|ΣΤΡΑΤΙΩΤΙΚΑ|ΚΑΤΑΣΤΗΜΑ|(?:^| )ΕΙΔΗ(?: |$)/.test(U.greekUpper(U.decodeEntities(String(raw || ''))))) return null;
   const t = r0 ? r0.canon : U.collapse(U.decodeEntities(String(raw || '')));
   const k = U.foldKey(t).replace(/[^A-Z0-9Α-Ω]/g, '');
   if (k.length < 2 || /^(BRAND|NOBRAND|ΧΩΡΙΣ|GENERIC|OEM|ΔΙΑΦΟΡΑ)$/.test(k)) return null;
@@ -713,6 +715,7 @@ const finish = (c) => {
   if (EVIDENCE_FIELDS.has(c.field)) {
     const ind = independence(c);
     c.indep = ind.n;
+    if (ind.n < 2 && c.why) c.why = c.why.replace(/ Τον ίδιο κωδικό δίνουν \d+ πηγές\./, '').replace(/ Συμφωνούν \d+ πηγές\./, '');
     if (ind.same.length) c.sameShop = ind.same;
     // «sure» only with ≥2 independent shops (or our other site / the supplier / a rule / a person)
     if (c.level === 'high' && !ind.strong && ind.n < 2) { c.level = 'medium'; c.why = String(c.why || '') + ` (Μία ανεξάρτητη πηγή: ${ind.same.length ? ind.same.join(', ') + ' είναι το ίδιο κατάστημα' : 'ένα κατάστημα'} — όχι «σίγουρο».)`; }
@@ -1092,7 +1095,9 @@ function proposalsFor0(site, p, C) {
   const s = C.s, ec = C.ec;
   const key = site + ':' + p.id;
   const list = [];
-  const add = (c) => { list.push(finish(c)); };
+  // (31/12) a category that mixes real guns, air guns, airsoft, or rifle and pistol magazines is never proposed (lib/gunrules.js)
+  const GR = require('./gunrules');
+  const add = (c) => { if (c.field === 'cats' && c.to && GR.conflict(p.name, c.to.path, S.gun || (S.gun = GR.shopOf(S.idx)))) return; list.push(finish(c)); };
   const ignoredIn = (id) => { const arr = C.ign[id]; return !!arr && arr.includes(key); };
   const base = { site, pid: p.id, name: p.name, img: p.thumb || (p.images || [])[0] || '', url: p.url, sku: p.sku, type: p.type };
   // ads site: what Google / Meta do not allow. A product that is not allowed there only gets "take it off the site":
@@ -1338,7 +1343,10 @@ function proposalsFor0(site, p, C) {
       for (const w of wit) if (w.brand && !w.byWords) vote(w.brand, { kind: 'competitor', label: `${w.shop} (${w.proof})`, url: w.url }, 1);
       for (const hh of webHits(C, site, p)) if (hh.brand && (hh.how === 'code' || ((hh.official || hh.supplier) && hh.how === 'ean'))) vote(hh.brand, hh.official ? { kind: 'official', label: `${hh.host} (επίσημο site της μάρκας)`, url: hh.url } : hh.supplier ? { kind: 'supplier', label: `${hh.host} (αντιπρόσωπος, ίδιο προϊόν)`, url: hh.url } : { kind: 'web', label: `${hh.host} (ίδιος κωδικός, internet)`, url: hh.url }, hh.official && STRONG_KIND.has('official') ? 2 : 1);
       const ranked = [...votes.values()].sort((a1, b1) => b1.n - a1.n);
-      const top = ranked[0];
+      // (31/12) a brand the shop does not know, from ONE shop, that the title does not say either («AUTOLITE» for a head lamp
+      //  APOLLON): a coincidence of codes more often than a brand — not proposed until a second source says it
+      const tkey = U.foldKey(p.name);
+      const top = ranked[0] && !ranked[0].known && ranked[0].n < 2 && !U.foldKey(ranked[0].name).split(/[^A-Z0-9Α-Ω]+/).some((w) => w.length >= 3 && tkey.includes(w)) ? null : ranked[0];
       // two sources that disagree (and neither is clearly ahead): nothing is proposed — a wrong brand is worse than none
       if (top && !(ranked[1] && ranked[1].n >= top.n)) {
         // a shop with WooCommerce «Brands»: the importer takes a «Brands» column (WooCommerce documentation, checked 24/11
@@ -1852,11 +1860,17 @@ function view(q) {
   const all = compute().items;
   const site = q.site === 'st' ? 'st' : q.site === 'sf' ? 'sf' : '';
   const status = ['pending', 'approved', 'exported', 'rejected'].includes(q.status) ? q.status : 'pending';
-  const counts = { groups: {}, origins: {}, status: { pending: 0, approved: 0, exported: 0, rejected: 0 }, high: 0, sites: { sf: 0, st: 0 }, notApplied: 0, sureBy: { gtin: 0, brand: 0, name: 0 }, ean: {} };
+  const counts = { groups: {}, origins: {}, status: { pending: 0, approved: 0, exported: 0, rejected: 0 }, high: 0, sites: { sf: 0, st: 0 }, wait: { sf: 0, st: 0 }, notApplied: 0, sureBy: { gtin: 0, brand: 0, name: 0 }, ean: {} };
   const origin = ORIGINS[q.origin] ? q.origin : '';
+  // (31/12) one or more kinds, by comma («sku,varsku») · the search words (thousands of small ones) only when they are asked for:
+  //  they buried the ~2.500 real corrections, and the numbers of the screen never agreed with each other
+  const wanted = new Set(String(q.field || '').split(',').map((x) => x.trim()).filter(Boolean));
+  if (wanted.has('one')) for (const f of ONE_BY_ONE) wanted.add(f);
+  const isWords = (c) => c.status === 'pending' && BY_KIND_ONLY.has(c.field);
   for (const c of all) {
     if (site && c.site !== site) continue;
-    counts.status[c.status]++;
+    if (isWords(c)) { counts.words = (counts.words || 0) + 1; if (![...wanted].some((f) => BY_KIND_ONLY.has(f))) continue; }
+    if (!isWords(c)) counts.status[c.status]++;
     if (c.status === 'pending' && c.field === 'gtin') counts.ean[c.proof || 'one'] = (counts.ean[c.proof || 'one'] || 0) + 1;
     if (c.status === 'pending' && c.prior && c.prior.status !== 'rejected') counts.contra = (counts.contra || 0) + 1;
     if ((c.status === 'approved' || c.status === 'exported') && c.review) counts.review = (counts.review || 0) + 1;
@@ -1868,7 +1882,7 @@ function view(q) {
     // the sure ones of what is shown (the button «approve all the sure ones» takes the chosen group)
     if (c.level === 'high' && !BY_KIND_ONLY.has(c.field) && (!q.group || c.group === q.group) && c.exportable !== false) counts.high++;
   }
-  for (const c of all) if (c.status === 'approved') counts.sites[c.site]++;
+  for (const c of all) { if (c.status === 'approved') counts.sites[c.site]++; else if (c.status === 'pending' && !isWords(c)) counts.wait[c.site]++; }
   for (const f of BULK_FIELDS) counts.sureBy[f] = sureOf(f, site).length;
   // (10/12) the filters: each is a test; the count of a filter = what the OTHER filters leave (as in a shop's filters)
   const meta = { sf: productMeta('sf'), st: productMeta('st') };
@@ -1882,7 +1896,7 @@ function view(q) {
     origin: (c) => !origin || c.origin === origin,
     level: (c) => q.level !== 'high' || c.level === 'high',
     na: (c) => q.notApplied !== '1' || !!c.notApplied,
-    field: (c) => !q.field || c.field === q.field || (q.field === 'one' && ONE_BY_ONE.has(c.field)),
+    field: (c) => (wanted.size ? wanted.has(c.field) : q.group || !isWords(c)),
     proof: (c) => !q.proof || c.proof === q.proof,
     // (29/11 master §3) a contradiction of an earlier decision · a newer finding on a value the person wrote
     state: (c) => (q.state !== 'contra' || flagOf.contra(c)) && (q.state !== 'review' || !!c.review) && (q.state !== 'look' || !!(c.review || c.weakProof || c.aiDoubt)),
@@ -1943,7 +1957,7 @@ function view(q) {
     facets, certs: CERTS, certOrder: CERT_ORDER, flags: FLAGS, sorts: SORTS, sort, fieldGroup: GROUP,
     quality: ['sf', 'st'].filter((x) => compute().P.q[x]).map((x) => quality(x)),
     ai: !!(settings.all().localAI || {}).enabled,
-    plan: planOf(compute().items),
+    plan: planOf(compute().items.filter((c) => !site || c.site === site)), oneByOne: [...ONE_BY_ONE], notInAll: [...NOT_IN_ALL],
   };
 }
 /**
@@ -1956,10 +1970,10 @@ function planOf(items) {
   const n = (f) => items.filter(f).length;
   const look = (c) => c.status === 'approved' && !!(c.review || c.weakProof || c.aiDoubt);
   return [
-    { id: 'sure', n: n((c) => c.status === 'pending' && c.level === 'high' && !ONE_BY_ONE.has(c.field) && !BY_KIND_ONLY.has(c.field)), label: 'Σίγουρες: έγκριση ανά είδος', how: 'Από κανόνες ή σίγουρη πηγή. Βλέπεις δείγμα και εγκρίνεις όλο το είδος μαζί.', go: { status: 'pending', level: 'high' } },
+    { id: 'sure', n: n((c) => c.status === 'pending' && c.level === 'high' && !ONE_BY_ONE.has(c.field) && !NOT_IN_ALL.has(c.field) && c.exportable !== false), label: 'Σίγουρες: έγκριση ανά είδος', how: 'Από κανόνες ή σίγουρη πηγή. Βλέπεις δείγμα και εγκρίνεις όλο το είδος μαζί.', go: { status: 'pending', level: 'high' } },
     { id: 'look', n: n(look), label: 'Θέλουν τη ματιά σου', how: 'Εγκεκριμένες με νεότερο διαφορετικό εύρημα, με μία μόνο πηγή, ή όπου το AI διαφωνεί: κρατάς ή αλλάζεις.', go: { status: 'approved', state: 'look' } },
     { id: 'one', n: n((c) => c.status === 'pending' && ONE_BY_ONE.has(c.field)), label: 'Κωδικοί, EAN, τιμές: ένα-ένα', how: 'Ποτέ μαζικά: κάθε ένα με την πηγή του.', go: { status: 'pending', field: 'one' } },
-    { id: 'rest', n: n((c) => c.status === 'pending' && c.level !== 'high' && !ONE_BY_ONE.has(c.field)), label: 'Οι υπόλοιπες, ανά ομάδα', how: 'Τίτλοι, περιεχόμενο, κατηγορίες, φωτογραφίες — διάλεξε ομάδα από τα κουμπιά.', go: { status: 'pending' } },
+    { id: 'rest', n: n((c) => c.status === 'pending' && c.level !== 'high' && !ONE_BY_ONE.has(c.field) && !BY_KIND_ONLY.has(c.field)), label: 'Οι υπόλοιπες, ανά ομάδα', how: 'Τίτλοι, περιεχόμενο, κατηγορίες, φωτογραφίες — διάλεξε ομάδα από τα κουμπιά.', go: { status: 'pending' } },
     { id: 'file', n: n((c) => c.status === 'approved' && c.exportable !== false && !c.weakProof && !c.review), label: 'Αρχείο για το site', how: 'Τα εγκεκριμένα μπαίνουν στο site μόνο με το αρχείο (WooCommerce → Εισαγωγή).', go: { status: 'approved' } },
   ];
 }
@@ -2139,16 +2153,44 @@ const BY_KIND_ONLY = new Set(['tags']);
 // (asked 29/11: «για τα σίγουρα EAN να γίνουν όλα έγκριση, και οι μάρκες, και οι τίτλοι»): ONE kind at a time, chosen
 // by name, with its count shown and confirmed first — the sure EAN only (the supplier, or ≥2 independent shops with a
 // colour in our title); codes of products / variations and prices stay one by one
-const BULK_FIELDS = new Set(['gtin', 'brand', 'name', 'tags']);
+// (31/12 «πιο απλό στο μάτι») every kind that may go in bulk at all is offered by name, in ONE box with a preview
+const BULK_FIELDS = new Set(['name', 'brand', 'gtin', 'desc', 'short', 'images', 'cats', 'gla', 'published', 'featured', 'tags']);
+// (31/12) «Έγκριση όλων των σίγουρων» took products OFF the ads site along with the commas of the titles: that kind only by
+// its own name, with its preview
+const NOT_IN_ALL = new Set(['tags', 'published']);
 function sureOf(field, site) {
   return compute().items.filter((c) => c.status === 'pending' && c.level === 'high' && c.field === field && (!site || c.site === site) && c.exportable !== false && (field !== 'gtin' || (c.proof && c.proof !== 'one' && c.proof !== 'weak')));
+}
+/**
+ * (31/12) The sure ones that wait, kind by kind, for the ONE box of the screen: how many of each, a few to see, whether the kind
+ * is ticked at first (what takes a product off a site is not). Codes and prices are not here: always one by one.
+ */
+function sureKinds(site, only) {
+  const short = (c, x) => (x == null || x === '' ? '' : typeof x === 'string' ? U.collapse(x.replace(/<[^>]+>/g, ' ')).slice(0, 140) : Array.isArray(x) ? (c.field === 'images' ? U.plural ? U.plural(x.length, 'φωτογραφία', 'φωτογραφίες') : x.length + ' φωτογραφίες' : x.join(', ').slice(0, 140)) : x.path || U.collapse(String(x.html || '').replace(/<[^>]+>/g, ' ')).slice(0, 140));
+  const want = new Set([].concat(only || []).filter(Boolean));
+  return [...BULK_FIELDS].filter((f) => !want.size || want.has(f)).map((f) => {
+    const l = sureOf(f, site);
+    return { field: f, label: FIELD[f] || f, n: l.length, on: !NOT_IN_ALL.has(f) || want.has(f), sample: l.slice(0, 6).map((c) => { const w = withFrom(c); return { name: c.name, site: c.site, from: short(c, w.from), to: f === 'published' ? 'Πρόχειρο (δεν φαίνεται στο site)' : f === 'gla' ? 'Μόνο στο site, όχι στο Google' : short(c, c.to), why: c.why }; }) };
+  }).filter((x) => x.n);
+}
+/** Approve the kinds the person ticked, each with the count they saw: anything that changed meanwhile → nothing is approved. */
+function approveKinds(site, kinds, by) {
+  const ids = [];
+  for (const [f, n] of Object.entries(kinds || {})) {
+    if (!BULK_FIELDS.has(f)) throw new Error('Αυτό το είδος αλλαγής εγκρίνεται μόνο ένα-ένα.');
+    const l = sureOf(f, site);
+    if (l.length !== Number(n)) { const e = new Error('Οι προτάσεις άλλαξαν στο μεταξύ. Ξαναδές τη λίστα και πάτα πάλι.'); e.status = 409; throw e; }
+    for (const c of l) ids.push(c.id);
+  }
+  if (!ids.length) throw new Error('Δεν διάλεξες κανένα είδος.');
+  return decide(ids, 'approved', by);
 }
 function approveSure(site, group, by, field) {
   if (field) {
     if (!BULK_FIELDS.has(field)) throw new Error('Αυτό το είδος αλλαγής εγκρίνεται μόνο ένα-ένα.');
     return decide(sureOf(field, site).map((c) => c.id), 'approved', by);
   }
-  const ids = compute().items.filter((c) => c.status === 'pending' && c.level === 'high' && !ONE_BY_ONE.has(c.field) && !BY_KIND_ONLY.has(c.field) && (!site || c.site === site) && (!group || c.group === group) && c.exportable !== false).map((c) => c.id);
+  const ids = compute().items.filter((c) => c.status === 'pending' && c.level === 'high' && !ONE_BY_ONE.has(c.field) && !NOT_IN_ALL.has(c.field) && (!site || c.site === site) && (!group || c.group === group) && c.exportable !== false).map((c) => c.id);
   return decide(ids, 'approved', by);
 }
 
@@ -2569,8 +2611,8 @@ function summary() {
     if (m.summary) return m.summary;
     const items = m.items;
     const pending = items.filter((c) => c.status === 'pending' && !BY_KIND_ONLY.has(c.field));
-    return m.summary = { words: items.filter((c) => c.status === 'pending' && BY_KIND_ONLY.has(c.field)).length, pending: pending.length, sure: pending.filter((c) => c.level === 'high' && !BY_KIND_ONLY.has(c.field)).length, sureBulk: pending.filter((c) => c.level === 'high' && !ONE_BY_ONE.has(c.field) && !BY_KIND_ONLY.has(c.field)).length, approved: items.filter((c) => c.status === 'approved').length, exported: items.filter((c) => c.status === 'exported').length, products: new Set(pending.map((c) => c.site + ':' + c.pid)).size };
+    return m.summary = { words: items.filter((c) => c.status === 'pending' && BY_KIND_ONLY.has(c.field)).length, pending: pending.length, sure: pending.filter((c) => c.level === 'high' && !BY_KIND_ONLY.has(c.field)).length, sureBulk: pending.filter((c) => c.level === 'high' && !ONE_BY_ONE.has(c.field) && !NOT_IN_ALL.has(c.field) && c.exportable !== false).length, approved: items.filter((c) => c.status === 'approved').length, exported: items.filter((c) => c.status === 'exported').length, products: new Set(pending.map((c) => c.site + ':' + c.pid)).size };
   } catch (e) { return { pending: 0, sure: 0, sureBulk: 0, approved: 0, exported: 0, products: 0, error: e.message }; }
 }
 
-module.exports = { lostFacts, _sameDecisionValue: sameDecisionValue, _brandName: brandName, headingClash, _shopTrust: shopTrust, _trustReset: () => { trustMemo = { at: 0, v: null }; rejMemo = { at: 0, v: null }; }, _rejectedBefore: rejectedBefore, planOf, weakList, srcKey, independence, exportGate, descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, setManualMany, MANY_FIELDS, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, refreshProducts, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };
+module.exports = { sureKinds, approveKinds, lostFacts, _sameDecisionValue: sameDecisionValue, _brandName: brandName, headingClash, _shopTrust: shopTrust, _trustReset: () => { trustMemo = { at: 0, v: null }; rejMemo = { at: 0, v: null }; }, _rejectedBefore: rejectedBefore, planOf, weakList, srcKey, independence, exportGate, descHeading, REJECT_REASONS, setReason, withPriors, keepPrior, ackReview, takeNew, recheckPlan, RECHECK_NEED, FIELDS: FIELD, BULK_FIELDS, EAN_PROOF, eanProof, gs1Of, sureOf, ONE_BY_ONE, CODE_RULES_FROM, FIX_VERSION, finishForTest: (c) => finish(c), photoWitness, otherColourPhoto, aiDescribe, AIDESC, ORIGINS, originOf, sizeJunk, copiedFrom, syncedAfter, invalidateSoon, setManual, setManualMany, MANY_FIELDS, MANUAL, unifyCodes, junkSku, variationCodes, setLazy, isDirty, proposals, rebuild, refreshProduct, refreshProducts, forSave, setSaved, scrub, compute, view, decide, approveSure, exportFile, findSources, fromPage, translate, summary, quality, invalidate, validGtin, greekShare, contentNeeds, buildDesc, CACHE, GROUPS };

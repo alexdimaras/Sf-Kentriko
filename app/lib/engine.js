@@ -39,7 +39,7 @@ let codeSig = '';
 function codeSignature() {
   if (codeSig) return codeSig;
   const h = crypto.createHash('sha1');
-  for (const f of ['checks.js', 'fixes.js', 'flow.js', 'kinds.js', 'market.js', 'codefind.js', 'families.js', 'util.js']) { try { h.update(require('fs').readFileSync(require('path').join(__dirname, f))); } catch (_) { /* packed: the version alone */ } }
+  for (const f of ['checks.js', 'fixes.js', 'flow.js', 'kinds.js', 'market.js', 'codefind.js', 'families.js', 'util.js', 'gunrules.js', 'catpredict.js', 'brands.js']) { try { h.update(require('fs').readFileSync(require('path').join(__dirname, f))); } catch (_) { /* packed: the version alone */ } }
   codeSig = h.digest('hex').slice(0, 12);
   return codeSig;
 }

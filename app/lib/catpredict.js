@@ -189,6 +189,7 @@ function describe(m, ante) {
 function suggest(site, p, opts) {
   const m = (opts && opts.model) || model(site, opts && opts.input);
   const { idx, isDefault } = m.P;
+  const GR = require('./gunrules'), shop = m.gunShop || (m.gunShop = GR.shopOf(idx));
   if (!m.rowById) m.rowById = new Map(m.P.rows.map((r) => [r.p.id, r]));
   const r0 = m.rowById.get(p.id);
   const row = r0 && r0.p === p ? r0 : r0 && JSON.stringify(r0.p.cats) === JSON.stringify(p.cats) && r0.p.name === p.name ? r0 : prepare(site, { idx, products: [p] }).rows[0];
@@ -220,6 +221,8 @@ function suggest(site, p, opts) {
     // a top category with subcategories says nothing new (the deeper one is the proposal)
     if (!m.P.idx.byId.get(c).parent && m.P.idx.cats.some((x) => x.parent === c) && row.cats.length) continue;
     if (!ofValue(c)) continue;
+    // (31/12) the facts of guns come before any count: an air pistol never among the real ones (lib/gunrules.js)
+    if (GR.conflict(p.name, m.P.idx.pathOf(c).join(' › '), shop)) continue;
     // the kind of the product contradicts it (≥4 products of this kind, <20% of them there) — the kind is the strongest sign
     if (kindN >= MIN_SUP && ((m.joint.get(kind + '>' + c) || 0) / kindN) < 0.2) continue;
     // (the first word may be a describing one — ΜΕΤΑΧΕΙΡΙΣΜΕΝΟ ΔΙΚΑΝΟ: the second word, when it is a kind of its own, vetoes too)

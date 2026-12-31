@@ -446,8 +446,11 @@ const routes = {
   },
   // (29/11 master §10) the last check before the file, without making it
   'GET /api/fixes/export-check': (q) => { const g = fixes.exportGate(q.site === 'st' ? 'st' : 'sf'); return { ok: g.ok.length, notes: g.notes.slice(0, 200), held: g.held.slice(0, 200), blocked: g.blocked.slice(0, 200), counts: { ok: g.ok.length, notes: g.notes.length, held: g.held.length, blocked: g.blocked.length } }; },
+  // (31/12) the sure ones by kind with a sample, for the one box of the screen; approved with the counts the person saw
+  'GET /api/fixes/sure': (q) => ({ kinds: fixes.sureKinds(q.site === 'st' ? 'st' : q.site === 'sf' ? 'sf' : '', String(q.field || '').split(',').filter(Boolean)) }),
   'POST /api/fixes/approve-sure': (b, _, ctx) => {
     const site = b.site === 'st' ? 'st' : b.site === 'sf' ? 'sf' : '';
+    if (b.kinds && typeof b.kinds === 'object') return fixes.approveKinds(site, b.kinds, ctx.user ? ctx.user.name : '');
     // one kind by name (EAN / brand / title): only when the person saw the same count (nothing new slipped in meanwhile)
     if (b.field) { const n = fixes.sureOf(String(b.field), site).length; if (b.expect != null && Number(b.expect) !== n) { const e = new Error(`Άλλαξαν στο μεταξύ: τώρα είναι ${n}. Ξαναδές τη λίστα.`); e.status = 409; throw e; } }
     return fixes.approveSure(site, b.group || '', ctx.user ? ctx.user.name : '', b.field ? String(b.field) : '');

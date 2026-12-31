@@ -154,7 +154,8 @@ function supplierSite() {
   ok(one('st', 201, 'price') && one('st', 201, 'price').to.regular === 69.9, 'ads site follows the price of the main site');
   ok(one('st', 203, 'published') && one('st', 203, 'published').to === -1, 'weapons become drafts on the ads site');
   const sure = fixes.approveSure('', '', 'test');
-  ok(sure.count >= 6, 'approve all sure fixes in one go', String(sure.count));
+  ok(sure.count >= 5, 'approve all sure fixes in one go', String(sure.count));
+  ok(one('st', 203, 'published').status === 'pending', '(31/12) what takes a product OFF a site is never in «approve all»: it waits for its own yes');
   // (codes, EAN, prices: never in bulk — approved one by one, as a person does)
   const oneByOne = fixes.compute().items.filter((c) => c.status === 'pending' && c.level === 'high' && fixes.ONE_BY_ONE.has(c.field) && c.exportable !== false).map((c) => c.id);
   ok(oneByOne.length >= 1 && !fixes.compute().items.some((c) => oneByOne.includes(c.id) && c.status === 'approved'), '«approve all sure» leaves codes / EAN / prices for one-by-one approval', String(oneByOne.length));
