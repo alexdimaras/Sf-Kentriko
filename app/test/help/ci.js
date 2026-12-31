@@ -1,0 +1,15 @@
+'use strict';
+// GitHub Actions: runs one test file and writes what failed on the page of the run itself (the full log is shown only to
+// who is signed in).   node test/help/ci.js auth [arguments of the test]
+const { spawn } = require('child_process');
+const path = require('path');
+const [name, ...args] = process.argv.slice(2);
+const p = spawn(process.execPath, [path.join(__dirname, '..', name + '.js'), ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+let out = '';
+for (const s of [p.stdout, p.stderr]) s.on('data', (b) => { out += b; process.stdout.write(b); });
+p.on('close', (code, sig) => {
+  const lines = out.split('\n'), bad = lines.filter((l) => /^\s*FAIL\b|^\S*Error:|Assertion failed/.test(l)).slice(0, 8);
+  if (code !== 0 && !bad.length) bad.push(`exit ${code} ${sig || ''} · ` + lines.filter((l) => l.trim()).slice(-3).join(' · '));
+  if (code !== 0) for (const l of bad) console.log('::error::' + name + ': ' + l.trim().slice(0, 600).replace(/%/g, '%25'));
+  process.exitCode = code === 0 ? 0 : 1;
+});

@@ -29,7 +29,7 @@ jobs:
           cache-dependency-path: app/package-lock.json
       - run: npm ci
       - name: all tests (files)
-        run: npm test
+        run: node test/help/ci.js all
       - name: queue, computers and database on PostgreSQL
         env:
           COORD_PG: postgres://sfk:sfk-ci@127.0.0.1:5432/sfk
@@ -42,7 +42,7 @@ jobs:
         if: failure()
         run: "[ -f \"$RUNNER_TEMP/pg.log\" ] && grep -E '^ *FAIL|Error:' \"$RUNNER_TEMP/pg.log\" | head -10 | sed 's/^ */::error::/' || true"
       - name: connection scenarios in a real browser (the cloud suspended, old PC link, start, no internet, restart)
-        run: npm i --no-save playwright@1.63.0 && npx playwright install --with-deps chromium && SFK_REQUIRE_BROWSER=1 node test/conn.js && SFK_REQUIRE_BROWSER=1 node test/ui.js
+        run: npm i --no-save playwright@1.63.0 && npx playwright install --with-deps chromium && SFK_REQUIRE_BROWSER=1 node test/help/ci.js conn && SFK_REQUIRE_BROWSER=1 node test/help/ci.js ui
 
   # (31/12/2026) every button of every screen, pressed for real in a browser, without internet (10–25′: a job of its own)
   buttons:
@@ -60,7 +60,7 @@ jobs:
           cache-dependency-path: app/package-lock.json
       - run: npm ci
       - run: npm i --no-save playwright@1.63.0 && npx playwright install --with-deps chromium
-      - run: SFK_REQUIRE_BROWSER=1 node test/buttons.js
+      - run: SFK_REQUIRE_BROWSER=1 node test/help/ci.js buttons
 
   # (10/12/2026, risk plan R1) The launcher and the update are Windows batch files: they only run on Windows,
   # so on Linux test/launcher.js is skipped. Here they really run, in a temp folder with a fake node/cloudflared.
@@ -84,10 +84,10 @@ jobs:
           cache-dependency-path: app/package-lock.json
       - run: npm ci
       - name: tonight no shutdown (.bat) on Windows
-        run: node test/nightoff.js
+        run: node test/help/ci.js nightoff
       - name: launcher, lock, tunnel and update on Windows (B23, B24)
-        run: node test/launcher.js
+        run: node test/help/ci.js launcher
       - name: one server per computer on Windows
-        run: node test/single.js
+        run: node test/help/ci.js single
       - name: sign-in and lock-out on Windows
-        run: node test/auth.js
+        run: node test/help/ci.js auth
